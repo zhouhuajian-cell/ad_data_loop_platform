@@ -1,0 +1,31 @@
+﻿数据仿真交接核对快照
+日期：2026-12-07
+
+线上版本：{"platform": "1.12.3", "tsr": "1.7.1", "obj": "1.8.7", "gnd": "1.0.8"}
+本地版本：{"platform": "1.12.3", "tsr": "1.7.1", "obj": "1.8.7", "gnd": "1.0.8"}
+本地HEAD：4138e76ba761197dc998d50e81f05490652ab008
+
+本地工作区状态：
+ M dashboard/clip_task_api.py
+ M dashboard/index.html
+ M dashboard/release_versions.json
+ M dashboard/server.py
+ M dashboard/static/obj_bev3d.js
+ M tools/export_to_label.py
+ M tools/export_tsr_gnd.py
+ M tools/gnd_clip_world.py
+ M tools/obj_daylight_post.py
+ M tools/obj_occlusion_3d.py
+ M tools/render_canonical_task_gpu.py
+ M tools/render_obj_task.py
+ M tools/studio_safe.py
+ M tools/test_obj_occlusion_3d.py
+?? dashboard/static/delivbrowse.js
+?? dashboard/static/delivjobs.js
+?? dashboard/static/studio_asset_edit.js
+?? dashboard/static/taskbatchdelete.js
+?? tools/delivery_export.py
+?? tools/test_export_delivery.py
+?? tools/test_studio_revisions.py
+
+说明：未逐文件核对服务器代码；未执行本次生产渲染与导出回归。
