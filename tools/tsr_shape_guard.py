@@ -211,23 +211,39 @@ def fit_face(image, box, asset, shape, with_mask=False):
         direction=source_triangle_orientation(image,box)
         if not direction:
             return None
-        lines=triangle_edges(image,box)
-        points=np.float32([[(w-1)/2,0],[0,h-1],[w-1,h-1]])
-        if direction=='down':
-            points[:,1]=h-1-points[:,1]
-        if lines:
-            estimate=lines[1]-[x,y]
-            points[0,0]=estimate[0,0]
-            slope=(estimate[2,1]-estimate[1,1])/2
-            points[1:,1]+=np.float32([-slope,slope])
-        else:
-            red=((core[:,:,0]<15)|(core[:,:,0]>160))&(core[:,:,1]>32)
-            yy,xx=np.where(red)
-            if len(xx)<.035*w*h:
-                return None
-            apex=yy<.2*h if direction=='up' else yy>.8*h
-            if apex.any():
-                points[0,0]=np.clip(np.median(xx[apex]),.35*w,.65*w)
+        points=None
+        red=((core[:,:,0]<15)|(core[:,:,0]>160))&(core[:,:,1]>32)&(core[:,:,2]>30)
+        rcnt,_=cv2.findContours(red.astype(np.uint8),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+        if rcnt:
+            hull=cv2.convexHull(np.vstack([c for c in rcnt if cv2.contourArea(c)>=max(8,.003*w*h)] or [max(rcnt,key=cv2.contourArea)]))
+            _,_,rw,rh=cv2.boundingRect(hull)
+            if rw>=.65*w and rh>=.65*h:
+                area,tri=cv2.minEnclosingTriangle(hull.astype(np.float32))
+                if tri is not None and .38*w*h<=area<=.78*w*h:
+                    tri=tri.reshape(3,2)
+                    apex_idx=int(np.argmax(np.abs(tri[:,1]-tri[:,1].mean())))
+                    if (tri[apex_idx,1]<h/2)==(direction=='up'):
+                        tri=tri+(tri-tri.mean(0))*.02
+                        tw,th=tri[:,0].max()-tri[:,0].min(),tri[:,1].max()-tri[:,1].min()
+                        if .90*w<=tw<=1.22*w and .90*h<=th<=1.22*h:
+                            points=tri.astype(np.float32)
+        if points is None:
+            lines=triangle_edges(image,box)
+            points=np.float32([[(w-1)/2,0],[0,h-1],[w-1,h-1]])
+            if direction=='down':
+                points[:,1]=h-1-points[:,1]
+            if lines:
+                estimate=lines[1]-[x,y]
+                points[0,0]=np.clip(estimate[0,0],.25*w,.75*w)
+                slope=np.clip((estimate[2,1]-estimate[1,1])/2,-.18*h,.18*h)
+                points[1:,1]+=np.float32([-slope,slope])
+            else:
+                yy,xx=np.where(red)
+                if len(xx)<.035*w*h:
+                    return None
+                apex=yy<.2*h if direction=='up' else yy>.8*h
+                if apex.any():
+                    points[0,0]=np.clip(np.median(xx[apex]),.35*w,.65*w)
         low=np.floor(points.min(0)).astype(int)
         high=np.ceil(points.max(0)).astype(int)+1
         target=list(map(int,[*(low+[x,y]),*(high+[x,y])]))
