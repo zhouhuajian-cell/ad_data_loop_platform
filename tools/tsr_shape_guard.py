@@ -218,14 +218,19 @@ def fit_face(image, box, asset, shape, with_mask=False):
             hull=cv2.convexHull(np.vstack([c for c in rcnt if cv2.contourArea(c)>=max(8,.003*w*h)] or [max(rcnt,key=cv2.contourArea)]))
             _,_,rw,rh=cv2.boundingRect(hull)
             if rw>=.65*w and rh>=.65*h:
-                area,tri=cv2.minEnclosingTriangle(hull.astype(np.float32))
-                if tri is not None and .38*w*h<=area<=.78*w*h:
-                    tri=tri.reshape(3,2)
+                peri=cv2.arcLength(hull,True)
+                tri=None
+                for frac in (.03,.04,.05,.06,.08,.10):
+                    cand=cv2.approxPolyDP(hull,frac*peri,True).reshape(-1,2)
+                    if len(cand)==3:
+                        tri=cand.astype(np.float32)
+                        break
+                if tri is not None and .32*w*h<=cv2.contourArea(tri)<=.72*w*h:
                     apex_idx=int(np.argmax(np.abs(tri[:,1]-tri[:,1].mean())))
                     if (tri[apex_idx,1]<h/2)==(direction=='up'):
-                        tri=tri+(tri-tri.mean(0))*.02
+                        tri=tri+(tri-tri.mean(0))*.055
                         tw,th=tri[:,0].max()-tri[:,0].min(),tri[:,1].max()-tri[:,1].min()
-                        if .90*w<=tw<=1.22*w and .90*h<=th<=1.22*h:
+                        if .90*w<=tw<=1.24*w and .90*h<=th<=1.24*h:
                             points=tri.astype(np.float32)
         if points is None:
             lines=triangle_edges(image,box)
