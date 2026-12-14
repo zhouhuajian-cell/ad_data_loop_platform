@@ -52,7 +52,7 @@ def _preview_context(raw, placements):
     library={a['uid']:a for a in assets()}; specs=[]
     for p in normalize_placements(placements, library):
         asset=library[p['uid']]
-        specs.append({'placement':dict(p),'lwh':asset['lwh'],'class':asset['class']})
+        specs.append({'placement':dict(p),'lwh':asset['lwh'],'class':asset['class'],'fixed_pose':asset.get('fixed_pose')})
     root=resolve(raw); frames=list_clip_frames(root); stems=[os.path.splitext(os.path.basename(im))[0] for im,x in frames]
     key='%016x'%stable_seed(root,*stems); poses,_=compute_obj_poses(root,stems,cache_path='/data/avsynth/cache/ego_motion/'+key+'.json')
     obstacles={}; planes={}

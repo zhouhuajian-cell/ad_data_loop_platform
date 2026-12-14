@@ -146,14 +146,26 @@ function MODTAG(k){ return window.__MODTAG_IMPL(k); }
 #cpDiagTitle { font-size:16px; margin:0; }
 .cp-diag-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); min-height:0; gap:8px; }
 .cp-diag-pair figure { display:grid; grid-template-rows:auto minmax(0,1fr); margin:0; min-width:0; min-height:0; background:#090e14; }
-.cp-diag-pair figcaption { padding:8px; text-align:center; border-bottom:1px solid #253141; }
-.cp-diag-viewport { position:relative; overflow:hidden; touch-action:none; cursor:grab; display:grid; place-items:center; min-height:0; }
+.cp-diag-pair figcaption { padding:8px; line-height:20px; text-align:center; border-bottom:1px solid #253141; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cp-diag-viewport { position:relative; overflow:hidden; touch-action:none; cursor:grab; display:grid; place-items:center; min-height:0; container-type:size; }
 .cp-diag-viewport:active { cursor:grabbing; }
-.cp-diag-viewport img:not([hidden]) {
-  position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
-  transform:translate(var(--pan-x, 0px),var(--pan-y, 0px)) scale(var(--zoom, 1));
+.cp-diag-viewport:has(.cp-diag-media:not([hidden]))::before {
+  content:""; position:absolute; inset:-24px; pointer-events:none;
+  background:center / cover no-repeat var(--diag-backdrop);
+  filter:blur(22px) saturate(.55) brightness(.58);
+}
+.cp-diag-media {
+  position:absolute; left:50%; top:50%;
+  width:min(100cqw,calc(100cqh * var(--media-aspect, 1)));
+  aspect-ratio:var(--media-aspect, 1);
+  transform:translate(-50%,-50%) translate(var(--pan-x, 0px),var(--pan-y, 0px)) scale(var(--zoom, 1));
+  outline:1px solid rgb(230 240 250 / 20%);
   pointer-events:none; user-select:none;
 }
+.cp-diag-media img, .cp-diag-media svg { display:block; position:absolute; inset:0; width:100%; height:100%; }
+#cpDiagBoxes path { fill:none; stroke:#ffaf56; stroke-width:2; stroke-linecap:round; vector-effect:non-scaling-stroke; }
+.cp-diag-controls label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.cp-diag-controls label input { margin:0; accent-color:#1f6feb; }
 #cpDiagStatus { z-index:1; padding:8px 12px; margin:0; max-width:90%; text-align:center; background:#161b24; border-radius:5px; }
 #cpDiagFrame { font-variant-numeric:tabular-nums; }
 #cpDiagSeek { min-width:120px; flex:1; accent-color:#1f6feb; }
@@ -5060,7 +5072,9 @@ pipe = SignRealismPipeline(cfg)`;
             list.push({
               lwh: model.lwh || null, uid: model.uid || fn, assetPath: model.path || '',
               cls: cls.key,
-              motionGroup: cls.motion_group,
+              motionGroup: model.motion_group || cls.motion_group,
+              name: model.display_name, source: model.source, license: model.license,
+              fixedPose: model.fixed_pose, wheelCount: model.wheel_count, poseCycle: model.pose_cycle,
               label: cls.label || cls.key,
               file: fn,
               kind: cls.kind || 'real',
@@ -5238,7 +5252,7 @@ pipe = SignRealismPipeline(cfg)`;
         'loading="lazy" src="' + it.url + '"></div>' +
         '<div style="font-size:10px;color:#94a3b8;text-align:center;padding:3px 2px;' +
         'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
-        it.label + '</div>' +
+        String(it.name || it.label).replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</div>' +
         '<button class="lib-del" data-mod="' + C3.tab + '" data-key="' + it.cls + '" ' +
         'data-kind="' + (it.kind || 'real') + '" ' +
         'data-file="' + it.file + '" style="padding:2px;background:transparent;' +
@@ -5380,6 +5394,12 @@ pipe = SignRealismPipeline(cfg)`;
       lines.push('尺寸为素材记录值，使用前请确认。');
     }else lines.push('长 × 宽 × 高：未提供');
     lines.push('类型：'+(it.kind||'未提供'));
+    if(it.name) lines.unshift(it.name);
+    if(it.source) lines.push('来源：'+it.source);
+    if(it.license) lines.push('授权：'+it.license);
+    if(it.fixedPose) lines.push('真人扫描可用固定姿态 · 当前素材无步态');
+    if(it.wheelCount) lines.push('可动轮组：'+it.wheelCount+' 轮');
+    if(it.poseCycle) lines.push((it.cls==='pedestrian'?'行走步态':'踩踏动作')+' · 随世界位移循环');
     return lines.join('\n');
   }
   function libZoom(src, name, it){
@@ -13798,8 +13818,10 @@ LatestRequest.prototype.run = async function(fetcher, apply){
           <button id="cpDiagPrev" type="button" title="左方向键">上一帧</button>
           <button id="cpDiagPlay" type="button" title="空格键播放或暂停">播放</button>
           <button id="cpDiagNext" type="button" title="右方向键">下一帧</button>
+          <label><input id="cpDiagLoop" type="checkbox" checked>循环</label>
           <span id="cpDiagFrame"></span>
           <input id="cpDiagSeek" type="range" min="0" max="0" value="0" aria-label="诊断播放进度">
+          <select id="cpDiagCompare" aria-label="同片段对照任务" hidden><option value="">选择同片段对照任务</option></select>
           <select id="cpDiagLayer" aria-label="诊断图层">
             <option value="alpha">最终可见 Mask</option>
             <option value="sim_depth">Blender 车体深度</option>
@@ -13811,13 +13833,14 @@ LatestRequest.prototype.run = async function(fetcher, apply){
             <option value="occupancy">实拍障碍物占用 · BEV</option>
             <option value="drivable">感知可行驶区域 · BEV</option>
           </select>
+          <label title="在左侧成片显示仿真目标的三维线框"><input id="cpDiagBBox" type="checkbox">3D BBox</label>
           <button id="cpDiagZoomOut" type="button" aria-label="缩小">−</button>
           <button id="cpDiagZoomReset" type="button" title="重置缩放和平移">100%</button>
           <button id="cpDiagZoomIn" type="button" aria-label="放大">+</button>
         </div>
         <div class="cp-diag-pair">
-          <figure><figcaption>仿真成片</figcaption><div id="cpDiagLeft" class="cp-diag-viewport"><img id="cpDiagComposite" alt="同一帧的仿真成片" hidden></div></figure>
-          <figure><figcaption id="cpDiagLayerLabel"></figcaption><div id="cpDiagRight" class="cp-diag-viewport"><img id="cpDiagImage" alt="当前帧诊断图" hidden><p id="cpDiagStatus" role="status"></p></div></figure>
+          <figure><figcaption id="cpDiagCompositeLabel">仿真成片</figcaption><div id="cpDiagLeft" class="cp-diag-viewport"><div class="cp-diag-media" hidden><img id="cpDiagComposite" alt="同一帧的仿真成片"><svg id="cpDiagBoxes" aria-hidden="true" preserveAspectRatio="none"></svg></div></div></figure>
+          <figure><figcaption id="cpDiagLayerLabel"></figcaption><div id="cpDiagRight" class="cp-diag-viewport"><div class="cp-diag-media" hidden><img id="cpDiagImage" alt="当前帧诊断图"></div><p id="cpDiagStatus" role="status"></p></div></figure>
         </div>
         <div id="cpDiagLegend"></div>
       </dialog>`;
@@ -14282,15 +14305,21 @@ LatestRequest.prototype.run = async function(fetcher, apply){
     return {orig:original,sim:sim};
   }
 
-  var objDiag = {request:0, playToken:0, frames:[], index:0, views:[], playing:false, poll:null, ownsFullscreen:false};
+  var objDiag = {request:0, playToken:0, frames:[], index:0, views:[], playing:false, poll:null, ownsFullscreen:false, displayedStem:null, annotations:new Map()};
+  var diagBoxEdges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
 
   function diagIsBev(){
-    return ['lidar_bev','occupancy','drivable'].includes($('cpDiagLayer').value);
+    return !$('cpDiagCompare').value && ['lidar_bev','occupancy','drivable'].includes($('cpDiagLayer').value);
   }
 
   function paintDiagViewport(){
     ['cpDiagLeft','cpDiagRight'].forEach(function(id, i){
       var view = objDiag.views[i], node = $(id);
+      var media = node.firstElementChild;
+      var maxX = Math.max(0, (media.offsetWidth * view.zoom - node.clientWidth) / 2);
+      var maxY = Math.max(0, (media.offsetHeight * view.zoom - node.clientHeight) / 2);
+      view.x = Math.max(-maxX, Math.min(maxX, view.x));
+      view.y = Math.max(-maxY, Math.min(maxY, view.y));
       node.style.setProperty('--zoom', view.zoom);
       node.style.setProperty('--pan-x', view.x + 'px');
       node.style.setProperty('--pan-y', view.y + 'px');
@@ -14307,12 +14336,56 @@ LatestRequest.prototype.run = async function(fetcher, apply){
   function preloadDiagImage(url){
     return new Promise(function(resolve){
       var probe = new Image();
-      probe.onerror = function(){ resolve(false); };
+      probe.onerror = function(){ resolve(null); };
       probe.onload = function(){
-        probe.decode().then(function(){resolve(true);},function(){resolve(false);});
+        probe.decode().then(function(){resolve(probe);},function(){resolve(null);});
       };
       probe.src = url;
     });
+  }
+
+  function showDiagImage(image, probe){
+    var media = image.parentElement;
+    media.hidden = !probe;
+    if (!probe) return;
+    media.style.setProperty('--media-aspect', probe.naturalWidth / probe.naturalHeight);
+    media.parentElement.style.setProperty('--diag-backdrop', 'url(' + JSON.stringify(probe.src) + ')');
+    image.src = probe.src;
+  }
+
+  async function refreshDiagBoxes(){
+    var overlay = $('cpDiagBoxes');
+    var job = objDiag.job, stem = objDiag.displayedStem;
+    overlay.replaceChildren();
+    if (!$('cpDiagBBox').checked || !stem || !$('cpDiagDialog').open) return;
+    var cache = objDiag.annotations;
+    if (!cache.has(stem)) {
+      var params = new URLSearchParams({job:job, stem:stem});
+      cache.set(stem, fetch('/api/render_job_annotation?' + params, {cache:'no-store'})
+        .then(function(response){ return response.ok ? response.json() : null; })
+        .catch(function(){ return null; }));
+    }
+    var annotation = await cache.get(stem);
+    if (!annotation) cache.delete(stem);
+    if (!annotation || annotation.frame !== stem || !annotation.width || !annotation.height ||
+        cache !== objDiag.annotations || stem !== objDiag.displayedStem ||
+        !$('cpDiagDialog').open || !$('cpDiagBBox').checked) return;
+    overlay.setAttribute('viewBox', '0 0 ' + annotation.width + ' ' + annotation.height);
+    var paths = [];
+    function validCorner(point){ return point && Number.isFinite(point[0]) && Number.isFinite(point[1]); }
+    for (var object of annotation.objects || []) {
+      var corners = object.corners;
+      if (object.source !== 'synthetic' || !Array.isArray(corners) || corners.length !== 8) continue;
+      var lines = diagBoxEdges.flatMap(function(edge){
+        var a = corners[edge[0]], b = corners[edge[1]];
+        return validCorner(a) && validCorner(b) ? ['M ' + a[0] + ' ' + a[1] + ' L ' + b[0] + ' ' + b[1]] : [];
+      });
+      if (!lines.length) continue;
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', lines.join(' '));
+      paths.push(path);
+    }
+    overlay.replaceChildren(...paths);
   }
 
   function updateDiagControls(){
@@ -14332,6 +14405,7 @@ LatestRequest.prototype.run = async function(fetcher, apply){
     if (!stem || !dialog.open) return;
     var request = ++objDiag.request, job = objDiag.job;
     var layer = $('cpDiagLayer'), key = layer.value;
+    var compare = $('cpDiagCompare').value;
     var image = $('cpDiagImage'), status = $('cpDiagStatus');
     var depthLegend = '<span style="--swatch:#ffaf00">&lt;10 米</span><span style="--swatch:#f4e154">10–&lt;20 米</span>' +
       '<span style="--swatch:#34d285">20–&lt;40 米</span><span style="--swatch:#26bccf">40–&lt;80 米</span>' +
@@ -14356,23 +14430,26 @@ LatestRequest.prototype.run = async function(fetcher, apply){
         '<span style="--swatch:#e9943c">非机动车路面或路外区域</span>' + occupancyLegend + ' 仅展示感知结果'
     };
     updateDiagControls();
-    $('cpDiagLayerLabel').textContent = layer.selectedOptions[0].textContent;
-    $('cpDiagLegend').innerHTML = legends[key] + (diagIsBev() ? ' · ' + actorLegend : '');
-    var params = new URLSearchParams({job:job, name:stem + '_' + key + '.png'});
-    if (key !== 'alpha') params.set('sub','obj_diagnostics');
+    $('cpDiagCompositeLabel').textContent = compare ? '当前任务 · ' + job : '仿真成片';
+    $('cpDiagLayerLabel').textContent = compare ? '对照任务 · ' + compare : layer.selectedOptions[0].textContent;
+    $('cpDiagLegend').innerHTML = compare ? '按相机帧时间戳同步对照' : legends[key] + (diagIsBev() ? ' · ' + actorLegend : '');
+    var params = compare ? new URLSearchParams({job:compare, name:stem+'_obj.jpg', max:'1920'}) :
+                           new URLSearchParams({job:job, name:stem+'_'+key+'.png'});
+    if (!compare && key !== 'alpha') params.set('sub','obj_diagnostics');
     var base = '/api/render_job_image?';
     var simURL = base + new URLSearchParams({job:job, name:stem+'_obj.jpg', max:'1920'});
     var diagURL = base + params;
     var result = await Promise.all([preloadDiagImage(simURL), preloadDiagImage(diagURL)]);
     if (!dialog.open || request !== objDiag.request) return;
-    var composite = $('cpDiagComposite');
-    if (result[0]) composite.src = simURL;
-    if (result[1]) image.src = diagURL;
-    composite.hidden = !result[0];
-    image.hidden = !result[1];
+    showDiagImage($('cpDiagComposite'), result[0]);
+    showDiagImage(image, result[1]);
+    objDiag.displayedStem = result[0] ? stem : null;
+    refreshDiagBoxes();
+    paintDiagViewport();
     showDiagPosition(stem);
     status.hidden = result.every(Boolean);
-    status.textContent = !result[0] ? '成片读取失败。' : !result[1] ? '此帧没有保存该图层。' : '';
+    status.textContent = !result[0] ? '成片读取失败。' : !result[1] ?
+      (compare ? '对照任务还没有同一时间戳的成片。' : '此帧没有保存该图层。') : '';
   }
 
   function stopDiagPlayback(){
@@ -14393,6 +14470,22 @@ LatestRequest.prototype.run = async function(fetcher, apply){
     return data;
   }
 
+  async function setDiagComparisonChoices(job, batch, clip){
+    var select = $('cpDiagCompare');
+    try {
+      var response = await fetch('/api/taskclip/list?module=obj', {cache:'no-store'});
+      var data = await response.json();
+      if (!response.ok || !$('cpDiagDialog').open || objDiag.job !== job) return;
+      for (var item of data.tasks || []) {
+        if (item.job === job || !item.done || item.batch !== batch || item.clip !== clip) continue;
+        select.add(new Option(item.job + ' · ' + item.done + '/' + item.frames, item.job));
+      }
+      select.hidden = select.options.length < 2;
+    } catch (_) {
+      select.hidden = true;
+    }
+  }
+
   function startDiagFramePolling(job){
     clearInterval(objDiag.poll);
     objDiag.poll = setInterval(async function(){
@@ -14404,7 +14497,7 @@ LatestRequest.prototype.run = async function(fetcher, apply){
           var stem = objDiag.frames[objDiag.index];
           objDiag.frames = data.frames;
           objDiag.index = Math.max(0, data.frames.indexOf(stem));
-          if (!$('cpDiagComposite').hidden) showDiagPosition(stem);
+          if (objDiag.displayedStem === stem) showDiagPosition(stem);
           updateDiagControls();
         }
         if (data.final) clearInterval(objDiag.poll);
@@ -14445,10 +14538,11 @@ LatestRequest.prototype.run = async function(fetcher, apply){
       objDiag.index = 0;
       await refreshObjDiagnostics();
     }
-    while (token === objDiag.playToken && $('cpDiagDialog').open && objDiag.index < objDiag.frames.length - 1) {
+    while (token === objDiag.playToken && $('cpDiagDialog').open) {
       await new Promise(function(resolve){ setTimeout(resolve, 1000 / (P.fps || 6)); });
       if (token !== objDiag.playToken || !$('cpDiagDialog').open) return;
-      ++objDiag.index;
+      if (objDiag.index === objDiag.frames.length - 1 && !$('cpDiagLoop').checked) break;
+      objDiag.index = (objDiag.index + 1) % objDiag.frames.length;
       await refreshObjDiagnostics();
     }
     if (token === objDiag.playToken) stopDiagPlayback();
@@ -14465,9 +14559,17 @@ LatestRequest.prototype.run = async function(fetcher, apply){
     var request = ++objDiag.request;
     objDiag.frames = [];
     objDiag.index = 0;
+    objDiag.job = null;
+    objDiag.displayedStem = null;
+    objDiag.annotations = new Map();
+    var compare = $('cpDiagCompare');
+    compare.replaceChildren(new Option('选择同片段对照任务',''));
+    compare.hidden = true;
+    $('cpDiagLayer').hidden = false;
     stopDiagPlayback();
     resetDiagViewport();
-    $('cpDiagComposite').hidden = $('cpDiagImage').hidden = true;
+    $('cpDiagComposite').parentElement.hidden = $('cpDiagImage').parentElement.hidden = true;
+    $('cpDiagBoxes').replaceChildren();
     $('cpDiagFrame').textContent = '';
     $('cpDiagLegend').textContent = '';
     status.textContent = '读取任务帧…';
@@ -14483,6 +14585,7 @@ LatestRequest.prototype.run = async function(fetcher, apply){
       objDiag.job = job;
       objDiag.frames = data.frames;
       objDiag.index = Math.max(0, data.frames.indexOf(start));
+      setDiagComparisonChoices(job, P.batch, P.clip);
       if (!data.final) startDiagFramePolling(job);
       await refreshObjDiagnostics();
     } catch (error) {
@@ -14509,7 +14612,7 @@ LatestRequest.prototype.run = async function(fetcher, apply){
       zoomDiag(e.deltaY < 0 ? 1.25 : .8, index, e.clientX - rect.left - rect.width/2, e.clientY - rect.top - rect.height/2);
     }, {passive:false});
     node.addEventListener('pointerdown', function(e){
-      if (e.button !== 0 || objDiag.views[index].zoom === 1) return;
+      if (e.button !== 0) return;
       node.setPointerCapture(e.pointerId);
       drag = {id:e.pointerId, x:e.clientX, y:e.clientY};
     });
@@ -14916,7 +15019,7 @@ LatestRequest.prototype.run = async function(fetcher, apply){
     };
     diag.addEventListener('keydown', function(e){
       e.stopPropagation();
-      if (e.target.tagName === 'SELECT') return;
+      if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox') return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         seekDiag(objDiag.index + (e.key === 'ArrowLeft' ? -1 : 1));
@@ -14926,10 +15029,14 @@ LatestRequest.prototype.run = async function(fetcher, apply){
       }
     });
     $('cpObjDiagnostics').onclick = openObjDiagnostics;
+    $('cpDiagCompare').onchange = function(){
+      $('cpDiagLayer').hidden = Boolean(this.value);
+      $('cpDiagLayer').onchange();
+    };
     $('cpDiagLayer').onchange = function(){
       stopDiagPlayback();
       resetDiagViewport();
-      $('cpDiagImage').hidden = true;
+      $('cpDiagImage').parentElement.hidden = true;
       $('cpDiagStatus').hidden = false;
       $('cpDiagStatus').textContent = '读取诊断图…';
       refreshObjDiagnostics();
@@ -14938,6 +15045,12 @@ LatestRequest.prototype.run = async function(fetcher, apply){
     $('cpDiagNext').onclick = function(){ seekDiag(objDiag.index + 1); };
     $('cpDiagSeek').oninput = function(){ seekDiag(Number(this.value)); };
     $('cpDiagPlay').onclick = toggleDiagPlayback;
+    $('cpDiagBBox').onchange = refreshDiagBoxes;
+    if (window.ResizeObserver) {
+      var diagResize = new ResizeObserver(function(){ if (diag.open) paintDiagViewport(); });
+      diagResize.observe($('cpDiagLeft'));
+      diagResize.observe($('cpDiagRight'));
+    }
     $('cpDiagZoomOut').onclick = function(){ zoomDiag(.8, null, 0, 0); };
     $('cpDiagZoomReset').onclick = resetDiagViewport;
     $('cpDiagZoomIn').onclick = function(){ zoomDiag(1.25, null, 0, 0); };
@@ -18169,7 +18282,7 @@ function build(){
  '<label class="clip-task-label">解析数据路径<input id="objClipPath" placeholder="\\\\192.168.20.206\\done_data_new\\...\\片段目录"></label>'+
  '<div class="clip-task-grid"><label class="clip-task-label">国家 / 地区 <input id="objClipCountry" list="countryCodeOptions" maxlength="2" placeholder="必填：选择或输入国家代码"></label>'+
  '<label class="clip-task-label">世界轨迹<select id="objClipMotion"><option value="random">每个目标随机直行 / 左转 / 右转</option><option value="follow_road">沿自车行驶轨迹规划</option><option value="straight">沿道路直行（单目标）</option><option value="turn">平滑左转弯（单目标）</option><option value="right">平滑右转弯（单目标）</option><option value="cross_lr">横穿：左向右</option><option value="cross_rl">横穿：右向左</option></select></label></div>'+
- '<div class="clip-task-grid"><label class="clip-task-label">素材选择<select id="objClipAssetMode"><option value="random">随机选择素材</option><option value="manual">指定单个素材</option><option value="placements">多素材场景摆放</option></select></label><label class="clip-task-label">目标数量<select id="objClipCount"><option value="3">3 个</option><option value="2">2 个</option><option value="1">1 个</option></select></label></div>'+
+ '<div class="clip-task-grid"><label class="clip-task-label">素材选择<select id="objClipAssetMode"><option value="random">新版素材（随机）</option><option value="manual">指定单个素材</option><option value="placements">多素材场景摆放</option></select></label><label class="clip-task-label">目标数量<select id="objClipCount"><option value="3">3 个</option><option value="2">2 个</option><option value="1">1 个</option></select></label></div>'+
  '<label class="clip-task-label">目标不透明度强度（100% 为原始效果）<input id="objClipOpacity" type="number" min="0.5" max="2" step="0.05" value="1.5"></label>'+
  '<label class="clip-task-label"><input id="objClipOncoming" type="checkbox"> 随机包含对向行驶（需人工核实对向车道）</label>'+
   // OBJ-USE-THUMB-DD: 3D 素材用缩略图下拉
@@ -18212,13 +18325,16 @@ function build(){
       if(!list.length){ host.textContent='暂无可用 3D 素材'; return; }
       var groups={dynamic:'动态障碍物',static:'静态障碍物'};
       var order=Object.keys(groups);
-      list.sort(function(a,b){return order.indexOf(a.motion_group)-order.indexOf(b.motion_group);});
+      list.sort(function(a,b){
+        return (a.default_priority ?? Infinity) - (b.default_priority ?? Infinity) ||
+          order.indexOf(a.motion_group)-order.indexOf(b.motion_group);
+      });
       var items=list.map(function(a){
         var cls=String(a.class||'car');
         var key=(a.uid.indexOf('OBS/')===0)?a.uid:('CANON/'+cls);
         return {
           value: a.uid,
-          label: (groups[a.motion_group]||'素材')+' · '+cls+' · '+a.uid,
+          label: (groups[a.motion_group]||'素材')+' · '+cls+' · '+(a.display_name || a.uid),
           sub: (Array.isArray(a.lwh)?a.lwh.map(function(n){return Number(n).toFixed(2);}).join(' \u00d7 ')+' m':''),
           thumb: '/api/assets/image?module=obj&kind=canon3d&key='+
                  encodeURIComponent(key)+'&file='+encodeURIComponent(a.uid)+'.glb'
@@ -18290,9 +18406,9 @@ window.__deleteServerTask=async function(job){
  localStorage.setItem('psim.jobs',JSON.stringify(window.__JOB_REG||{}));
 };
 </script>
-<script type="module" src="/static/obj_bev3d.js?v=asset-motion-groups"></script>
+<script type="module" src="/static/obj_bev3d.js?v=asset-motion-capability"></script>
 <script src="/static/obj_workspace_controls.js?v=1"></script>
-<script src="/static/obj_scene_editor.js?v=asset-motion-groups"></script>
+<script src="/static/obj_scene_editor.js?v=asset-motion-capability"></script>
 <script src="/static/obj_scene_batch.js?v=render-preview-1"></script>
 <script src="/static/obj_clip_info.js?v=4"></script>
 <script src="/static/studio_blendkit.js?v=1.11.0"></script>

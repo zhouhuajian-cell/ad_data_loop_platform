@@ -3,9 +3,9 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "1.15.1",
-    "tsr": "1.7.1",
-    "obj": "1.11.2",
+    "platform": "1.16.3",
+    "tsr": "1.7.2",
+    "obj": "1.12.2",
     "gnd": "1.0.10"
   },
   "changes": [
@@ -854,6 +854,54 @@
       "component": "platform",
       "version": "1.15.1",
       "summary": "OBJ 诊断支持浏览器原生全屏，自动同步运行中任务可播放帧数并提示单帧模式。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "platform",
+      "version": "1.16.0",
+      "summary": "OBJ 素材库展示素材名称、来源、授权及轮组与固定姿态能力。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "obj",
+      "version": "1.12.0",
+      "summary": "按模型版本配置独立轮组，以世界位移驱动两轮、四轮滚动并保持深度同步；固定姿态扫描使用静止摆放。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "platform",
+      "version": "1.16.1",
+      "summary": "OBJ 全屏播放器按同一相机帧时间戳并排对照同片段的两项仿真任务。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "platform",
+      "version": "1.16.2",
+      "summary": "OBJ 素材卡显示骑行者踩踏能力。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "obj",
+      "version": "1.12.1",
+      "summary": "骑行者按世界位移插值踩踏姿态，前后轮独立滚动。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "platform",
+      "version": "1.16.3",
+      "summary": "OBJ 工作台默认使用新版素材池，手动选择时新版素材优先显示。"
+    },
+    {
+      "date": "2026-12-10",
+      "component": "obj",
+      "version": "1.12.2",
+      "summary": "任务提交、批量任务和渲染按同一份新版素材默认配置选材。"
+    },
+    {
+      "date": "2026-12-14T21:45:05+08:00",
+      "component": "tsr",
+      "version": "1.7.2",
+      "summary": "同形牌面轮廓定位、三角方向校验、相邻牌独立合成与边缘保护、夜间融合修复，批量结果记录核心脚本指纹"
     }
   ]
 }

@@ -353,7 +353,7 @@ def plan_multiple_tracks(poses, stems, obst_by_stem, planes_by_stem, asset_specs
     from obj_asset_motion import asset_motion_group
     accepted=[]
     for index,spec in enumerate(asset_specs):
-        fixed = asset_motion_group(spec.get('class')) == 'static'
+        fixed = asset_motion_group(spec.get('class'), spec.get('fixed_pose')) == 'static'
         size=np.asarray(spec['lwh'],float)
         if size.shape!=(3,) or np.any(~np.isfinite(size)) or np.any(size<=0):raise ValueError('invalid asset dimensions')
         best=None
@@ -432,7 +432,7 @@ def plan_manual_tracks(poses, stems, obstacles, planes, specs, strict=True):
     ego_speed=ego_speed_profile(poses,stems)
     accepted=[]
     for i,spec in enumerate(specs):
-        fixed = asset_motion_group(spec.get('class')) == 'static'
+        fixed = asset_motion_group(spec.get('class'), spec.get('fixed_pose')) == 'static'
         p=stationary_placement(spec['placement']) if fixed else dict(spec['placement'])
         reference=p.get('route_reference') or ('world' if p.get('route') or abs(float(p.get('yaw',0.)))>1. else 'road')
         if reference not in ('road','world'):raise ValueError('路线参考系无效')

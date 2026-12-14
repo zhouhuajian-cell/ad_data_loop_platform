@@ -88,25 +88,29 @@ def list_signs(signs_dir, country=""):
     """
     raw = {}
 
-    # 按国家分层布局
+    # STRICT-COUNTRY: 国家是第一优先级且不可跨越。
+    #   指定了 country 时只读该国目录，不再合并 _common，也不扫素材根目录的扁平文件
+    #   （旧逻辑会把别国素材混进来，导致「按国家出牌」失效）。
+    #   该国目录不存在时返回空表，由调用方明确报错，而不是静默降级到别的国家。
     if country:
-        for cc in (country.upper(), "_common"):
-            d = os.path.join(signs_dir, cc)
-            if not os.path.isdir(d):
-                # 兼容 MTSD 的 <CC>_<中文名> 命名
-                for name in sorted(os.listdir(signs_dir)) if os.path.isdir(signs_dir) else []:
-                    if name.upper() == cc or name.upper().startswith(cc + "_"):
-                        d = os.path.join(signs_dir, name)
-                        break
-            if not os.path.isdir(d):
-                continue
-            for f in sorted(os.listdir(d)):
-                p = os.path.join(d, f)
-                if os.path.isfile(p) and f.lower().endswith((".png", ".jpg", ".jpeg")):
-                    name = tsr_mod.normalize_class_name(os.path.splitext(f)[0])
-                    raw.setdefault(name, p)      # 国家优先，先到先得
+        cc = country.upper()
+        d = os.path.join(signs_dir, cc)
+        if not os.path.isdir(d):
+            # 兼容 MTSD 的 <CC>_<中文名> 命名，但只匹配同国家前缀
+            for name in sorted(os.listdir(signs_dir)) if os.path.isdir(signs_dir) else []:
+                if name.upper() == cc or name.upper().startswith(cc + "_"):
+                    d = os.path.join(signs_dir, name)
+                    break
+        if not os.path.isdir(d):
+            return raw
+        for f in sorted(os.listdir(d)):
+            p = os.path.join(d, f)
+            if os.path.isfile(p) and f.lower().endswith((".png", ".jpg", ".jpeg")):
+                name = tsr_mod.normalize_class_name(os.path.splitext(f)[0])
+                raw.setdefault(name, p)
+        return raw
 
-    # 扁平布局（或没有国家时的兜底）
+    # 未指定国家（仅离线调试/生成索引时使用）：扫描全部子目录 + 扁平文件
     if os.path.isdir(signs_dir):
         for f in sorted(os.listdir(signs_dir)):
             p = os.path.join(signs_dir, f)
@@ -160,6 +164,29 @@ SHAPE_SUFFIX = {
 }
 
 
+# SHAPE-INDEX-READ: 几何形状索引（build_shape_index.py 生成）
+_SHAPE_INDEX = {}
+_SHAPE_INDEX_LOADED = [False]
+
+
+def _load_shape_index():
+    """惰性加载 <library>/_shape_index.json，按 basename 建索引。"""
+    if _SHAPE_INDEX_LOADED[0]:
+        return _SHAPE_INDEX
+    _SHAPE_INDEX_LOADED[0] = True
+    import glob as _g, json as _j, os as _os
+    for p in _g.glob("/data/tsr_library*/_shape_index.json"):
+        try:
+            d = _j.load(open(p, encoding="utf-8"))
+        except Exception:
+            continue
+        for k, v in d.items():
+            sh = (v or {}).get("shape") if isinstance(v, dict) else None
+            if sh and sh != "unknown":
+                _SHAPE_INDEX.setdefault(_os.path.basename(k), sh)
+    return _SHAPE_INDEX
+
+
 def asset_shape(name):
     # SHAPE-SUFFIX: 文件名末段显式声明形状时优先采用（几何分类的产物）
     base = name.split("_x")[0]      # 去掉 _x2 之类的补充分类后缀
@@ -170,6 +197,11 @@ def asset_shape(name):
     for k, v in CLASS_SHAPE.items():
         if base.startswith(k):
             return v
+    # SHAPE-INDEX-READ: 文件名判不出时查几何索引（覆盖原始编号素材）
+    idx = _load_shape_index()
+    hit = idx.get(name) or idx.get(name + ".png") or idx.get(base)
+    if hit:
+        return hit
     return "unknown"
 
 
@@ -1013,6 +1045,7 @@ def main():
             for d in targets:
                 if single is not None:
                     sign_img, cls_name = single, single_name
+                    path = a.signs
                 elif a.target_class:
                     # B) 人工指定：所有检测到的标牌都换成这一类
                     path = sign_table.get(a.target_class)
@@ -1123,47 +1156,23 @@ def main():
                 # 优先用 v2（环境氛围匹配 + 边缘过渡）：
                 #   亮度向「环境亮分位」对齐而不是标牌暗部，
                 #   并在雾天自动抬暗部、降对比，解决「像贴纸」的问题
-                composed = None
-                cinfo = {}
-                # PIPELINE6-WIRED: 六步管线优先
-                if a.v6:
-                    try:
-                        from pipeline6 import run_pipeline6
-                        # 形状名映射
-                        _sm_map = {"circle": "circle", "rect": "square",
-                                   "square": "square",
-                                   "triangle": "triangle",
-                                   "invtriangle": "triangle"}
-                        _dst = _sm_map.get(tgt_shape, "")
-                        _out6, _info6 = run_pipeline6(
-                            base, d["bbox"], sign_img, _dst,
-                            jpeg_quality=60, pad_ratio=1.04)
-                        if _info6.get("ok"):
-                            composed = _out6
-                            cinfo = {"ok": True, "v6": True,
-                                     "bbox": _info6.get("bbox"),
-                                     "steps": len(_info6.get("steps") or [])}
-                        else:
-                            print("    [v6] 跳过: %s" % _info6.get("reason", "?"))
-                    except Exception as _e6:
-                        print("    [v6] 异常，回退 v2: %s" % str(_e6)[:60])
-
-                if composed is None:
-                    composed, cinfo = paste_v2(
-                        base, sign_img[:, :, :3], sm, bbox,
-                        strength=a.strength, edge_glow=True)
-                    if not cinfo.get("ok"):
-                        def _deg(sig, alp, ref):
-                            return make_realistic(sig, alp, ref,
-                                                  strength=a.strength)
-                        composed, cinfo = paste_with_occlusion(
-                            base, sign_img[:, :, :3], sm, bbox,
-                            degrade_fn=_deg,
-                            shadow=not a.no_shadow, strength=a.strength)
-                soft = cinfo if cinfo.get("ok") else None
-                if soft is None:
-                    rec["skipped"].append("bbox 过小")
+                # All entry points use the same fail-closed shape and coverage guard.
+                from tsr_sign_render import render_sign
+                from tsr_shape_guard import asset_geometry, correct_asset_semantics
+                _shape_map = {"circle": "circle", "rect": "rect", "square": "square", "triangle": "triangle", "invtriangle": "triangle", "diamond": "diamond", "hexagon": "hexagon", "octagon": "octagon"}
+                _dst = _shape_map.get(tgt_shape, "unknown")
+                _asset_shape, _ = asset_geometry(path)
+                if _asset_shape != _dst:
+                    rec["skipped"].append("asset_shape_mismatch: %s vs %s" % (_asset_shape, _dst))
                     continue
+                _rgba = sign_img if sign_img.shape[2] == 4 else np.dstack((sign_img[:, :, :3], sm))
+                _out, _info = render_sign(base, d["bbox"], _rgba, _dst)
+                if not _info.get("ok"):
+                    rec["skipped"].append("render_guard: %s" % _info.get("reason", "unknown"))
+                    continue
+                composed = _out
+                cls_name = correct_asset_semantics(cls_name, path)
+                bbox = _info.get("bbox", d["bbox"])
 
                 rec["replaced"].append({"class": cls_name, "conf": d["conf"],
                                         "bbox": [round(v, 1) for v in bbox]})

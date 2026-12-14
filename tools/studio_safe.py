@@ -123,7 +123,13 @@ def thumb(task,version):
 
 
 def model_path(task,version):
-    return os.path.join(STAGE,_id(task),_id(version),'model.glb')
+    task, version = _id(task), _id(version)
+    candidates = [os.path.join(STAGE,task,version,'model.glb'),
+                  os.path.join(STAGE,task,'model.glb'),
+                  os.path.join('/data/avsynth/studio_staging',task,'model.glb'),
+                  os.path.join(ROOT,'studio_image3d',task,'model.glb'),
+                  os.path.join('/data/avsynth/studio_image3d',task,'model.glb')]
+    return next((path for path in candidates if os.path.isfile(path)), candidates[0])
 
 
 def publish(body):
@@ -131,6 +137,10 @@ def publish(body):
     dest=os.path.join(STAGE,task,version);model=os.path.join(dest,'model.glb');meta=_read(os.path.join(dest,'meta.json'))
     if meta.get('model_sha256')!=_sha(model):raise ValueError('preview model changed')
     uid=meta['uid'];revision=bool(meta.get('replaces_sha256'))
+    display_name = str(body.get('display_name') or '').strip()[:100]
+    fixed_pose = body.get('fixed_pose') is True
+    if fixed_pose and meta['true_class'] not in {'pedestrian', 'child', 'rider'}:
+        raise ValueError('固定人体姿态只适用于行人与骑行者素材')
     # Immutable revisions preserve the model used by already-rendered jobs.
     name=uid+'__'+version[:12] if revision else uid
     path=os.path.join(CANON,name+'.glb');png=os.path.join(CANON,name+'.png')
@@ -152,6 +162,10 @@ def publish(body):
                'source':meta.get('source_description',''),'license':meta.get('license',''),
                'model_sha256':meta['model_sha256'],'training_eligible':False}
         entry.update(asset_revision=version,forward_axis='+X',up_axis='+Z')
+        if display_name or (existing and existing.get('display_name')):
+            entry['display_name'] = display_name or existing['display_name']
+        if fixed_pose or (existing and existing.get('fixed_pose')):
+            entry['fixed_pose'] = True
         if meta.get('blendkit'): entry['blendkit']=meta['blendkit']
         tmp=INDEX+'.studio.'+uuid.uuid4().hex+'.tmp'
         created=[]

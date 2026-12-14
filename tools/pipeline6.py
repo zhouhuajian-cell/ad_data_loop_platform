@@ -52,7 +52,7 @@ sys.path.insert(0, "/opt/ue5_synth/tools")
 SHAPE_ALIAS = {
     "circle": "circle",
     "square": "square",
-    "rect": "square",
+    "rect": "rect",
     "triangle": "triangle",
     'hexagon': 'hexagon', 'hex': 'hexagon',
     'octagon': 'octagon', 'oct': 'octagon',
@@ -74,7 +74,7 @@ def shape_ok(src_shape, dst_shape):
     a = normalize_shape(src_shape)
     b = normalize_shape(dst_shape)
     if not a or not b:
-        return True, "unknown_pass"
+        return False, "unknown_sign_shape"
     return (a == b), ("ok" if a == b else "shape_mismatch_%s_vs_%s" % (a, b))
 
 
@@ -157,6 +157,42 @@ def align_color_three_anchors(bg_roi, asset_bgr, asset_alpha):
     valid = asset_alpha > 127
     if valid.sum() < 20:
         return asset_bgr, {"ok": False, "reason": "tiny"}
+
+    # SKIP-RECOLOR-IF-DIFFERS: 交通标志的颜色是法定标准（维也纳公约），
+    # 把红底「禁止驶入」按原蓝牌的三锚点映射过去会染成蓝色，产生
+    # 「蓝底绿条」这类不存在的标志。只有原牌与素材同色族时才对齐颜色。
+    try:
+        from asset_fit import color_family as _cf
+        _vable = valid.astype('uint8') * 255
+        _af = _cf(asset_bgr, _vable)
+        _bf = _cf(bg_roi)
+        # 素材本身是饱和色（红/蓝/黄/绿）→ 颜色由法规决定，绝不能按原牌重染。
+        # 夜间原牌区域很暗，_bf 常常是 other，此时也必须跳过，否则会染出绿底绿条。
+        _SAT = ('red', 'blue', 'yellow', 'green')
+        if _af in _SAT or (_af not in ('other', None, '') and _bf not in ('other', None, '') and _af != _bf):
+            # LUMA-ONLY-ALIGN: 色相不重染，但亮度必须对齐。
+            # qc_check Gate3 要求「合成牌亮度 vs 原牌亮度」差 ≤38，
+            # 夜间原牌暗、素材亮，不做亮度对齐会被质检大面积拒绝。
+            try:
+                _hsv = cv2.cvtColor(asset_bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
+                _asg = cv2.cvtColor(asset_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+                _bgg = cv2.cvtColor(bg_roi, cv2.COLOR_BGR2GRAY).astype(np.float32)
+                _am = float(_asg[valid].mean()) if valid.any() else 1.0
+                _bm = float(_bgg.mean())
+                _k = float(np.clip(_bm / max(_am, 1.0), 0.35, 1.8))
+                if abs(_k - 1.0) > 0.02:
+                    _hsv[:, :, 2] = np.clip(_hsv[:, :, 2] * _k, 0, 255)
+                    _out = cv2.cvtColor(_hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+                else:
+                    _out = asset_bgr
+                return _out, {"ok": True, "skipped": True, "luma_only": True,
+                              "luma_scale": round(_k, 2),
+                              "asset_family": _af, "bg_family": _bf}
+            except Exception:
+                return asset_bgr, {"ok": True, "skipped": True, "luma_only": True,
+                                   "asset_family": _af, "bg_family": _bf}
+    except Exception:
+        pass
 
     bg_hsv = cv2.cvtColor(bg_roi, cv2.COLOR_BGR2HSV)
     as_hsv = cv2.cvtColor(asset_bgr, cv2.COLOR_BGR2HSV)
@@ -384,7 +420,7 @@ if __name__ == "__main__":
 # ---------------------------------------------------------------------------
 def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
                   jpeg_quality=60, pad_ratio=1.04, debug=False,
-                  feather_ratio=0.0):
+                  feather_ratio=0.0, refine_circle=True):
     """严格按 6 步执行一次标牌替换。
 
     orig_bgr   原图（不会被修改）
@@ -400,6 +436,19 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
 
     info = {"ok": False, "steps": []}
 
+    # This renderer is also called directly by older batch entry points.
+    # Enforce the same triangle-direction guard outside the shared wrapper.
+    if normalize_shape(dst_shape) == 'triangle':
+        from tsr_shape_guard import source_triangle_orientation, asset_triangle_orientation
+        src_direction = source_triangle_orientation(orig_bgr, yolo_bbox)
+        dst_direction = asset_triangle_orientation(asset_rgba)
+        if not src_direction or not dst_direction:
+            info['reason'] = 'triangle_orientation_unverified'
+            return orig_bgr, info
+        if src_direction != dst_direction:
+            info['reason'] = 'triangle_orientation_mismatch'
+            return orig_bgr, info
+
     # ---- Step 1：形状强校验 ----
     src_shape = _guess_asset_shape(asset_rgba)
     ok1, why1 = shape_ok(src_shape, dst_shape)
@@ -410,20 +459,45 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
         return orig_bgr, info
 
     # ---- Step 2：红圈精定位 + 切 bg_roi + resize 素材 ----
-    (nx1, ny1, nx2, ny2), rinfo = refine_red_circle_bbox(
-        orig_bgr, yolo_bbox, pad_ratio=pad_ratio)
+    fitted = None
+    if normalize_shape(dst_shape) in ('rect','square','circle','triangle','diamond','hexagon','octagon'):
+        from tsr_shape_guard import fit_face
+        fitted = fit_face(orig_bgr,yolo_bbox,asset_rgba,normalize_shape(dst_shape),with_mask=True)
+        if fitted is None:
+            info['reason'] = 'face_geometry_unverified'
+            return orig_bgr, info
+        (nx1,ny1,nx2,ny2), aligned, measured = fitted
+        rinfo = {'refined': True, 'method': 'contour_fit'}
+    else:
+        # Red circular fitting can lock onto only a triangle edge or a nearby
+        # light.  Preserve the detection geometry for non-circular signs.
+        ih, iw = orig_bgr.shape[:2]
+        x1, y1, x2, y2 = [int(round(v)) for v in yolo_bbox]
+        nx1, ny1, nx2, ny2 = max(0, x1), max(0, y1), min(iw, x2), min(ih, y2)
+        rinfo = {"refined": False, "reason": "non_circle_detection_bbox"}
     nw, nh = nx2 - nx1, ny2 - ny1
     if nw < 8 or nh < 8:
         info["reason"] = "bbox_too_small"
         return orig_bgr, info
+    from tsr_shape_guard import footprint_guard
+    guard_reason = footprint_guard(yolo_bbox, [nx1, ny1, nx2, ny2], dst_shape)
+    if guard_reason:
+        info['reason'] = guard_reason
+        info['bbox'] = [nx1, ny1, nx2, ny2]
+        return orig_bgr, info
     bg_roi = orig_bgr[ny1:ny2, nx1:nx2].copy()
-    asset = cv2.resize(asset_rgba, (nw, nh), interpolation=cv2.INTER_AREA)
-    asset_bgr = asset[:, :, :3]
+    asset = aligned if fitted else cv2.resize(asset_rgba, (nw, nh), interpolation=cv2.INTER_AREA)
+    asset_bgr = asset[:, :, :3].copy()
     asset_alpha = asset[:, :, 3] if asset.shape[2] == 4 else np.full((nh, nw), 255, np.uint8)
     info["steps"].append({"step": 2, "name": "refine_bbox", **rinfo,
                           "bbox": [nx1, ny1, nx2, ny2], "size": [nw, nh]})
 
     # ---- Step 3：三锚点颜色对齐（必须在模糊/加噪之前）----
+    # Extend edge colours into transparent texels before filtering.
+    original_alpha = asset_alpha.copy()
+    outside = np.uint8(original_alpha < 128)
+    if outside.any() and not outside.all():
+        asset_bgr = cv2.inpaint(asset_bgr, outside, 3, cv2.INPAINT_NS)
     asset_bgr2, cinfo = align_color_three_anchors(bg_roi, asset_bgr, asset_alpha)
     info["steps"].append({"step": 3, "name": "color_3anchors", **cinfo})
 
@@ -485,8 +559,47 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
         _k = max(3, int(round(_side * float(feather_ratio))))
         if _k % 2 == 0:
             _k += 1
-        _k = min(_k, 31)
+        # Wide feather mixes the original sign back into the new face and
+        # creates visible double rims; keep the transition to a few pixels.
+        _k = min(_k, 5)
+    # Match local luminance spread and lens softness without copying old symbols.
+    face = original_alpha > 190
+    if face.sum() > 40:
+        ref = cv2.cvtColor(bg_roi, cv2.COLOR_BGR2GRAY)
+        lum = cv2.cvtColor(asset_bgr3, cv2.COLOR_BGR2GRAY)
+        lo, hi = np.percentile(ref[face], [5, 95])
+        low, high = np.percentile(lum[face], [5, 95])
+        gain = np.clip((hi-lo)/max(1,high-low), .48, 1.)
+        shift = np.clip(ref[face].mean()-gain*lum[face].mean(), -35, 45)
+        adjusted = asset_bgr3.astype(np.float32)*gain+shift
+        gray = adjusted.mean(axis=2,keepdims=True)
+        # Estimate broad illumination across the sign, suppressing original glyphs.
+        mask = face.astype(np.float32)
+        scale = max(4., .32*_side)
+        light = cv2.GaussianBlur(ref*mask,(0,0),scale)/np.maximum(.01,cv2.GaussianBlur(mask,(0,0),scale))
+        shade = np.clip((light-ref[face].mean())/max(40.,ref[face].mean()),-.14,.14)
+        saturation = np.clip(.66+ref[face].mean()/500,.70,.94)
+        adjusted = (gray+saturation*(adjusted-gray))*(1+shade[:,:,None])
+        sigma = np.clip(_side*.007, .45, 1.2)
+        adjusted = cv2.GaussianBlur(adjusted,(0,0),sigma)
+        noise = ref.astype(float)-cv2.medianBlur(ref,3)
+        sd = np.clip(np.median(np.abs(noise[face]))*1.4, 1., 5.)
+        adjusted += np.random.default_rng(0).normal(0,sd,(*ref.shape,1))
+        asset_bgr3 = np.uint8(np.clip(adjusted,0,255))
     blended_roi, soft = blend_narrow(bg_roi, asset_bgr3, asset_alpha, ksize=_k)
+    if fitted:
+        # Keep feathering outside the measured face only.
+        # Keep the captured low-frequency illumination and sensor grain,
+        # without transferring old glyphs or outlines.
+        lum0 = cv2.cvtColor(bg_roi,cv2.COLOR_BGR2GRAY).astype(np.float32)
+        grain = lum0-cv2.GaussianBlur(lum0,(3,3),.8)
+        grain = np.clip(grain,-4.,4.)
+        textured = np.clip(asset_bgr3.astype(np.float32)+grain[:,:,None]*.65,0,255)
+        blended_roi[measured] = textured[measured]
+        soft[measured] = 1
+        info['face_pixels'] = int(measured.sum())
+        info['uncovered_pixels'] = int(np.count_nonzero(soft[measured]<1))
+        info['face_hull'] = cv2.convexHull(cv2.findNonZero(np.uint8(measured))).reshape(-1,2).tolist()
     mask_roi = (soft * 255).astype(np.uint8)
     info["steps"].append({"step": 5, "name": "narrow_blend", "ksize": _k})
 
@@ -532,6 +645,56 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
     except Exception as _e:
         print("    [TERMINAL-CAL] 失败:", str(_e)[:60])
 
+    # Terminal red correction and JPEG must never change the rectangular backdrop.
+    if fitted:
+        # Bound the final gain after red calibration, especially under streetlights.
+        ref_value = np.max(bg_roi[measured],axis=1)
+        final_value = np.max(final_roi[measured],axis=1)
+        limit = np.percentile(ref_value,95)*1.12+8
+        factor = min(1.,limit/max(1.,np.percentile(final_value,95)))
+        final_roi[measured] = np.uint8(final_roi[measured]*factor)
+        # Estimate panel exposure from the original face and surrounding scene.
+        if normalize_shape(dst_shape) in ('square','rect'):
+            pad=max(3,int(.15*_side))
+            context=orig_bgr[max(0,ny1-pad):ny2+pad,max(0,nx1-pad):nx2+pad]
+            scene=cv2.cvtColor(context,cv2.COLOR_BGR2GRAY)
+            panel=cv2.cvtColor(final_roi,cv2.COLOR_BGR2GRAY)
+            ambient=(scene.sum(dtype=float)-ref.sum(dtype=float))/max(1,scene.size-ref.size)
+            anchor=.7*ref[measured].mean()+.3*ambient
+            lum=panel[measured].mean()
+            shift=np.clip(anchor-lum,-18,18)
+            pixels=final_roi[measured].astype(float)
+            final_roi[measured]=np.uint8(np.clip((pixels-lum)*.82+lum+shift,0,255))
+    support = np.clip(original_alpha.astype(np.float32)/128.,0,1)[:,:,None]
+    final_roi = np.uint8(np.rint(final_roi*support + bg_roi*(1-support)))
+    if fitted:
+        # Test actual composited pixels, independently of the opacity count.
+        edge = np.uint8(measured)
+        kernel = np.ones((3,3),np.uint8)
+        shell = cv2.dilate(edge,kernel,iterations=2)-edge
+        # Only a ridge running along the sign boundary is evidence of leakage.
+        normal = cv2.GaussianBlur(edge.astype(np.float32),(7,7),1.5)
+        nx = cv2.Sobel(normal,cv2.CV_32F,1,0)
+        ny = cv2.Sobel(normal,cv2.CV_32F,0,1)
+        old = cv2.cvtColor(bg_roi,cv2.COLOR_BGR2GRAY).astype(np.float32)
+        new = cv2.cvtColor(final_roi,cv2.COLOR_BGR2GRAY).astype(np.float32)
+        bright = (old>65)&(old>cv2.blur(old,(9,9))+17)
+        gx = cv2.Sobel(old,cv2.CV_32F,1,0)
+        gy = cv2.Sobel(old,cv2.CV_32F,0,1)
+        parallel = (gx*nx+gy*ny)**2 > .80*(gx*gx+gy*gy)*(nx*nx+ny*ny)
+        residual = (shell>0)&bright&parallel&(np.abs(new-old)<9)
+        stats = cv2.connectedComponentsWithStats(np.uint8(residual))[2][1:]
+        if any(max(row[2],row[3])>=max(5,.085*_side) for row in stats):
+            info['reason']='residual_bright_rim'
+            return orig_bgr,info
+    if fitted:
+        # A physical rim has a short optical transition, following each
+        # projected side rather than a rectangular texture boundary.
+        dist=cv2.distanceTransform(np.pad(np.uint8(measured),1),cv2.DIST_L2,5)[1:-1,1:-1]
+        width_px=np.clip(_side*.014,1.,2.4)
+        weight=np.clip((dist+.35)/(width_px+1.),0,1)
+        weight[~measured]=0
+        final_roi=np.uint8(np.rint(final_roi*weight[:,:,None]+bg_roi*(1-weight[:,:,None])))
     out = orig_bgr.copy()
     out[ny1:ny2, nx1:nx2] = final_roi
     info["ok"] = True
@@ -575,6 +738,8 @@ def _guess_asset_shape(asset_rgba):
         fill = area / float(max(bw * bh, 1))
         if fill <= 0.62 and abs(bw - bh) <= 0.25 * max(bw, bh):
             return "diamond"
+        if not .82 <= bw / float(max(bh, 1)) <= 1.22:
+            return "rect"
         return "square"
     if n == 3:
         return "triangle"

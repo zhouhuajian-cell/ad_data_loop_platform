@@ -31,11 +31,11 @@ OBS_LWH = {'drum': (0.65,0.65,0.9), 'fence': (2.0,0.6,1.1),
            'water_barrier': (1.5,0.6,0.9), 'wheelbarrow': (1.4,0.8,0.9)}
 
 def resolve_asset(uid, cls):
-    if not uid or os.path.basename(uid) != uid:
+    if uid and os.path.basename(uid) != uid:
         raise ValueError('请选择 3D 素材')
     if cls.startswith('OBS/'):
         category = cls[4:]
-        if category not in OBS_LWH or not uid.isascii() or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in uid):
+        if category not in OBS_LWH or not uid or not uid.isascii() or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in uid):
             raise ValueError('障碍物类别或素材无效')
         root = os.path.realpath(OBS)
         model = os.path.realpath(os.path.join(root, category, uid, 'mesh.glb'))
@@ -44,6 +44,10 @@ def resolve_asset(uid, cls):
         return model, OBS_LWH[category]
     with open(INDEX, encoding='utf-8') as f:
         assets = json.load(f).get('assets', [])
+    if not uid:
+        from obj_asset_defaults import load_defaults, preferred_asset
+        available = {a['uid']:a for a in assets if a.get('uid') and a.get('true_class')==cls and os.path.isfile(a.get('path') or '')}
+        uid = preferred_asset(cls,available,load_defaults()) or next(iter(available),None)
     matches = [a for a in assets if a.get('uid') == uid and a.get('true_class') == cls]
     if len(matches) != 1:
         raise ValueError('素材不存在或与所选类别不匹配')

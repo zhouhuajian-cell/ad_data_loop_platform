@@ -89,7 +89,7 @@ def log_auto(msg):
         pass
 
 def normalize_net_path(p):
-    """把 Windows 网盘路径 / UNC 路径 / 各种斜杠统一转换成 Linux 挂载路径。
+    r"""把 Windows 网盘路径 / UNC 路径 / 各种斜杠统一转换成 Linux 挂载路径。
 
     支持：
       \\192.168.20.206\Data_Platform\zhj_datamining\...   （UNC）
@@ -1048,13 +1048,67 @@ def _manual_list(kind):
         except (OSError,ValueError):continue
     return result
 
+_RJ_PROCS = {}
+
+
+def _kill_pid_group(pid):
+    """结束渲染子进程及其进程组（子进程以 start_new_session 启动）。"""
+    import signal
+    try:
+        with open('/proc/%d/cmdline' % int(pid), 'rb') as f:
+            cmd = f.read().decode('utf8', 'ignore')
+    except (OSError, ValueError, TypeError):
+        return
+    if TOOLS_DIR not in cmd:  # PID 已被系统复用，不是我们的渲染进程
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(int(pid), sig)
+        except OSError:
+            return
+        time.sleep(2)
+
+
+def _kill_all_children():
+    for p in list(_RJ_PROCS.values()):
+        if p.poll() is None:
+            _kill_pid_group(p.pid)
+
+
+import atexit as _atexit
+_atexit.register(_kill_all_children)
+
+
 def _manual_recover():
+    """重启恢复：running 任务清理残留进程并标记失败；queued 任务重新入队。"""
+    requeue = []
     for kind in ('obj','gnd','tsr'):
         for rec in _manual_list(kind):
-            if rec.get('state') in ('queued','running'):
+            st = rec.get('state')
+            if st == 'running':
+                if rec.get('pid'):
+                    _kill_pid_group(rec['pid'])
                 rec.update(state='failed',err='服务重启导致任务中断，请重新发起',t1=time.time())
                 _manual_save(rec['id'],rec)
-_manual_recover()
+            elif st == 'queued' and kind in ('obj','gnd') and rec.get('batch') is not None:
+                requeue.append(rec)
+    for rec in sorted(requeue, key=lambda r: r.get('t0') or 0):
+        jid = rec['id']
+        rec.pop('id', None)
+        with _RJ_LOCK:
+            _RJ[jid] = rec
+        _RJ_Q.put((jid, rec['kind'], rec['batch'], rec.get('clip'), rec.get('params') or {}))
+
+
+def _log_tail(path, n_lines=40):
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 16384))
+            text = f.read().decode('utf8', 'replace')
+        return '\n'.join(text.splitlines()[-n_lines:])
+    except OSError:
+        return ''
 
 
 def _render_worker():
@@ -1100,9 +1154,25 @@ def _render_worker():
             env = dict(os.environ)
             env["PYTHONPATH"] = TOOLS_DIR
             env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
-            r = subprocess.run([ALGO_PYTHON, script, "--config", payload],
-                               capture_output=True, text=True,
-                               timeout=3600, env=env)
+            log_path = os.path.join(out_dir, "worker.log")
+            with open(log_path, "wb") as logf:
+                proc = subprocess.Popen([ALGO_PYTHON, script, "--config", payload],
+                                        stdout=logf, stderr=subprocess.STDOUT,
+                                        env=env, start_new_session=True)
+                _RJ_PROCS[jid] = proc
+                with _RJ_LOCK:
+                    rec["pid"] = proc.pid
+                    rec["log"] = log_path
+                    _manual_save(jid, rec)
+                try:
+                    proc.wait(timeout=3600)
+                except subprocess.TimeoutExpired:
+                    _kill_pid_group(proc.pid)
+                    proc.wait()
+                    raise
+                finally:
+                    _RJ_PROCS.pop(jid, None)
+            r = proc
             # COUNT-FIX: 输出可能在根目录或 frames/ 子目录，两处都数
             n = 0
             for _cand in (out_dir, os.path.join(out_dir, "frames")):
@@ -1138,7 +1208,7 @@ def _render_worker():
                 rec["state"] = "done" if r.returncode == 0 and n>0 else "failed"
                 rec["n"] = n
                 if r.returncode != 0 or n==0:
-                    rec["err"] = ((r.stderr or r.stdout or "")[-600:] if r.returncode != 0 else '任务执行结束，但没有生成有效仿真帧')
+                    rec["err"] = (_log_tail(log_path) if r.returncode != 0 else '任务执行结束，但没有生成有效仿真帧')
                 rec["t1"] = time.time()
         except subprocess.TimeoutExpired:
             with _RJ_LOCK:
@@ -1159,6 +1229,7 @@ def _render_worker():
                 pass
 
 
+_manual_recover()
 _th.Thread(target=_render_worker, daemon=True).start()
 
 
@@ -2089,8 +2160,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/obj/asset_thumb":
             import glob as _gt
             _p = (q.get("path") or [""])[0]
+            _rp = os.path.realpath(_p) if _p else ""
             if (not _p or ".." in _p or
-                    not any(_p.startswith(_r) for _r in
+                    not any(_rp == _r or _rp.startswith(_r + os.sep) for _r in
                             ("/data/assets_global/OBJ_PATCH",
                              "/data/obj_assets_real", "/data/obj_assets_pc",
                              "/data/obj_assets"))):
@@ -3816,6 +3888,7 @@ class H(BaseHTTPRequestHandler):
 
             def scan_obj():
                 from obj_asset_motion import asset_motion_group
+                from obj_wheel_profiles import asset_profile, load_profiles
                 items = []
                 # ASSETS-GLOBAL: 新 3D 素材库（按国家/类别分层）
                 _groot = "/data/assets_global/OBJ_3D"
@@ -3825,15 +3898,22 @@ class H(BaseHTTPRequestHandler):
                     if os.path.isfile(_cidx):
                         _ci = json.load(open(_cidx, encoding="utf-8"))
                         _bycls = {}
+                        wheel_profiles = load_profiles()
                         for _a in (_ci.get("assets") or []):
                             _uid = _a.get("uid")
                             _cls = _a.get("true_class") or "car"
                             _fp = _a.get("path") or ""
                             if not (_uid and os.path.isfile(_fp)):
                                 continue
+                            profile = asset_profile(_a, wheel_profiles)
                             _bycls.setdefault(_cls, []).append(
                                 {"uid": _uid, "path": _fp,
-                                 "lwh": _a.get("lwh")})
+                                 "lwh": _a.get("lwh"), "display_name": _a.get('display_name'),
+                                 "source": _a.get('source'), "license": _a.get('license'),
+                                 "fixed_pose": bool(_a.get('fixed_pose')),
+                                 "motion_group": asset_motion_group(_cls),
+                                 "wheel_count": len(profile['radii_m']) if profile else 0,
+                                 "pose_cycle": bool(profile and profile.get('pose_cycle'))})
                         for _cls, _its in _bycls.items():
                             items.append({
                                 "key": "CANON/" + _cls,

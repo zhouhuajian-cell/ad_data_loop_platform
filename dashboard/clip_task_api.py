@@ -88,15 +88,25 @@ def inspect(raw, module='obj'):
 
 def assets():
     from obj_asset_motion import asset_motion_group
+    from obj_asset_defaults import load_defaults
+    from obj_wheel_profiles import asset_profile, load_profiles
     data=json.load(open(INDEX,encoding='utf-8'));out=[]
     from obj_surface_lights import profiles
     lamp_profiles=profiles()
+    wheel_profiles=load_profiles()
+    default_priorities={uid:index for index,uid in enumerate(load_defaults().values())}
     for a in data.get('assets',[]):
         if not a.get('uid') or not a.get('true_class'):continue
         if not os.path.isfile(a.get('path','')):continue
         profile=lamp_profiles.get(a['uid'])
         if profile and profile.get('model_sha256')!=a.get('model_sha256'):profile=None
-        out.append({'uid':a['uid'],'class':a['true_class'],'motion_group':asset_motion_group(a['true_class']),'lwh':a.get('lwh'),'model_revision':a.get('model_sha256'),'lamp_profile':profile})
+        wheel_profile=asset_profile(a,wheel_profiles)
+        out.append({'uid':a['uid'],'class':a['true_class'],'motion_group':asset_motion_group(a['true_class']),
+                    'lwh':a.get('lwh'),'model_revision':a.get('model_sha256'),'lamp_profile':profile,
+                    'display_name':a.get('display_name'),'source':a.get('source'),'license':a.get('license'),
+                    'fixed_pose':bool(a.get('fixed_pose')),'wheel_count':len(wheel_profile['radii_m']) if wheel_profile else 0,
+                    'pose_cycle':bool(wheel_profile and wheel_profile.get('pose_cycle')),
+                    'default_priority':default_priorities.get(a['uid'])})
     return out
 
 def normalize_placements(placements,available=None):
@@ -108,7 +118,8 @@ def normalize_placements(placements,available=None):
     available=available if available is not None else {a['uid']:a for a in assets()}
     for i,item in enumerate(placements):
         if not isinstance(item,dict) or item.get('uid') not in available:raise ValueError('摆放素材无效或已删除')
-        if asset_motion_group(available[item['uid']].get('class')) == 'static':
+        asset = available[item['uid']]
+        if asset_motion_group(asset.get('class'), asset.get('fixed_pose')) == 'static':
             item = placements[i] = stationary_placement(item)
         item['speed_mode']=str(item.get('speed_mode') or 'relative')
         item['route_reference']=item.get('route_reference') or ('world' if item.get('route') or abs(float(item.get('yaw',0.)))>1. else 'road')
@@ -142,8 +153,10 @@ def launch_deferred(job):
 def build_obj_setup(body):
     import copy
     from obj_asset_motion import asset_motion_group
+    from obj_asset_defaults import automatic_pool, load_defaults, preferred_asset
     body=copy.deepcopy(body)
     available={a['uid']:a for a in assets()}
+    defaults=load_defaults()
     placements=body.get('placements')
     if placements is not None:
         placements=normalize_placements(placements,available)
@@ -153,10 +166,19 @@ def build_obj_setup(body):
         body['allow_oncoming']=False
     if body.get('asset_mode')=='random':
         count=int(body.get('count') or 1)
-        if not 1<=count<=3 or len(available)<count:raise ValueError('可用素材不足，数量须为 1 至 3')
-        requested=random.SystemRandom().sample(list(available),count)
+        pool=automatic_pool(available,defaults)
+        if not 1<=count<=3 or len(pool)<count:raise ValueError('可用新版素材不足，数量须为 1 至 3')
+        requested=random.SystemRandom().sample(pool,count)
     else:
         requested=body.get('asset_ids') or ([body.get('asset_id')] if body.get('asset_id') else [])
+        if not requested and placements is None:
+            cls=str(body.get('asset_class') or body.get('cls') or 'car')
+            uid=preferred_asset(cls,available,defaults)
+            if not uid:
+                uid=next((a['uid'] for a in available.values() if a['class']==cls),None)
+            if uid:
+                body['asset_id']=uid
+                requested=[uid]
     if not isinstance(requested,list) or not 1<=len(requested)<=(6 if placements is not None else 3):raise ValueError('请选择 1 至 3 个 OBJ 素材')
     selected=[]
     for uid in requested:
@@ -176,7 +198,7 @@ def build_obj_setup(body):
     if allow_oncoming and mode!='random':raise ValueError('对向行驶请使用随机轨迹模式')
     specs=[{'uid':a['uid'],'class':a['class'],'motion':m,'direction':random.SystemRandom().choice(['same','oncoming']) if allow_oncoming else 'same'} for a,m in zip(selected,motions)]
     for spec in specs:
-        if asset_motion_group(spec['class']) == 'static':
+        if asset_motion_group(spec['class'], available[spec['uid']].get('fixed_pose')) == 'static':
             spec.update(motion='static', direction='same')
     if placements is not None:
         for spec,placement in zip(specs,placements):

@@ -146,6 +146,10 @@ def _pick_canonical(cls, asset_id=None):
     """返回 (None, meta) 表示走 3D 路径；这里只做标记。"""
     idx = _load_canon_index()
     lst = idx.get(cls) or []
+    if not asset_id:
+        from obj_asset_defaults import load_defaults, preferred_asset
+        available = {a['uid']:a for a in lst if a.get('uid') and os.path.isfile(a.get('path') or '')}
+        asset_id = preferred_asset(cls, available, load_defaults())
     if asset_id:
         lst = [a for a in lst if a.get('uid') == asset_id]
         if not lst:
@@ -157,10 +161,12 @@ def _pick_canonical(cls, asset_id=None):
     _seed = int.from_bytes(_hl.sha256(str(cls).encode("utf-8")).digest()[:8],
                            "little")
     a = lst[_rnd.Random(_seed).randrange(len(lst))]
+    from obj_wheel_profiles import asset_profile, load_profiles
     sz = a.get("lwh") or [4.6, 1.9, 1.4]
     # 返回特殊标记，调用方据此走 Blender 3D
     return ({"_canon3d": True, "path": a.get("path"),
-             "uid": a.get("uid"), "lwh": sz,
+             "uid": a.get("uid"), "lwh": sz, "wheel_profile": asset_profile(a, load_profiles()),
+             "fixed_pose": bool(a.get('fixed_pose')),
              "size_m": {"length": sz[0], "width": sz[1],
                         "height": sz[2]}},
             {"size_m": {"length": sz[0], "width": sz[1],
@@ -430,11 +436,11 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
 
     # Every requested asset gets its own clip-level track and unique ID.
     from obj_asset_motion import asset_motion_group
-    contains_static = any(asset_motion_group(spec['class']) == 'static' for spec in asset_specs)
+    contains_static = any(asset_motion_group(spec['class'],spec['sprite'].get('fixed_pose')) == 'static' for spec in asset_specs)
     if _tmode == 'manual_world':
         from smooth_track import plan_manual_tracks
         if any(not _planes_by_stem.get(s) for s in stems):raise ValueError('人工摆放需要完整片段点云与地面拟合')
-        plans=plan_manual_tracks(ego_poses,stems,_obst_by_stem,_planes_by_stem,[{'lwh':q['sprite']['lwh'],'class':q['class'],'placement':q['placement']} for q in asset_specs])
+        plans=plan_manual_tracks(ego_poses,stems,_obst_by_stem,_planes_by_stem,[{'lwh':q['sprite']['lwh'],'class':q['class'],'fixed_pose':q['sprite'].get('fixed_pose'),'placement':q['placement']} for q in asset_specs])
     elif contains_static or count>1 or _tmode in ('random','cross_lr','cross_rl'):
         if count>1 and _tmode not in ('follow_road','random'):raise ValueError('multi-object tasks require random or follow_road')
         from smooth_track import plan_multiple_tracks
@@ -468,7 +474,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                                             _plan_bbox(_prior['lidar'],_prior['size'],_stem),.12):
                             return False
                 return True
-        _planning_specs=[{'uid':q['sprite']['uid'],'class':q['class'],'lwh':q['sprite'].get('lwh') or [4.6,1.9,1.4],'motion':q.get('motion','straight'),'direction':q.get('direction','same')} for q in asset_specs]
+        _planning_specs=[{'uid':q['sprite']['uid'],'class':q['class'],'fixed_pose':q['sprite'].get('fixed_pose'),'lwh':q['sprite'].get('lwh') or [4.6,1.9,1.4],'motion':q.get('motion','straight'),'direction':q.get('direction','same')} for q in asset_specs]
         plans=plan_multiple_tracks(ego_poses,stems,_obst_by_stem,_planes_by_stem,_planning_specs,
                                   relative_speed_mps=float(pp.get('relative_speed_mps',1.0)),image_pair_clear=_pair_clear,
                                   visible_y_max=max(lat+2.0,8.0))
@@ -483,7 +489,10 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
             relative_speed_mps=float(pp.get('relative_speed_mps',1.0)))
         if not _plan:raise ValueError('未找到可用的片段级轨迹')
         plans=[_plan]
+    from obj_wheel_profiles import track_distances
+    wheel_distances = []
     for idx,plan in enumerate(plans):
+        wheel_distances.append(track_distances(plan['track']['positions'], stems) if asset_specs[idx]['sprite'].get('wheel_profile') else {})
         plan['track']['track_id']='synthetic_%d_%s'%(idx,asset_specs[idx]['sprite']['uid'])
         print('  轨迹 %s 预检 %s 碰撞 %d/%d'%(plan['track']['track_id'],
               '通过' if plan['precheck']['ok'] else '未通过',
@@ -695,6 +704,9 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                     "yaw": round(yaw, 6), "size": lwh, "class": cls,
                     "track_id": _cur_tid
                 })
+                if sp.get('wheel_profile'):
+                    vehicles[-1]['wheel_profile'] = sp['wheel_profile']
+                    vehicles[-1]['wheel_distance_m'] = wheel_distances[i].get(stem, 0.0)
                 if _tmode=='manual_world':
                     vehicles[-1]['rotation_matrix']=_plan['rotations_lidar'][stem]
                 # TRACKID-NONE-FIX: 用 existing_track 或平滑轨迹兜底

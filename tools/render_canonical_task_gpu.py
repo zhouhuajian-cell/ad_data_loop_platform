@@ -305,35 +305,80 @@ def add_contact_light():
     o.rotation_euler = (0.0, 0.0, 0.0)
 
 
-def animate_wheels(scene, placed):
+def apply_pose_cycle(objects, vehicle):
+    profile = vehicle.get('wheel_profile') or {}
+    cycle = profile.get('pose_cycle')
+    if not cycle:
+        return 0
+    distance = vehicle.get('wheel_distance_m', 0.0)
+    step = (distance / cycle['meters_per_cycle'] % 1.0) * cycle['samples']
+    first = int(step)
+    weights = {first: 1.0 - (step-first), (first+1) % cycle['samples']: step-first}
+    animated = []
+    for obj in objects:
+        keys = obj.data.shape_keys
+        if keys is None:
+            continue
+        for index in range(1, cycle['samples']):
+            key = keys.key_blocks.get(cycle['shape_prefix'] + ('%02d' % index))
+            if key is None:
+                raise RuntimeError('Incomplete pose cycle for '+obj.name)
+            key.value = weights.get(index, 0.0)
+        animated.append(obj)
+    if not animated:
+        raise RuntimeError('No meshes with pose cycle for '+vehicle['uid'])
+    bpy.context.view_layer.update()
+    deps = bpy.context.evaluated_depsgraph_get()
+    evaluated = [bpy.data.meshes.new_from_object(o.evaluated_get(deps), preserve_all_data_layers=True,
+                                                depsgraph=deps) for o in animated]
+    for obj, mesh in zip(animated, evaluated):
+        obj.data = mesh
+    return len(animated)
+
+
+def animate_wheels(scene, placed, legacy_enabled):
     from mathutils import Quaternion
     from math import hypot
     count = 0
     for (objects, uid), vehicle in zip(placed, VEHICLES):
-        if uid not in ('ext_cf1e1ab6fbb6', 'ext_9c8cfe3507e5'):
-            continue
-        speed = hypot(*vehicle.get('velocity_xy', (0, 0)))
-        axis = vehicle_rotation(vehicle).to_3x3() @ Vector((0, 1, 0))
-        for wheel in objects:
+        profile = vehicle.get('wheel_profile')
+        if profile:
+            radii = profile['radii_m']
+            wheels = [(o, radii[o.name.split('.')[0]]) for o in objects if o.name.split('.')[0] in radii]
+            if len(wheels) != len(radii):
+                raise RuntimeError('Wheel profile does not match imported meshes: '+uid)
+            axis = Vector(profile['axis'])
+            distance = vehicle.get('wheel_distance_m', 0.0)
+        elif legacy_enabled and uid in ('ext_cf1e1ab6fbb6', 'ext_9c8cfe3507e5'):
             prefixes = ('wheel_',) if uid == 'ext_cf1e1ab6fbb6' else tuple('ford_bronco17.00%d_' % i for i in range(1,5))
-            if not wheel.name.lower().startswith(prefixes):
-                continue
+            wheels = [(o, None) for o in objects if o.name.lower().startswith(prefixes)]
+            if wheels and len(wheels) != 4:
+                raise RuntimeError('Expected four isolated wheels: '+uid)
+            axis = Vector((0, 1, 0))
+            distance = 0.0
+        else:
+            continue
+        speed = hypot(*(vehicle.get('velocity_xy') or (0, 0)))
+        axis = (vehicle_rotation(vehicle).to_3x3() @ axis).normalized()
+        for wheel, radius in wheels:
             bounds = [Vector(p) for p in wheel.bound_box]
             center = Vector([(min(p[i] for p in bounds)+max(p[i] for p in bounds))/2 for i in range(3)])
             world = wheel.matrix_world.copy()
             hub = world @ center
-            sz = [world @ p for p in bounds]
-            radius = (max(p.z for p in sz)-min(p.z for p in sz))/2
+            if radius is None:
+                sz = [world @ p for p in bounds]
+                radius = (max(p.z for p in sz)-min(p.z for p in sz))/2
             if not .15 < radius < .6:
                 raise RuntimeError('wheel radius outside expected bounds: '+wheel.name)
             # 10 Hz source frames, 10 ms trial exposure. Only wheels are animated.
             angle = speed * .010 / radius
+            phase = (distance / radius) % math.tau
             wheel.data = wheel.data.copy()
             wheel.data.transform(Matrix.Translation(-center))
             base = Matrix.Translation(hub) @ world.to_3x3().to_4x4()
             wheel.rotation_mode = 'QUATERNION'
             for frame, sign in ((.5,-1),(1.5,1)):
-                rotated = Quaternion(axis, sign*angle/2).to_matrix().to_4x4()
+                rotated = Quaternion(axis, phase + sign*angle/2).to_matrix().to_4x4()
                 wheel.matrix_world = Matrix.Translation(hub) @ rotated @ Matrix.Translation(-hub) @ base
                 wheel.keyframe_insert('rotation_quaternion', frame=frame)
                 wheel.keyframe_insert('location', frame=frame)
@@ -341,14 +386,9 @@ def animate_wheels(scene, placed):
                 for key in curve.keyframe_points:
                     key.interpolation = 'LINEAR'
             count += 1
-    if count == 0:
-        return 0
-    if count != 4:
-        raise RuntimeError('Expected four isolated wheels, found %d' % count)
-    scene.frame_set(1)
-    scene.render.motion_blur_shutter = 1.0
-    scene.render.use_motion_blur = True
-    log('WHEEL-MOTION: %d wheels, 10 ms trial exposure' % count)
+    if count:
+        scene.frame_set(1)
+        log('WHEEL-MOTION: %d wheels, 10 ms trial exposure' % count)
     return count
 
 
@@ -389,6 +429,7 @@ def main():
     add_contact_light()
 
     placed = 0
+    pose_mesh_count = 0
     _PLACED = []
     for v in VEHICLES:
         uid = v["uid"]
@@ -410,6 +451,7 @@ def main():
             if not new:
                 log("no mesh %s" % uid)
                 continue
+            pose_mesh_count += apply_pose_cycle(new, v)
             bpy.ops.object.select_all(action="DESELECT")
             for o in new:
                 o.select_set(True)
@@ -528,6 +570,10 @@ def main():
     bronco_materials = bronco_wheel_finish(_PLACED[0][0]) if bronco_profile else 0
     glass_count = apply_glass_fix_v2(soft_glass) or 0
     ground = setup_shadow_catcher()
+    wheel_count = 0
+    if params.get('wheel_motion') is not False:
+        legacy = (supported_asset or bronco_profile) and params.get('wheel_motion') is True
+        wheel_count = animate_wheels(sc, _PLACED, legacy)
 
     # DEPTH-EXPORT: 先渲染深度（隐藏地面避免污染 Z pass）
     dep_npy = CFG.get("depth_npy")
@@ -578,15 +624,16 @@ def main():
     sc.render.filepath = OUT
     sc.render.image_settings.file_format = "PNG"
     sc.render.image_settings.color_mode = "RGBA"
-    wheel_count = 0
-    if (supported_asset or bronco_profile) and params.get('wheel_motion') is True:
-        wheel_count = animate_wheels(sc, _PLACED)
+    if wheel_count:
+        sc.render.motion_blur_shutter = 1.0
+        sc.render.use_motion_blur = True
     bpy.ops.render.render(write_still=True)
     if CFG.get('lighting_out'):
         _effective = dict(LIGHTING, glass_materials_adjusted=glass_count,
                           engine=sc.render.engine, device=sc.cycles.device,
                           samples=sc.cycles.samples, denoising=sc.cycles.use_denoising,
-                          soft_glass=soft_glass, wheel_motion_count=wheel_count, bronco_wheel_materials=bronco_materials,
+                          soft_glass=soft_glass, wheel_motion_count=wheel_count, pose_cycle_mesh_count=pose_mesh_count,
+                          bronco_wheel_materials=bronco_materials,
                           view_transform=sc.view_settings.view_transform,
                           seed=sc.cycles.seed, resolution=[sc.render.resolution_x, sc.render.resolution_y])
         _sun = bpy.data.objects.get('Sun')

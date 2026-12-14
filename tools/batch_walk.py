@@ -137,6 +137,21 @@ def walk_images(root, max_scan=2000000, on_progress=None, every=100):
     return out
 
 
+def tsr_build():
+    import hashlib
+    from pathlib import Path
+    root = Path(__file__).resolve().parent
+    files = ('batch_walk.py','pipeline6.py','tsr_sign_render.py','tsr_shape_guard.py','batch_replace.py')
+    hashes = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in files}
+    import json
+    manifest = root.parent/'dashboard'/'release_versions.json'
+    if not manifest.is_file():
+        manifest = root/'release_versions.json'
+    version = json.loads(manifest.read_text('utf8'))['versions']['tsr'] if manifest.exists() else 'unversioned'
+    return {"version":version, "core_sha256":hashlib.sha256(
+        "".join(hashes.values()).encode()).hexdigest(), "files":hashes}
+
+
 def main():
     import cv2
     import numpy as np
@@ -251,7 +266,6 @@ def main():
     from fix_grow import grow_for_frame
     from pipeline6 import run_pipeline6
     from tsr_sign_render import render_sign
-    from pipeline_v411 import SignRealismV411Renderer, DoubleSignSkip
     from sign_rotate import estimate_angle, rotate_asset
     from sd_refine import refine as sd_refine, make_sign_mask, strength_for_size as sd_strength
     from auto_tune import best_params_for_frame
@@ -259,7 +273,9 @@ def main():
                                fit_to_sign_contour, std_shape, asset_shape,
                                fit_to_inner, measure_face)
     from tsr_semantics import compatible, compatible_explicit, semantic_name, valid_box, candidate_shape
+    from tsr_shape_guard import asset_geometry, source_triangle_orientation, correct_asset_semantics
 
+    build = tsr_build()
     t0 = time.time()
     print("[1/3] 扫描目录…", flush=True)
     def write_progress_scan(nfile, ndir, cur_dir):
@@ -341,7 +357,6 @@ def main():
     v46_fail = 0
     v46_double_skip = 0
     cache_hit = 0
-    _v46 = SignRealismV411Renderer()
     p6_reasons = {}
     sd_fail = 0
     qc_reasons = {}
@@ -432,7 +447,7 @@ def main():
                     _cx = (_xs.min() + _xs.max()) / 2.0 / max(_w, 1)
                     _cy = (_ys.min() + _ys.max()) / 2.0 / max(_h, 1)
                     _centered = abs(_cx - 0.5) < 0.12 and abs(_cy - 0.5) < 0.12
-                    ok = (0.80 <= _ar <= 1.25 and 0.18 <= _cov <= 0.92 and _centered)
+                    ok = (0.35 <= _ar <= 2.85 and 0.10 <= _cov <= 0.98 and _centered)
         except Exception:
             ok = False
         _clean_cache[key] = ok
@@ -628,7 +643,7 @@ def main():
                     if a.pin_class and not compatible(a.pin_class, base_cls, a.country):
                         reject('specified_material_class_mismatch')
                         continue
-                    if not compatible_explicit(d["class"], base_cls, a.country) or asset_shape(base_cls) != want:
+                    if not compatible_explicit(d["class"], base_cls, a.country) or asset_geometry(pin_pp)[0] != want:
                         reject('semantic_or_shape_mismatch')
                         continue
                     cls_name, path = semantic_name(base_cls, a.country), pin_pp
@@ -636,35 +651,80 @@ def main():
                     # 在该大类下找「形状匹配」的素材
                     if a.asset_semantic:
                         # 标签用素材语义；形状一致 + 单牌 + 底色一致（ASSET-COLOR-GATE）
-                        _oc = _ring_of_orig(
-                            im[max(0, int(d["bbox"][1])):int(d["bbox"][3]),
-                               max(0, int(d["bbox"][0])):int(d["bbox"][2])])
-                        # COLOR-CLASS-PRIOR: 小标牌测不出底色时，用检测类别兜底
-                        if _oc in ("other", None):
-                            _dk = str(d.get("class") or "").lower()
-                            if _dk.startswith("mandatory"):
-                                _oc = "blue"
-                            elif _dk.startswith(("prohibition", "speed_limit", "warning")):
-                                _oc = "red"
+                        # COLOR-BY-CLASS: 类别→主体色是各国设计规范，比像素测量可靠。
+                        # 40~70px 小牌上像素采样会被背景污染（实测把红圈禁止牌判成蓝），
+                        # 所以先用类别定族，类别判不出时才退回像素测量。
+                        _dk = str(d.get("class") or "").lower()
+                        if _dk.startswith("mandatory"):
+                            _oc = "blue"          # 蓝底圆形指示牌
+                        elif _dk.startswith(("prohibition", "speed_limit")):
+                            _oc = "red"           # 红圈禁止/限速
+                        elif _dk.startswith("warning"):
+                            _oc = "red"           # 北欧三角警告牌：红边白底
+                        elif _dk.startswith(("guide", "information", "direction")):
+                            _oc = "any"           # 方向/指路牌底色不固定，不约束
+                        else:
+                            _oc = _ring_of_orig(
+                                im[max(0, int(d["bbox"][1])):int(d["bbox"][3]),
+                                   max(0, int(d["bbox"][0])):int(d["bbox"][2])])
+                            if _oc in ("other", None):
+                                _oc = "any"
                         # COLOR-GATE-DISABLED: 颜色不需要匹配 —— TSR 本就要换成不同标牌，
                         # 只要形状与尺寸对得上、能整块盖住原牌即可。
                         # 底色仍算出来供统计/诊断，但不参与筛选。
-                        cands = [(nm, pp) for nm, pp in table.items()
-                                 if asset_shape(nm) == want and asset_is_clean(pp)]
+                        # COLOR-GATE-RESTORE: 恢复主体色一致性约束。
+                        # 之前关闭后出现「蓝底指示牌 → 红圈禁止牌」这类语义反转，
+                        # 视觉上完全不合理。蓝/红/黄/绿 必须同族；白/黑/other 放宽。
+                        def _color_of(path):
+                            try:
+                                return _ring_of_asset(path)
+                            except Exception:
+                                return 'other'
+
+                        def _color_ok(path):
+                            if _oc in ('other', None, '', 'any'):
+                                return True
+                            _ac = _color_of(path)
+                            if _ac in ('other', None, ''):
+                                return True
+                            return _ac == _oc
+
+                        _all = [(nm, pp) for nm, pp in table.items()
+                                if asset_is_clean(pp) and asset_geometry(pp)[0] == want]
+                        cands = [(nm, pp) for nm, pp in _all if _color_ok(pp)]
+                        if not cands and _all:
+                            # 同形状优先保证；若整库无同色素材，记录后回退到全部同形状
+                            match_reasons['color_relaxed_%s' % str(_oc)] = \
+                                match_reasons.get('color_relaxed_%s' % str(_oc), 0) + 1
+                            cands = _all
                     else:
                         cands = [(nm, pp) for nm, pp in table.items()
                                  if compatible(d["class"], nm, a.country)
-                                 and asset_shape(nm) == want]
+                                 and asset_geometry(pp)[0] == want]
+                    if want == 'triangle' and cands:
+                        direction = source_triangle_orientation(im, d['bbox'])
+                        if not direction:
+                            reject('triangle_orientation_unverified')
+                            continue
+                        cands = [(nm, pp) for nm, pp in cands
+                                 if asset_geometry(pp)[1] == direction]
+                    # A different outline cannot reliably cover the old sign.
+                    # Keep unsupported shapes as explicit skips rather than
+                    # emitting a visually wrong replacement.
                     if not cands:
                         reject('no_compatible_asset')
                         continue
                     if a.vary_class:
                         import hashlib
-                        h = int(hashlib.md5((os.path.dirname(p) + d["class"]).encode()).hexdigest()[:8], 16)
+                        # VARY-BY-STEM: hash 必须带上文件名，否则同一子目录+同一类别
+                        # 会算出同一个值，导致该目录下所有图都用同一张素材（集中问题）
+                        _key = os.path.dirname(p) + "|" + os.path.basename(p) + "|" + str(d.get("class") or "") + "|" + str(d.get("bbox"))
+                        h = int(hashlib.md5(_key.encode()).hexdigest()[:8], 16)
                         cls_name, path = cands[h % len(cands)]
                     else:
                         cls_name, path = cands[0]
                     cls_name = semantic_name(cls_name, a.country)
+                cls_name = correct_asset_semantics(cls_name, path)
                 s = load_sign(path)
                 m = sign_mask(s)
                 # 先把检测框收缩到原标牌实际轮廓，避免新牌比原牌大一圈
@@ -672,7 +732,7 @@ def main():
                 # 实测 200 帧里 81.5% 是圆/方牌（旋转对称，角度无意义），
                 # 16% 能估出角度、其中 |角度| 90 分位 33 度 —— 这部分贴正的会明显假。
                 # CIRCLE-COVER-FIX: 圆牌旋转无意义，只会带来重采样变形
-                if not a.no_rotate and not (want == "circle" and (a.asset_semantic or a.vlm_shape)):
+                if not a.no_rotate and want not in ('circle','rect','square','triangle'):
                     try:
                         ang, ainfo = estimate_angle(out_im, d["bbox"])
                         if abs(ang) >= 1.0:
@@ -720,97 +780,79 @@ def main():
                 #   从原牌四角采样底板颜色，但四角往往是背景而不是底板，
                 #   贴上去多出一块明显的灰方块，比不带底板更突兀。
                 #   现在保持纯圆形贴图，退化到「只盖住牌面」。
-                # ===== V4.6 封板渲染器（生产默认）=====
-                # 圆环模板精定位（修贴歪）+ V4.4 亮度参数
-                # + 条件化复合白板软钳位 + 窄羽化融合 + 车载 JPEG
-                if a.v46 and not a.legacy_render:
-                    try:
-                        s_rgba46 = (np.dstack([s[:, :, :3], m])
-                                    if s.shape[2] == 3 else s)
-                        out_im, bb46, _, _ = _v46.render(
-                            out_im, d["bbox"], s_rgba46)
-                        objects.append({
-                            "class": cls_name,
-                            "orig_class": str(d.get("class") or ""),
-                            "orig_conf": round(float(d["conf"]), 3),
-                            "shape_basis": d.get('_shape_basis'),
-                            "category": cls_name.split("_")[0],
-                            "bbox": [round(float(v), 1) for v in bb46],
-                            "source_bbox": [round(float(v), 1) for v in d["bbox"]],
-                            "score": round(float(d["conf"]), 3),
-                            "material": os.path.basename(path),
-                            "renderer": "v4.11",
-                        })
-                        v46_count += 1
-                        continue
-                    except DoubleSignSkip:
-                        v46_double_skip += 1
-                        continue
-                    except Exception as e:
-                        v46_fail += 1
-                        # V46-FALLBACK: V4.11 渲染器不可用时下沉到 6 步流水线，而不是丢帧
-
                 # ===== 6 步严格流水线（回退选项）=====
-                if a.pipe6 and not a.legacy_pipe:
-                    # 这里必须现算 dst_shape —— 之前误用了 QC 分支里的 sh0，
-                    # 那个变量在当前作用域根本不存在，导致 NameError。
-                    # PIPE6-VLM-SHAPE: 有 VLM 形状时直接用它，避免内部再测形状造成误判
-                    sh_dst = d['_resolved_shape'] if d.get('_shape_basis') == "vlm" else std_shape(im, d["bbox"])
-                    if sh_dst == "unknown":
-                        sh_dst = "circle"
-                    s_rgba = np.dstack([s[:, :, :3], m]) if s.shape[2] == 3 else s
-                    # FEATHER-WIRE: 默认按标牌尺寸 12% 羽化，圆牌 12%、其他 8%
-                    _feather = a.feather_ratio if a.feather_ratio else (0.12 if want == "circle" else 0.08)
-                    # V6-RING-BBOX: 圆牌把实测圆环框传给 6 步流水线，避免用偏大的检测框
-                    _bb6 = d["bbox"]
-                    if want == "circle":
-                        _r6 = circle_from_ring(out_im, d["bbox"])
-                        if _r6 is not None:
-                            _c6x, _c6y, _r6v = _r6
-                            _s6 = _r6v * 2.0 * 1.02
-                            _bb6 = [_c6x - _s6 * 0.5, _c6y - _s6 * 0.5,
-                                    _c6x + _s6 * 0.5, _c6y + _s6 * 0.5]
-                    out_im, p6 = render_sign(
-                        out_im, _bb6, s_rgba, sh_dst,
-                        jpeg_quality=a.pipe6_jpeg, pad_ratio=a.pipe6_pad,
-                        feather_ratio=_feather, coverage_bbox=d['bbox'])
-                    if not p6.get("ok"):
-                        p6_fail += 1
-                        reason = p6.get("reason", "unknown")
-                        p6_reasons[reason] = p6_reasons.get(reason, 0) + 1
-                        reject(reason)
-                        continue
-                    bbox_used = p6["bbox"]
-                    objects.append({
-                        "class": cls_name,
-                        "orig_class": str(d.get("class") or ""),
-                        "orig_conf": round(float(d["conf"]), 3),
-                        "shape_basis": d.get('_shape_basis'),
-                        "category": cls_name.split("_")[0],
-                        "bbox": [round(float(v), 1) for v in bbox_used],
-                        "source_bbox": [round(float(v), 1) for v in d["bbox"]],
-                        "score": round(float(d["conf"]), 3),
-                        "material": os.path.basename(path),
-                        "pipeline": "v6",
-                    })
+                # 这里必须现算 dst_shape —— 之前误用了 QC 分支里的 sh0，
+                # 那个变量在当前作用域根本不存在，导致 NameError。
+                # PIPE6-VLM-SHAPE: 有 VLM 形状时直接用它，避免内部再测形状造成误判
+                # Selection and final rendering must use the same observed
+                # source outline; never silently switch shapes here.
+                sh_dst = d['_resolved_shape']
+                s_rgba = np.dstack([s[:, :, :3], m]) if s.shape[2] == 3 else s
+                # FEATHER-WIRE: 默认按标牌尺寸 12% 羽化，圆牌 12%、其他 8%
+                _feather = a.feather_ratio if a.feather_ratio else (0.12 if want == "circle" else 0.08)
+                # V6-RING-BBOX: 圆牌把实测圆环框传给 6 步流水线，避免用偏大的检测框
+                _bb6 = d["bbox"]
+                if want == "circle":
+                    _r6 = circle_from_ring(out_im, d["bbox"])
+                    if _r6 is not None:
+                        _c6x, _c6y, _r6v = _r6
+                        _s6 = _r6v * 2.0 * 1.02
+                        _bb6 = [_c6x - _s6 * 0.5, _c6y - _s6 * 0.5,
+                                _c6x + _s6 * 0.5, _c6y + _s6 * 0.5]
+                candidate, p6 = render_sign(
+                    im, _bb6, s_rgba, sh_dst,
+                    jpeg_quality=a.pipe6_jpeg, pad_ratio=a.pipe6_pad,
+                    feather_ratio=_feather, coverage_bbox=d['bbox'])
+                if not p6.get("ok"):
+                    p6_fail += 1
+                    reason = p6.get("reason", "unknown")
+                    p6_reasons[reason] = p6_reasons.get(reason, 0) + 1
+                    reject(reason)
                     continue
-
-                out_im, cinfo = paste_v2(out_im, s[:, :, :3], m, bbox,
-                                         use_v3=a.realism == "v3")
-                if not cinfo.get("ok"):
+                bbox_used = p6["bbox"]
+                # Each face is fitted on the untouched source. Never overwrite
+                # another sign, including a neighbour that was not replaced.
+                x0,y0,x3,y3 = map(int,bbox_used)
+                before = im[y0:y3,x0:x3]
+                layer = candidate[y0:y3,x0:x3]
+                changed = np.any(layer!=before,axis=2)
+                from tsr_shape_guard import protect_neighbors
+                safe = protect_neighbors(changed, bbox_used, d['bbox'],
+                                         [z['bbox'] for z in dets if z is not d])
+                if safe is not None and p6.get('face_hull') and (changed & ~safe).any():
+                    protected_face = np.zeros_like(changed,dtype=np.uint8)
+                    cv2.fillConvexPoly(protected_face,np.int32(p6['face_hull']),1)
+                    if (changed & ~safe & (protected_face>0)).any():
+                        safe = None
+                if safe is None or not safe.any():
+                    reject('neighbor_overlap')
                     continue
+                clipped = int(changed.sum()-safe.sum())
+                changed = safe
+                if clipped:
+                    ys,xs = np.where(changed)
+                    bbox_used = [int(x0+xs.min()),int(y0+ys.min()),
+                                 int(x0+xs.max()+1),int(y0+ys.max()+1)]
+                if out_im is im:
+                    out_im = im.copy()
+                out_im[y0:y3,x0:x3][changed] = layer[changed]
                 objects.append({
+                    "neighbor_clipped_px": clipped,
+                    "face_pixels": p6.get("face_pixels"),
+                    "uncovered_pixels": p6.get("uncovered_pixels"),
+                    "shape": sh_dst,
                     "class": cls_name,
                     "orig_class": str(d.get("class") or ""),
                     "orig_conf": round(float(d["conf"]), 3),
                     "shape_basis": d.get('_shape_basis'),
                     "category": cls_name.split("_")[0],
-                    "bbox": [round(float(v), 1) for v in bbox],
+                    "bbox": [round(float(v), 1) for v in bbox_used],
                     "source_bbox": [round(float(v), 1) for v in d["bbox"]],
                     "score": round(float(d["conf"]), 3),
                     "material": os.path.basename(path),
-                    "occluder_ratio": cinfo.get("occluder_ratio", 0),
+                    "pipeline": "v6",
                 })
+                continue
 
             if not objects:
                 skip_no_sign += 1
@@ -887,38 +929,12 @@ def main():
                         why = info0.get("reason", "unknown")
                         break
                 if not frame_ok:
-                    # 寻优：换 grow/brightness 再试，能救回来就用救回来的
-                    if a.tune:
-                        tuned_ok = False
-                        for d0 in [x[0] for x in keep_dets]:
-                            sh0 = std_shape(im, d0["bbox"])
-                            if sh0 == "unknown":
-                                sh0 = "circle"
-                            cands0 = [(nm, pp) for nm, pp in table.items()
-                                      if (nm == d0["class"] or nm.startswith(d0["class"] + "_"))
-                                      and asset_shape(nm) == ("triangle" if sh0 == "triangle"
-                                                              else "rect" if sh0 == "square" else "circle")]
-                            if not cands0:
-                                continue
-                            _, path0 = cands0[0]
-                            s0 = load_sign(path0)
-                            m0 = sign_mask(s0)
-                            g_, bg_, info_, comp_ = best_params_for_frame(
-                                im, s0[:, :, :3], m0, d0["bbox"], sh0,
-                                stop_on_first_pass=False)
-                            if info_.get("passed"):
-                                out_im = comp_
-                                tuned_ok = True
-                                tune_saved += 1
-                                break
-                        if not tuned_ok:
-                            qc_reject += 1
-                            qc_reasons[why.split("_")[0]] = qc_reasons.get(why.split("_")[0], 0) + 1
-                            continue
-                    else:
-                        qc_reject += 1
-                        qc_reasons[why.split("_")[0]] = qc_reasons.get(why.split("_")[0], 0) + 1
-                        continue
+                    # Legacy tuning could replace the full frame with an unguarded
+                    # single-sign render, leaving annotations from other targets.
+                    qc_reject += 1
+                    key = why.split("_")[0]
+                    qc_reasons[key] = qc_reasons.get(key, 0) + 1
+                    continue
 
             # SD 局部重绘：让模型按周围环境重新打光，去掉"贴纸感"
             # 放在 Gate4 之前，因为 Gate4 要检验的正是精修后的成品
@@ -1012,6 +1028,7 @@ def main():
                     pass
             rec = {
                 "image": os.path.basename(out_jpg),
+                "tsr_build": build,
                 "source_image": os.path.basename(p),
                 "source_dir": seq,
                 "source_path": p,
@@ -1082,6 +1099,7 @@ def main():
         "sd_refined": sd_count,
         "sd_fail": sd_fail,
         "qc_reject_reasons": qc_reasons,
+        "tsr_build": build,
         "simulation_params": dict(effective_params),
         "bbox_grow": a.grow,
         "class_distribution": dict(sorted(cls_count.items(), key=lambda kv: -kv[1])),

@@ -6,9 +6,9 @@ STATIC_CLASSES = frozenset({
     'debris', 'roadblock', 'static_obstacle', 'drum', 'fence', 'gate',
     'pallet', 'trashcan', 'water_barrier',
 })
-def asset_motion_group(asset_class):
+def asset_motion_group(asset_class, fixed_pose=False):
     key = str(asset_class or '').strip().lower().replace('-', '_').replace(' ', '_')
-    return 'static' if key in STATIC_CLASSES else 'dynamic'
+    return 'static' if fixed_pose or key in STATIC_CLASSES else 'dynamic'
 
 
 def stationary_placement(placement):
