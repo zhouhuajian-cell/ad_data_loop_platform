@@ -173,9 +173,9 @@ def fit_face(image, box, asset, shape, with_mask=False):
     for color in [(hue>=90)&(hue<=140),(hue<14)|(hue>162),(hue>=15)&(hue<90)]:
         masks.append((color & (sat>=50) & (val>=30)).astype(np.uint8))
     core = hsv[y-top:b-top,x-left:r-left]
-    if not core.size or np.percentile(core[:,:,2],90)<45:
+    if not core.size or np.percentile(core[:,:,2],90)<35:
         return None
-    if shape=='circle' and np.median(core[:,:,2])<42:
+    if shape=='circle' and np.median(core[:,:,2])<28:
         return None
     if shape=='triangle':
         # The white triangle printed on a blue crossing sign is not its outline.
@@ -198,7 +198,7 @@ def fit_face(image, box, asset, shape, with_mask=False):
             center,axes,angle = cv2.fitEllipse(np.float32(hits))
             rotation = cv2.getRotationMatrix2D((0,0),-angle,1)[:,:2]
             dist = np.linalg.norm((hits-center)@rotation/(np.array(axes)/2),axis=1)
-            if np.mean(np.abs(dist-1)<.09)>.67 and min(axes)>.78*max(axes):
+            if np.mean(np.abs(dist-1)<.09)>.67 and min(axes)>.70*max(axes):
                 outline = directions*(np.array(axes)/2)@rotation.T+center+[left,top]
                 points = directions*(np.maximum(np.array(axes)/2, .49*min(w,h))+max(1.5,.028*min(w,h)))@rotation.T+center+[left,top]
                 low = np.floor(points.min(0)).astype(int)
@@ -215,7 +215,7 @@ def fit_face(image, box, asset, shape, with_mask=False):
         red=((core[:,:,0]<15)|(core[:,:,0]>160))&(core[:,:,1]>32)&(core[:,:,2]>30)
         rcnt,_=cv2.findContours(red.astype(np.uint8),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
         if rcnt:
-            hull=cv2.convexHull(np.vstack([c for c in rcnt if cv2.contourArea(c)>=max(8,.003*w*h)] or [max(rcnt,key=cv2.contourArea)]))
+            hull=cv2.convexHull(max(rcnt,key=cv2.contourArea))
             _,_,rw,rh=cv2.boundingRect(hull)
             if rw>=.65*w and rh>=.65*h:
                 peri=cv2.arcLength(hull,True)
