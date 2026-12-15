@@ -141,7 +141,7 @@ def tsr_build():
     import hashlib
     from pathlib import Path
     root = Path(__file__).resolve().parent
-    files = ('batch_walk.py','pipeline6.py','tsr_sign_render.py','tsr_shape_guard.py','batch_replace.py')
+    files = ('batch_walk.py','pipeline6.py','tsr_sign_render.py','tsr_shape_guard.py','tsr_semantics.py','batch_replace.py')
     hashes = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in files}
     import json
     manifest = root.parent/'dashboard'/'release_versions.json'
@@ -164,7 +164,7 @@ def main():
     ap.add_argument("--pin-material", default="",
                     help="指定素材文件名（如 speed_limit_60.png）")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--limit", type=int, default=1000, help="成功生成的目标张数")
+    ap.add_argument("--limit", type=int, default=0, help="成功生成的目标张数；0 = 不限制，按扫描结果全部渲染")  # LIMIT-UNLIMITED
     ap.add_argument("--shuffle", action="store_true",
                     help="随机打乱文件顺序（避免只扫到某个标牌密度低的区域）")
     ap.add_argument("--max-scan", type=int, default=200000,
@@ -272,7 +272,7 @@ def main():
     from batch_replace import (fit_bbox, pick_varied_asset, list_signs,
                                fit_to_sign_contour, std_shape, asset_shape,
                                fit_to_inner, measure_face)
-    from tsr_semantics import compatible, compatible_explicit, semantic_name, valid_box, candidate_shape
+    from tsr_semantics import compatible, compatible_explicit, semantic_name, valid_box, candidate_shape, resolve_visual_shape
     from tsr_shape_guard import asset_geometry, source_triangle_orientation, correct_asset_semantics
 
     build = tsr_build()
@@ -477,7 +477,7 @@ def main():
     print("[2/3] 逐帧检测与合成…", flush=True)
     skip_done = 0
     for i, p in enumerate(files):
-        if ok >= a.limit:
+        if a.limit and ok >= a.limit:
             break
         # 增量：以「国家 + 图片名」为键，已经产出且文件还在就跳过
         img_name = os.path.basename(p)
@@ -584,8 +584,7 @@ def main():
                     except Exception:
                         _vlm = None
                 if _vlm in ('circle', 'triangle', 'square', 'rect'):
-                    sh = _vlm
-                    shape_basis = 'vlm'
+                    sh, shape_basis = resolve_visual_shape(sh, _vlm, d.get('class'), d.get('conf'))
                 elif _vlm in ('diamond', 'hexagon', 'octagon'):
                     # SHAPE-EXPAND: 库里已有这几类形状（_common 通用包 / 分类重建），不再一律拒绝
                     sh = _vlm
@@ -621,6 +620,7 @@ def main():
             out_im = im
 
             for d, want in keep_dets:
+                alternatives=[]
                 # 指定标牌模式：只用指定的那一张，检测不到同族就跳过这帧
                 if a.pin_class or a.pin_material:
                     pin_nm = a.pin_material or a.pin_class
@@ -716,6 +716,27 @@ def main():
                         continue
                     if a.vary_class:
                         import hashlib
+                        used={o["class"] for o in objects}
+                        def family(n):
+                            if n.startswith("finland_road_sign_331") or n in ("ax_road_sign_f15","finland_road_sign_c17"):
+                                return "prohibition_no_entry"
+                            return n
+                        used={family(n) for n in used}
+                        nearby=any(abs(sum(o["source_bbox"][::2])-sum(d["bbox"][::2]))<1.5*d["w"]
+                                   and abs(sum(o["source_bbox"][1::2])-sum(d["bbox"][1::2]))<4*d["h"]
+                                   for o in objects)
+                        if not nearby:
+                            used=set()
+                        different=[(nm,pp) for nm,pp in cands
+                                   if family(semantic_name(nm,a.country)) not in used]
+                        if used and not different and a.asset_semantic and want=='circle':
+                            different=[(nm,pp) for nm,pp in _all if family(semantic_name(nm,a.country)) not in used]
+                        cands=different or cands
+                        from tsr_shape_guard import rank_candidates
+                        ranked=rank_candidates(im,d["bbox"],cands,want)
+                        alternatives=ranked
+                        if want=="triangle":
+                            cands=ranked[:4]
                         # VARY-BY-STEM: hash 必须带上文件名，否则同一子目录+同一类别
                         # 会算出同一个值，导致该目录下所有图都用同一张素材（集中问题）
                         _key = os.path.dirname(p) + "|" + os.path.basename(p) + "|" + str(d.get("class") or "") + "|" + str(d.get("bbox"))
@@ -799,10 +820,33 @@ def main():
                         _s6 = _r6v * 2.0 * 1.02
                         _bb6 = [_c6x - _s6 * 0.5, _c6y - _s6 * 0.5,
                                 _c6x + _s6 * 0.5, _c6y + _s6 * 0.5]
-                candidate, p6 = render_sign(
-                    im, _bb6, s_rgba, sh_dst,
-                    jpeg_quality=a.pipe6_jpeg, pad_ratio=a.pipe6_pad,
-                    feather_ratio=_feather, coverage_bbox=d['bbox'])
+                adjacent=[z["bbox"] for z in dets if z is not d]
+                options=[(cls_name,path,s_rgba)]
+                for nm,pp in alternatives:
+                    if pp!=path:
+                        options.append((correct_asset_semantics(semantic_name(nm,a.country),pp),pp,None))
+                    if len(options)>=4:
+                        break
+                first=None
+                for attempt,(label,material,rgba) in enumerate(options):
+                    if rgba is None:
+                        rgba=load_sign(material)
+                    candidate,p6=render_sign(im,d["bbox"],rgba,sh_dst,
+                        jpeg_quality=a.pipe6_jpeg,pad_ratio=a.pipe6_pad,
+                        feather_ratio=_feather,coverage_bbox=d["bbox"],neighbors=adjacent)
+                    if not p6.get("ok"):
+                        if p6.get("reason") in ("face_or_front_unverified","triangle_orientation_unverified"):
+                            break
+                        continue
+                    if first is None:
+                        first=(candidate,p6,label,material,attempt)
+                    passed,_=qc_check(im,candidate,p6["bbox"],sh_dst)
+                    if passed:
+                        cls_name,path=label,material
+                        break
+                else:
+                    if first is not None:
+                        candidate,p6,cls_name,path,attempt=first
                 if not p6.get("ok"):
                     p6_fail += 1
                     reason = p6.get("reason", "unknown")
@@ -837,10 +881,13 @@ def main():
                     out_im = im.copy()
                 out_im[y0:y3,x0:x3][changed] = layer[changed]
                 objects.append({
+                    "fit_mode": p6.get("fit_mode"),
                     "neighbor_clipped_px": clipped,
                     "face_pixels": p6.get("face_pixels"),
                     "uncovered_pixels": p6.get("uncovered_pixels"),
                     "shape": sh_dst,
+                    "scene_shape": sh_dst,
+                    "candidate_index": attempt,
                     "class": cls_name,
                     "orig_class": str(d.get("class") or ""),
                     "orig_conf": round(float(d["conf"]), 3),

@@ -69,6 +69,28 @@ class ShapeGuardTests(unittest.TestCase):
             left,top,right,bottom=box
             self.assertTrue((warped[bg[top:bottom,left:right,2]>150,3]==255).all())
 
+    def test_adjacent_sign_is_not_repainted(self):
+        from tsr_sign_render import render_sign
+        image=np.full((200,160,3),30,np.uint8)
+        cv2.circle(image,(80,60),45,(185,64,34),-1)
+        cv2.rectangle(image,(38,106),(122,180),(30,40,180),-1)
+        asset=np.zeros((101,101,4),np.uint8)
+        cv2.circle(asset,(50,50),49,(20,25,180,255),-1)
+        out,info=render_sign(image,[35,15,126,106],asset,'circle',
+                             neighbors=[[38,106,123,181]])
+        self.assertTrue(info['ok'],info)
+        np.testing.assert_array_equal(out[106:],image[106:])
+        self.assertGreater(int(out[60,80,2]),int(image[60,80,2]))
+
+    def test_gray_back_does_not_gain_warning_symbol(self):
+        from tsr_shape_guard import segment_face
+        image=np.full((140,140,3),50,np.uint8)
+        mask=np.zeros((100,100),np.uint8)
+        cv2.fillConvexPoly(mask,np.array([[50,0],[0,99],[99,99]]),1)
+        image[20:120,20:120][mask>0]=120
+        texture=np.full((100,100,4),255,np.uint8)
+        self.assertIsNone(segment_face(image,[20,20,120,120],'triangle',mask,texture))
+
     def test_asset_outlines_are_distinct(self):
         shapes = {
             'triangle': [(50,5),(5,95),(95,95)],

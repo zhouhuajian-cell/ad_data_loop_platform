@@ -36,6 +36,20 @@ def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
                 deleted.append(str(out))
             record.unlink()
             return {'ok': True, 'deleted': deleted + [str(record)]}
+    # MANUAL-RECORD-DEL: 单帧手工任务（tsr_/obj_ 记录），只清记录文件
+    if re.fullmatch(r'(?:tsr|obj)_\d+_[0-9a-f]{6}', (job or '').strip()):
+        rec = Path('/data/render/manual_task_records') / (job.strip() + '.json')
+        if rec.is_file():
+            try:
+                meta = json.loads(rec.read_text(encoding='utf8'))
+            except (OSError, ValueError):
+                meta = {}
+            if meta.get('state') not in ('done', 'failed'):
+                _audit(job, False, '手工任务仍在运行')
+                raise ValueError('任务仍在运行，请结束后再删除')
+            rec.unlink()
+            _audit(job, True, '删除 1 项')
+            return {'ok': True, 'deleted': [str(rec)]}
     raw = (job or '').strip()
     # DEL-FIX: 容忍前端传入 walk_ 前缀（TSR 目录名带前缀）
     job = re.sub(r'^walk_', '', raw)
@@ -85,6 +99,11 @@ def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
         else: p.unlink()
         deleted.append(str(p))
     if not deleted:
+        # DEL-IDEMPOTENT: 目录本身已不存在 = 之前删过，按成功处理（幂等）
+        if not candidates:
+            _audit(raw, True, '已删除（幂等）')
+            return {'ok': True, 'deleted': [], 'idempotent': True,
+                    'note': '该任务已不存在（可能已删除）'}
         _audit(raw, False, '未找到产出')
         raise ValueError('服务器未找到该任务产出；记录未删除')
     _audit(raw, True, '删除 %d 项' % len(deleted))

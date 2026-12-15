@@ -3,8 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "1.16.3",
-    "tsr": "1.7.3",
+    "platform": "1.16.10",
+    "tsr": "1.8.1",
     "obj": "1.12.2",
     "gnd": "1.0.10"
   },
@@ -908,6 +908,60 @@
       "component": "tsr",
       "version": "1.7.3",
       "summary": "?? OpenCV 4.2 ??????????????????????????? approxPolyDP ????????????????"
+    },
+    {
+      "component": "tsr",
+      "version": "1.8.0",
+      "date": "2026-12-15T07:41:53+08:00",
+      "summary": "逐牌轮廓分割、边缘拟合、相邻牌隔离、反光与噪声融合"
+    },
+    {
+      "date": "2026-12-15T09:37:48+08:00",
+      "component": "platform",
+      "version": "1.16.4",
+      "summary": "任务记录表防闪烁：数据签名+300ms去抖，轮询器只在实际变化时触发重绘；整表重建后恢复滚动位置，解决任务记录经常跳动/闪的问题"
+    },
+    {
+      "date": "2026-12-15T09:40:49+08:00",
+      "component": "platform",
+      "version": "1.16.5",
+      "summary": "TSR 任务列表兼容缺 task.json 的任务：改从 progress.json 补齐（state/frames/done/产出/国家），修复这类任务在任务中心永久显示「待获取/版本未记录」"
+    },
+    {
+      "date": "2026-12-15T09:43:15+08:00",
+      "component": "platform",
+      "version": "1.16.6",
+      "summary": "任务记录「数据路径」补值：/api/tsr/job_list 增加 source 字段；sync 不再用空 source 覆盖已有路径；行渲染回退到 job_detail 的 source_path 并取其目录"
+    },
+    {
+      "date": "2026-12-15T09:50:10+08:00",
+      "component": "platform",
+      "version": "1.16.7",
+      "summary": "TSR 任务产出一列改用 progress 的 ok（渲染成功数），运行中不再显示 0 张；进度仍按扫描帧数 done/total"
+    },
+    {
+      "date": "2026-12-15T10:05:30+08:00",
+      "component": "tsr",
+      "version": "1.8.1",
+      "summary": "修复高置信人行横道方牌被误判圆牌，记录形状匹配代码指纹"
+    },
+    {
+      "date": "2026-12-15T10:08:03+08:00",
+      "component": "platform",
+      "version": "1.16.8",
+      "summary": "删除任务支持单帧手工任务（tsr_/obj_ 记录）：只清理 manual_task_records 中的记录文件，运行中的仍拒绝；修复此前删除这类任务返回 409「任务编号无效」"
+    },
+    {
+      "date": "2026-12-15T10:11:59+08:00",
+      "component": "platform",
+      "version": "1.16.9",
+      "summary": "任务进度列：扫描阶段不再显示 99%，改为显示「扫描中」+短进度条（扫描阶段 done==total 导致误判）"
+    },
+    {
+      "date": "2026-12-15T10:24:11+08:00",
+      "component": "platform",
+      "version": "1.16.10",
+      "summary": "TSR 数量默认不写死：任务中心「数量」留空=不限制，按扫描结果全部渲染；batch_walk/tsr_queued_runner/start_tsr 支持 limit=0 不限制；填写数字才作为上限"
     }
   ]
 }

@@ -40,6 +40,15 @@ def candidate_shape(observed, inferred, confidence):
     return 'unknown', 'unknown'
 
 
+def resolve_visual_shape(observed, visual, detector_class, confidence):
+    """Resolve a known crosswalk/VLM conflict using measured outer contour."""
+    if (observed == 'square' and visual == 'circle'
+            and str(detector_class or '').lower() == 'crosswalk'
+            and float(confidence or 0) >= .60):
+        return 'square', 'measured_crosswalk'
+    return visual, 'vlm'
+
+
 def valid_box(box, shape, min_size):
     try:
         h, w = shape[:2]

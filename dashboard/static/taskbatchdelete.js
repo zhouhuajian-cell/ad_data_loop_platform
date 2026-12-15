@@ -158,6 +158,23 @@
         (d.okJobs || []).forEach(function (x) { delete picked[x.job]; });
         tasks = tasks.filter(function (t) { return !(d.okJobs || []).some(function (x) { return x.job === t.job; }); });
         render();
+        // DEL-IMMEDIATE-GC: 删除成功后立即从本地任务注册表移除，避免残留
+        try {
+          var gone = {};
+          (d.okJobs || []).forEach(function (x) { if (x.job) gone[x.job] = 1; });
+          var n = 0;
+          Object.keys(gone).forEach(function (k) {
+            if (window.__JOB_REG && window.__JOB_REG[k]) { delete window.__JOB_REG[k]; n++; }
+            if (window.__JOB_MOD) delete window.__JOB_MOD[k];
+            if (window.__PROG_CACHE) delete window.__PROG_CACHE[k];
+          });
+          if (n) {
+            try { localStorage.setItem('psim.jobs', JSON.stringify(window.__JOB_REG || {})); } catch (e) {}
+            if (window.__jtRender) window.__jtRender();
+            console.log('[DEL-IMMEDIATE-GC] 立即清除 ' + n + ' 条任务记录');
+          }
+          if (window.__syncGndTasks) setTimeout(window.__syncGndTasks, 300);
+        } catch (e) { console.warn('[DEL-IMMEDIATE-GC]', e); }
         if (d.failed) {
           alert('已删除 ' + d.deleted + ' 个，失败 ' + d.failed + ' 个\n' +
             (d.failJobs || []).slice(0, 5).map(function (x) { return x.job + '：' + x.error; }).join('\n'));

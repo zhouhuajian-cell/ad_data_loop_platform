@@ -79,6 +79,30 @@ def inspect(raw, module='obj'):
         return {'ok':True,'path':p,'camera':cams[0],'frames':len(frames),'first':os.path.splitext(os.path.basename(frames[0]))[0], 'calibration':os.path.basename(exts[0]),'max_time_offset_ms':round(max(offsets)*1000,2),'module':'gnd'}
     from label_gate import list_clip_frames,load_frame_labels
     p=resolve(raw);cams=[x for x in CAMS if os.path.isdir(os.path.join(p,x))]
+    # TSR-NESTED-WALK: TSR 只需要图片，允许「根目录无图、图片在子目录」的形态
+    if str(module).lower()=='tsr':
+        import glob as _g
+        _exts=('*.jpg','*.jpeg','*.png','*.JPG','*.PNG')
+        direct=[]
+        if len(cams)==1:
+            _d=os.path.join(p,cams[0])
+            for e in _exts: direct+=_g.glob(os.path.join(_d,e))
+        else:
+            for e in _exts: direct+=_g.glob(os.path.join(p,e))
+        if not direct:
+            # 递归扫描子目录（如 3/ 4/ 这类序号目录）
+            nested=[]
+            for _root,_dirs,_files in os.walk(p):
+                for _f in _files:
+                    if _f.lower().endswith(('.jpg','.jpeg','.png')):
+                        nested.append(os.path.join(_root,_f))
+                if len(nested)>=100000: break
+            if not nested:
+                raise ValueError('该目录及其子目录下没有图片（支持 .jpg/.jpeg/.png）')
+            subdirs=sorted(set(os.path.dirname(x) for x in nested))
+            return {'ok':True,'path':p,'camera':(os.path.relpath(subdirs[0],p) if len(subdirs)==1 else ''),
+                    'frames':len(nested),'first':os.path.splitext(os.path.basename(sorted(nested)[0]))[0],
+                    'nested':True,'subdirs':len(subdirs),'module':'tsr'}
     if len(cams)!=1:raise ValueError('需要且只能识别一个前向相机目录，当前：'+','.join(cams))
     frames=list_clip_frames(p);paired=[(im,x) for im,x in frames if x]
     if not frames or len(paired)!=len(frames):raise ValueError('图像与标注 XML 未完整匹配：%d/%d'%(len(paired),len(frames)))
@@ -310,12 +334,20 @@ def start_tsr(body, source_path):
     job=country+'_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]
     out=os.path.join(base,'walk_'+job);os.makedirs(out)
     progress=os.path.join(base,'walk_'+job+'_progress.json')
+    # TSR-PRESET-TOTAL: 提交时就把已知帧数写进 progress，避免前端显示 0
+    _pf=0
+    try:
+        _exts=('.jpg','.jpeg','.png')
+        for _r,_d,_fs in os.walk(images):
+            _pf+=sum(1 for _f in _fs if _f.lower().endswith(_exts))
+            if _pf>=100000: break
+    except OSError: pass
     cfg={'images':images,'source':source_path,'country':country,'signs_dir':library,'out':out,'progress':progress,
-         'frames':0,'limit':int(body.get('limit') or 10000),'min_sign':min_sign,
+         'frames':_pf,'limit':int(body.get('limit') or 0),'min_sign':min_sign,   # LIMIT-UNLIMITED: 0=按扫描结果全部渲染
          'conf':conf,'pin_class':str(body.get('pin_class') or ''),
          'pin_material':str(body.get('pin_material') or '')}
     config=os.path.join(out,'config.json');json.dump(cfg,open(config,'w'),ensure_ascii=False)
-    json.dump({'phase':'queued','done':0,'total':0,'ok':0},open(progress,'w'))
+    json.dump({'phase':'queued','done':0,'total':_pf,'ok':0},open(progress,'w'))
     meta={'job':job,'module':'tsr','country':country,'source':source_path,'created':time.time(),
           'frames':0,'renderer':'pipeline6_legacy_preview','signs_dir':library,'versions':versions()}
     mp=os.path.join(out,'task.json');json.dump(meta,open(mp,'w'),ensure_ascii=False)
@@ -441,7 +473,39 @@ def list_tsr_tasks():
               'done':v.get('done',0),'created':meta.get('created'),'country':meta.get('country',''),
               'source':meta.get('source',''),'module':'tsr','mode':'pipeline6_preview','output_count':v.get('ok',0),'versions':meta.get('versions'),'error':error})
         except (OSError,ValueError,KeyError,TypeError): continue
-    result.sort(key=lambda item: float(item.get('created') or 0), reverse=True)
+    # PROGRESS-ONLY-FALLBACK: 有进度文件但缺 task.json 的 TSR 任务也要列出
+    try:
+        seen = set(item.get('job') for item in result)
+        for pp in glob.glob(os.path.join(base, 'walk_*_progress.json')):
+            job = os.path.basename(pp)[:-len('_progress.json')]
+            if job.startswith('walk_'):
+                job = job[5:]
+            if job in seen:
+                continue
+            wd = os.path.join(base, 'walk_' + job)
+            if not os.path.isdir(wd):
+                continue
+            try:
+                with open(pp, encoding='utf8') as f:
+                    v = json.load(f)
+            except (OSError, ValueError):
+                v = {}
+            phase = v.get('phase', 'queued')
+            empty = phase == 'done' and int(v.get('ok') or 0) == 0
+            state = 'failed' if phase == 'failed' or empty else ('done' if phase == 'done' else 'running')
+            try:
+                created = os.path.getmtime(pp)
+            except OSError:
+                created = None
+            result.append({'job': job, 'state': state,
+              'frames': v.get('total') or 0, 'done': v.get('done', 0),
+              'created': created, 'country': (job.split('_')[0] if '_' in job else ''),
+              'source': '', 'module': 'tsr', 'mode': 'pipeline6_preview',
+              'output_count': v.get('ok', 0), 'versions': None,
+              'error': (v.get('error') if state == 'failed' else None)})
+        result.sort(key=lambda item: float(item.get('created') or 0), reverse=True)
+    except Exception:
+        pass
     return result[:100]
 
 def frame(job,index):

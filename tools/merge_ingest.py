@@ -187,9 +187,15 @@ def main():
         for ob in meshes:
             ob.select_set(True)
         bpy.context.view_layer.objects.active = meshes[0]
+        # EXPORT-TEXTURE-FIX: 显式导出贴图，否则 images/textures 全丢
         bpy.ops.export_scene.gltf(
             filepath=out_fp, export_format="GLB",
-            use_selection=True, export_apply=True)
+            use_selection=True, export_apply=True,
+            export_image_format="AUTO",
+            export_texcoords=True,
+            export_normals=True,
+            export_materials="EXPORT",
+            export_keep_originals=False)
         log("导出: %s" % out_fp)
 
     meta = {

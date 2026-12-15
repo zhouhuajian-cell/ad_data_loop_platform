@@ -220,7 +220,7 @@ function MODTAG(k){ return window.__MODTAG_IMPL(k); }
 </style>
 </style>
 <script>
-window.__taskDetailUrl=function(job){if(/^(objtask_|gndtask_)/i.test(job||''))return '/api/taskclip/status?job='+encodeURIComponent(job);if(/^(obj_|gnd_)/i.test(job||''))return '/api/render/job?id='+encodeURIComponent(job);return window.__canQueryTsrJob(job)?'/api/tsr/job_detail?job='+encodeURIComponent(job):null;};
+window.__taskDetailUrl=function(job){job=job||'';/* MANUAL-URL-FIRST: 手工单帧任务(tsr_/obj_/gnd_ 且已在 __JOB_REG 标记 manual)没有独立产出目录，它的数据来自 /api/render/jobs，不能再请求 job_detail，否则必然 404 */var _r=(window.__JOB_REG||{})[job];if(_r&&_r.manual)return '/api/render/job?id='+encodeURIComponent(job);if(/^(objtask_|gndtask_)/i.test(job))return '/api/taskclip/status?job='+encodeURIComponent(job);if(/^(obj_|gnd_)/i.test(job))return '/api/render/job?id='+encodeURIComponent(job);if(/^tsr_\d+_[0-9a-f]{6}$/i.test(job))return '/api/render/job?id='+encodeURIComponent(job);return window.__canQueryTsrJob(job)?'/api/tsr/job_detail?job='+encodeURIComponent(job):null;};
 window.__canQueryTsrJob=function(job){if(/^(objtask_|obj3d_|obj_|gndtask_|gnd_)/i.test(job||''))return false;var r=(window.__JOB_REG||{})[job]||{},m=String(r.module||(window.__JOB_MOD||{})[job]||'').toUpperCase();return m!=='OBJ'&&m!=='GND';};
 </script>
 <script src="/static/taskcopy.js?v=2" defer></script>
@@ -463,7 +463,7 @@ body:has(#view-library:not(.hidden)) #view-workbench, body:has(#view-library:not
             <div style="display:none">
               <select id="yCountry"><option value="BR">BR</option></select>
               <input id="yRoot" value="">
-              <input id="yLimit" type="number" value="500">
+              <input id="yLimit" type="number" placeholder="全部" min="0">
               <input id="yMinSign" type="number" value="80">
               <input id="yConf" type="number" value="0.25">
               <button id="yDetect"></button>
@@ -3448,13 +3448,13 @@ pipe = SignRealismPipeline(cfg)`;
         renderResult();return R.items;
       }catch(e){txt('wrCount','加载任务失败：'+e.message);return [];}
     }
-    // walk 的 out 目录约定：/data/render/tsr_batch/walk_<job>
+    // walk 的 out 目录约定：/data/render/tsr_v3_10/walk_<job>   TSR-PATH-FIX
     // TSR-V2-DIR: 新管线产出优先
     var candidates = [
       '/data/render/tsr_v3_10',   // TSR-V310-FRONT
       '/data/render/tsr_v2',
-      '/data/render/tsr_batch/walk_' + job,
-      '/data/render/tsr_batch/'
+      '/data/render/tsr_v3_10/walk_' + job,
+      '/data/render/tsr_v3_10/'
     ];
     for (var d of candidates) {
       try {
@@ -3469,10 +3469,10 @@ pipe = SignRealismPipeline(cfg)`;
         }
       } catch(e){}
     }
-    // 兜底：先试 tsr_v2，再试 tsr_batch
+    // 兜底：先试 tsr_v2，再试 tsr_v3_10
     for (var _fd of ['/data/render/tsr_v3_10',
                      '/data/render/tsr_v2',
-                     '/data/render/tsr_batch']) {
+                     '/data/render/tsr_v3_10']) {
       try {
         var _r = await fetch('/api/tsr/gallery?dir=' + encodeURIComponent(_fd) +
                              '&limit=100', {cache:'no-store'});
@@ -3484,11 +3484,11 @@ pipe = SignRealismPipeline(cfg)`;
       } catch(e){}
     }
     try {
-      var r2 = await fetch('/api/tsr/gallery?dir=/data/render/tsr_batch&limit=100',
+      var r2 = await fetch('/api/tsr/gallery?dir=/data/render/tsr_v3_10&limit=100',
                            {cache:'no-store'});
       var j2 = await r2.json();
       if (j2.items && j2.items.length) {
-        R.dir = '/data/render/tsr_batch';
+        R.dir = '/data/render/tsr_v3_10';
         R.items = j2.items;
         renderResult();
         return j2.items;
@@ -4898,7 +4898,7 @@ pipe = SignRealismPipeline(cfg)`;
 
     window.__loadWalkResult = async function(job){
       PG.job = job;
-      PG.dir = '/data/render/tsr_batch/walk_' + job;
+      PG.dir = '/data/render/tsr_v3_10/walk_' + job;
       PG.page = 0;
       await loadPage(0);
       return PG.items;
@@ -7445,7 +7445,7 @@ pipe = SignRealismPipeline(cfg)`;
     var pin = window.__PIN_SIGN || {};
     var minSign = parseInt(($('yMinSign') || {}).value, 10) || 12;
     var conf = parseFloat(($('yConf') || {}).value) || 0.20;
-    var limit = parseInt(($('yLimit') || {}).value, 10) || 120;
+    var limit = parseInt(($('yLimit') || {}).value, 10) || 0;
 
     // 切到任务中心
     if (window.__navShow) window.__navShow('tasks');
@@ -7606,7 +7606,7 @@ pipe = SignRealismPipeline(cfg)`;
             '</div>' +
             '<div style="display:flex;gap:5px;align-items:center">' +
               '<span style="color:#8b949e;font-size:11.5px">数量</span>' +
-              '<input id="thLimit" type="number" value="120" min="1" max="100000" ' +
+              '<input id="thLimit" type="number" placeholder="全部" min="0" max="100000" ' +
               'style="width:64px;background:#090E1A;border:1px solid #334155;color:#e2e8f0;' +
               'border-radius:4px;padding:2px 6px;font-size:11.5px">' +
             '</div>' +
@@ -7803,7 +7803,7 @@ pipe = SignRealismPipeline(cfg)`;
     var conc = parseInt(($('thConc') || {}).value, 10) || 2;
     var minSign = parseInt(($('thMin') || {}).value, 10) || 12;
     var conf = parseFloat(($('thConf') || {}).value) || 0.15;
-    var limit = parseInt(($('thLimit') || {}).value, 10) || 120;
+    var limit = parseInt(($('thLimit') || {}).value, 10) || 0;   // LIMIT-UNLIMITED: 留空=按扫描结果全部渲染
 
     var list = H.jobs.filter(function(j){ return j.en !== false && j.root && j.root.trim(); });
     if(list.some(function(j){return !/^[A-Z]{2}$/.test(j.cc||'')})){alert('请选择有效的国家代码');return;}
@@ -9183,7 +9183,10 @@ pipe = SignRealismPipeline(cfg)`;
         REG[j.job].n = j.n;
         if (!REG[j.job].label) REG[j.job].label = j.job;
         if (!REG[j.job].started) REG[j.job].started = (j.mtime || 0) * 1000 || Date.now();
-        REG[j.job].path = j.path || ('/data/render/tsr_batch/walk_' + j.job);
+        // TSR-PATH-FIX-SRC: path = 源数据目录；产出目录另存 out
+        // PATH-KEEP: 服务端未给 source 时不要用空串覆盖已有路径
+        if (j.source || j.path) REG[j.job].path = j.source || j.path;
+        REG[j.job].out = '/data/render/tsr_v3_10/walk_' + j.job;
         // 用 mtime 估算结束时间（用于计算耗时）
         if (!REG[j.job].ended && j.mtime) {
           REG[j.job].ended = j.mtime * 1000;
@@ -9390,7 +9393,8 @@ pipe = SignRealismPipeline(cfg)`;
       var cc = d.country || t.country || '';
       var path = d.source_path || d.root || t.path || '';
       var pin = d.pin_class || '';
-      var n = d.n != null ? d.n : (t.n || 0);
+      // OUT-OK-FIRST: TSR 产出取 progress 的 ok（渲染成功数），避免运行中显示 0
+    var n = (mod === 'TSR' && d.ok != null) ? d.ok : (d.n != null ? d.n : (t.n || 0));
       var ts = t.started ? new Date(t.started).toLocaleString('zh-CN',
         {month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}) : '';
 
@@ -10409,8 +10413,10 @@ pipe = SignRealismPipeline(cfg)`;
     var ph = pr.phase || t.phase || 'unknown';
     var tot = pr.total || d.total || 0;
     var dn = pr.done || 0;
+    // SCAN-LABEL: 扫描阶段 done==total 会被算成 99%，改显示「扫描中」
     var pc = ph === 'done' ? 100 :
              (ph === 'stopped' ? 0 :
+             ph === 'scan' ? 8 :
              (tot ? Math.max(2, Math.min(99, Math.round(dn/tot*100))) : 3));
     var pcC = ph === 'done' ? '#22C55E' :
               (ph === 'running' || ph === 'scan' ? '#3B82F6' :
@@ -10827,6 +10833,7 @@ pipe = SignRealismPipeline(cfg)`;
     if (!v) return;
     var box = ensureBox();
     if (!box) return;
+    var _keepScroll = box.scrollTop || 0;   // FLICKER-GUARD
 
     var REG = window.__JOB_REG || {};
     var MODS = window.__JOB_MOD || {};
@@ -10858,9 +10865,21 @@ pipe = SignRealismPipeline(cfg)`;
         if(hit&&Date.now()-hit.time<30000){D[key]=hit.data;return;}
         var r=await fetch(detailUrl,{cache:'no-store'});
         if(r.ok){var data=await r.json();D[key]=data;cache.set(key,{time:Date.now(),data:data});if(cache.size>100)cache.delete(cache.keys().next().value);}
+        else if(r.status===404){
+          // DETAIL-404-GC: 服务端产出已不存在（被删/被清理），本地注册表同步移除，避免残留僵尸行
+          if(window.__JOB_REG&&window.__JOB_REG[key]){delete window.__JOB_REG[key];}
+          if(window.__JOB_MOD){delete window.__JOB_MOD[key];}
+          if(window.__PROG_CACHE){delete window.__PROG_CACHE[key];}
+          if(cache&&cache.delete)cache.delete(key);
+          try{localStorage.setItem('psim.jobs',JSON.stringify(window.__JOB_REG||{}));}catch(_e){}
+          window.__detail404Cleaned=(window.__detail404Cleaned||0)+1;
+        }
       }catch(e){}
     }));
     if(revision!==tableRenderRevision||tools&&!tools.canRender())return;
+    // DETAIL-404-RERENDER: 本轮若清理了僵尸任务，立刻重渲染一次列表
+    if(window.__detail404Cleaned){var _n=window.__detail404Cleaned;window.__detail404Cleaned=0;
+      try{window.__jtRender&&window.__jtRender();}catch(_e){}return;}
     var rows = page.map(function(k){
       var t = REG[k] || {}, d = D[k] || {};
       var mod = String(d.module || MODS[k] || (MODTAG(k)) || '').toUpperCase();
@@ -10876,7 +10895,9 @@ pipe = SignRealismPipeline(cfg)`;
       var pin = d.pin_class || '';
       var vv=t.versions||{}, vtitle=vv.platform?('平台 v'+vv.platform+' · '+mod+' v'+(vv[mod.toLowerCase()]||'未记录')):'创建时版本未记录';
       var n = d.n != null ? d.n : (t.n || 0);
-      var path = d.source_root || d.source || d.root || t.path || '';
+      // PATH-FALLBACK: detail 只给 source_path（单帧 jpg）时，取它所在目录
+    var path = d.source_root || d.source || d.root || t.path || d.source_path || '';
+    if (/\.(jpe?g|png)$/i.test(path)) path = path.replace(/[\\/][^\\/]+$/, '');
       var htmlEsc=tools?tools.esc:function(v){return String(v||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]});};
 
       var pr = PG[k] || {};
@@ -10904,7 +10925,7 @@ pipe = SignRealismPipeline(cfg)`;
         '<td class="jt-time">'+fd(st)+'</td>' +
         '<td class="jt-dur">'+fdu(du)+'</td>' +
         '<td class="jt-prog"><div class="jt-bar"><i style="width:'+pc+'%;background:'+pcC+'"></i></div>' +
-          '<em style="color:'+pcC+'">'+(ph==='unknown'?'待获取':ph==='stopped'?'失败':pc+'%')+'</em>'+(ph==='stopped'?'<br><button class="jt-error" data-job="'+k+'" title="'+reasonEsc+'" style="color:#fca5a5;background:none;border:0;padding:0;cursor:pointer">失败原因</button>':'')+'</td>' +
+          '<em style="color:'+pcC+'">'+(ph==='unknown'?'待获取':ph==='stopped'?'失败':ph==='scan'?'扫描中':pc+'%')+'</em>'+(ph==='stopped'?'<br><button class="jt-error" data-job="'+k+'" title="'+reasonEsc+'" style="color:#fca5a5;background:none;border:0;padding:0;cursor:pointer">失败原因</button>':'')+'</td>' +
         '<td class="jt-out">'+n+unit+'</td>' +
         '<td class="jt-path" data-task-copy="'+htmlEsc(path)+'" title="'+htmlEsc(path||'-')+'">'+htmlEsc(path||'-')+'</td>' +
         '<td class="jt-act">' +
@@ -10934,6 +10955,8 @@ pipe = SignRealismPipeline(cfg)`;
         '<th>\u8fdb\u5ea6</th><th>\u4ea7\u51fa</th><th>\u6570\u636e\u8def\u5f84</th><th></th>' +
       '</tr></thead><tbody>'+(rows||'<tr><td colspan="11" style="text-align:center;color:#94a3b8">'+(searchQuery.trim()?'没有匹配的任务':'暂无任务记录')+'</td></tr>')+'</tbody></table>';
     if(tools)tools.restore(box,searchSelection);
+    // FLICKER-GUARD: 恢复滚动位置，避免每次轮询跳回顶部
+    try{box.scrollTop = _keepScroll;}catch(e){}
 
     var bar = $('jrBar');
     if (!bar) {
@@ -11084,7 +11107,34 @@ pipe = SignRealismPipeline(cfg)`;
   setInterval(check, 2500);
   setTimeout(check, 2000);
 
-  window.__jtRender = render;
+  // FLICKER-GUARD: 只有数据真的变了才重绘，并合并短时间内的多次触发
+  var __lastRenderSig = '';
+  var __renderTimer = null;
+  function __jtSig(){
+    var REG = window.__JOB_REG || {}, PG = window.__PROG_CACHE || {};
+    var ks = Object.keys(REG).sort();
+    var parts = [window.__taskCenterModule || 'TSR', PAGE.p, PAGE.size,
+                 (window.__taskRecordTools ? window.__taskRecordTools.query(window.__taskCenterModule) : '')];
+    for (var i = 0; i < ks.length; i++) {
+      var r = REG[ks[i]] || {}, p = PG[ks[i]] || {};
+      parts.push(ks[i] + ':' + (r.phase || '') + ':' + (p.phase || '') + ':' +
+                 (p.done || 0) + ':' + (p.total || 0) + ':' + (r.n || 0) + ':' +
+                 (r.started || 0) + ':' + (r.ended || 0));
+    }
+    return parts.join('|');
+  }
+  window.__jtRender = function(){
+    var sig = __jtSig();
+    if (sig === __lastRenderSig) return;
+    if (__renderTimer) return;
+    __renderTimer = setTimeout(function(){
+      __renderTimer = null;
+      var s2 = __jtSig();
+      if (s2 === __lastRenderSig) return;
+      __lastRenderSig = s2;
+      try { render(); } catch (e) {}
+    }, 300);
+  };
   window.__jtPage = PAGE;
 })();
 
@@ -18100,8 +18150,13 @@ window.ThumbDropdown = function(container, opts){
           reg={id:t.job,module:mod,type:'render',started:(Number(t.created)||0)*1000,ended:0,n:0,phase:t.state,country:t.country||'',path:t.source||''};
           window.__JOB_REG[t.job]=reg;window.__JOB_MOD[t.job]=mod;changed=true;
         }
-        if(!reg.path && t.source){reg.path=t.source;changed=true;}
+        // TSR-PATH-FORCE: 源路径始终以服务端为准（避免沿用旧的产出目录）
+        if(t.source && reg.path!==t.source){reg.path=t.source;changed=true;}
         if(!reg.country && t.country){reg.country=t.country;changed=true;}
+        // REG-STARTED-BACKFILL: 旧记录的 started 可能缺失/为 0，用服务端 created 补上
+        if((!reg.started || reg.started<=0) && t.created){reg.started=(Number(t.created)||0)*1000;changed=true;}
+        // REG-PHASE-SYNC-RETURN: 服务端已 done 但本地还挂着 running/queued 的，纠正过来
+        if(reg.phase && ['running','queued','scan','rendering'].indexOf(reg.phase)>=0 && t.state==='done'){changed=true;}
         if(t.manual){reg.manual=true;reg.manualData=t.manualData;}
         if(!reg.versions && t.versions){reg.versions=t.versions;changed=true;}
         var phase=t.state==='failed'?'stopped':t.state, n=Number(t.done)||0, output=(module==='tsr'?Number(t.output_count)||0:n);
@@ -18110,6 +18165,25 @@ window.ThumbDropdown = function(container, opts){
         reg.phase=phase;reg.n=output;reg.error=t.error||'';
         window.__PROG_CACHE[t.job]={phase:phase,total:Number(t.frames)||0,done:n,error:t.error||''};
       });
+      // TASKREG-GC: 服务器已不存在的任务从本地注册表回收（防止删除后记录残留）
+      try{
+        var alive={};
+        tasks.forEach(function(t){ if(t&&t.job) alive[t.job]=1; });
+        var removed=0;
+        Object.keys(window.__JOB_REG||{}).forEach(function(k){
+          var r=window.__JOB_REG[k];
+          if(!r) return;
+          if(alive[k]) return;
+          var st=Number(r.started)||0;
+          if(st && (Date.now()-st) < 60000) return;
+          if(r.phase==='running') return;
+          delete window.__JOB_REG[k];
+          if(window.__JOB_MOD) delete window.__JOB_MOD[k];
+          if(window.__PROG_CACHE) delete window.__PROG_CACHE[k];
+          removed++;
+        });
+        if(removed){ changed=true; console.log('[TASKREG-GC] 回收 '+removed+' 条已删除任务记录'); }
+      }catch(e){}
       try{if(changed)localStorage.setItem('psim.jobs',JSON.stringify(window.__JOB_REG));}catch(e){}
       if(changed&&window.__jtRender)window.__jtRender();
     }catch(e){console.warn('[GND task sync]',e)}finally{busy=false}
@@ -18314,42 +18388,62 @@ function build(){
     }catch(e){ console.warn('[GOTO]',e); }
    if(timer)clearInterval(timer);await refresh();timer=setInterval(refresh,3000)}catch(e){msg.textContent='提交失败：'+e.message}finally{b.disabled=false}};
  // OBJ-USE-THUMB-DD-JS: 通用缩略图下拉
+// OBJ-DD-LIVE-REFRESH: 每次展开下拉都重新拉取素材列表，保证与素材库一致
 (function(){
   var host=document.getElementById('objClipAssetDD');
   var hid=document.getElementById('objClipAsset');
   if(!host) return;
-  fetch('/api/taskclip/assets',{cache:'no-store'})
-    .then(function(r){return r.json()})
-    .then(function(v){
-      var list=(v.assets||[]);
-      if(!list.length){ host.textContent='暂无可用 3D 素材'; return; }
-      var groups={dynamic:'动态障碍物',static:'静态障碍物'};
-      var order=Object.keys(groups);
-      list.sort(function(a,b){
-        return (a.default_priority ?? Infinity) - (b.default_priority ?? Infinity) ||
-          order.indexOf(a.motion_group)-order.indexOf(b.motion_group);
-      });
-      var items=list.map(function(a){
-        var cls=String(a.class||'car');
-        var key=(a.uid.indexOf('OBS/')===0)?a.uid:('CANON/'+cls);
-        return {
-          value: a.uid,
-          label: (groups[a.motion_group]||'素材')+' · '+cls+' · '+(a.display_name || a.uid),
-          sub: (Array.isArray(a.lwh)?a.lwh.map(function(n){return Number(n).toFixed(2);}).join(' \u00d7 ')+' m':''),
-          thumb: '/api/assets/image?module=obj&kind=canon3d&key='+
-                 encodeURIComponent(key)+'&file='+encodeURIComponent(a.uid)+'.glb'
-        };
-      });
-      if(!window.ThumbDropdown){ console.warn('[OBJ-DD] \u7ec4\u4ef6\u672a\u52a0\u8f7d'); return; }
-      window.__objAssetDD = new window.ThumbDropdown(host, {
-        items: items,
-        autoFirst: true,
-        placeholder: '\u9009\u62e9 3D \u7d20\u6750',
-        onChange: function(val){ if(hid) hid.value=val; }
-      });
-      if(hid && window.__objAssetDD.getValue()) hid.value=window.__objAssetDD.getValue();
-    })
-    .catch(function(){ host.textContent='\u7d20\u6750\u5e93\u52a0\u8f7d\u5931\u8d25'; });
+  var _cache = [];
+  var _loading = false;
+
+  function buildItems(list){
+    var groups={dynamic:'动态障碍物',static:'静态障碍物'};
+    var order=Object.keys(groups);
+    list.sort(function(a,b){
+      return (a.default_priority == null ? Infinity : a.default_priority) - (b.default_priority == null ? Infinity : b.default_priority) ||
+        order.indexOf(a.motion_group)-order.indexOf(b.motion_group);
+    });
+    return list.map(function(a){
+      var cls=String(a.class||'car');
+      var key=(a.uid.indexOf('OBS/')===0)?a.uid:('CANON/'+cls);
+      return {
+        value: a.uid,
+        label: (groups[a.motion_group]||'素材')+' · '+cls+' · '+(a.display_name || a.uid),
+        sub: (Array.isArray(a.lwh)?a.lwh.map(function(n){return Number(n).toFixed(2);}).join(' × ')+' m':''),
+        thumb: '/api/assets/image?module=obj&kind=canon3d&key='+
+               encodeURIComponent(key)+'&file='+encodeURIComponent(a.uid)+'.glb'
+      };
+    });
+  }
+
+  function refreshDD(){
+    if(_loading) return;
+    _loading = true;
+    fetch('/api/taskclip/assets',{cache:'no-store'})
+      .then(function(r){return r.json()})
+      .then(function(v){
+        var list=(v.assets||[]);
+        if(!list.length){ if(!_cache.length) host.textContent='暂无可用 3D 素材'; return; }
+        _cache = list;
+        var items = buildItems(list.slice());
+        if(window.__objAssetDD && window.__objAssetDD.setItems){
+          window.__objAssetDD.setItems(items);
+        } else if(window.ThumbDropdown){
+          window.__objAssetDD = new window.ThumbDropdown(host, {
+            items: items, autoFirst: true,
+            placeholder: '选择 3D 素材',
+            onChange: function(val){ if(hid) hid.value=val; }
+          });
+          if(hid && window.__objAssetDD.getValue()) hid.value=window.__objAssetDD.getValue();
+        }
+      })
+      .catch(function(){ if(!_cache.length) host.textContent='素材库加载失败'; })
+      .finally(function(){ _loading = false; });
+  }
+
+  refreshDD();
+  host.addEventListener('click', function(){ refreshDD(); }, true);
+  setInterval(refreshDD, 60000);
 })();
  window.__openObjClipTask=function(job){currentJob=job;count=0;frame=0;try{localStorage.setItem('taskclip.job',job)}catch(e){}if(timer)clearInterval(timer);refresh();timer=setInterval(refresh,3000);panel.scrollIntoView({behavior:'smooth',block:'start'})};
 
@@ -18414,7 +18508,7 @@ window.__deleteServerTask=async function(job){
 <script src="/static/studio_blendkit.js?v=1.11.0"></script>
 <script src="/static/delivbrowse.js?v=1"></script>
 <script src="/static/delivjobs.js?v=3-export2"></script>
-<script src="/static/taskbatchdelete.js?v=10"></script>
+<script src="/static/taskbatchdelete.js?v=11"></script>
 <script src="/static/studio_asset_edit.js?v=1"></script>
 </body>
 </html>

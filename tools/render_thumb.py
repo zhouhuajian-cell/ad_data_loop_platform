@@ -59,8 +59,9 @@ def main():
     cam = bpy.data.objects.new("Cam", cam_data)
     sc.collection.objects.link(cam)
     sc.camera = cam
-    d = radius * 3.0
-    cam.location = (ctr.x - d * 0.75, ctr.y - d * 0.65, ctr.z + d * 0.55)
+    # CAM-ISO-FIX: 更接近侧视的等轴视角（减少长车透视变形）
+    d = radius * 3.2
+    cam.location = (ctr.x - d * 0.30, ctr.y - d * 0.90, ctr.z + d * 0.30)
     # 看向中心
     direction = ctr - cam.location
     rot_quat = direction.to_track_quat("-Z", "Y")
@@ -69,13 +70,13 @@ def main():
 
     # 灯光
     sun_data = bpy.data.lights.new("Sun", type="SUN")
-    sun_data.energy = 3.0
+    sun_data.energy = 1.6  # THUMB-LIGHT-FIX
     sun = bpy.data.objects.new("Sun", sun_data)
     sc.collection.objects.link(sun)
     sun.rotation_euler = (math.radians(50), 0, math.radians(30))
 
     fill_data = bpy.data.lights.new("Fill", type="AREA")
-    fill_data.energy = 200
+    fill_data.energy = 60  # THUMB-LIGHT-FIX
     fill_data.size = radius * 4
     fill = bpy.data.objects.new("Fill", fill_data)
     sc.collection.objects.link(fill)

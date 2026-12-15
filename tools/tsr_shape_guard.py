@@ -158,6 +158,74 @@ def footprint_guard(original, rendered, shape):
 
 
 
+def triangle_projection(image, box, direction, asset):
+    """Search full-length side profiles and intersect the three outer edges."""
+    x,y,r,b=np.rint(box).astype(int)
+    w,h=r-x,b-y
+    pad=max(4,round(min(w,h)*.22))
+    l,t=max(0,x-pad),max(0,y-pad)
+    roi=image[t:b+pad,l:r+pad]
+    gray=cv2.cvtColor(roi,cv2.COLOR_BGR2GRAY)
+    hsv=cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
+    red=(hsv[:,:,0]<16)|(hsv[:,:,0]>160)
+    strength=np.where(red,hsv[:,:,1],0).astype(np.float32)
+    down=direction=='down'
+    model=np.float32([[.5,1 if down else 0],[0,0 if down else 1],[1,0 if down else 1]])*[w-1,h-1]+[x-l,y-t]
+    lines=[]
+    for a,c in zip(model,np.roll(model,-1,axis=0)):
+        delta=c-a
+        normal=np.array([-delta[1],delta[0]])/np.linalg.norm(delta)
+        if np.dot(normal,a-model.mean(0))<0:
+            normal=-normal
+        offsets=np.linspace(-.16,.16,25)*min(w,h)
+        first,last=np.meshgrid(offsets,offsets)
+        f=np.linspace(.09,.91,38)
+        dis=first.reshape(-1,1)*(1-f)+last.reshape(-1,1)*f
+        coords=np.float32(a+delta*f[:,None]+dis[:,:,None]*normal)
+        def sample(img,step):
+            return cv2.remap(img,np.float32(coords+normal*step),None,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE).astype(float)
+        width=np.clip(min(w,h)*.04,1.2,5)
+        outer=sample(gray,1.5)
+        rim=sample(gray,-.7)
+        inner=sample(strength,-width*1.6)
+        values=np.clip(rim-outer,-20,65)+.30*np.clip(inner-sample(strength,1.5),-40,85)
+        score=values.mean(1)+.35*np.median(values,axis=1)-.65*np.abs(dis).mean(1)
+        idx=int(score.argmax())
+        if score[idx]<5:
+            return None
+        start=a+normal*first.flat[idx]
+        end=c+normal*last.flat[idx]
+        lines.append(np.cross([*start,1],[*end,1]))
+    corners=[]
+    for index,line in enumerate(lines):
+        vertex=np.cross(lines[index-1],line)
+        if abs(vertex[2])<1.e-6:
+            return None
+        corners.append(vertex[:2]/vertex[2])
+    pts=np.float32(corners)
+    if np.max(np.abs(pts-model)/[w,h])>.23:
+        return None
+    # Round the theoretical sharp tips like the physical plate.
+    mask=np.zeros(gray.shape,np.uint8)
+    cv2.fillConvexPoly(mask,np.int32(np.rint(pts)),1)
+    radius=max(1,round(.032*min(w,h)))
+    kernel=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*radius+1,2*radius+1))
+    mask=cv2.morphologyEx(mask,cv2.MORPH_OPEN,kernel)
+    u,v,d,e=cv2.boundingRect(mask)
+    target=[l+u,t+v,l+u+d,t+v+e]
+    if footprint_guard(box,target,'triangle'):
+        return None
+    cnt=max(cv2.findContours(np.uint8(asset[:,:,3]>127),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0],key=cv2.contourArea)
+    _,src=cv2.minEnclosingTriangle(cnt)
+    src=src.reshape(3,2)
+    idx=np.argmax(src[:,1]) if down else np.argmin(src[:,1])
+    base=np.delete(src,idx,axis=0)
+    src=np.float32([src[idx],*base[np.argsort(base[:,0])]])
+    matrix=cv2.getAffineTransform(src,np.float32(pts-[u,v]))
+    warped=cv2.warpAffine(asset,matrix,(d,e))
+    return target,warped,mask[v:v+e,u:u+d].astype(bool)
+
+
 def fit_face(image, box, asset, shape, with_mask=False):
     """Measure the face in a padded crop so the detector cannot clip its corners."""
     x,y,r,b = np.rint(box).astype(int)
@@ -211,6 +279,9 @@ def fit_face(image, box, asset, shape, with_mask=False):
         direction=source_triangle_orientation(image,box)
         if not direction:
             return None
+        projected=triangle_projection(image,box,direction,asset)
+        if projected:
+            return projected if with_mask else projected[:2]
         points=None
         red=((core[:,:,0]<15)|(core[:,:,0]>160))&(core[:,:,1]>32)&(core[:,:,2]>30)
         rcnt,_=cv2.findContours(red.astype(np.uint8),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
@@ -378,11 +449,20 @@ def fit_face(image, box, asset, shape, with_mask=False):
     inside = face.astype(bool)
     opaque = warped[:,:,3]>=240
     if shape=="triangle":
-        # Conform the rounded corners to the projected outline, not the
-        # rectangular texture bounds. Keep the metal lip on the camera image.
-        inside = inside & (warped[:,:,3]>32)
         if inside.sum()<.32*width*height:
             return None
+        # Use the physical face, including the apex, independently of texture alpha.
+        if not opaque.any():
+            return None
+        dist,ids=cv2.distanceTransformWithLabels(np.uint8(~opaque),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)
+        gaps=inside & ~opaque
+        if gaps.any():
+            if dist[gaps].max()>max(3.,.065*width):
+                return None
+            palette=np.zeros((int(ids.max())+1,4),np.uint8)
+            palette[ids[opaque]]=warped[opaque]
+            warped[gaps]=palette[ids[gaps]]
+        warped[inside,3]=255
         warped[~inside]=0
         return (target,warped,inside) if with_mask else (target,warped)
     missing = inside & ~opaque
@@ -464,3 +544,127 @@ def protect_neighbors(changed, placement, source, neighbors):
         if overlap.sum() > .04*changed.sum():
             return None
     return changed & ~protected
+
+
+def segment_face(image, box, shape, initial, texture, mode="normal", neighbors=()):
+    """Refine a single face by sampling normal profiles around its contour."""
+    x,y,r,b=box
+    h,w=initial.shape
+    span=min(h,w)
+    pad=max(2,min(6,round(.045*span)))
+    l,t=max(0,x-pad),max(0,y-pad)
+    roi=image[t:b+pad,l:r+pad]
+    gray=cv2.cvtColor(roi,cv2.COLOR_BGR2GRAY)
+    mask=np.zeros(gray.shape,np.uint8)
+    mask[y-t:b-t,x-l:r-l]=initial
+    contour=max(cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_NONE)[0],key=cv2.contourArea)
+    pts=contour.reshape(-1,2).astype(np.float32)
+    if len(pts)<16:
+        return None
+    radius=max(2,round(.045*span))
+    tangent=np.roll(pts,-radius,axis=0)-np.roll(pts,radius,axis=0)
+    normal=np.stack([-tangent[:,1],tangent[:,0]],axis=1)
+    normal/=np.maximum(1,np.linalg.norm(normal,axis=1,keepdims=True))
+    if np.mean(np.sum((pts-pts.mean(0))*normal,axis=1))<0:
+        normal*=-1
+    offsets=np.arange(-pad-1,pad+2,dtype=np.float32)
+    coords=pts[:,None,:]+normal[:,None,:]*offsets[None,:,None]
+    values=cv2.remap(gray,coords,None,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE).astype(float)
+    contrast=np.abs(values[:,2:]-values[:,:-2])
+    # Prefer the outer reflective edge to strokes printed within a sign.
+    score=contrast-2*np.abs(offsets[1:-1])+np.clip(values[:,1:-1]-values[:,2:],0,45)*.4
+    best=score.argmax(1)
+    shifts=np.where(score.max(1)>12,offsets[1:-1][best],0)
+    smooth=np.median(np.stack([np.roll(shifts,j) for j in range(-radius,radius+1)]),0)
+    boundary=pts+normal*np.clip(smooth+.55,-.55*pad,pad)[:,None]
+    face=np.zeros_like(mask)
+    cv2.fillPoly(face,[np.int32(np.rint(boundary))],1)
+    if not .76*mask.sum()<=face.sum()<=1.24*mask.sum():
+        face=mask
+    if shape=="triangle":
+        face=mask.copy()
+    if mode=="prior":
+        face=mask.copy()
+    elif mode=="outer":
+        face=cv2.dilate(cv2.bitwise_or(face,mask),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(3,3)))
+    else:
+        face=cv2.bitwise_or(face,mask)
+    if shape=='circle' and mode!="prior":
+        boundary=max(cv2.findContours(face,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_NONE)[0],key=cv2.contourArea)
+        ellipse=cv2.fitEllipse(boundary)
+        face.fill(0)
+        cv2.ellipse(face,ellipse,1,-1)
+    if shape=="triangle" and span<65:
+        # A retroreflective lip often lies 1–2 pixels outside the painted edge.
+        # Keep straight runs along the base, excluding poles and separate panels.
+        hsv=cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
+        band=cv2.dilate(face,np.ones((5,5),np.uint8))>0
+        white=band & (gray>max(75,np.percentile(gray[face>0],65))) & (hsv[:,:,1]<105)
+        base_down=face[face.shape[0]//4].sum()>face[3*face.shape[0]//4].sum()
+        rows=np.where(white.sum(axis=1)>.30*span)[0]
+        if len(rows):
+            limit=rows.min() if base_down else rows.max()
+            current=np.where(face.any(axis=1))[0]
+            delta=current.min()-limit if base_down else limit-current.max()
+            if 0<delta<=2:
+                dy=-int(delta) if base_down else int(delta)
+                face|=cv2.warpAffine(face,np.float32([[1,0,0],[0,1,dy]]),(face.shape[1],face.shape[0]))
+        nearby=(cv2.dilate(face,np.ones((3,3),np.uint8))>0)&white
+        face[nearby]=1
+    for a,c,d,e in neighbors:
+        face[max(0,round(c)-t):max(0,round(e)-t),max(0,round(a)-l):max(0,round(d)-l)]=0
+    if face.sum()<.9*mask.sum():
+        return None
+    if shape=='triangle':
+        hsv=cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
+        red=((hsv[:,:,0]<16)|(hsv[:,:,0]>160))&(hsv[:,:,1]>32)&(hsv[:,:,2]>28)
+        edge=(face>0)&(cv2.erode(face,np.ones((3,3),np.uint8),iterations=max(1,int(span*.12)))==0)
+        if red[edge].mean()<.075:
+            return None
+    # Propagate border colours only to newly segmented pixels.
+    canvas=np.zeros((*gray.shape,4),np.uint8)
+    canvas[y-t:b-t,x-l:r-l]=texture
+    seeds=(canvas[:,:,3]>=200)&(mask>0)
+    if not seeds.any():
+        return None
+    _,ids=cv2.distanceTransformWithLabels(np.uint8(~seeds),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)
+    colors=np.zeros((int(ids.max())+1,4),np.uint8)
+    colors[ids[seeds]]=canvas[seeds]
+    fill=(face>0)&~seeds
+    canvas[fill]=colors[ids[fill]]
+    if shape=='triangle':
+        # A yellow backing can be visible beyond the printed red outline.
+        # Extend the printed rim along the three edges, not the backing.
+        hsv=cv2.cvtColor(canvas[:,:,:3],cv2.COLOR_BGR2HSV)
+        red=((hsv[:,:,0]<14)|(hsv[:,:,0]>165))&(hsv[:,:,1]>75)&seeds
+        if red.sum()>.08*face.sum():
+            edge=(face>0)&(cv2.erode(face,np.ones((3,3),np.uint8),iterations=max(1,round(.035*span)))==0)
+            canvas[edge,:3]=np.median(canvas[red,:3],axis=0)
+    canvas[:,:,3]=face*255
+    u,v,d,e=cv2.boundingRect(face)
+    if mode=='prior':
+        return box,canvas[y-t:b-t,x-l:r-l].copy(),face[y-t:b-t,x-l:r-l].astype(bool)
+    return [l+u,t+v,l+u+d,t+v+e],canvas[v:v+e,u:u+d].copy(),face[v:v+e,u:u+d].astype(bool)
+
+
+def color_profile(bgr, mask=None):
+    h,s,v=cv2.split(cv2.cvtColor(bgr,cv2.COLOR_BGR2HSV))
+    valid=(v>25) if mask is None else mask
+    saturated=(s>55)&valid
+    return np.array([np.count_nonzero(saturated&region) for region in
+                     ((h<15)|(h>160),(h>90)&(h<140),(h>=15)&(h<=40))])/max(1,valid.sum())
+
+
+@lru_cache(maxsize=4096)
+def asset_profile(path):
+    image=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+    return color_profile(image[:,:,:3],image[:,:,3]>128)
+
+
+def rank_candidates(image, box, candidates, shape):
+    x,y,r,b=map(round,box)
+    profile=color_profile(image[y:b,x:r])
+    if shape=='triangle':
+        # A triangle printed on the wrong backing is not a warning plate.
+        return sorted(candidates,key=lambda pair:-asset_profile(pair[1])[0])
+    return sorted(candidates,key=lambda pair:float(np.abs(asset_profile(pair[1])-profile).sum()))

@@ -420,7 +420,7 @@ if __name__ == "__main__":
 # ---------------------------------------------------------------------------
 def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
                   jpeg_quality=60, pad_ratio=1.04, debug=False,
-                  feather_ratio=0.0, refine_circle=True):
+                  feather_ratio=0.0, refine_circle=True, fit_mode="normal", neighbors=()):
     """严格按 6 步执行一次标牌替换。
 
     orig_bgr   原图（不会被修改）
@@ -466,6 +466,12 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
         if fitted is None:
             info['reason'] = 'face_geometry_unverified'
             return orig_bgr, info
+        from tsr_shape_guard import segment_face
+        if fit_mode!="prior" or normalize_shape(dst_shape)!="circle":
+            fitted=segment_face(orig_bgr,fitted[0],normalize_shape(dst_shape),fitted[2],fitted[1],fit_mode,neighbors)
+        if fitted is None:
+            info['reason']='face_or_front_unverified'
+            return orig_bgr,info
         (nx1,ny1,nx2,ny2), aligned, measured = fitted
         rinfo = {'refined': True, 'method': 'contour_fit'}
     else:
@@ -597,8 +603,9 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
         textured = np.clip(asset_bgr3.astype(np.float32)+grain[:,:,None]*.65,0,255)
         blended_roi[measured] = textured[measured]
         soft[measured] = 1
+        info['fit_mode']=fit_mode
         info['face_pixels'] = int(measured.sum())
-        info['uncovered_pixels'] = int(np.count_nonzero(soft[measured]<1))
+
         info['face_hull'] = cv2.convexHull(cv2.findNonZero(np.uint8(measured))).reshape(-1,2).tolist()
     mask_roi = (soft * 255).astype(np.uint8)
     info["steps"].append({"step": 5, "name": "narrow_blend", "ksize": _k})
@@ -688,13 +695,21 @@ def run_pipeline6(orig_bgr, yolo_bbox, asset_rgba, dst_shape,
             info['reason']='residual_bright_rim'
             return orig_bgr,info
     if fitted:
-        # A physical rim has a short optical transition, following each
-        # projected side rather than a rectangular texture boundary.
-        dist=cv2.distanceTransform(np.pad(np.uint8(measured),1),cv2.DIST_L2,5)[1:-1,1:-1]
-        width_px=np.clip(_side*.014,1.,2.4)
-        weight=np.clip((dist+.35)/(width_px+1.),0,1)
-        weight[~measured]=0
-        final_roi=np.uint8(np.rint(final_roi*weight[:,:,None]+bg_roi*(1-weight[:,:,None])))
+        depth=cv2.distanceTransform(np.pad(np.uint8(measured),1),cv2.DIST_L2,5)[1:-1,1:-1]
+        weight=np.clip((depth+.35)/(1+np.clip(_side*.014,1.,2.4)),0,1)
+        if fit_mode!="prior" or normalize_shape(dst_shape)!="circle":
+            weight[~measured]=0
+        if normalize_shape(dst_shape)=='triangle':
+            weight[measured]=np.maximum(weight[measured],.90)
+        for left,top,right,bottom in neighbors:
+            weight[max(0,round(top)-ny1):max(0,round(bottom)-ny1),
+                   max(0,round(left)-nx1):max(0,round(right)-nx1)]=0
+        info['uncovered_pixels']=int(np.count_nonzero(measured & (weight==0)))
+        if info['uncovered_pixels']:
+            info['reason']='neighbor_overlap'
+            return orig_bgr,info
+        weight=weight[:,:,None]
+        final_roi=np.uint8(np.rint(weight*final_roi+(1-weight)*bg_roi))
     out = orig_bgr.copy()
     out[ny1:ny2, nx1:nx2] = final_roi
     info["ok"] = True

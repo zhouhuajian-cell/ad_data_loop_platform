@@ -3000,7 +3000,8 @@ class H(BaseHTTPRequestHandler):
                                 info["country"] = job.split("_")[0]
                         if a.get("objects"):
                             ob = a["objects"][0]
-                            info.setdefault("pin_class", ob.get("class") or "")
+                            # PIN-CLASS-NO-INFER: pin_class 只表示用户指定，不拿标注类别冒充
+                            info.setdefault("rendered_class", ob.get("class") or "")
                             info.setdefault("renderer", ob.get("renderer") or "")
                     except Exception:
                         pass
@@ -3038,9 +3039,17 @@ class H(BaseHTTPRequestHandler):
                                     _mod = json.load(open(_sf, encoding="utf-8")).get("module", "")
                                 except Exception:
                                     pass
+                            # JOBLIST-SOURCE: 带上源数据目录，任务表「数据路径」列才有值
+                            _src = ""
+                            _tf = os.path.join(dp, "task.json")
+                            if os.path.isfile(_tf):
+                                try:
+                                    _src = json.load(open(_tf, encoding="utf-8")).get("source", "") or ""
+                                except Exception:
+                                    _src = ""
                             jobs.append({"job": tag, "id": tag, "label": tag,
                                          "module": _mod or "TSR",
-                                         "n": n, "mtime": int(os.path.getmtime(dp))})
+                                         "n": n, "mtime": int(os.path.getmtime(dp)), "source": _src})
                 # 也扫共享导出目录
                 ed = "/mnt/Data_Platform/zhj_datasim"
                 if os.path.isdir(ed):
