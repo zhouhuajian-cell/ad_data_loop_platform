@@ -3442,7 +3442,13 @@ pipe = SignRealismPipeline(cfg)`;
         R.dir=info.dir;R.items=(result.items||[]).filter(function(x){return !!x.composed});
         if(!R.items.length){txt('wrCount','该任务没有可显示的仿真结果');return [];}
         var bs=document.getElementById('tsrBatch2'),fs=document.getElementById('tsrFrame2');
-        if(bs&&Array.from(bs.options).some(function(o){return o.value===job;}))bs.value=job;
+        if(bs){
+          if(!Array.from(bs.options).some(function(o){return o.value===job;})){
+            var selectedJob=document.createElement('option');selectedJob.value=job;
+            selectedJob.textContent=job;bs.appendChild(selectedJob);
+          }
+          bs.value=job;
+        }
         if(fs){fs.replaceChildren();R.items.forEach(function(it,i){var opt=document.createElement('option');opt.value=String(i);opt.textContent=it.stem;fs.appendChild(opt);});fs.onchange=function(){showInViewport(Number(this.value));};}
         txt('tsrFrameCount',R.items.length+' 可播放');
         renderResult();return R.items;
@@ -9173,7 +9179,10 @@ pipe = SignRealismPipeline(cfg)`;
   }
 
   /* 从服务端同步（补全 n 和 label） */
+  var taskListSyncBusy=false;
   async function sync(){
+    if(taskListSyncBusy || document.hidden)return;
+    taskListSyncBusy=true;
     try {
       var r = await fetch('/api/tsr/job_list', {cache: 'no-store'});
       var d = await r.json();
@@ -9194,7 +9203,7 @@ pipe = SignRealismPipeline(cfg)`;
       });
       save();
       renderTable();
-    } catch (e) {}
+    } catch (e) {} finally { taskListSyncBusy=false; }
   }
 
   /* 在任务中心渲染任务 ID 表（已由 JOB-INFO-FULL 接管） */
@@ -9325,7 +9334,7 @@ pipe = SignRealismPipeline(cfg)`;
 
   load();
   setInterval(sync, 6000);
-  setInterval(renderTable, 2000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)sync();});
 
   window.__JOB_REG = REG;
   window.__jobRegister = register;
@@ -9748,11 +9757,6 @@ pipe = SignRealismPipeline(cfg)`;
   async function showSim(job){
     CUR_DET = null;
     setMode('sim');
-    var sel = $('jobPickSel');
-    if (sel) {
-      var found = [...sel.options].some(function(o){ return o.value === job; });
-      if (found) { sel.value = job; sel.dispatchEvent(new Event('change')); return; }
-    }
     if (window.__tsrLoadResult) await window.__tsrLoadResult(job);
   }
 
@@ -10443,6 +10447,7 @@ pipe = SignRealismPipeline(cfg)`;
       '<td style="color:#5C6675;font-family:monospace;font-size:9px" title="' + (path||'') + '">' + (path || '-') + '</td>' +
       '<td style="text-align:right;padding-right:5px;white-space:nowrap">' +
         '<button class="tfView" data-job="' + k + '" style="background:#1F6FEB;color:#fff;border:0;border-radius:3px;padding:1px 5px;font-size:9px;cursor:pointer">查看</button>' +
+        '<a class="tfDist" href="/tsr_dataset?job=' + encodeURIComponent(k) + '" target="_blank" style="background:#238636;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;text-decoration:none;margin-left:2px">分布</a>' +
         '<button class="tfDel" data-job="' + k + '" style="background:transparent;color:#5C6675;border:1px solid #2A323D;border-radius:3px;padding:1px 4px;font-size:9px;cursor:pointer;margin-left:2px">删</button>' +
       '</td></tr>';
   }
@@ -10930,12 +10935,13 @@ pipe = SignRealismPipeline(cfg)`;
         '<td class="jt-path" data-task-copy="'+htmlEsc(path)+'" title="'+htmlEsc(path||'-')+'">'+htmlEsc(path||'-')+'</td>' +
         '<td class="jt-act">' +
           '<button class="jt-view" data-job="'+k+'">\u67e5\u770b</button>' +
+          '<a class="jt-dist" href="/tsr_dataset?job='+encodeURIComponent(k)+'" target="_blank" style="margin-left:3px;background:#238636;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;text-decoration:none">\u5206\u5e03</a>' +
           '<button class="jt-del" data-job="'+k+'">\u5220</button>' +
         '</td></tr>';
     }).join('');
 
     var searchSelection=tools?tools.selection():null;
-    box.innerHTML =
+    var tableHtml =
       '<div class="jt-head">' +
         '<span class="jt-title">\u4efb\u52a1\u8bb0\u5f55</span>' +
         '<span class="jt-count">'+(searchQuery.trim()?'匹配 '+keys.length+' / '+totalRecords:'共 '+totalRecords+' 个')+'</span>' +
@@ -10954,6 +10960,33 @@ pipe = SignRealismPipeline(cfg)`;
         '<th>\u6307\u5b9a\u6807\u724c</th><th>\u521b\u5efa\u65f6\u95f4</th><th>\u8017\u65f6</th>' +
         '<th>\u8fdb\u5ea6</th><th>\u4ea7\u51fa</th><th>\u6570\u636e\u8def\u5f84</th><th></th>' +
       '</tr></thead><tbody>'+(rows||'<tr><td colspan="11" style="text-align:center;color:#94a3b8">'+(searchQuery.trim()?'没有匹配的任务':'暂无任务记录')+'</td></tr>')+'</tbody></table>';
+    // Keep existing buttons and search input alive while progress changes.
+    // Replacing the entire table can remove a button between pointerdown and click.
+    var oldBody=box.querySelector('tbody'), oldSearch=box.querySelector('[data-task-search]');
+    var sameModule=!tools || (oldSearch && oldSearch.getAttribute('data-search-module')===module);
+    if (!oldBody || !sameModule) {
+      box.innerHTML=tableHtml;
+    } else {
+      var holder=document.createElement('template');holder.innerHTML=tableHtml;
+      var fresh=holder.content, newBody=fresh.querySelector('tbody');
+      var count=box.querySelector('.jt-count'), newCount=fresh.querySelector('.jt-count');
+      if(count && newCount && count.textContent!==newCount.textContent)count.textContent=newCount.textContent;
+      var byJob=new Map();
+      Array.prototype.forEach.call(oldBody.rows,function(row){var btn=row.querySelector('.jt-view');if(btn)byJob.set(btn.dataset.job,row);});
+      var newRows=Array.from(newBody.rows);
+      newRows.forEach(function(next,i){
+        var btn=next.querySelector('.jt-view'), row=btn&&byJob.get(btn.dataset.job);
+        if(row){
+          byJob.delete(btn.dataset.job);
+          var nextCells=Array.from(next.cells);
+          for(var j=0;j<nextCells.length-1;j++){
+            if(row.cells[j].outerHTML!==nextCells[j].outerHTML)row.cells[j].replaceWith(nextCells[j]);
+          }
+        } else row=next;
+        if(oldBody.rows[i]!==row)oldBody.insertBefore(row,oldBody.rows[i]||null);
+      });
+      while(oldBody.rows.length>newRows.length)oldBody.deleteRow(oldBody.rows.length-1);
+    }
     if(tools)tools.restore(box,searchSelection);
     // FLICKER-GUARD: 恢复滚动位置，避免每次轮询跳回顶部
     try{box.scrollTop = _keepScroll;}catch(e){}
@@ -10964,7 +10997,7 @@ pipe = SignRealismPipeline(cfg)`;
       bar.id = 'jrBar';
       box.parentElement.insertBefore(bar, box.nextSibling);
     }
-    bar.innerHTML =
+    var barHtml =
       '<button class="jt-pg" data-d="-1">\u4e0a\u4e00\u9875</button>' +
       '<span class="jt-pgv">'+ (PAGE.p+1) +' / '+ tp +' &nbsp;('+ keys.length +')</span>' +
       '<button class="jt-pg" data-d="1">\u4e0b\u4e00\u9875</button>' +
@@ -10974,6 +11007,7 @@ pipe = SignRealismPipeline(cfg)`;
           return '<option value="'+x+'"'+(x===PAGE.size?' selected':'')+'>'+x+' \u6761/\u9875</option>';
         }).join('') +
       '</select>';
+    if(bar.__taskBarHtml!==barHtml){bar.innerHTML=barHtml;bar.__taskBarHtml=barHtml;}
 
     var _t = box.querySelector('table');
     if (_t) {
@@ -18125,7 +18159,7 @@ window.ThumbDropdown = function(container, opts){
 (function(){
   var busy=false;
   async function sync(){
-    if(busy)return; busy=true;
+    if(busy||document.hidden)return; busy=true;
     try{
       async function fetchTasks(url){
         try{
@@ -18165,30 +18199,15 @@ window.ThumbDropdown = function(container, opts){
         reg.phase=phase;reg.n=output;reg.error=t.error||'';
         window.__PROG_CACHE[t.job]={phase:phase,total:Number(t.frames)||0,done:n,error:t.error||''};
       });
-      // TASKREG-GC: 服务器已不存在的任务从本地注册表回收（防止删除后记录残留）
-      try{
-        var alive={};
-        tasks.forEach(function(t){ if(t&&t.job) alive[t.job]=1; });
-        var removed=0;
-        Object.keys(window.__JOB_REG||{}).forEach(function(k){
-          var r=window.__JOB_REG[k];
-          if(!r) return;
-          if(alive[k]) return;
-          var st=Number(r.started)||0;
-          if(st && (Date.now()-st) < 60000) return;
-          if(r.phase==='running') return;
-          delete window.__JOB_REG[k];
-          if(window.__JOB_MOD) delete window.__JOB_MOD[k];
-          if(window.__PROG_CACHE) delete window.__PROG_CACHE[k];
-          removed++;
-        });
-        if(removed){ changed=true; console.log('[TASKREG-GC] 回收 '+removed+' 条已删除任务记录'); }
-      }catch(e){}
+      // These feeds are paginated and can fail independently. Their union is
+      // not an authoritative list of every task, so absence must not delete a
+      // record that was supplied by the TSR job list or another channel.
       try{if(changed)localStorage.setItem('psim.jobs',JSON.stringify(window.__JOB_REG));}catch(e){}
       if(changed&&window.__jtRender)window.__jtRender();
     }catch(e){console.warn('[GND task sync]',e)}finally{busy=false}
   }
   window.__syncGndTasks=sync;setTimeout(sync,1000);setInterval(sync,10000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)sync();});
 })();
 </script>
 <script>/* GND-CLIP-TASK-UI */

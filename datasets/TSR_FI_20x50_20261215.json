@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "dataset_id": "TSR_FI_20x50_20261215",
+  "name": "芬兰 TSR 跨形状仿真 20类×50",
+  "module": "tsr",
+  "country": "FI",
+  "task": {
+    "one_task_one_dataset": true,
+    "type": "TSR 仿真",
+    "counting_unit": "per_sign",
+    "counting_unit_zh": "按牌计数：每替换 1 块标牌消耗对应类别 1 张配额；一帧多牌分别计数",
+    "total_targets": 1000,
+    "quota_per_class": 50,
+    "target_frames_approx": 1000,
+    "created": "2026-12-15",
+    "note": "一个任务就是一个数据集；本 JSON 随任务保存为 dataset.json，供任务记录里查看"
+  },
+  "render": {
+    "engine": "tsr_crossshape_v9",
+    "erase": "LaMa（旧牌真实轮廓联合擦除，只按 erase_mask 回贴，1px 羽化）",
+    "degrade": "v9 基线：关闭 PSF/YUV420/JPEG/噪声，仅全局亮度 P10~P90 + 全局色温偏移",
+    "perspective": "rect/square 且 >50px 时用旧牌四角一步 warpPerspective；圆形不旋转",
+    "global_align": "LAB 全局亮度范围 + 全局增益 + 全局 a/b 色温偏移（不做空间光照场）"
+  },
+  "priority": {
+    "P1": "同形状替换（圆→圆、方/矩形→方/矩形、正三角→正三角）：0 擦除或最小擦除",
+    "P2": "高覆盖率跨形状（覆盖率 >= 0.85，如圆→方/矩形、方/矩形→圆）",
+    "P3": "低覆盖率跨形状：仅配额凑不齐时兜底（默认跳过，避免大面积擦除糊斑）",
+    "coverage_gate": 0.85
+  },
+  "base_library": {
+    "roots": [
+      "/mnt/to_label_new/05_tlts/待送标/result/芬兰(FI)-已仿真/day_2212",
+      "/mnt/to_label_new/05_tlts/待送标/result/芬兰(FI)-已仿真/night_3959"
+    ],
+    "frames_total": 1628,
+    "census_note": "day_2212 612 帧的真实可用牌位来自已跑任务（609 个）；night_3959 按候选框规模比例推算，正式跑前可再扫描校验"
+  },
+  "census": {
+    "day_2212": {
+      "frames": 612,
+      "usable_slots": 609,
+      "shapes": {
+        "circle": 365,
+        "square": 120,
+        "rect": 18,
+        "triangle_up": 88,
+        "triangle_down": 18
+      }
+    },
+    "library_estimate": {
+      "usable_slots": 1696,
+      "shapes": {
+        "circle": 1017,
+        "square_rect": 384,
+        "triangle_up": 245,
+        "triangle_down": 50
+      }
+    }
+  },
+  "shape_distribution": {
+    "circle": 750,
+    "rect_or_square": 100,
+    "triangle_up": 150,
+    "triangle_down": 0
+  },
+  "shape_distribution_zh": "圆形 15 类 × 50 = 750；方/矩形 2 类 × 50 = 100；正三角 3 类 × 50 = 150；倒三角 0。需求与可用牌位（圆 1017 / 方矩形 384 / 正三角 245）相比均有约 60% 以上余量，P1 同形即可凑齐，不需要低覆盖跨形状。",
+  "distribution_description": "本数据集共 20 类 × 50 张 = 1000 个标牌替换目标（按牌计数）。形状分布：圆形 750（75%）、方/矩形 100（10%）、正三角 150（15%）、倒三角 0。选类规则：从日间 612 帧实际可用牌位中出现频次最高且形状供给充足的类别中选取，排除倒三角让行牌（供给仅约 50 个，无余量）。调度规则：P1 同形状优先（圆换圆、方换方、正三角换正三角）；P2 高覆盖跨形状（≥0.85，圆与方/矩形互换成对）作为兜底；P3 低覆盖组合默认不启用。计数口径：按牌计数，一帧多牌各计 1 张。",
+  "classes": [
+    {"index": 1,  "class": "prohibition_no_entry", "label_zh": "禁止驶入（红底横杠）", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/prohibition_no_entry.png"},
+    {"index": 2,  "class": "finland_road_sign_c17", "label_zh": "禁止驶入方向（C17）", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_c17.png"},
+    {"index": 3,  "class": "ax_road_sign_f15", "label_zh": "奥兰群岛圆形禁令牌 F15（AX）", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "AX/ax_road_sign_f15.png"},
+    {"index": 4,  "class": "finland_road_sign_331_before_1995", "label_zh": "331 禁止驶入方向（1995 前旧版）", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_331_before_1995.png"},
+    {"index": 5,  "class": "finland_road_sign_331_1995_2020", "label_zh": "331 禁止驶入方向（1995-2020）", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_331_1995_2020.png"},
+    {"index": 6,  "class": "finland_road_sign_d10_80", "label_zh": "最低限速 80", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_d10_80.png"},
+    {"index": 7,  "class": "mandatory_keep_right", "label_zh": "靠右行驶", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/mandatory_keep_right.png"},
+    {"index": 8,  "class": "mandatory_turn_right", "label_zh": "右转", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/mandatory_turn_right.png"},
+    {"index": 9,  "class": "finland_road_sign_d1_6_2", "label_zh": "指令牌 D1.6.2", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_d1_6_2.png"},
+    {"index": 10, "class": "mandatory_go_straight", "label_zh": "直行", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/mandatory_go_straight.png"},
+    {"index": 11, "class": "mandatory_turn_left", "label_zh": "左转", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/mandatory_turn_left.png"},
+    {"index": 12, "class": "finland_road_sign_d11_80", "label_zh": "指令牌 D11.80", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_d11_80.png"},
+    {"index": 13, "class": "finland_road_sign_d11_60", "label_zh": "指令牌 D11.60", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_d11_60.png"},
+    {"index": 14, "class": "finland_road_sign_d1_4_2", "label_zh": "指令牌 D1.4.2", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_d1_4_2.png"},
+    {"index": 15, "class": "finland_road_sign_d10_70", "label_zh": "最低限速 70", "shape_family": "circle", "shape": "circle", "quota": 50, "material": "FI/finland_road_sign_d10_70.png"},
+    {"index": 16, "class": "finland_road_sign_e26_h25_b_fi_sv_except_for_access", "label_zh": "信息牌 E26（除通行外；芬兰语/瑞典语）", "shape_family": "rect_or_square", "shape": "rect", "quota": 50, "material": "FI/finland_road_sign_e26_h25_b_fi_sv_except_for_access.png"},
+    {"index": 17, "class": "finland_road_sign_e19_2", "label_zh": "隧道信息牌 E19.2", "shape_family": "rect_or_square", "shape": "rect", "quota": 50, "material": "FI/finland_road_sign_e19_2.png"},
+    {"index": 18, "class": "warning_children", "label_zh": "注意儿童", "shape_family": "triangle_up", "shape": "triangle", "quota": 50, "material": "FI/warning_children.png"},
+    {"index": 19, "class": "warning_crossroad", "label_zh": "注意交叉路口", "shape_family": "triangle_up", "shape": "triangle", "quota": 50, "material": "FI/warning_crossroad.png"},
+    {"index": 20, "class": "finland_road_sign_142_1995_2020", "label_zh": "道路施工警告（142，1995-2020）", "shape_family": "triangle_up", "shape": "triangle", "quota": 50, "material": "FI/finland_road_sign_142_1995_2020.png"}
+  ]
+}

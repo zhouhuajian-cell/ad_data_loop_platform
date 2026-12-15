@@ -53,7 +53,7 @@ def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
     raw = (job or '').strip()
     # DEL-FIX: 容忍前端传入 walk_ 前缀（TSR 目录名带前缀）
     job = re.sub(r'^walk_', '', raw)
-    if not re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9]*_\d{8}_\d{6}(?:_[A-Za-z0-9]+)?|[0-9a-f]{10}|obj3d_[0-9a-f]{10})', job):
+    if not re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9]*_\d{8}(?:_\d{6})?(?:_[A-Za-z0-9]+)?|[0-9a-f]{10}|obj3d_[0-9a-f]{10})', job):
         if re.fullmatch(r'task_[0-9a-f]{16}', job):
             msg = '这是数据批次链接不是任务；请删除对应的 objtask_/gndtask_ 任务'
         elif raw and raw == job:

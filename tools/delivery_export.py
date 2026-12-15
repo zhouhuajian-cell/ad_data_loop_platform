@@ -80,6 +80,25 @@ def sign_attributes(obj,country=None):
  prohibits={'prohibition_no_right','prohibition_no_left','prohibition_no_u_turn','prohibition_no_entry','prohibition_no_trucks','prohibition_no_overtaking'}
  if cls in shapes:return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
  if cls in prohibits:return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
+ # TSR-FAMILY-MAP: 按素材类别族映射语义（芬兰 A=警告/B=让行/C=禁令/D=指令/E,F=指路；
+ # 旧编号 1xx=警告、3xx=禁令、4xx=指令）——依据 Väylävirasto 对照表
+ # （142=A11 Tietyö、231=B5 让行、331=C17 禁止驶入、d1_*/d10_* 为 D 指令）；
+ # 指路/编号牌按真实标注里出现的 OTHER，不猜成限速牌。
+ if cls.startswith('warning_'):
+  return {'shape':shape,'firstAttribute':'WARNING','semanticClass':cls}
+ if cls.startswith('prohibition_'):
+  return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
+ if cls.startswith('mandatory_'):
+  return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
+ m=re.match(r'finland_road_sign_([0-9]+|[a-z])',cls)
+ if m:
+  k=m.group(1)
+  if k[0]=='1' or k=='a':return {'shape':shape,'firstAttribute':'WARNING','semanticClass':cls}
+  if k[0]=='3' or k=='c':return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
+  if k[0]=='4' or k=='d':return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ if cls.startswith(('ax_road_sign','FI_','FI_road_','FI_ax_','kevyen_','land_road_sign','road_sign')):
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
  raise ValueError('素材缺少可核实的交付语义，不能默认当成限速牌：'+cls)
 
 def export_tsr_frame(job,ann_path,out):
@@ -184,7 +203,20 @@ def export_gnd_frame(job,ann_path,out,ctx):
 
 def export_job(module,job_dir,out_root,limit=0):
  if module not in ('obj','tsr','gnd'):raise ValueError('unknown module')
- job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir);base=os.path.join(os.path.abspath(out_root),module.upper());os.makedirs(base,exist_ok=True)
+ job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir)
+ # NODELETE-PUBLISH: 用户给路径可能已带模块名（.../zhj_datasim/TSR），不再重复拼 TSR/TSR
+ _abs=os.path.abspath(out_root)
+ base=_abs if os.path.basename(_abs).upper()==module.upper() else os.path.join(_abs,module.upper())
+ os.makedirs(base,exist_ok=True)
+ # NODELETE-PUBLISH: 探测共享盘是否允许 rename/delete（CIFS 只写共享会拒绝）
+ _nodelete=False
+ try:
+  _p=os.path.join(base,'.probe_'+str(os.getpid()));open(_p,'wb').write(b'x')
+  try:os.replace(_p,_p+'_r')
+  except OSError:_nodelete=True
+  try:os.remove(_p+('' if _nodelete else '_r'))
+  except OSError:pass
+ except OSError:_nodelete=True
  files=sorted(glob.glob(os.path.join(job_dir,'annotations','*.json')))
  rendered_manifest=os.path.join(job_dir,'trajectory_manifest.json')
  if module in ('obj','gnd') and os.path.isfile(rendered_manifest):
@@ -193,6 +225,14 @@ def export_job(module,job_dir,out_root,limit=0):
  if limit:files=files[:limit]
  if not files:raise ValueError('无逐帧标注，不能导出空包')
  stage=tempfile.mkdtemp(prefix='.'+job+'-',dir=base);records=[];errors=[];ctx=None
+ _final_target=None
+ if _nodelete:
+  # NODELETE-PUBLISH: 不能 rename/delete 时直接写到最终目录（新目录避免覆盖冲突）
+  _final_target=os.path.join(base,job)
+  if os.path.exists(_final_target):_final_target+='_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns()%1000000)
+  try:shutil.rmtree(stage)
+  except OSError:pass
+  os.makedirs(_final_target,exist_ok=True);stage=_final_target
  try:
   if module=='obj':
    m=read_json(os.path.join(job_dir,'trajectory_manifest.json'));source=m['source_clip'];packet=os.path.join(stage,os.path.basename(source));os.makedirs(packet)
@@ -211,18 +251,25 @@ def export_job(module,job_dir,out_root,limit=0):
   report={'schema':2,'module':module,'job':job,'complete':len(records)==len(files) and not bool(limit),'subset_export':bool(limit),'frames_expected':len(files),'frames_exported':len(records),'errors':errors,'frames':records,'training_eligible':False,'note':'Dataset export correctness does not replace annotation/appearance review. Original LiDAR contains no synthetic returns.'}
   save_json(os.path.join(stage,'export_manifest.json'),report)
   if errors:
-   fail=os.path.join(base,job+'_export_errors_'+str(time.time_ns())+'.json');save_json(fail,report);shutil.rmtree(stage)
+   fail=os.path.join(base,job+'_export_errors_'+str(time.time_ns())+'.json');save_json(fail,report)
+   try:shutil.rmtree(stage)
+   except OSError:pass
    return {'ok':False,'module':module,'job':job,'count':len(records),'total':len(files),'error':'导出校验失败，未发布不完整数据包','failure_report':fail,'failures':errors[:10]}
   if module=='obj':
    # Preserve the original optional context without modifying source content.
    video=os.path.join(source,'sensor_video_result')
    if os.path.isdir(video):shutil.copytree(video,os.path.join(packet,'sensor_video_result'))
-  target=os.path.join(base,job)
-  if os.path.exists(target):target+='_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns()%1000000)
-  os.replace(stage,target)
+  if _final_target is not None:
+   target=_final_target
+  else:
+   target=os.path.join(base,job)
+   if os.path.exists(target):target+='_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns()%1000000)
+   os.replace(stage,target)
   return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':False,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
  except BaseException:
-  if os.path.isdir(stage):shutil.rmtree(stage)
+  if os.path.isdir(stage):
+   try:shutil.rmtree(stage)
+   except OSError:pass
   raise
 
 

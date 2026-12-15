@@ -155,6 +155,41 @@ def _delivery_root_ok(real):
     return any(real == r or real.startswith(r + os.sep) for r in ("/data", "/mnt"))
 
 
+_TSR_SRC_CACHE = {}
+
+
+def _tsr_relocate_src(frame):
+    """TSR-SRC-RELOCATE: 源图被搬到新目录后按文件名找回（待送标重组）。
+    缓存命中 10 分钟，避免每次都遍历网盘。"""
+    if not frame:
+        return ""
+    import time as _t
+    hit = _TSR_SRC_CACHE.get(frame)
+    if hit and _t.time() - hit[1] < 600:
+        return hit[0]
+    roots = ["/mnt/to_label_new/05_tlts/overseas_tsr",
+             "/mnt/to_label_new/05_tlts/待送标/仿真",
+             "/mnt/to_label_new/05_tlts/待送标/result"]
+    found = ""
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        base_depth = root.count(os.sep)
+        for dp, dn, fn in os.walk(root):
+            if dp.count(os.sep) - base_depth > 4:
+                dn[:] = []
+                continue
+            if frame in fn:
+                found = os.path.join(dp, frame)
+                break
+        if found:
+            break
+    _TSR_SRC_CACHE[frame] = (found, _t.time())
+    if len(_TSR_SRC_CACHE) > 5000:
+        _TSR_SRC_CACHE.clear()
+    return found
+
+
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
     if os.path.exists(CONFIG_PATH):
@@ -3022,6 +3057,78 @@ class H(BaseHTTPRequestHandler):
 
             return self._send(200, info)
 
+        if u.path == "/api/tsr/dataset":
+            job = (q.get("job") or [""])[0]
+            d = os.path.join(TSR_OUT_DIR, "walk_" + job)
+            out = {}
+            for name in ("dataset.json", "distribution_stats.json"):
+                p = os.path.join(d, name)
+                if os.path.isfile(p):
+                    try:
+                        out[name] = json.load(open(p, encoding="utf-8"))
+                    except Exception:
+                        pass
+            if not out:
+                return self._send(404, {"error": "no dataset files"})
+            return self._send(200, out)
+
+        if u.path == "/api/tsr/dataset/thumb":
+            rel = (q.get("material") or [""])[0].replace("\\", "/")
+            root = os.path.realpath(load_config().get("tsr_library") or DEFAULT_TSR_LIBRARY)
+            p = os.path.realpath(os.path.join(root, rel))
+            if not p.startswith(root + os.sep) or not os.path.isfile(p):
+                return self._send(404, {"error": "not found"})
+            return self._send_image(int((q.get("max") or ["140"])[0]))(p)
+
+        if u.path == "/tsr_dataset":
+            import html as _html
+            job = (q.get("job") or [""])[0]
+            d = os.path.join(TSR_OUT_DIR, "walk_" + job)
+            try:
+                ds = json.load(open(os.path.join(d, "dataset.json"), encoding="utf-8"))
+                st = json.load(open(os.path.join(d, "distribution_stats.json"), encoding="utf-8"))
+            except Exception:
+                body = "<h2 style='font-family:sans-serif'>该任务没有数据集分布信息</h2>".encode("utf-8")
+                self.send_response(404); self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+            classes = ds.get("classes", []); by = st.get("by_class", {})
+            total = sum(int(by.get(c.get("class"), 0)) for c in classes) or 1
+            colors = ["#3B82F6","#22C55E","#F59E0B","#EF4444","#A855F7","#06B6D4","#EC4899","#84CC16","#F97316","#6366F1","#14B8A6","#EAB308","#8B5CF6","#0EA5E9","#F43F5E","#10B981","#D97706","#7C3AED","#059669","#DC2626"]
+            segs = []; acc = 0
+            for i, c in enumerate(classes):
+                n = int(by.get(c.get("class"), 0))
+                if not n: continue
+                a = acc / total * 360.0; acc += n; b = acc / total * 360.0
+                segs.append("%s %.2fdeg %.2fdeg" % (colors[i % len(colors)], a, b))
+            pie = "conic-gradient(" + (", ".join(segs) or "#1F2630 0deg 360deg") + ")"
+            rows = []
+            for i, c in enumerate(classes):
+                n = int(by.get(c.get("class"), 0)); pct = round(n / total * 100.0, 1)
+                mat = str(c.get("material", "")); lab = str(c.get("label_zh") or c.get("class") or "")
+                url = "/api/tsr/dataset/thumb?material=" + mat + "&max=700"
+                cap = (lab + " · " + str(n) + " 张 · " + str(pct) + "%").replace("'", "")
+                rows.append("<div class='row' onclick=\"showBig('" + url + "','" + cap + "')\"><img src='/api/tsr/dataset/thumb?material=" + mat + "&max=96'><span class='dot' style='background:" + colors[i % len(colors)] + "'></span><span class='name'>" + _html.escape(lab) + "<small> " + _html.escape(str(c.get("class", ""))) + "</small></span><span class='cnt'>" + str(n) + " 张 · " + str(pct) + "%</span></div>")
+            page = """<!DOCTYPE html><html><head><meta charset='utf-8'><title>TSR 分布 - """ + _html.escape(job) + """</title><style>
+body{margin:0;background:#0B0E14;color:#C9D1D9;font-family:-apple-system,'Segoe UI',sans-serif;}
+.wrap{max-width:1100px;margin:0 auto;padding:20px;}
+h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12px;margin-bottom:16px;}
+.main{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;}
+.pie{width:240px;height:240px;border-radius:50%;background:""" + pie + """;flex:0 0 auto;box-shadow:0 0 0 1px #30363D;}
+.piebox{text-align:center;color:#8B949E;font-size:12px;padding-top:8px;}
+.list{flex:1;min-width:360px;border:1px solid #21262D;border-radius:8px;overflow:auto;max-height:78vh;}
+.row{display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid #161B22;cursor:pointer;}
+.row:hover{background:#161B22;} .row img{width:46px;height:46px;object-fit:contain;background:#0B0E14;border-radius:4px;}
+.dot{width:12px;height:12px;border-radius:2px;flex:0 0 auto;} .name{flex:1;font-size:13px;} .name small{color:#5C6675;font-size:10px;}
+.cnt{color:#3FB950;font-family:monospace;font-size:12px;white-space:nowrap;}
+#ov{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:10;align-items:center;justify-content:center;flex-direction:column;cursor:pointer;}
+#ov img{max-width:72vw;max-height:74vh;background:#0B0E14;border-radius:8px;} #ov .cap{color:#C9D1D9;margin-top:10px;font-size:13px;}
+</style></head><body><div class='wrap'><h1>TSR 仿真分布 · """ + _html.escape(job) + """</h1><div class='sub'>总计 """ + str(total) + """ 张 · """ + _html.escape(str(ds.get("revision", ""))) + """</div><div class='main'><div><div class='pie'></div><div class='piebox'>按类别占比</div></div><div class='list'>""" + "".join(rows) + """</div></div></div><div id='ov' onclick='this.style.display=\"none\"'><img src=''><div class='cap'></div></div><script>function showBig(u,c){var o=document.getElementById('ov');o.querySelector('img').src=u;o.querySelector('.cap').textContent=c;o.style.display='flex';}</script></body></html>"""
+            body = page.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body); return
+
         if u.path == "/api/tsr/job_list":
             jobs = []
             try:
@@ -3555,6 +3662,13 @@ class H(BaseHTTPRequestHandler):
                             if _hits:
                                 sp = _hits[0]
                                 break
+            if not sp or not os.path.isfile(sp):
+                # TSR-SRC-RELOCATE: 源目录被搬空后按帧文件名到新目录找回
+                _si = a.get("source_image", "") or os.path.basename(sp or a.get("source_path", "") or "")
+                _fr = _si.split("__")[-1] if "__" in _si else _si
+                _alt = _tsr_relocate_src(_fr)
+                if _alt and os.path.isfile(_alt):
+                    sp = _alt
             if not sp or not os.path.isfile(sp):
                 return self._send(404, {"error": "原图不存在"})
             return self._send_image(max_w=maxw)(sp)

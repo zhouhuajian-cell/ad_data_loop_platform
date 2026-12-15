@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "1.16.10",
+    "platform": "1.16.15",
     "tsr": "1.8.1",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -962,6 +962,36 @@
       "component": "platform",
       "version": "1.16.10",
       "summary": "TSR 数量默认不写死：任务中心「数量」留空=不限制，按扫描结果全部渲染；batch_walk/tsr_queued_runner/start_tsr 支持 limit=0 不限制；填写数字才作为上限"
+    },
+    {
+      "date": "2026-12-15T11:12:54+08:00",
+      "component": "platform",
+      "version": "1.16.11",
+      "summary": "TSR 交付语义按类别族映射：警告(warning_/芬兰1xx、A)/禁令(prohibition_/3xx、C)/指令(mandatory_/4xx、D)/指路与附加牌(E、F、让行B、路号等)记 OTHER，依据 Väylävirasto 芬兰标牌对照表；未知类别仍拒绝。修复芬兰 TSR 任务导出 95/120 帧校验失败"
+    },
+    {
+      "date": "2026-12-15T11:19:50+08:00",
+      "component": "platform",
+      "version": "1.16.12",
+      "summary": "交付导出兼容只写共享盘：探测 rename/delete 能力，不能 rename 时直接写入新的最终目录（不再 os.replace）；交付路径已带模块名时不再重复拼 TSR/TSR；清空/失败清理不再因无删除权限而抛错"
+    },
+    {
+      "date": "2026-12-15T13:07:35+08:00",
+      "component": "platform",
+      "version": "1.16.13",
+      "summary": "TSR 原图接口 /api/tsr/src 增加搬迁找回：source_path 失效时按帧文件名到新目录（overseas_tsr / 待送标·仿真 / result）搜索并缓存，修复源目录被重组后 404"
+    },
+    {
+      "date": "2026-12-15T15:22:00+08:00",
+      "component": "platform",
+      "version": "1.16.14",
+      "summary": "任务列表增量更新并保留交互按钮，减少后台轮询，保持工作台任务选择同步"
+    },
+    {
+      "date": "2026-12-15T15:41:38+08:00",
+      "component": "platform",
+      "version": "1.16.15",
+      "summary": "修复任务列表多渠道同步误删并反复出现导致闪烁"
     }
   ]
 }
