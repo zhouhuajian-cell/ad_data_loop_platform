@@ -156,7 +156,7 @@ def sign_attributes(obj,country=None):
   if 'blue' in color:return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
   if color or meta:
    return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
-  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+  raise ValueError('素材缺少可核实的交付语义，不能默认当成限速牌：'+cls)
  if shape in ('RECTANGLE','DIAMOND'):
   return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
  if shape=='OCTAGON':
