@@ -1,0 +1,225 @@
+{
+    "schema":  1,
+    "dataset_id":  "TSR_FI_ALPHA_20x50_20261215",
+    "revision":  "v3 (11 circle / 8 rect / 1 triangle, share FI assets)",
+    "name":  "芬兰真实TSR素材 20类×50",
+    "module":  "tsr",
+    "country":  "FI",
+    "task":  {
+                 "one_task_one_dataset":  true,
+                 "type":  "TSR 仿真",
+                 "counting_unit":  "per_sign",
+                 "total_targets":  1000,
+                 "quota_per_class":  50,
+                 "created":  "2026-12-15",
+                 "note":  "素材来自 \\\\\\\\10.188.177.242\\\\share_SH\\\\duxinyu\\\\assetss_alpha_1\\\\FI，已按语义导入平台FI素材库"
+             },
+    "render":  {
+                   "engine":  "tsr_crossshape_v10",
+                   "erase":  "LaMa（夜间 bbox 扩擦；只按 erase_mask 回贴）",
+                   "degrade":  "v9 基线关闭全部退化，仅全局亮度/色温对齐"
+               },
+    "priority":  {
+                     "P1":  "同形状替换",
+                     "P2":  "仅允许 圆→方/矩形（目标为 E/信息类）；禁 方→圆",
+                     "P3":  "不启用",
+                     "coverage_gate":  0.9
+                 },
+    "base_library":  {
+                         "roots":  [
+                                       "day_2212",
+                                       "night_3959",
+                                       "overseas_tsr"
+                                   ],
+                         "census_note":  "VLM+conf0.5 全量槽位重扫：2549帧/4199槽（圆2152/方矩733/三角856）"
+                     },
+    "shape_distribution":  {
+                               "circle":  550,
+                               "rect_or_square":  400,
+                               "triangle_up":  50,
+                               "triangle_down":  0
+                           },
+    "shape_distribution_zh":  "圆形 11 类 × 50 = 550；方/矩形 8 类 × 50 = 400；三角 1 类 × 50 = 50；倒三角 0。素材来自 share_SH FI。",
+    "classes":  [
+                    {
+                        "class":  "prohibition_no_pass",
+                        "label_zh":  "prohibition_no_pass",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_no_pass.png",
+                        "index":  1
+                    },
+                    {
+                        "class":  "prohibition_overtaking",
+                        "label_zh":  "prohibition_overtaking",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_overtaking.png",
+                        "index":  2
+                    },
+                    {
+                        "class":  "prohibition_stop_v4",
+                        "label_zh":  "prohibition_stop_v4",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_stop_v4.png",
+                        "index":  3
+                    },
+                    {
+                        "class":  "prohibition_turn",
+                        "label_zh":  "prohibition_turn",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_turn.png",
+                        "index":  4
+                    },
+                    {
+                        "class":  "prohibition_turn_left",
+                        "label_zh":  "prohibition_turn_left",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_turn_left.png",
+                        "index":  5
+                    },
+                    {
+                        "class":  "prohibition_turn_right",
+                        "label_zh":  "prohibition_turn_right",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_turn_right.png",
+                        "index":  6
+                    },
+                    {
+                        "class":  "speed_limit_20",
+                        "label_zh":  "speed_limit_20",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_20.png",
+                        "index":  7
+                    },
+                    {
+                        "class":  "speed_limit_30_v2",
+                        "label_zh":  "speed_limit_30_v2",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_30_v2.png",
+                        "index":  8
+                    },
+                    {
+                        "class":  "speed_limit_50_v2",
+                        "label_zh":  "speed_limit_50_v2",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_50_v2.png",
+                        "index":  9
+                    },
+                    {
+                        "class":  "speed_limit_city",
+                        "label_zh":  "speed_limit_city",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_city.png",
+                        "index":  10
+                    },
+                    {
+                        "class":  "speed_limit_expressway",
+                        "label_zh":  "speed_limit_expressway",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_expressway.png",
+                        "index":  11
+                    },
+                    {
+                        "class":  "speed_limit_motorway",
+                        "label_zh":  "speed_limit_motorway",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_motorway.png",
+                        "index":  12
+                    },
+                    {
+                        "class":  "speed_limit_zone_30",
+                        "label_zh":  "speed_limit_zone_30",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_zone_30.png",
+                        "index":  13
+                    },
+                    {
+                        "class":  "speed_limit_zone_50",
+                        "label_zh":  "speed_limit_zone_50",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_zone_50.png",
+                        "index":  14
+                    },
+                    {
+                        "class":  "release_speed_limit_zone_30",
+                        "label_zh":  "release_speed_limit_zone_30",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/release_speed_limit_zone_30.png",
+                        "index":  15
+                    },
+                    {
+                        "class":  "release_speed_limit_zone_50",
+                        "label_zh":  "release_speed_limit_zone_50",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/release_speed_limit_zone_50.png",
+                        "index":  16
+                    },
+                    {
+                        "class":  "release_slow_down_ped",
+                        "label_zh":  "release_slow_down_ped",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/release_slow_down_ped.png",
+                        "index":  17
+                    },
+                    {
+                        "class":  "warning_child",
+                        "label_zh":  "warning_child",
+                        "shape_family":  "triangle_up",
+                        "shape":  "triangle",
+                        "quota":  50,
+                        "material":  "FI/warning_child.png",
+                        "index":  18
+                    },
+                    {
+                        "class":  "speed_limit_60_v2",
+                        "label_zh":  "最大限速60",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_60_v2.png",
+                        "index":  19
+                    },
+                    {
+                        "class":  "speed_limit_70",
+                        "label_zh":  "最大限速70",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/speed_limit_70.png",
+                        "index":  20
+                    }
+                ]
+}
