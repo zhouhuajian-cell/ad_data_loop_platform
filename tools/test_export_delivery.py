@@ -54,7 +54,7 @@ class DeliveryContractTests(unittest.TestCase):
   from delivery_export import sign_attributes
   a=sign_attributes({'class':'speed_limit_60'},'TH');self.assertEqual(a['fValue'],'60');self.assertEqual(a['LimitType'],'SPEED')
   b=sign_attributes({'class':'mandatory_keep_left'},'TH');self.assertEqual(b['semanticClass'],'mandatory_keep_left');self.assertEqual(b['firstAttribute'],'INDICATION');self.assertNotIn('LimitType',b);self.assertNotIn('fValue',b)
- with self.assertRaises(ValueError):sign_attributes({'class':'mystery_sign'})
+  with self.assertRaises(ValueError):sign_attributes({'class':'mystery_sign'})
  def test_other_country_materials_get_generic_semantics(self):
   from delivery_export import sign_attributes
   a=sign_attributes({'class':'SE_sweden_road_sign_a30','shape':'triangle'},'SE')
