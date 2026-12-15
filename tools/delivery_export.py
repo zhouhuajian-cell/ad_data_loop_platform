@@ -54,6 +54,29 @@ def export_obj_frame(job,ann_path,packet):
  return {'frame':stem,'synthetic_objects':count,'capture_info_preserved':True,'image_space':'original_distorted','capture_et_preserved':has_et,'lidar_synthetic':False}
 
 
+_ASSET_INDEX=None
+def _asset_meta(country,cls,material=None):
+ """Look up (shape,color_type) from asset_index for any country's material."""
+ global _ASSET_INDEX
+ if _ASSET_INDEX is None:
+  _ASSET_INDEX={}
+  try:
+   with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'asset_index.json'),encoding='utf-8') as f:
+    for a in json.load(f).get('assets',[]):
+     _ASSET_INDEX[str(a.get('path') or '').replace('\\','/').lower()]=(str(a.get('shape') or '').lower(),str(a.get('color_type') or '').lower())
+  except Exception:
+   _ASSET_INDEX={}
+ cands=[]
+ if material:
+  m=str(material).replace('\\','/'); cands.append(m.lower())
+  if country:cands.append((str(country)+'/'+os.path.basename(m)).lower())
+ if country:
+  cands.append((str(country)+'/'+str(cls)+'.png').lower())
+  cands.append((str(country)+'/'+str(cls)+'.jpg').lower())
+ for c in cands:
+  if c in _ASSET_INDEX:return _ASSET_INDEX[c]
+ return None
+
 def sign_attributes(obj,country=None):
  # Prefer explicit verified schema attributes supplied by the material.
  supplied=obj.get('label_attributes') or obj.get('xml_attributes')
@@ -62,6 +85,7 @@ def sign_attributes(obj,country=None):
   if not attrs.get('shape') or not attrs.get('firstAttribute'):raise ValueError('标牌素材缺少形状/语义属性')
   return attrs
  cls=str(obj.get('class') or '')
+ meta=_asset_meta(country,cls,obj.get('material'))
  # Curated TH materials have verified circular regulatory silhouettes. Other
  # countries must provide explicit material shape/schema instead of inheriting
  # TH/CN defaults (e.g. US speed-limit signs are rectangular).
@@ -69,6 +93,8 @@ def sign_attributes(obj,country=None):
  aliases={'ROUND':'CIRCLE','RECT':'RECTANGLE','SQUARE':'RECTANGLE'}
  shape=aliases.get(shape,shape)
  if not shape and country=='TH':shape='CIRCLE'
+ if not shape and meta and meta[0]:
+  shape={'circle':'CIRCLE','triangle':'TRIANGLE','square':'RECTANGLE','rect':'RECTANGLE','diamond':'DIAMOND','octagon':'OCTAGON'}.get(meta[0],'')
  if shape not in ('CIRCLE','TRIANGLE','RECTANGLE','DIAMOND','OCTAGON'):
   raise ValueError('缺少该国家素材的明确标牌形状/交付属性：'+str(country)+' / '+cls)
  speed=re.fullmatch(r'speed_limit_(\d+)',cls)
@@ -99,6 +125,42 @@ def sign_attributes(obj,country=None):
   return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
  if cls.startswith(('ax_road_sign','FI_','FI_road_','FI_ax_','kevyen_','land_road_sign','road_sign')):
   return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ # GENERIC-COUNTRY-MAP: 其他国家素材按通用形状/颜色约定归类
+ # （维也纳公约：红/黄圆=禁令、蓝圆=指令、三角=警告、方/矩形=指路信息、
+ #  八角=停车禁令；材质颜色取 asset_index 的 color_type，类别关键词优先。）
+ low=cls.lower()
+ color=(meta[1] if meta else '').lower()
+ kws=[low.replace('_',' '),low]
+ def has(*words):
+  return any(w in low for w in words)
+ if has('speed limit','speed_limit','geschwindigkeit','velocidad','vitesse limite','limite de velocidade','limite di velocita'):
+  d=re.search(r'(\d{2,3})',low)
+  if d:
+   v=int(d.group(1))
+   if 1<=v<=300:return {'shape':shape,'firstAttribute':'LIMIT','fValue':str(v),'LimitType':'SPEED','semanticClass':cls}
+ if has('yield','give_way','giveway','priority_to','vaihtoehto'):
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ if has('stop'):
+  return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
+ if has('warning','danger','caution','attention','hazard','gefahr','peligro','aviso','avertissement'):
+  return {'shape':shape,'firstAttribute':'WARNING','semanticClass':cls}
+ if has('mandatory','compulsory','keep_right','keep_left','turn_left','turn_right','go_straight','roundabout'):
+  return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
+ if has('prohibit','forbidden','closed','no_entry','no parking','no_parking','no stopping','no_stopping','no overtaking','no_overtaking'):
+  return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
+ if has('guide','information','direction','destination','route','signpost','name_'):
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ if shape=='TRIANGLE':
+  return {'shape':shape,'firstAttribute':'WARNING','semanticClass':cls}
+ if shape=='CIRCLE':
+  if 'blue' in color:return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
+  if color or meta:
+   return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ if shape in ('RECTANGLE','DIAMOND'):
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ if shape=='OCTAGON':
+  return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
  raise ValueError('素材缺少可核实的交付语义，不能默认当成限速牌：'+cls)
 
 def export_tsr_frame(job,ann_path,out):

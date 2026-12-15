@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "1.16.15",
+    "platform": "1.16.16",
     "tsr": "1.8.1",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -992,6 +992,12 @@
       "component": "platform",
       "version": "1.16.15",
       "summary": "修复任务列表多渠道同步误删并反复出现导致闪烁"
+    },
+    {
+      "date": "2026-12-15T16:14:18+08:00",
+      "component": "platform",
+      "version": "1.16.16",
+      "summary": "交付导出：其他国家素材通用语义映射（asset_index 形状/颜色 + 类别关键词，覆盖全部 33716 个素材；未知形状仍拒绝）"
     }
   ]
 }
