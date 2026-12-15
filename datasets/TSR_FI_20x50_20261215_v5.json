@@ -1,0 +1,230 @@
+{
+    "schema":  1,
+    "dataset_id":  "TSR_FI_20x50_20261215",
+    "revision":  "v5 (6 circle / 13 E-series rect / 1 triangle)",
+    "name":  "芬兰 TSR 跨形状仿真 20类×50",
+    "module":  "tsr",
+    "country":  "FI",
+    "task":  {
+                 "one_task_one_dataset":  true,
+                 "type":  "TSR 仿真",
+                 "counting_unit":  "per_sign",
+                 "counting_unit_zh":  "按牌计数：每替换 1 块标牌消耗对应类别 1 张配额；一帧多牌分别计数",
+                 "total_targets":  1000,
+                 "quota_per_class":  50,
+                 "created":  "2026-12-15",
+                 "note":  "一个任务就是一个数据集；本 JSON 随任务保存为 dataset.json"
+             },
+    "render":  {
+                   "engine":  "tsr_crossshape_v10",
+                   "erase":  "LaMa（夜间用 dilate(old_bbox,d_px) 直接擦；只按 erase_mask 回贴，1px 羽化）",
+                   "degrade":  "v9 基线：关闭 PSF/YUV420/JPEG/噪声，仅全局亮度 P10~P90 + 全局色温偏移",
+                   "perspective":  "rect/square 且 \u003e50px 时旧牌四角一步 warpPerspective；圆形不旋转",
+                   "global_align":  "LAB 全局亮度 + 全局增益 + 全局 a/b 色温偏移"
+               },
+    "priority":  {
+                     "P1":  "同形状替换（圆→圆、方/矩形→方/矩形、正三角→正三角）",
+                     "P2":  "高覆盖率跨形状：仅允许 圆 → 方/矩形（且目标仅为 E/6xx/8xx 信息指引牌，不含 f29/f30/f31 路线数字牌）；禁止 方/矩形 → 圆",
+                     "P3":  "低覆盖率跨形状：不启用",
+                     "coverage_gate":  0.90
+                 },
+    "base_library":  {
+                         "roots":  [
+                                       "/mnt/to_label_new/05_tlts/待送标/result/芬兰(FI)-已仿真/day_2212",
+                                       "/mnt/to_label_new/05_tlts/待送标/result/芬兰(FI)-已仿真/night_3959",
+                                       "/mnt/to_label_new/05_tlts/overseas_tsr/20261215_overseas_tsr_simulation_pre-label_4415/20261215_FI_2M_TLTS_1538"
+                                   ],
+                         "frames_total_est":  3166,
+                         "census_note":  "day_2212 已完成牌位扫描；night_3959 与 overseas_tsr 全量补扫，扩底图后按实测可用槽位调度"
+                     },
+    "shape_distribution":  {
+                               "circle":  300,
+                               "rect_or_square":  650,
+                               "triangle_up":  50,
+                               "triangle_down":  0
+                           },
+    "shape_distribution_zh":  "圆形 6 类 × 50 = 300；方/矩形 13 类 × 50 = 650；正三角 1 类 × 50 = 50；倒三角 0。",
+    "distribution_description":  "本数据集共 20 类 × 50 张 = 1000 个标牌替换目标（按牌计数）。形状分布：圆形 850（85%）、方/矩形 100（10%）、正三角 50（5%）、倒三角 0。调度规则：P1 同形状优先；P2 只允许圆→方/矩形（p2 覆盖率≥0.90），禁止方/矩形→圆（避免四角露白边）；任何牌位无合法方案则整帧跳过；含倒三角牌位（旧轮廓与正三角不匹配）整帧跳过。昼夜/额外底图打散后按配额缺口分配。计数口径：按牌计数，一帧多牌各计 1 张。",
+    "classes":  [
+                    {
+                        "class":  "prohibition_no_entry",
+                        "label_zh":  "禁止驶入（红底横杠）",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/prohibition_no_entry.png",
+                        "index":  1
+                    },
+                    {
+                        "class":  "finland_road_sign_c17",
+                        "label_zh":  "禁止驶入方向（C17）",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_c17.png",
+                        "index":  2
+                    },
+                    {
+                        "class":  "ax_road_sign_f15",
+                        "label_zh":  "奥兰群岛圆形禁令牌 F15（AX）",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "AX/ax_road_sign_f15.png",
+                        "index":  3
+                    },
+                    {
+                        "class":  "finland_road_sign_d10_80",
+                        "label_zh":  "最低限速 80",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_d10_80.png",
+                        "index":  4
+                    },
+                    {
+                        "class":  "mandatory_keep_right",
+                        "label_zh":  "靠右行驶",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/mandatory_keep_right.png",
+                        "index":  5
+                    },
+                    {
+                        "class":  "mandatory_turn_right",
+                        "label_zh":  "右转",
+                        "shape_family":  "circle",
+                        "shape":  "circle",
+                        "quota":  50,
+                        "material":  "FI/mandatory_turn_right.png",
+                        "index":  6
+                    },
+                    {
+                        "class":  "warning_children",
+                        "label_zh":  "注意儿童",
+                        "shape_family":  "triangle_up",
+                        "shape":  "triangle",
+                        "quota":  50,
+                        "material":  "FI/warning_children.png",
+                        "index":  7
+                    },
+                    {
+                        "class":  "finland_road_sign_e26_h25_b_fi_sv_except_for_access",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e26_h25_b_fi_sv_except_for_access.png",
+                        "index":  8
+                    },
+                    {
+                        "class":  "finland_road_sign_e19_2",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e19_2.png",
+                        "index":  9
+                    },
+                    {
+                        "class":  "finland_road_sign_e19_3",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e19_3.png",
+                        "index":  10
+                    },
+                    {
+                        "class":  "finland_road_sign_e14_2_2",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e14_2_2.png",
+                        "index":  11
+                    },
+                    {
+                        "class":  "finland_road_sign_e14_2_2_h12_10_2_1_b",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e14_2_2_h12_10_2_1_b.png",
+                        "index":  12
+                    },
+                    {
+                        "class":  "finland_road_sign_e4_1_3",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e4_1_3.png",
+                        "index":  13
+                    },
+                    {
+                        "class":  "finland_road_sign_e4_1_4",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e4_1_4.png",
+                        "index":  14
+                    },
+                    {
+                        "class":  "finland_road_sign_e4_1_5",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e4_1_5.png",
+                        "index":  15
+                    },
+                    {
+                        "class":  "finland_road_sign_e4_3_2",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e4_3_2.png",
+                        "index":  16
+                    },
+                    {
+                        "class":  "finland_road_sign_e4_3_3",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e4_3_3.png",
+                        "index":  17
+                    },
+                    {
+                        "class":  "finland_road_sign_e2_2",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e2_2.png",
+                        "index":  18
+                    },
+                    {
+                        "class":  "finland_road_sign_e2_4",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e2_4.png",
+                        "index":  19
+                    },
+                    {
+                        "class":  "finland_road_sign_e21_h26",
+                        "label_zh":  "信息/指引牌",
+                        "shape_family":  "rect_or_square",
+                        "shape":  "rect",
+                        "quota":  50,
+                        "material":  "FI/finland_road_sign_e21_h26.png",
+                        "index":  20
+                    }
+                ]
+}

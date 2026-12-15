@@ -97,12 +97,16 @@ def sign_attributes(obj,country=None):
   shape={'circle':'CIRCLE','triangle':'TRIANGLE','square':'RECTANGLE','rect':'RECTANGLE','diamond':'DIAMOND','octagon':'OCTAGON'}.get(meta[0],'')
  if shape not in ('CIRCLE','TRIANGLE','RECTANGLE','DIAMOND','OCTAGON'):
   raise ValueError('缺少该国家素材的明确标牌形状/交付属性：'+str(country)+' / '+cls)
- speed=re.fullmatch(r'speed_limit_(\d+)',cls)
+ if cls.startswith(('release_','all_restrictions_end')):
+  return {'shape':shape,'firstAttribute':'OTHER','semanticClass':cls}
+ speed=re.fullmatch(r'(?:speed_limit_(?:zone_)?|max_speed_)(\d+)(?:_v\d+)?',cls)
  if speed:
   value=int(speed.group(1))
   if not 1<=value<=300:raise ValueError('限速值无效')
   return {'shape':shape,'firstAttribute':'LIMIT','fValue':str(value),'LimitType':'SPEED','semanticClass':cls}
  shapes={'mandatory_keep_left','mandatory_keep_right','mandatory_turn_left','mandatory_turn_right','mandatory_go_straight'}
+ if re.fullmatch(r'speed_limit_(?:city|expressway|motorway)(?:_v\d+)?',cls):
+  return {'shape':shape,'firstAttribute':'LIMIT','LimitType':'SPEED','semanticClass':cls}
  prohibits={'prohibition_no_right','prohibition_no_left','prohibition_no_u_turn','prohibition_no_entry','prohibition_no_trucks','prohibition_no_overtaking'}
  if cls in shapes:return {'shape':shape,'firstAttribute':'INDICATION','semanticClass':cls}
  if cls in prohibits:return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}

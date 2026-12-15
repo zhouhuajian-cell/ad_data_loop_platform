@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "1.16.16",
+    "platform": "1.16.17",
     "tsr": "1.8.1",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -998,6 +998,12 @@
       "component": "platform",
       "version": "1.16.16",
       "summary": "交付导出：其他国家素材通用语义映射（asset_index 形状/颜色 + 类别关键词，覆盖全部 33716 个素材；未知形状仍拒绝）"
+    },
+    {
+      "date": "2026-12-15T16:53:45+08:00",
+      "component": "platform",
+      "version": "1.16.17",
+      "summary": "导入荷兰/欧洲等12国真实TSR素材390个到平台素材库并补语义映射（release_/speed_limit_zone/max_speed/city_expressway_motorway）；asset_index更新"
     }
   ]
 }

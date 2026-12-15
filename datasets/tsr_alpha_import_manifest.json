@@ -1,0 +1,1952 @@
+[
+ {
+  "src": "All_Restrictions_End.png",
+  "country": "BE",
+  "target": "BE/release_all_restrictions_end.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "BE",
+  "target": "BE/prohibition_no_entry_v4.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "BE",
+  "target": "BE/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "BE",
+  "target": "BE/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "BE",
+  "target": "BE/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "BE",
+  "target": "BE/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "BE",
+  "target": "BE/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "BE",
+  "target": "BE/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "BE",
+  "target": "BE/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "BE",
+  "target": "BE/speed_limit_expressway.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "BE",
+  "target": "BE/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "BE",
+  "target": "BE/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "BE",
+  "target": "BE/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "BE",
+  "target": "BE/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "BE",
+  "target": "BE/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Ped.png",
+  "country": "BE",
+  "target": "BE/release_slow_down_ped.png"
+ },
+ {
+  "src": "Release_Slow_Down_Rider.png",
+  "country": "BE",
+  "target": "BE/release_slow_down_rider.png"
+ },
+ {
+  "src": "Release_Slow_Down_Zone.png",
+  "country": "BE",
+  "target": "BE/release_slow_down_zone.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_90.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_30.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_zone_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_50.png",
+  "country": "BE",
+  "target": "BE/release_speed_limit_zone_50.png"
+ },
+ {
+  "src": "Slow_Down_Ped.png",
+  "country": "BE",
+  "target": "BE/warning_slow_down_ped.png"
+ },
+ {
+  "src": "Slow_Down_Rider.png",
+  "country": "BE",
+  "target": "BE/warning_slow_down_rider.png"
+ },
+ {
+  "src": "Slow_Down_Zone.png",
+  "country": "BE",
+  "target": "BE/warning_slow_down_zone.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_30.png",
+  "country": "BE",
+  "target": "BE/speed_limit_zone_30.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_50.png",
+  "country": "BE",
+  "target": "BE/speed_limit_zone_50.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "BE",
+  "target": "BE/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "BE",
+  "target": "BE/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "BE",
+  "target": "BE/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "BE",
+  "target": "BE/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "BE",
+  "target": "BE/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "BE",
+  "target": "BE/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_120.png",
+  "country": "BE",
+  "target": "BE/speed_limit_120.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "BE",
+  "target": "BE/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "BE",
+  "target": "BE/speed_limit_30.png"
+ },
+ {
+  "src": "max_speed_50.png",
+  "country": "BE",
+  "target": "BE/speed_limit_50.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "BE",
+  "target": "BE/speed_limit_60.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "BE",
+  "target": "BE/speed_limit_70.png"
+ },
+ {
+  "src": "max_speed_90.png",
+  "country": "BE",
+  "target": "BE/speed_limit_90.png"
+ },
+ {
+  "src": "All_Restrictions_End.png",
+  "country": "BG",
+  "target": "BG/release_all_restrictions_end.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "BG",
+  "target": "BG/prohibition_no_entry_v2.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "BG",
+  "target": "BG/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "BG",
+  "target": "BG/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "BG",
+  "target": "BG/prohibition_stop_v2.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "BG",
+  "target": "BG/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "BG",
+  "target": "BG/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "BG",
+  "target": "BG/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "BG",
+  "target": "BG/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "BG",
+  "target": "BG/speed_limit_expressway.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "BG",
+  "target": "BG/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "BG",
+  "target": "BG/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "BG",
+  "target": "BG/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "BG",
+  "target": "BG/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "BG",
+  "target": "BG/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Zone.png",
+  "country": "BG",
+  "target": "BG/release_slow_down_zone.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "BG",
+  "target": "BG/release_speed_limit_90.png"
+ },
+ {
+  "src": "Slow_Down_Zone.png",
+  "country": "BG",
+  "target": "BG/warning_slow_down_zone.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "BG",
+  "target": "BG/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "BG",
+  "target": "BG/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "BG",
+  "target": "BG/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "BG",
+  "target": "BG/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "BG",
+  "target": "BG/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "BG",
+  "target": "BG/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_120.png",
+  "country": "BG",
+  "target": "BG/speed_limit_120.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "BG",
+  "target": "BG/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "BG",
+  "target": "BG/speed_limit_30.png"
+ },
+ {
+  "src": "max_speed_50.png",
+  "country": "BG",
+  "target": "BG/speed_limit_50_v3.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "BG",
+  "target": "BG/speed_limit_60_v2.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "BG",
+  "target": "BG/speed_limit_70.png"
+ },
+ {
+  "src": "max_speed_90.png",
+  "country": "BG",
+  "target": "BG/speed_limit_90.png"
+ },
+ {
+  "src": "All_Restrictions_End.png",
+  "country": "CH",
+  "target": "CH/release_all_restrictions_end.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "CH",
+  "target": "CH/prohibition_no_entry.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "CH",
+  "target": "CH/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "CH",
+  "target": "CH/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "CH",
+  "target": "CH/prohibition_stop.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "CH",
+  "target": "CH/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "CH",
+  "target": "CH/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "CH",
+  "target": "CH/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "CH",
+  "target": "CH/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "CH",
+  "target": "CH/speed_limit_expressway.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "CH",
+  "target": "CH/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "CH",
+  "target": "CH/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "CH",
+  "target": "CH/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "CH",
+  "target": "CH/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "CH",
+  "target": "CH/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Ped.png",
+  "country": "CH",
+  "target": "CH/release_slow_down_ped.png"
+ },
+ {
+  "src": "Release_Slow_Down_Zone.png",
+  "country": "CH",
+  "target": "CH/release_slow_down_zone.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_90.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_30.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_zone_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_50.png",
+  "country": "CH",
+  "target": "CH/release_speed_limit_zone_50.png"
+ },
+ {
+  "src": "Slow_Down_Ped.png",
+  "country": "CH",
+  "target": "CH/warning_slow_down_ped.png"
+ },
+ {
+  "src": "Slow_Down_Zone.png",
+  "country": "CH",
+  "target": "CH/warning_slow_down_zone.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_30.png",
+  "country": "CH",
+  "target": "CH/speed_limit_zone_30.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_50.png",
+  "country": "CH",
+  "target": "CH/speed_limit_zone_50.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "CH",
+  "target": "CH/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "CH",
+  "target": "CH/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "CH",
+  "target": "CH/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "CH",
+  "target": "CH/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "CH",
+  "target": "CH/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "CH",
+  "target": "CH/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_120.png",
+  "country": "CH",
+  "target": "CH/speed_limit_120.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "CH",
+  "target": "CH/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "CH",
+  "target": "CH/speed_limit_30.png"
+ },
+ {
+  "src": "max_speed_50.png",
+  "country": "CH",
+  "target": "CH/speed_limit_50.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "CH",
+  "target": "CH/speed_limit_60.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "CH",
+  "target": "CH/speed_limit_70.png"
+ },
+ {
+  "src": "max_speed_90.png",
+  "country": "CH",
+  "target": "CH/speed_limit_90.png"
+ },
+ {
+  "src": "All_Restrictions_End.png",
+  "country": "DK",
+  "target": "DK/release_all_restrictions_end.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "DK",
+  "target": "DK/prohibition_no_entry_v2.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "DK",
+  "target": "DK/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "DK",
+  "target": "DK/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "DK",
+  "target": "DK/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "DK",
+  "target": "DK/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "DK",
+  "target": "DK/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "DK",
+  "target": "DK/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "DK",
+  "target": "DK/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "DK",
+  "target": "DK/speed_limit_expressway.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "DK",
+  "target": "DK/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "DK",
+  "target": "DK/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "DK",
+  "target": "DK/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "DK",
+  "target": "DK/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "DK",
+  "target": "DK/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Ped.png",
+  "country": "DK",
+  "target": "DK/release_slow_down_ped.png"
+ },
+ {
+  "src": "Release_Slow_Down_Zone.png",
+  "country": "DK",
+  "target": "DK/release_slow_down_zone.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_90.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_30.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_zone_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_50.png",
+  "country": "DK",
+  "target": "DK/release_speed_limit_zone_50.png"
+ },
+ {
+  "src": "Slow_Down_Ped.png",
+  "country": "DK",
+  "target": "DK/warning_slow_down_ped.png"
+ },
+ {
+  "src": "Slow_Down_Rider.png",
+  "country": "DK",
+  "target": "DK/warning_slow_down_rider.png"
+ },
+ {
+  "src": "Slow_Down_Zone.png",
+  "country": "DK",
+  "target": "DK/warning_slow_down_zone.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_30.png",
+  "country": "DK",
+  "target": "DK/speed_limit_zone_30.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_50.png",
+  "country": "DK",
+  "target": "DK/speed_limit_zone_50.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "DK",
+  "target": "DK/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "DK",
+  "target": "DK/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "DK",
+  "target": "DK/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "DK",
+  "target": "DK/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "DK",
+  "target": "DK/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "DK",
+  "target": "DK/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_120.png",
+  "country": "DK",
+  "target": "DK/speed_limit_120.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "DK",
+  "target": "DK/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "DK",
+  "target": "DK/speed_limit_30.png"
+ },
+ {
+  "src": "max_speed_50.png",
+  "country": "DK",
+  "target": "DK/speed_limit_50.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "DK",
+  "target": "DK/speed_limit_60.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "DK",
+  "target": "DK/speed_limit_70.png"
+ },
+ {
+  "src": "max_speed_90.png",
+  "country": "DK",
+  "target": "DK/speed_limit_90.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "FI",
+  "target": "FI/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "FI",
+  "target": "FI/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "FI",
+  "target": "FI/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "FI",
+  "target": "FI/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "FI",
+  "target": "FI/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "FI",
+  "target": "FI/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "FI",
+  "target": "FI/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "FI",
+  "target": "FI/speed_limit_expressway.png"
+ },
+ {
+  "src": "Max_Speed_120.png",
+  "country": "FI",
+  "target": "FI/speed_limit_120.png"
+ },
+ {
+  "src": "Max_Speed_20.png",
+  "country": "FI",
+  "target": "FI/speed_limit_20.png"
+ },
+ {
+  "src": "Max_Speed_30.png",
+  "country": "FI",
+  "target": "FI/speed_limit_30_v2.png"
+ },
+ {
+  "src": "Max_Speed_50.png",
+  "country": "FI",
+  "target": "FI/speed_limit_50_v2.png"
+ },
+ {
+  "src": "Max_Speed_60.png",
+  "country": "FI",
+  "target": "FI/speed_limit_60_v2.png"
+ },
+ {
+  "src": "Max_Speed_70.png",
+  "country": "FI",
+  "target": "FI/speed_limit_70.png"
+ },
+ {
+  "src": "Max_Speed_90.png",
+  "country": "FI",
+  "target": "FI/speed_limit_90.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "FI",
+  "target": "FI/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "FI",
+  "target": "FI/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "FI",
+  "target": "FI/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "FI",
+  "target": "FI/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "FI",
+  "target": "FI/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Ped.png",
+  "country": "FI",
+  "target": "FI/release_slow_down_ped.png"
+ },
+ {
+  "src": "Release_Slow_Down_Rider.png",
+  "country": "FI",
+  "target": "FI/release_slow_down_rider.png"
+ },
+ {
+  "src": "Release_Slow_Down_Zone.png",
+  "country": "FI",
+  "target": "FI/release_slow_down_zone.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_90.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_30.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_zone_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_50.png",
+  "country": "FI",
+  "target": "FI/release_speed_limit_zone_50.png"
+ },
+ {
+  "src": "Slow_Down_Ped.png",
+  "country": "FI",
+  "target": "FI/warning_slow_down_ped.png"
+ },
+ {
+  "src": "Slow_Down_Rider.png",
+  "country": "FI",
+  "target": "FI/warning_slow_down_rider.png"
+ },
+ {
+  "src": "Slow_Down_Zone.png",
+  "country": "FI",
+  "target": "FI/warning_slow_down_zone.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_30.png",
+  "country": "FI",
+  "target": "FI/speed_limit_zone_30.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_50.png",
+  "country": "FI",
+  "target": "FI/speed_limit_zone_50.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "FI",
+  "target": "FI/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "FI",
+  "target": "FI/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "FI",
+  "target": "FI/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "FI",
+  "target": "FI/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "FI",
+  "target": "FI/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "FI",
+  "target": "FI/warning_winding_road.png"
+ },
+ {
+  "src": "All_Restrictions_End.png",
+  "country": "FR",
+  "target": "FR/release_all_restrictions_end.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "FR",
+  "target": "FR/prohibition_no_entry_v2.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "FR",
+  "target": "FR/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "FR",
+  "target": "FR/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "FR",
+  "target": "FR/prohibition_stop_v3.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "FR",
+  "target": "FR/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "FR",
+  "target": "FR/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "FR",
+  "target": "FR/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "FR",
+  "target": "FR/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "FR",
+  "target": "FR/speed_limit_expressway.png"
+ },
+ {
+  "src": "Max_Speed_120.png",
+  "country": "FR",
+  "target": "FR/speed_limit_120.png"
+ },
+ {
+  "src": "Max_Speed_20.png",
+  "country": "FR",
+  "target": "FR/speed_limit_20_v2.png"
+ },
+ {
+  "src": "Max_Speed_30.png",
+  "country": "FR",
+  "target": "FR/speed_limit_30_v3.png"
+ },
+ {
+  "src": "Max_Speed_50.png",
+  "country": "FR",
+  "target": "FR/speed_limit_50_v3.png"
+ },
+ {
+  "src": "Max_Speed_60.png",
+  "country": "FR",
+  "target": "FR/speed_limit_60_v2.png"
+ },
+ {
+  "src": "Max_Speed_70.png",
+  "country": "FR",
+  "target": "FR/speed_limit_70_v3.png"
+ },
+ {
+  "src": "Max_Speed_90.png",
+  "country": "FR",
+  "target": "FR/speed_limit_90_v2.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "FR",
+  "target": "FR/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "FR",
+  "target": "FR/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "FR",
+  "target": "FR/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "FR",
+  "target": "FR/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "FR",
+  "target": "FR/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Ped.png",
+  "country": "FR",
+  "target": "FR/release_slow_down_ped.png"
+ },
+ {
+  "src": "Release_Slow_Down_Rider.png",
+  "country": "FR",
+  "target": "FR/release_slow_down_rider.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_90.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_30.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_zone_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_Zone_50.png",
+  "country": "FR",
+  "target": "FR/release_speed_limit_zone_50.png"
+ },
+ {
+  "src": "Slow_Down_Ped.png",
+  "country": "FR",
+  "target": "FR/warning_slow_down_ped.png"
+ },
+ {
+  "src": "Slow_Down_Rider.png",
+  "country": "FR",
+  "target": "FR/warning_slow_down_rider.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_30.png",
+  "country": "FR",
+  "target": "FR/speed_limit_zone_30.png"
+ },
+ {
+  "src": "Speed_Limit_Zone_50.png",
+  "country": "FR",
+  "target": "FR/speed_limit_zone_50.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "FR",
+  "target": "FR/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "FR",
+  "target": "FR/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "FR",
+  "target": "FR/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "FR",
+  "target": "FR/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "FR",
+  "target": "FR/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "FR",
+  "target": "FR/warning_winding_road.png"
+ },
+ {
+  "src": "All_Restrictions_End.png",
+  "country": "ID",
+  "target": "ID/release_all_restrictions_end.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "ID",
+  "target": "ID/prohibition_no_entry_v4.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "ID",
+  "target": "ID/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "ID",
+  "target": "ID/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Straight.png",
+  "country": "ID",
+  "target": "ID/prohibition_straight.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "ID",
+  "target": "ID/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "ID",
+  "target": "ID/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "ID",
+  "target": "ID/prohibition_turn_right.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "ID",
+  "target": "ID/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "ID",
+  "target": "ID/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "ID",
+  "target": "ID/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "ID",
+  "target": "ID/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "ID",
+  "target": "ID/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "ID",
+  "target": "ID/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "ID",
+  "target": "ID/speed_limit_20_v2.png"
+ },
+ {
+  "src": "max_speed_40.png",
+  "country": "ID",
+  "target": "ID/speed_limit_40_v3.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "ID",
+  "target": "ID/speed_limit_60_v2.png"
+ },
+ {
+  "src": "max_speed_80.png",
+  "country": "ID",
+  "target": "ID/speed_limit_80_v3.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "KH",
+  "target": "KH/prohibition_no_entry_v4.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "KH",
+  "target": "KH/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "KH",
+  "target": "KH/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "KH",
+  "target": "KH/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "KH",
+  "target": "KH/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight_1.png",
+  "country": "KH",
+  "target": "KH/prohibition_turn_right_1.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "KH",
+  "target": "KH/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "KH",
+  "target": "KH/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "KH",
+  "target": "KH/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "KH",
+  "target": "KH/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "KH",
+  "target": "KH/warning_turn_right.png"
+ },
+ {
+  "src": "max_speed_100.png",
+  "country": "KH",
+  "target": "KH/speed_limit_100_v3.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "KH",
+  "target": "KH/speed_limit_20_v4.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "KH",
+  "target": "KH/speed_limit_30_v3.png"
+ },
+ {
+  "src": "max_speed_40.png",
+  "country": "KH",
+  "target": "KH/speed_limit_40_v3.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "KH",
+  "target": "KH/speed_limit_60_v3.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "KH",
+  "target": "KH/speed_limit_70_v3.png"
+ },
+ {
+  "src": "max_speed_80.png",
+  "country": "KH",
+  "target": "KH/speed_limit_80_v3.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "MX",
+  "target": "MX/prohibition_no_entry.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "MX",
+  "target": "MX/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop_1.png",
+  "country": "MX",
+  "target": "MX/prohibition_stop_1.png"
+ },
+ {
+  "src": "Ban_Straight.png",
+  "country": "MX",
+  "target": "MX/prohibition_straight.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "MX",
+  "target": "MX/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "MX",
+  "target": "MX/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "MX",
+  "target": "MX/prohibition_turn_right.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "MX",
+  "target": "MX/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "MX",
+  "target": "MX/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "MX",
+  "target": "MX/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "MX",
+  "target": "MX/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "MX",
+  "target": "MX/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "MX",
+  "target": "MX/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "MX",
+  "target": "MX/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_40.png",
+  "country": "MX",
+  "target": "MX/speed_limit_40.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "MX",
+  "target": "MX/speed_limit_60.png"
+ },
+ {
+  "src": "max_speed_80.png",
+  "country": "MX",
+  "target": "MX/speed_limit_80.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "PH",
+  "target": "PH/prohibition_no_entry_v4.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "PH",
+  "target": "PH/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "PH",
+  "target": "PH/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Straight.png",
+  "country": "PH",
+  "target": "PH/prohibition_straight.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "PH",
+  "target": "PH/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "PH",
+  "target": "PH/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "PH",
+  "target": "PH/prohibition_turn_right.png"
+ },
+ {
+  "src": "Warning_Child_1.png",
+  "country": "PH",
+  "target": "PH/warning_child_1.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "PH",
+  "target": "PH/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "PH",
+  "target": "PH/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "PH",
+  "target": "PH/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "PH",
+  "target": "PH/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "PH",
+  "target": "PH/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_100.png",
+  "country": "PH",
+  "target": "PH/speed_limit_100_v2.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "PH",
+  "target": "PH/speed_limit_20_v2.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "PH",
+  "target": "PH/speed_limit_30_v2.png"
+ },
+ {
+  "src": "max_speed_40.png",
+  "country": "PH",
+  "target": "PH/speed_limit_40_v3.png"
+ },
+ {
+  "src": "max_speed_80.png",
+  "country": "PH",
+  "target": "PH/speed_limit_80_v2.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "SE",
+  "target": "SE/prohibition_no_entry_v3.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "SE",
+  "target": "SE/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "SE",
+  "target": "SE/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "SE",
+  "target": "SE/prohibition_stop_v4.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "SE",
+  "target": "SE/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "SE",
+  "target": "SE/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "SE",
+  "target": "SE/prohibition_turn_right.png"
+ },
+ {
+  "src": "City_Speed_Limit.png",
+  "country": "SE",
+  "target": "SE/speed_limit_city.png"
+ },
+ {
+  "src": "Expressway_Speed_Limit.png",
+  "country": "SE",
+  "target": "SE/speed_limit_expressway.png"
+ },
+ {
+  "src": "Motorway_Speed_Limit.png",
+  "country": "SE",
+  "target": "SE/speed_limit_motorway.png"
+ },
+ {
+  "src": "Release_Ban_Overtaking.png",
+  "country": "SE",
+  "target": "SE/release_ban_overtaking.png"
+ },
+ {
+  "src": "Release_City_Speed_Limit.png",
+  "country": "SE",
+  "target": "SE/release_city_speed_limit.png"
+ },
+ {
+  "src": "Release_Expressway_Speed_Limit.png",
+  "country": "SE",
+  "target": "SE/release_expressway_speed_limit.png"
+ },
+ {
+  "src": "Release_Motorway_Speed_Limit.png",
+  "country": "SE",
+  "target": "SE/release_motorway_speed_limit.png"
+ },
+ {
+  "src": "Release_Slow_Down_Ped.png",
+  "country": "SE",
+  "target": "SE/release_slow_down_ped.png"
+ },
+ {
+  "src": "Release_Slow_Down_Rider.png",
+  "country": "SE",
+  "target": "SE/release_slow_down_rider.png"
+ },
+ {
+  "src": "Release_Slow_Down_Zone.png",
+  "country": "SE",
+  "target": "SE/release_slow_down_zone.png"
+ },
+ {
+  "src": "Release_Speed_Limit_120.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_120.png"
+ },
+ {
+  "src": "Release_Speed_Limit_20.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_20.png"
+ },
+ {
+  "src": "Release_Speed_Limit_30.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_30.png"
+ },
+ {
+  "src": "Release_Speed_Limit_50.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_50.png"
+ },
+ {
+  "src": "Release_Speed_Limit_60.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_60.png"
+ },
+ {
+  "src": "Release_Speed_Limit_70.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_70.png"
+ },
+ {
+  "src": "Release_Speed_Limit_90.png",
+  "country": "SE",
+  "target": "SE/release_speed_limit_90.png"
+ },
+ {
+  "src": "Slow_Down_Ped.png",
+  "country": "SE",
+  "target": "SE/warning_slow_down_ped.png"
+ },
+ {
+  "src": "Slow_Down_Rider.png",
+  "country": "SE",
+  "target": "SE/warning_slow_down_rider.png"
+ },
+ {
+  "src": "Slow_Down_Zone.png",
+  "country": "SE",
+  "target": "SE/warning_slow_down_zone.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "SE",
+  "target": "SE/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "SE",
+  "target": "SE/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "SE",
+  "target": "SE/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "SE",
+  "target": "SE/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "SE",
+  "target": "SE/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "SE",
+  "target": "SE/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_120.png",
+  "country": "SE",
+  "target": "SE/speed_limit_120.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "SE",
+  "target": "SE/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "SE",
+  "target": "SE/speed_limit_30.png"
+ },
+ {
+  "src": "max_speed_50.png",
+  "country": "SE",
+  "target": "SE/speed_limit_50.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "SE",
+  "target": "SE/speed_limit_60.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "SE",
+  "target": "SE/speed_limit_70.png"
+ },
+ {
+  "src": "max_speed_90.png",
+  "country": "SE",
+  "target": "SE/speed_limit_90.png"
+ },
+ {
+  "src": "Ban_NoEntry.png",
+  "country": "VN",
+  "target": "VN/prohibition_no_entry_v2.png"
+ },
+ {
+  "src": "Ban_NoPass.png",
+  "country": "VN",
+  "target": "VN/prohibition_no_pass.png"
+ },
+ {
+  "src": "Ban_Overtaking.png",
+  "country": "VN",
+  "target": "VN/prohibition_overtaking.png"
+ },
+ {
+  "src": "Ban_Stop.png",
+  "country": "VN",
+  "target": "VN/prohibition_stop_v3.png"
+ },
+ {
+  "src": "Ban_Straight.png",
+  "country": "VN",
+  "target": "VN/prohibition_straight.png"
+ },
+ {
+  "src": "Ban_Turn.png",
+  "country": "VN",
+  "target": "VN/prohibition_turn.png"
+ },
+ {
+  "src": "Ban_TurnLeft.png",
+  "country": "VN",
+  "target": "VN/prohibition_turn_left.png"
+ },
+ {
+  "src": "Ban_TurnRight.png",
+  "country": "VN",
+  "target": "VN/prohibition_turn_right.png"
+ },
+ {
+  "src": "Warning_Child.png",
+  "country": "VN",
+  "target": "VN/warning_child.png"
+ },
+ {
+  "src": "Warning_ConstructionSign.png",
+  "country": "VN",
+  "target": "VN/warning_construction_sign.png"
+ },
+ {
+  "src": "Warning_Sidewalk.png",
+  "country": "VN",
+  "target": "VN/warning_sidewalk.png"
+ },
+ {
+  "src": "Warning_TurnLeft.png",
+  "country": "VN",
+  "target": "VN/warning_turn_left.png"
+ },
+ {
+  "src": "Warning_TurnRight.png",
+  "country": "VN",
+  "target": "VN/warning_turn_right.png"
+ },
+ {
+  "src": "Warning_WindingRoad.png",
+  "country": "VN",
+  "target": "VN/warning_winding_road.png"
+ },
+ {
+  "src": "max_speed_100.png",
+  "country": "VN",
+  "target": "VN/speed_limit_100.png"
+ },
+ {
+  "src": "max_speed_120.png",
+  "country": "VN",
+  "target": "VN/speed_limit_120.png"
+ },
+ {
+  "src": "max_speed_20.png",
+  "country": "VN",
+  "target": "VN/speed_limit_20.png"
+ },
+ {
+  "src": "max_speed_30.png",
+  "country": "VN",
+  "target": "VN/speed_limit_30.png"
+ },
+ {
+  "src": "max_speed_40.png",
+  "country": "VN",
+  "target": "VN/speed_limit_40.png"
+ },
+ {
+  "src": "max_speed_50.png",
+  "country": "VN",
+  "target": "VN/speed_limit_50.png"
+ },
+ {
+  "src": "max_speed_60.png",
+  "country": "VN",
+  "target": "VN/speed_limit_60.png"
+ },
+ {
+  "src": "max_speed_70.png",
+  "country": "VN",
+  "target": "VN/speed_limit_70.png"
+ },
+ {
+  "src": "max_speed_80.png",
+  "country": "VN",
+  "target": "VN/speed_limit_80.png"
+ },
+ {
+  "src": "max_speed_90.png",
+  "country": "VN",
+  "target": "VN/speed_limit_90.png"
+ }
+]
