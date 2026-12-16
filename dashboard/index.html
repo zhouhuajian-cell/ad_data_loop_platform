@@ -7615,6 +7615,8 @@ pipe = SignRealismPipeline(cfg)`;
               '<input id="thLimit" type="number" placeholder="全部" min="0" max="100000" ' +
               'style="width:64px;background:#090E1A;border:1px solid #334155;color:#e2e8f0;' +
               'border-radius:4px;padding:2px 6px;font-size:11.5px">' +
+              '<label style="margin-left:8px">按类配额 <input id="thQuotas" style="width:184px" placeholder="可选，填 JSON 类别与目标数" title="例如 {&quot;speed_limit_30&quot;:50}，留空则正常生成"></label>' +
+              '<label style="margin-left:6px;cursor:pointer;color:#7dd3fc">导入配额<input id="thQuotaFile" type="file" accept=".json" hidden></label>' +
             '</div>' +
             '<span style="flex:1"></span>' +
             '<button id="thAdd" style="background:#21262d;color:#c9d1d9;border:1px solid #30363d;' +
@@ -7811,21 +7813,40 @@ pipe = SignRealismPipeline(cfg)`;
     var conf = parseFloat(($('thConf') || {}).value) || 0.15;
     var limit = parseInt(($('thLimit') || {}).value, 10) || 0;   // LIMIT-UNLIMITED: 留空=按扫描结果全部渲染
 
+    var quotas;
+    try { quotas=JSON.parse(($('thQuotas').value||'').trim()||'{}'); }
+    catch(e){alert('请填写有效 JSON，例如 {"speed_limit_30":50}');return;}
+    if(!quotas || Array.isArray(quotas) || typeof quotas!=='object'){alert('配额必须是 JSON 对象');return;}
     var list = H.jobs.filter(function(j){ return j.en !== false && j.root && j.root.trim(); });
     if(list.some(function(j){return !/^[A-Z]{2}$/.test(j.cc||'')})){alert('请选择有效的国家代码');return;}
     if (!list.length) { alert('至少配置一个国家并填数据路径'); return; }
 
+    if(Array.isArray(quotas.classes) && list.some(function(j){return j.cc!==quotas.country;})){
+      alert('导入配额的国家与选中的任务不一致');return;
+    }
     for (var i = 0; i < list.length; i += conc) {
       var batch = list.slice(i, i + conc);
       console.log('[HUB] 第 ' + (Math.floor(i / conc) + 1) + ' 批:', batch.map(function(b){ return b.cc; }).join(','));
       await Promise.all(batch.map(function(j){
-        return startOne(j, out, minSign, conf, limit);
+        return startOne(j, out, minSign, conf, limit, quotas);
       }));
     }
     console.log('[HUB] 全部完成');
   }
 
-  async function startOne(j, out, minSign, conf, limit){
+  document.addEventListener('change',async function(e){
+    if(e.target.id!=='thQuotaFile'||!e.target.files.length)return;
+    var field=document.getElementById('thQuotas');
+    try {
+      var data=JSON.parse((await e.target.files[0].text()).replace(/^\uFEFF/,''));
+      if(!data||typeof data!=='object'||Array.isArray(data))throw Error();
+      if(Array.isArray(data.classes))data={country:data.country,classes:data.classes.map(function(c){return {class:c.class,quota:c.quota};})};
+      field.value=JSON.stringify(data);
+    }catch(err){field.value='';alert('请导入有效的 JSON 配额文件');}
+    e.target.value='';
+  });
+
+  async function startOne(j, out, minSign, conf, limit, quotas){
     var label = cnOf(j.cc) + '（' + j.cc + '）' + (j.pin ? ' · ' + j.pin.split('_').slice(-2).join('_') : '');
     try {
       var r = await fetch('/api/tsr/walk', {
@@ -7837,6 +7858,7 @@ pipe = SignRealismPipeline(cfg)`;
           min_sign: minSign,
           conf: conf,
           vary_class: true,
+          quotas: quotas,
           pin_class: j.pin || '',
           pin_material: j.pin ? (j.pin + '.png') : '',
           export_dir: out

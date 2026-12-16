@@ -26,12 +26,13 @@ def main():
     ann = os.path.join(a.out, "annotations")
     os.makedirs(ann, exist_ok=True)
 
-    from quality_contract import check_frame
+    from tsr_engine import check_frame
     from replace_sign import detect_signs, load_sign, sign_mask
     from batch_replace import list_signs, std_shape, asset_shape
-    from pipeline_v411 import SignRealismV411Renderer
+    from tsr_sign_render import render_sign
+    from tsr_shape_guard import asset_geometry
 
-    renderer = SignRealismV411Renderer()
+
     table = list_signs(a.signs_dir, a.country)
     print("素材表 %d 项" % len(table), flush=True)
 
@@ -81,55 +82,18 @@ def main():
 
         for d in dets:
             cls = d.get("class") or d.get("cls") or ""
-            if a.pin_class:
-                parts = a.pin_class.split("_")
-                fam = ["_".join(parts[:k]) for k in range(min(3, len(parts)), 0, -1)]
-                if not any(cls.startswith(f) for f in fam):
-                    continue
-
-            sh = std_shape(im, d["bbox"])
-            print("    shape=%s bbox=%s" % (sh, d["bbox"]), flush=True)
-            # 形状识别在小标牌上不可靠：unknown 时按类别推断
-            if sh == "unknown":
-                if cls.startswith("speed_limit") or cls.startswith("prohibition"):
-                    sh = "circle"
-                elif cls.startswith("warning"):
-                    sh = "triangle"
-                else:
-                    sh = "rect"
-            want = "circle" if sh == "circle" else ("triangle" if sh == "triangle" else "rect")
-
-            if a.pin_class:
-                pin_nm = a.pin_class
-                pp = table.get(pin_nm)
-                if not pp:
-                    for nm, pth in table.items():
-                        if nm.rsplit(".", 1)[0] == pin_nm:
-                            pp, pin_nm = pth, nm
-                            break
-                if not pp:
-                    continue
-                cls_name, path = pin_nm.rsplit(".", 1)[0], pp
-            else:
-                # 三级回退：同形状 → 同族任意形状 → 同大类前缀
-                cands = [(nm, pth) for nm, pth in table.items()
-                         if (nm == cls or nm.startswith(cls + "_"))
-                         and asset_shape(nm) == want]
-                if not cands:
-                    cands = [(nm, pth) for nm, pth in table.items()
-                             if (nm == cls or nm.startswith(cls + "_"))]
-                if not cands:
-                    base = cls.split("_")[0]
-                    cands = [(nm, pth) for nm, pth in table.items()
-                             if nm.split("_")[0] == base]
-                if not cands:
-                    print("    无素材 cls=%s want=%s" % (cls, want), flush=True)
-                    continue
-                cls_name, path = cands[0]
-
+            sh = std_shape(im,d["bbox"])
+            candidates=[(nm,p) for nm,p in table.items()
+                        if (nm==a.pin_class or nm.rsplit(".",1)[0]==a.pin_class
+                            if a.pin_class else nm==cls or nm.startswith(cls+"_"))
+                        and asset_geometry(p)[0]==sh]
+            if not candidates: continue
+            cls_name,path=candidates[0]
             try:
                 asset = load_sign(path)
-                out_im, bb46, _, _ = renderer.render(out_im, d["bbox"], asset)
+                candidate, info = render_sign(out_im,d["bbox"],asset,sh,neighbors=[z["bbox"] for z in dets if z is not d])
+                if not info.get("ok"): continue
+                out_im,bb46=candidate,info["bbox"]
                 objects.append({
                     "class": cls_name,
                     "category": cls_name.split("_")[0],
@@ -139,7 +103,7 @@ def main():
                     "source_bbox": [round(float(v), 1) for v in d["bbox"]],
                     "score": round(float(d.get("conf") or 0), 3),
                     "material": os.path.basename(path),
-                    "renderer": "v4.11",
+                    "renderer": info["renderer"], "shape":sh, "scene_shape":sh, "projected_points":info.get("projected_points"),
                     "orig_class": cls,
                     "orig_conf": round(float(d.get("conf") or 0), 3),
                 })
@@ -155,7 +119,7 @@ def main():
 
         # ---- 先编码，检查实际将交付的像素，避免检查通过后再次压缩改变结果 ----
         encode_ok, encoded = cv2.imencode(
-            ".jpg", out_im, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            ".jpg", out_im, [cv2.IMWRITE_JPEG_QUALITY, 95])
         if not encode_ok:
             raise RuntimeError("JPEG encoding failed")
 
@@ -185,7 +149,7 @@ def main():
             "image": stem + "_composed.jpg",
             "source_image": os.path.basename(p),
             "source_dir": it.get("seq") or "",
-            "source_path": p,
+            "source_path": p, "country":a.country,
             "width": W, "height": H,
             "objects": objects,
             "label_completeness": "synthetic_targets_only",

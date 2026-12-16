@@ -42,20 +42,8 @@ def main():
     try:
         import cv2
         from replace_sign import detect_signs, load_sign, sign_mask
-        from sign_realism import paste_realistic, make_realistic
-        from sign_occlusion import paste_with_occlusion
-        from sign_realism2 import paste_v2, set_params as set_rp
-        set_rp(bright_gain=a.bright_gain, haze_gain=a.haze_gain,
-               contrast_gain=a.contrast_gain, satur_keep=a.satur_keep,
-               feather_ratio=a.feather_ratio)
-        import batch_replace as _br
-        from batch_replace import (detect_shape, shape_matches, fit_bbox,
-                                   list_signs, pick_neutral_asset)
-        _br.STRICT_SHAPE = bool(a.strict_shape)
-        import sign_realism2 as _srdbg
-        import sys as _sysdbg
-        _sysdbg.stderr.write('[DEBUG_PARAMS] %r\n' % (_srdbg.PARAMS,))
-
+        from batch_replace import std_shape, list_signs, pick_neutral_asset
+        from tsr_sign_render import render_sign
         im = cv2.imread(a.image)
         if im is None:
             res["error"] = "读不到图片"
@@ -87,7 +75,7 @@ def main():
 
         composed = im
         for d in dets:
-            shape = detect_shape(im, d["bbox"])
+            shape = std_shape(im, d["bbox"])
 
             # 选素材：指定类别 > 中性代表
             if a.target_class:
@@ -104,25 +92,13 @@ def main():
                 continue
 
             s = load_sign(path)
-            m = sign_mask(s)
-            if not m.any():
-                continue
-            # 形状约束：形状不符就不贴（避免圆图案塞进三角牌露角）
-            from build_library_mtsd import shape_for
-            if a.strict_shape and not shape_matches(shape_for(cls), shape, a.shape):
-                res["objects"].append({"class": cls, "bbox": d["bbox"],
-                                       "scene_shape": shape,
-                                       "skipped": "形状不符(%s vs %s)"
-                                                  % (shape_for(cls), shape)})
-                continue
-
-            bbox = fit_bbox(d["bbox"], m.shape, keep_ratio=True)
-            out_im, cinfo = paste_v2(composed, s[:, :, :3], m, bbox,
-                                     strength=1.0, edge_glow=True)
+            out_im,cinfo=render_sign(composed,d["bbox"],s,shape,feather_ratio=a.feather_ratio or 0.0,
+                neighbors=[z["bbox"] for z in dets if z is not d])
+            bbox=cinfo.get("bbox")
             if not cinfo.get("ok"):
                 continue
             composed = out_im
-            res["objects"].append({"class": cls, "bbox": [round(v, 1) for v in bbox],
+            res["objects"].append({"class": cls, "renderer":cinfo["renderer"], "bbox": [round(v, 1) for v in bbox],
                                    "scene_shape": shape, "material": os.path.basename(path)})
 
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

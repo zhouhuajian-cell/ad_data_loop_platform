@@ -3,8 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "1.16.17",
-    "tsr": "1.8.1",
+    "platform": "1.17.0",
+    "tsr": "1.9.0",
     "obj": "1.12.2",
     "gnd": "1.0.10"
   },
@@ -1004,6 +1004,18 @@
       "component": "platform",
       "version": "1.16.17",
       "summary": "导入荷兰/欧洲等12国真实TSR素材390个到平台素材库并补语义映射（release_/speed_limit_zone/max_speed/city_expressway_motorway）；asset_index更新"
+    },
+    {
+      "date": "2026-12-16",
+      "component": "platform",
+      "version": "1.17.0",
+      "summary": "任务中心支持跨国家按标牌类别配额，修正工作台 TSR 任务路由"
+    },
+    {
+      "date": "2026-12-16",
+      "component": "tsr",
+      "version": "1.9.0",
+      "summary": "统一轮廓拟合、局部光照、邻牌保护与 XML 多顶点匹配"
     }
   ]
 }

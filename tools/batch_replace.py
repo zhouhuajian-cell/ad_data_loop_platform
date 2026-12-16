@@ -1166,7 +1166,7 @@ def main():
                     rec["skipped"].append("asset_shape_mismatch: %s vs %s" % (_asset_shape, _dst))
                     continue
                 _rgba = sign_img if sign_img.shape[2] == 4 else np.dstack((sign_img[:, :, :3], sm))
-                _out, _info = render_sign(base, d["bbox"], _rgba, _dst)
+                _out, _info = render_sign(base, d["bbox"], _rgba, _dst, neighbors=[z["bbox"] for z in dets if z is not d])
                 if not _info.get("ok"):
                     rec["skipped"].append("render_guard: %s" % _info.get("reason", "unknown"))
                     continue
@@ -1181,6 +1181,7 @@ def main():
                     "category": tsr_mod.category_of(cls_name),
                     "label": tsr_mod.class_label(cls_name),
                     "bbox": [round(v, 1) for v in bbox],
+                    "shape":_dst,"renderer":_info["renderer"],"projected_points":_info.get("projected_points"),"source_bbox":d["bbox"],
                     "detected_as": d["class"],
                     "scene_shape": tgt_shape,
                     "det_conf": d["conf"],
@@ -1203,7 +1204,13 @@ def main():
                         print("    [ROI-MATCH] 失败:", str(_er)[:60])
 
                 out_img = os.path.join(a.out, name + "_composed.jpg")
-                cv2.imwrite(out_img, composed, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                from tsr_engine import check_frame
+                encoded_ok,jpeg=cv2.imencode(".jpg",composed,[cv2.IMWRITE_JPEG_QUALITY,95])
+                if not encoded_ok: raise IOError("JPEG encode failed")
+                status,details=check_frame(im,cv2.imdecode(jpeg,1),annotations)
+                if status=="failed":
+                    raise ValueError("TSR QC failed: "+str(details)[:160])
+                with open(out_img,"wb") as stream: stream.write(jpeg.tobytes())
 
                 if not a.no_annotate and annotations:
                     h, w = composed.shape[:2]
@@ -1211,7 +1218,8 @@ def main():
                            "source_image": os.path.basename(img_path),
                            "source_path": os.path.abspath(img_path),
                            "width": w, "height": h,
-                           "objects": annotations}
+                           "objects": annotations,"country":a.country,"training_eligible":False,
+                           "quality":{"status":status,"objects":details}}
                     with open(os.path.join(ann_dir, name + ".json"), "w",
                               encoding="utf-8") as f:
                         json.dump(ann, f, indent=1, ensure_ascii=False)

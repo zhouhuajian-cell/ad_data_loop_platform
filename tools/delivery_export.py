@@ -174,38 +174,33 @@ def export_tsr_frame(job,ann_path,out):
  if img is None:raise ValueError('TSR 仿真图不存在')
  h,w=img.shape[:2]
  if (w,h)!=(ann.get('width'),ann.get('height')):raise ValueError('TSR 图像/标注尺寸不一致')
- task_path=os.path.join(job,'task.json');country=read_json(task_path).get('country') if os.path.isfile(task_path) else None
+ task_path=os.path.join(job,'task.json');country=read_json(task_path).get('country') if os.path.isfile(task_path) else ann.get('country')
  stem=os.path.splitext(os.path.basename(source))[0];original_xml=ann.get('source_xml') or os.path.splitext(source)[0]+'.xml'
- has_gt=os.path.isfile(original_xml)
- root=ET.parse(original_xml).getroot() if has_gt else ET.Element('Image')
- li=root.find('LabelInfo')
- if li is None:li=ET.SubElement(root,'LabelInfo')
- group=li.find('TrafficSign')
- if group is None:group=ET.SubElement(li,'TrafficSign')
- old=list(group.findall('Object'));used={o.get('ID') for o in old};removed=set()
- for o in ann.get('objects') or []:
-  box=assert_bbox(o.get('bbox') or o.get('bbox2d'),w,h);attrs=sign_attributes(o,country)
-  if has_gt:
-   source_box=assert_bbox(o.get('source_bbox') or box,w,h);matches=[]
-   for node in old:
-    try:b=np.array([float(node.get(k)) for k in ('edgePts00X','edgePts00Y','edgePts01X','edgePts01Y')])
-    except (ValueError,TypeError):continue
-    inter=np.maximum(0,np.minimum(source_box[2:],b[2:])-np.maximum(source_box[:2],b[:2])).prod();union=np.prod(source_box[2:]-source_box[:2])+np.prod(b[2:]-b[:2])-inter
-    if union>0 and inter/union>.5:matches.append(node)
-   if len(matches)!=1 or id(matches[0]) in removed:raise ValueError('TSR 原始标注替换关系不唯一')
-   group.remove(matches[0]);removed.add(id(matches[0]))
-  # No invented RELEASE/SPEED/NonMotorizedArea attributes on unrelated signs.
-  attrs.update({'isVirtualScene':'true','labelType':'POS','definition':str(o.get('definition') or 'unverified')})
-  idx=1
-  while str(idx) in used:idx+=1
-  used.add(str(idx));attrs['ID']=str(idx)
-  for k,v in zip(('edgePts00X','edgePts00Y','edgePts01X','edgePts01Y'),box):attrs[k]='%.2f'%v
-  ET.SubElement(group,'Object',attrs)
- group.set('Amount',str(len(group.findall('Object'))));os.makedirs(out,exist_ok=True)
- ET.ElementTree(root).write(os.path.join(out,stem+'.xml'),encoding='utf-8',xml_declaration=True)
+ if ann.get('tsr_prelabel') is not None or ann.get('fi_prelabel') is not None or (os.path.isfile(task_path) and read_json(task_path).get('fi_prelabel_schema')==1):
+  # This snapshot has already been merged. Never re-match against a moved or changed source XML.
+  info=ann.get('tsr_prelabel') or ann['fi_prelabel']
+  label=Path(job)/'prelabels'/(stem+'.xml')
+  if hashlib.sha256(label.read_bytes()).hexdigest()!=info['sha256'] or hashlib.sha256(Path(sim).read_bytes()).hexdigest()!=info['image_sha256']:
+   raise ValueError('TSR 图像或预标注已变更')
+  state=info['status']
+  if state not in ('source_matched','partial_source','synthetic_only'):raise ValueError('未知标注状态')
+  record=dict(frame=stem,objects=len(ann['objects']),label_status=state,labels_complete=False,training_eligible=False)
+  copy_file(str(label),os.path.join(out,stem+'.xml'))
+  copy_file(sim,os.path.join(out,stem+'.jpg'))
+  frame_et(source,os.path.join(out,stem+'.jpg'))
+  save_json(os.path.join(out,stem+'_export.json'),dict(record,source_image=source,source_xml=original_xml if state!='synthetic_only' else None,existing_detector_proposals=ann.get('existing_objects',[]),prelabel=info))
+  return record
+ from tsr_xml_review import export_annotation
+ os.makedirs(out,exist_ok=True)
+ if not ann.get("objects"):raise ValueError("Empty TSR annotation")
+ row=export_annotation(ann,Path(out),country=country)
+ complete=row["status"]=="source_matched"
  copy_file(sim,os.path.join(out,stem+'.jpg'));frame_et(source,os.path.join(out,stem+'.jpg'))
- save_json(os.path.join(out,stem+'_export.json'),{'source_image':source,'source_xml':original_xml if has_gt else None,'labels_complete':has_gt,'existing_detector_proposals':ann.get('existing_objects',[]),'training_eligible':bool(ann.get('training_eligible',False)) and has_gt,'target_classes':[o.get('class') for o in ann.get('objects',[])],'semantic_note':'Only known target semantics emitted; no fabricated unrelated taxonomy fields'})
- return {'frame':stem,'objects':len(ann.get('objects') or []),'labels_complete':has_gt,'training_eligible':bool(ann.get('training_eligible',False)) and has_gt}
+ record=dict(frame=stem,objects=row["targets"],label_status=row["status"],labels_complete=complete,
+             training_eligible=bool(ann.get('training_eligible',False)) and complete)
+ save_json(os.path.join(out,stem+'_export.json'),dict(record,source_image=source,source_xml=row['source_xml'],
+           existing_detector_proposals=row['real_candidates'],target_classes=[o.get('class') for o in ann['objects']]))
+ return record
 
 
 def _gnd_context(job):
@@ -288,6 +283,13 @@ def export_job(module,job_dir,out_root,limit=0):
  if module in ('obj','gnd') and os.path.isfile(rendered_manifest):
   declared=read_json(rendered_manifest);expected=declared.get('frames_requested',declared.get('frames_total'))
   if expected is not None and int(expected)!=len(files):raise ValueError('逐帧标注数量与任务总帧数不一致')
+ if module=="tsr":
+  config=Path(job_dir)/"config.json"
+  if config.is_file() and read_json(config).get("quotas"):
+   from validate_tsr_dataset import validate
+   manifest=Path(job_dir)/"dataset.json"
+   if not manifest.is_file() or not validate(job_dir,manifest)["structural_pass"]:
+    raise ValueError("TSR 配额未满足或结构检查失败")
  if limit:files=files[:limit]
  if not files:raise ValueError('无逐帧标注，不能导出空包')
  stage=tempfile.mkdtemp(prefix='.'+job+'-',dir=base);records=[];errors=[];ctx=None

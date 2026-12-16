@@ -318,8 +318,19 @@ def start_tsr(body, source_path):
     """TSR preview output is always local; input paths are read-only."""
     country=country_code(body.get('country'))
     if not source_path or not os.path.isdir(source_path):raise ValueError('数据路径不存在')
-    curated='/data/tsr_curated_20261125_v1'
-    library=curated if os.path.isdir(os.path.join(curated,country)) else '/data/tsr_library_v2'
+    library='/data/tsr_library_v2'
+    quotas=body.get('quotas',{})
+    if isinstance(quotas,dict) and isinstance(quotas.get('classes'),list):
+        if quotas.get('country')!=country:raise ValueError('配额文件国家与任务不一致')
+        entries=quotas['classes']
+        if not entries or any(not isinstance(c,dict) or not isinstance(c.get('class'),str) for c in entries):
+            raise ValueError('配额文件类别无效')
+        quotas={c['class']:c.get('quota') for c in entries}
+        if len(quotas)!=len(entries):raise ValueError('配额文件中有重复类别')
+    if not isinstance(quotas,dict) or any(not k.strip() or type(v)!=int or v<1 for k,v in quotas.items()):
+        raise ValueError('配额请填写类别名和正整数')
+    if quotas and (body.get('pin_class') or body.get('pin_material') or int(body.get('limit') or 0)):
+        raise ValueError('使用配额时请清空数量和指定标牌')
     if not os.path.isdir(os.path.join(library,country)):raise ValueError('该国家暂无 TSR 标牌素材：'+country)
     export=str(body.get('export_dir') or '').strip()
     if export and not os.path.realpath(export).startswith('/data/render/'):
@@ -342,14 +353,14 @@ def start_tsr(body, source_path):
             _pf+=sum(1 for _f in _fs if _f.lower().endswith(_exts))
             if _pf>=100000: break
     except OSError: pass
-    cfg={'images':images,'source':source_path,'country':country,'signs_dir':library,'out':out,'progress':progress,
+    cfg={'quotas':quotas,'images':images,'source':source_path,'country':country,'signs_dir':library,'out':out,'progress':progress,
          'frames':_pf,'limit':int(body.get('limit') or 0),'min_sign':min_sign,   # LIMIT-UNLIMITED: 0=按扫描结果全部渲染
          'conf':conf,'pin_class':str(body.get('pin_class') or ''),
          'pin_material':str(body.get('pin_material') or '')}
     config=os.path.join(out,'config.json');json.dump(cfg,open(config,'w'),ensure_ascii=False)
     json.dump({'phase':'queued','done':0,'total':_pf,'ok':0},open(progress,'w'))
     meta={'job':job,'module':'tsr','country':country,'source':source_path,'created':time.time(),
-          'frames':0,'renderer':'pipeline6_legacy_preview','signs_dir':library,'versions':versions()}
+          'frames':0,'quotas':quotas,'renderer':'tsr_engine','signs_dir':library,'versions':versions()}
     mp=os.path.join(out,'task.json');json.dump(meta,open(mp,'w'),ensure_ascii=False)
     log=open(os.path.join(out,'run.log'),'w')
     try:
@@ -471,7 +482,7 @@ def list_tsr_tasks():
                 else:error=v.get('error') or _last_error(os.path.dirname(mp))
             result.append({'job':job,'state':state,'frames':v.get('total') or meta.get('frames',0),
               'done':v.get('done',0),'created':meta.get('created'),'country':meta.get('country',''),
-              'source':meta.get('source',''),'module':'tsr','mode':'pipeline6_preview','output_count':v.get('ok',0),'versions':meta.get('versions'),'error':error})
+              'source':meta.get('source',''),'module':'tsr','mode':meta.get('renderer') or 'pipeline6_preview','quotas':meta.get('quotas',{}),'missing':v.get('missing',{}),'output_count':v.get('ok',0),'versions':meta.get('versions'),'error':error})
         except (OSError,ValueError,KeyError,TypeError): continue
     # PROGRESS-ONLY-FALLBACK: 有进度文件但缺 task.json 的 TSR 任务也要列出
     try:

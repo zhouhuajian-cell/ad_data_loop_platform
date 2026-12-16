@@ -4515,8 +4515,18 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 params["spec_sign"] = spec
                 params["mode"] = "spec"
             try:
-                jid = _start_render_job("tsr", batch, clip, params)
-                return self._send(202, {"ok": True, "job": jid})
+                import clip_task_api as _tc
+                for base in ("/data/test_data/real_clips","/data/test_data/real_clips_extra"):
+                    root=os.path.realpath(os.path.join(base,batch,clip))
+                    if (all(x not in (".","..") and os.path.basename(x)==x for x in (batch,clip))
+                            and os.path.commonpath([os.path.realpath(base),root])==os.path.realpath(base)
+                            and os.path.isdir(root)):
+                        options=dict(params,country=spec.get("country") or params.get("country") or body.get("country"),
+                                     pin_class=spec.get("cls") or params.get("pin_class"))
+                        return self._send(202,_tc.start_tsr(options,root))
+                return self._send(400,{"ok":False,"error":"Invalid TSR clip"})
+            except ValueError as e:
+                return self._send(400,{"ok":False,"error":str(e)})
             except Exception as e:
                 return self._send(500, {"ok": False,
                                         "error": str(e)[:200]})

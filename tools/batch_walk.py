@@ -141,7 +141,7 @@ def tsr_build():
     import hashlib
     from pathlib import Path
     root = Path(__file__).resolve().parent
-    files = ('batch_walk.py','pipeline6.py','tsr_sign_render.py','tsr_shape_guard.py','tsr_semantics.py','batch_replace.py')
+    files = ('batch_walk.py','pipeline6.py','tsr_engine.py','tsr_sign_render.py','tsr_shape_guard.py','tsr_semantics.py','batch_replace.py')
     hashes = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in files}
     import json
     manifest = root.parent/'dashboard'/'release_versions.json'
@@ -233,7 +233,22 @@ def main():
                     help="劣化算法版本：v3（P5-P95黑白点映射+迭代模糊匹配）或 v2（旧版）")
     ap.add_argument("--jobs-progress", default="",
                     help="进度写到这个文件，面板可轮询")
+    ap.add_argument('--quotas',type=json.loads,default={})
     a = ap.parse_args()
+    import hashlib
+    from tsr_engine import VERSION
+    from tsr_sign_render import render_sign
+    import tsr_xml_review
+    quotas=a.quotas
+    if not isinstance(quotas,dict) or any(not k or type(v)!=int or v<1 for k,v in quotas.items()):
+        ap.error("invalid class quotas")
+    if quotas and (a.pin_class or a.pin_material or a.limit):
+        ap.error("quotas conflict with pin/limit")
+    fulfilled=dict.fromkeys(quotas,0)
+    quota_stems=set()
+    if quotas and os.path.isdir(a.out) and (os.path.isdir(os.path.join(a.out,"annotations")) or
+            os.path.exists(os.path.join(a.out,"dataset.json"))):
+        ap.error("quota run requires unused output")
 
     # P1-FIX: 旧寻优分支更换图片和素材后未同步重建标注，
     # 会产出图片与标签错位的数据，先明确拒绝。
@@ -262,10 +277,9 @@ def main():
                                   feather_ratio=a.feather_ratio)
     from sign_occlusion import detect_occluder, add_backing_plate
     from auto_qc import qc_check, gate4_model_check
-    from quality_contract import check_frame
+    from tsr_engine import check_frame
     from fix_grow import grow_for_frame
     from pipeline6 import run_pipeline6
-    from tsr_sign_render import render_sign
     from sign_rotate import estimate_angle, rotate_asset
     from sd_refine import refine as sd_refine, make_sign_mask, strength_for_size as sd_strength
     from auto_tune import best_params_for_frame
@@ -317,6 +331,13 @@ def main():
                if os.path.basename(os.path.dirname(path)).upper() == "_COMMON"}
     table = dict(_common)
     table.update(_country_only)
+    quota_assets={}
+    for key in quotas:
+        hits={p for nm,p in _country_only.items() if key in (nm,os.path.splitext(os.path.basename(p))[0])}
+        if len(hits)!=1: ap.error("unknown or ambiguous asset: "+key)
+        pp=hits.pop()
+        if pp in quota_assets.values(): ap.error("duplicate quota asset")
+        quota_assets[key]=pp
     if not table:
         print("ERROR: 国家 %s 在素材库里没有资产" % a.country)
         return 2
@@ -477,11 +498,12 @@ def main():
     print("[2/3] 逐帧检测与合成…", flush=True)
     skip_done = 0
     for i, p in enumerate(files):
+        if quotas and fulfilled==quotas: break
         if a.limit and ok >= a.limit:
             break
         # 增量：以「国家 + 图片名」为键，已经产出且文件还在就跳过
         img_name = os.path.basename(p)
-        if walk_index is not None:
+        if not quotas and walk_index is not None:
             try:
                 if walk_index.is_done(a.country, img_name):
                     skip_done += 1
@@ -571,7 +593,7 @@ def main():
                     skip_color += 1
                     reject('sign_color_mismatch')
                     continue
-                inferred_class = a.pin_class or d.get('class') or ''
+                inferred_class = d.get('class') or ''
                 _vlm = None
                 if shape_index is not None:
                     try:
@@ -615,6 +637,9 @@ def main():
             seq = os.path.basename(os.path.dirname(p))
             base = os.path.splitext(os.path.basename(p))[0]
             stem = "%s__%s" % (seq, base)
+            if quotas and base in quota_stems:
+                reject("duplicate_export_timestamp")
+                continue
             H, W = im.shape[:2]
             objects = []
             out_im = im
@@ -622,7 +647,16 @@ def main():
             for d, want in keep_dets:
                 alternatives=[]
                 # 指定标牌模式：只用指定的那一张，检测不到同族就跳过这帧
-                if a.pin_class or a.pin_material:
+                if quotas:
+                    available=[(quotas[k]-fulfilled[k]-sum(o['quota_class']==k for o in objects), k)
+                               for k,pp in quota_assets.items() if asset_geometry(pp)[0]==want]
+                    remaining,quota_key=max(available,default=(0,None))
+                    if remaining<=0:
+                        reject("quota_or_shape")
+                        continue
+                    path=quota_assets[quota_key]
+                    cls_name=semantic_name(quota_key,a.country)
+                elif a.pin_class or a.pin_material:
                     pin_nm = a.pin_material or a.pin_class
                     pin_pp = table.get(pin_nm)
                     if a.pin_material:
@@ -715,7 +749,6 @@ def main():
                         reject('no_compatible_asset')
                         continue
                     if a.vary_class:
-                        import hashlib
                         used={o["class"] for o in objects}
                         def family(n):
                             if n.startswith("finland_road_sign_331") or n in ("ax_road_sign_f15","finland_road_sign_c17"):
@@ -856,12 +889,12 @@ def main():
                 bbox_used = p6["bbox"]
                 # Each face is fitted on the untouched source. Never overwrite
                 # another sign, including a neighbour that was not replaced.
-                x0,y0,x3,y3 = map(int,bbox_used)
+                x0,y0,x3,y3 = map(int,p6.get("blend_bbox",bbox_used))
                 before = im[y0:y3,x0:x3]
                 layer = candidate[y0:y3,x0:x3]
                 changed = np.any(layer!=before,axis=2)
                 from tsr_shape_guard import protect_neighbors
-                safe = protect_neighbors(changed, bbox_used, d['bbox'],
+                safe = protect_neighbors(changed, [x0,y0,x3,y3], d['bbox'],
                                          [z['bbox'] for z in dets if z is not d])
                 if safe is not None and p6.get('face_hull') and (changed & ~safe).any():
                     protected_face = np.zeros_like(changed,dtype=np.uint8)
@@ -897,7 +930,9 @@ def main():
                     "source_bbox": [round(float(v), 1) for v in d["bbox"]],
                     "score": round(float(d["conf"]), 3),
                     "material": os.path.basename(path),
-                    "pipeline": "v6",
+                    "pipeline": "tsr_engine", "renderer":p6["renderer"],
+                    "quota_class":quota_key if quotas else None,
+                    "projected_points":p6.get("projected_points"), "mask_iou":p6.get("mask_iou"),
                 })
                 continue
 
@@ -1057,12 +1092,14 @@ def main():
 
             if qstatus == "unchecked":
                 qc_unchecked += 1
+                if quotas: continue
 
             # 保存的就是刚刚验收过的字节，不再二次编码
-            with open(out_jpg, "wb") as output_file:
-                output_file.write(encoded.tobytes())
+            if not quotas:
+                with open(out_jpg, "wb") as output_file:
+                    output_file.write(encoded.tobytes())
             # 写入增量索引（国家 + 图片名）
-            if walk_index is not None:
+            if not quotas and walk_index is not None:
                 try:
                     walk_index.mark(a.country, img_name, "done",
                                       src_path=p, out_path=out_jpg,
@@ -1075,7 +1112,7 @@ def main():
                     pass
             rec = {
                 "image": os.path.basename(out_jpg),
-                "tsr_build": build,
+                "tsr_build": build, "country":a.country,"dataset":os.path.basename(os.path.abspath(a.out)),
                 "source_image": os.path.basename(p),
                 "source_dir": seq,
                 "source_path": p,
@@ -1101,10 +1138,25 @@ def main():
                     "semantic_not_checked",
                 ],
             }
+            if quotas:
+                from tsr_xml_review import export_annotation
+                from pathlib import Path as QuotaPath
+                label_dir=QuotaPath(a.out)/"prelabels"
+                label_dir.mkdir(exist_ok=True)
+                row=export_annotation(rec,label_dir,country=a.country)
+                rec["tsr_prelabel"]=dict(status=row["status"],matched=row["matched"],added=row["added"],
+                    sha256=hashlib.sha256((label_dir/row["xml"]).read_bytes()).hexdigest(),
+                    image_sha256=hashlib.sha256(encoded.tobytes()).hexdigest())
+                rec["label_completeness"]=row["status"]
+                with open(out_jpg,"xb") as output_file:
+                    output_file.write(encoded.tobytes())
+                quota_stems.add(base)
             with open(os.path.join(ann_dir, stem + ".json"), "w", encoding="utf-8") as f:
                 json.dump(rec, f, ensure_ascii=False, indent=1)
             summary.append({"image": rec["image"], "n": len(objects),
                             "classes": [o["class"] for o in objects]})
+            if quotas:
+                for obj in objects: fulfilled[obj["quota_class"]]+=1
             ok += 1
         except Exception as e:
             fail += 1
@@ -1152,9 +1204,27 @@ def main():
         "class_distribution": dict(sorted(cls_count.items(), key=lambda kv: -kv[1])),
         "items": summary,
     }
+    rep.update(renderer="TSR "+VERSION)
+    if quotas:
+        missing={k:v-fulfilled[k] for k,v in quotas.items() if v!=fulfilled[k]}
+        stats=dict(country=a.country,quotas=quotas,by_class=fulfilled,missing=missing,
+                   complete=not missing,targets=sum(fulfilled.values()),frames=ok,renderer=rep['renderer'])
+        rep.update(stats)
+        for name,data in [('distribution_stats',stats),('dataset',dict(stats,dataset_id=os.path.basename(os.path.abspath(a.out)),revision="TSR "+VERSION,classes=[
+                dict(**{'class':k},quota=v,shape_family=asset_geometry(quota_assets[k])[0],material=os.path.relpath(quota_assets[k],a.signs_dir))
+                for k,v in quotas.items()]))]:
+            with open(os.path.join(a.out,name+'.json'),'w',encoding='utf8') as stream: json.dump(data,stream)
     with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(rep, f, ensure_ascii=False, indent=1)
-    write_progress("done", total, total)
+    if quotas and not missing:
+        from validate_tsr_dataset import validate
+        report=validate(a.out,os.path.join(a.out,"dataset.json"),a.signs_dir)
+        if not report["structural_pass"]:
+            raise ValueError("TSR dataset audit failed: "+str(report["errors"]))
+    if quotas and missing:
+        write_progress("failed",total,total,{"error":"配额未满足 "+json.dumps(missing),"missing":missing})
+    else:
+        write_progress("done", total, total)
 
     print("-" * 56)
     print("扫描 %d 个文件，生成 %d 张（%.0f 秒）" % (total, ok, dt))
@@ -1167,10 +1237,9 @@ def main():
         print("Gate4 模型自检：低于阈值 %d 张（仅记录，不剔除）" % g4_soft_low)
     if not a.no_rotate:
         print("旋转对齐 %d 个标牌" % rot_applied)
-    if a.v46 and not a.legacy_render:
-        print("V4.11 渲染 %d 个（双牌跳过 %d，失败 %d）" % (v46_count, v46_double_skip, v46_fail))
+    print("TSR",VERSION)
     if a.pipe6 and not a.legacy_pipe:
-        print("6 步流水线失败 %d 个%s" % (p6_fail,
+        print("TSR 拟合失败 %d 个%s" % (p6_fail,
               ("（%s）" % ", ".join("%s:%d" % kv for kv in p6_reasons.items())) if p6_reasons else ""))
     if a.sd:
         print("SD 精修 %d 张（失败 %d）" % (sd_count, sd_fail))
@@ -1180,7 +1249,7 @@ def main():
     for c, n in list(rep["class_distribution"].items())[:10]:
         print("  %-28s %4d" % (c, n))
     print("输出: %s" % a.out)
-    return 0
+    return 2 if quotas and missing else 0
 
 
 if __name__ == "__main__":

@@ -29,6 +29,25 @@ def render_sign(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
         yy, xx = np.where(asset_rgba[:, :, 3] > 2)
         if len(xx):
             asset_rgba = asset_rgba[yy.min():yy.max()+1, xx.min():xx.max()+1].copy()
+        from pipeline6 import _guess_asset_shape
+        from tsr_engine import FAMILY, VERSION, fit, normalize_asset, composite, recover_panel
+        if _guess_asset_shape(asset_rgba) != dst_shape:
+            return image.copy(), dict(ok=False,reason='asset_shape_mismatch')
+        if dst_shape in FAMILY and (dst_shape!='triangle' or target_direction=='up'):
+            original=recover_panel(image,dict(shape=dst_shape,bbox=original,**{'class':''}))["bbox"]
+            norm=normalize_asset(asset_rgba)
+            for refine in (False,True):
+                plan=fit(image,list(map(round,original)),FAMILY[dst_shape],norm,refine)
+                if not plan or footprint_guard(original,plan[4],dst_shape):
+                    continue
+                result=image.copy()
+                if not composite(result,plan,neighbors):
+                    continue
+                x,y,patch,mask,box,iou,points=plan
+                h,w=mask.shape
+                return result,dict(ok=True,bbox=box,blend_bbox=[x,y,x+w,y+h],
+                    fit_mode='refined' if refine else 'contour',mask_iou=iou,
+                    projected_points=points,renderer='TSR '+VERSION)
     retryable = {'refined_bbox_undercoverage','refined_bbox_overgrowth',
                  'residual_bright_rim','face_geometry_unverified','neighbor_overlap'}
     attempts=[]
@@ -42,7 +61,8 @@ def render_sign(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
         if info.get('ok') and rendered:
             reason=footprint_guard(original,rendered,dst_shape)
             if not reason:
-                info['attempts']=attempts
+                from tsr_engine import VERSION
+                info.update(attempts=attempts,renderer='TSR '+VERSION)
                 return result,info
         attempts.append(reason)
         if reason not in retryable:
