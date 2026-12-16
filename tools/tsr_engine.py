@@ -14,6 +14,35 @@ FAMILY = dict(
 KEEP = {"guide", "signal", "crosswalk", "aux", "supplement"}
 
 
+def quad_sane(q, max_angle_dev=10.0, max_tilt=4.0, max_shear_diff=0.08):
+    """Reject noisy/warped corner quads before homography (fallback axis-aligned)."""
+    try:
+        pts = np.asarray(q, dtype=np.float32).reshape(4, 2)
+        tl, tr, br, bl = pts
+        def angle(a, b, c):
+            v1, v2 = a - b, c - b
+            cs = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-6)
+            return np.degrees(np.arccos(np.clip(cs, -1.0, 1.0)))
+        ang = [angle(bl, tl, tr), angle(tl, tr, br), angle(tr, br, bl), angle(br, bl, tl)]
+        if max(abs(a - 90.0) for a in ang) > max_angle_dev:
+            return False
+        def slope(p, q2):
+            dx = float(q2[0] - p[0])
+            if abs(dx) < 1e-3:
+                return (1e6 if q2[1] < p[1] else -1e6)
+            return float(q2[1] - p[1]) / dx
+        if abs(slope(tl, tr) + slope(bl, br)) > max_shear_diff:
+            return False
+        def tilt(top, bot):
+            dx = float(bot[0] - top[0]); dy = float(bot[1] - top[1])
+            return abs(np.degrees(np.arctan2(dx, dy + 1e-6)))
+        if tilt(tl, bl) > max_tilt or tilt(tr, br) > max_tilt:
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def corners(contour, n):
     if n == 3:
         _, tri = cv2.minEnclosingTriangle(contour)
@@ -254,7 +283,11 @@ def project(patch, c, red, blue, asset, coords, family):
             q = q.mean(0) + (q - q.mean(0)) * (1 + min(0.05, 1.6 / min(w, h)))
             if min(w, h) < 26:
                 q = q.mean(0) + (q - q.mean(0)) * 1.025
-            fg = cv2.warpPerspective(asset, cv2.getPerspectiveTransform(p, q), (W, H))
+            if quad_sane(q):
+                fg = cv2.warpPerspective(asset, cv2.getPerspectiveTransform(p, q), (W, H))
+            else:
+                fg = np.zeros((H, W, 4), 'float32')
+                fg[v:v + d, u:u + a] = cv2.resize(asset, (a, d), interpolation=cv2.INTER_AREA)
     else:
         fill = cv2.contourArea(c) / ((a - 1) * (d - 1))
         if not 0.69 < fill < 0.89:
