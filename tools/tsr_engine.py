@@ -351,6 +351,19 @@ def project(patch, c, red, blue, asset, coords, family):
         ink |= (red | blue) & (ring > 0)
         erase = cv2.dilate(erase, np.ones((3, 3), "uint8"))
     erase[ink] = 1
+    # COLOR-FULL-ERASE: include the full red/blue old-sign footprint so a
+    # mislabelled shape (e.g. round sign classified as rect) cannot leave arcs.
+    try:
+        _col = ((red | blue).astype("uint8"))
+        _col = cv2.morphologyEx(_col, cv2.MORPH_CLOSE,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        _cnts, _ = cv2.findContours(_col, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if _cnts:
+            _cm = np.zeros_like(erase)
+            cv2.drawContours(_cm, [max(_cnts, key=cv2.contourArea)], -1, 1, -1)
+            erase = np.maximum(erase, cv2.dilate(_cm, np.ones((3, 3), "uint8")))
+    except Exception:
+        pass
     bg = cv2.inpaint(patch, erase, 3, cv2.INPAINT_TELEA)
     i, j, k, l = cv2.boundingRect(new.astype("uint8"))
     out = light_match(patch, bg, rgb, alpha, soft, blur, (i, j, k, l))
