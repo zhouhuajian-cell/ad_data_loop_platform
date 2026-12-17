@@ -16,6 +16,10 @@ const objLoaded = ref(false);
 const objQuery = ref("");
 const motionFilter = ref("ALL");
 const selectedObjGroup = ref("");
+const LIFECYCLE_LABEL: Record<string, string> = {
+  unrated: "未评级", pending: "待处理", corrected: "已校正",
+  verified: "已验证", production: "生产可用", disabled: "已停用",
+};
 
 const currentCountry = computed(() =>
   countries.value.find((c) => c.country === activeCountry.value) || null
@@ -223,8 +227,8 @@ watch(activeCountry, () => {
             <strong :title="item.class">{{ item.class }}</strong>
             <span class="muted">{{ activeCountry }} · 交通标牌<template v-if="item.count"> · {{ item.count }} 个文件</template></span>
             <div class="asset-tags">
-              <span>未评级</span>
-              <span>待验证</span>
+              <span>{{ LIFECYCLE_LABEL[item.lifecycle] || "未评级" }}</span>
+              <span>{{ item.verified ? "已验证" : "待验证" }}</span>
               <span v-if="item.shape && item.shape !== 'unknown'">{{ item.shape }}</span>
               <span v-if="item.source">{{ item.source === 'share_alpha' ? 'share alpha' : '平台库' }}</span>
             </div>

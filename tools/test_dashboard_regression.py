@@ -158,6 +158,13 @@ def main():
     code, body, _ = fetch(base + "/api/task_review?job=FI_20261216_ACTUAL_950")
     d = json.loads(body.decode("utf-8")) if body else {}
     check(code == 200 and d.get("ok") is True and "counts" in d, "task_review read API ok")
+    code, body, _ = fetch(base + "/api/assets/lifecycle?module=tsr&country=FI&class=x")
+    d = json.loads(body.decode("utf-8")) if body else {}
+    check(code == 200 and d.get("ok") is True and "record" in d, "asset lifecycle read API ok")
+    code, body, _ = fetch(base + "/api/assets/lifecycle", method="POST",
+                          data=b'{"module":"bad","lifecycle":"verified"}')
+    d = json.loads(body.decode("utf-8")) if body else {}
+    check(code == 400 and d.get("ok") is False, "invalid asset lifecycle -> 400")
 
     print("SUMMARY %d checks, %d failed" % (checks, len(failures)))
     return 1 if failures else 0

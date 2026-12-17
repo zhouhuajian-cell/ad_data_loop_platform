@@ -1395,6 +1395,8 @@ _REVIEW_LOCK = threading.Lock()
 _REVIEW_DIR = "/data/avsynth/state/task_reviews"
 _ASSET_META_LOCK = threading.Lock()
 _ASSET_META_CACHE = {}
+_ASSET_STATE_LOCK = threading.Lock()
+_ASSET_STATE_PATH = "/data/avsynth/state/asset_lifecycle.json"
 
 
 def _tsr_slot_capacity(roots, ttl=120.0):
@@ -1447,6 +1449,14 @@ def _review_path(job):
 def _review_load(job):
     try:
         d = json.load(open(_review_path(job), encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _asset_state_load():
+    try:
+        d = json.load(open(_ASSET_STATE_PATH, encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except Exception:
         return {}
@@ -3433,6 +3443,21 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             return self._send(200, {"ok": True, "job": job, "counts": counts,
                                     "reviews": data})
 
+        if u.path == "/api/assets/lifecycle":
+            module = (q.get("module") or [""])[0].lower()
+            country = (q.get("country") or [""])[0].upper()
+            cls = (q.get("class") or [""])[0]
+            uid = (q.get("uid") or [""])[0]
+            data = _asset_state_load()
+            if cls or uid:
+                key = ("tsr:%s:%s" % (country, cls)) if cls else ("%s:%s" % (module, uid))
+                return self._send(200, {"ok": True, "key": key,
+                                        "record": data.get(key) or {
+                                            "lifecycle": "unrated", "verified": False}})
+            if module:
+                data = {k: v for k, v in data.items() if k.startswith(module + ":")}
+            return self._send(200, {"ok": True, "records": data})
+
         if u.path == "/api/tsr/job_list":
             jobs = []
             try:
@@ -3974,14 +3999,17 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     g["colors"][co] = g["colors"].get(co, 0) + 1
                     src = "share_alpha" if rel in share_targets else "platform"
                     g["sources"][src] = g["sources"].get(src, 0) + 1
+                _astate = _asset_state_load()
                 out = []
                 for cls, g in sorted(groups.items()):
                     top = lambda d: max(d, key=d.get) if d else "unknown"
+                    _lc = _astate.get("tsr:%s:%s" % (country, cls)) or {}
                     out.append({
                         "class": cls, "count": g["count"],
                         "shape": top(g["shapes"]), "color_type": top(g["colors"]),
                         "source": top(g["sources"]),
-                        "lifecycle": "unrated", "verified": False,
+                        "lifecycle": _lc.get("lifecycle") or "unrated",
+                        "verified": bool(_lc.get("verified")),
                     })
                 return self._send(200, {"ok": True, "country": country,
                                         "classes": out, "total": sum(x["count"] for x in out)})
@@ -6165,6 +6193,45 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             return self._send(200, res)
 
         # [TSR-API] 批量替换
+        if u.path == "/api/assets/lifecycle":
+            try:
+                body = p
+                if not isinstance(body, dict):
+                    return self._send(400, {"ok": False, "error": "参数无效"})
+                module = str(body.get("module") or "").lower()
+                lifecycle = str(body.get("lifecycle") or "")
+                if module not in ("tsr", "obj", "gnd"):
+                    return self._send(400, {"ok": False, "error": "invalid module"})
+                if lifecycle not in ("unrated", "pending", "corrected", "verified", "production", "disabled"):
+                    return self._send(400, {"ok": False, "error": "invalid lifecycle"})
+                cls = str(body.get("class") or "")
+                uid = str(body.get("uid") or "")
+                if module == "tsr":
+                    country = str(body.get("country") or "").upper()
+                    if not re.fullmatch(r"[A-Z]{2}", country) or not cls:
+                        return self._send(400, {"ok": False, "error": "country/class required"})
+                    key = "tsr:%s:%s" % (country, cls)
+                else:
+                    if not uid:
+                        return self._send(400, {"ok": False, "error": "uid required"})
+                    key = "%s:%s" % (module, uid)
+                rec = {"module": module, "key": key,
+                       "lifecycle": lifecycle,
+                       "verified": bool(body.get("verified")) or lifecycle in ("verified", "production"),
+                       "note": str(body.get("note") or "")[:300],
+                       "updated": time.time()}
+                with _ASSET_STATE_LOCK:
+                    os.makedirs(os.path.dirname(_ASSET_STATE_PATH), exist_ok=True)
+                    data = _asset_state_load()
+                    data[key] = rec
+                    tmp = _ASSET_STATE_PATH + ".tmp"
+                    json.dump(data, open(tmp, "w", encoding="utf-8"),
+                              ensure_ascii=False, indent=1)
+                    os.replace(tmp, _ASSET_STATE_PATH)
+                return self._send(200, {"ok": True, "record": rec})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/task_review":
             try:
                 body = p
