@@ -1,0 +1,94 @@
+import { defineStore } from "pinia";
+
+export interface TaskRow {
+  job: string;
+  module: string;
+  state?: string;
+  created?: number;
+  frames?: number;
+  done?: number;
+  n?: number;
+  source?: string;
+  country?: string;
+  error?: string;
+  versions?: Record<string, string>;
+}
+
+export const useTasksStore = defineStore("tasks", {
+  state: () => ({
+    tasks: [] as TaskRow[],
+    loading: false,
+    error: "",
+    lastSync: 0,
+  }),
+  actions: {
+    async fetchAll() {
+      this.loading = true;
+      this.error = "";
+      try {
+        const [summaryRes, tsrRes] = await Promise.all([
+          fetch("/api/tasks/summary", { cache: "no-store" }),
+          fetch("/api/tsr/job_list", { cache: "no-store" }),
+        ]);
+        const summary = await summaryRes.json();
+        const tsr = await tsrRes.json();
+        const rows: TaskRow[] = [];
+        const manual = summary?.manual || {};
+        const clip = summary?.clip || {};
+        for (const mod of ["obj", "gnd", "tsr"]) {
+          for (const t of clip[mod] || []) {
+            rows.push({
+              job: t.job,
+              module: String(t.module || mod).toUpperCase(),
+              state: t.state,
+              created: t.created,
+              frames: t.frames,
+              done: t.done,
+              n: t.output_count ?? t.done ?? 0,
+              source: t.source,
+              country: t.country,
+              error: t.error,
+              versions: t.versions,
+            });
+          }
+          for (const r of manual[mod] || []) {
+            rows.push({
+              job: r.id,
+              module: String(r.kind || mod).toUpperCase(),
+              state: r.state,
+              created: r.t0,
+              frames: r.total || 0,
+              done: r.n || 0,
+              n: r.n || 0,
+              source: r.source,
+              country: r.country,
+              error: r.err,
+              versions: r.versions,
+            });
+          }
+        }
+        const seen = new Set(rows.map((r) => r.job));
+        for (const j of tsr.jobs || []) {
+          if (seen.has(j.job)) continue;
+          rows.push({
+            job: j.job,
+            module: String(j.module || "TSR").toUpperCase(),
+            state: "done",
+            created: j.mtime,
+            frames: j.n || 0,
+            done: j.n || 0,
+            n: j.n || 0,
+            source: j.source,
+            country: "",
+          });
+        }
+        this.tasks = rows.sort((a, b) => (b.created || 0) - (a.created || 0));
+        this.lastSync = Date.now();
+      } catch (e) {
+        this.error = String(e);
+      } finally {
+        this.loading = false;
+      }
+    },
+  },
+});

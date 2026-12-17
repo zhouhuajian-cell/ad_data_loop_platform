@@ -106,6 +106,13 @@ def main():
     code, _, _ = fetch(base + "/tsr_dataset?job=FI_20261216_ACTUAL_950")
     check(code == 200, "TSR dataset page = 200")
 
+    # V2 pilot shell (Vue/Vite build)
+    code, body, _ = fetch(base + "/v2/")
+    v2html = body.decode("utf-8", "replace")
+    check(code == 200 and "/v2/assets/" in v2html, "V2 pilot index served with built assets")
+    code, body, _ = fetch(base + "/v2/tasks")
+    check(code == 200 and b"/v2/assets/" in body, "V2 SPA history fallback = 200")
+
     # malformed render POST must fail without creating a task
     code, body, _ = fetch(base + "/api/tsr/render", method="POST",
                           data=b'{"foo":1}')

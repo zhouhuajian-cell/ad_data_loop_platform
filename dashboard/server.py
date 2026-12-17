@@ -3407,6 +3407,32 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             with open(fp, "rb") as f:
                 return self._send(200, f.read(), "image/png")
 
+        # [V2-STATIC] PerceptionSim 2.0 Vue 前端试点入口（旧版 / 保持不变）
+        if u.path in ("/v2", "/v2/"):
+            fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v2", "index.html")
+            if not os.path.isfile(fp):
+                return self._send(404, {"error": "v2 frontend not built"})
+            with open(fp, "rb") as f:
+                return self._send(200, f.read(), "text/html; charset=utf-8")
+        if u.path.startswith("/v2/"):
+            import mimetypes
+            name = u.path[len("/v2/"):]
+            if not re.fullmatch(r"[A-Za-z0-9_./\-]+", name) or any(part in (".", "..", "") for part in name.split("/")):
+                return self._send(403, {"error": "forbidden"})
+            v2_root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "v2"))
+            fp = os.path.realpath(os.path.join(v2_root, name))
+            if os.path.commonpath([v2_root, fp]) != v2_root:
+                return self._send(403, {"error": "forbidden"})
+            if not os.path.isfile(fp):
+                # SPA history fallback for /v2/tasks etc.
+                fp = os.path.join(v2_root, "index.html")
+                if not os.path.isfile(fp):
+                    return self._send(404, {"error": "not found: " + name})
+                return self._send(200, open(fp, "rb").read(), "text/html; charset=utf-8")
+            ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
+            with open(fp, "rb") as f:
+                return self._send(200, f.read(), ctype)
+
         # [STATIC] 前端依赖（tailwind / chart.js / tabler-icons）
         if u.path.startswith("/static/"):
             import mimetypes

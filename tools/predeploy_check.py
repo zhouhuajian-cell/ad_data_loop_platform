@@ -42,7 +42,7 @@ def main():
         if marker not in html:
             errors.append("missing HTML marker: " + marker)
 
-    for path in ("/api/tasks/summary", "/api/tsr/job_list"):
+    for path in ("/api/tasks/summary", "/api/tsr/job_list", "/v2/"):
         try:
             with urllib.request.urlopen(args.base.rstrip("/") + path, timeout=20) as r:
                 if r.status != 200:
