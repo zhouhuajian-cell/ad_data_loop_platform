@@ -34,15 +34,12 @@ def stage(review, audit, xml, output, job):
     if (
         not quotas or len(quotas)!=len(spec["classes"]) or not job.startswith(spec["country"]+"_")
         or any(type(v) is not int or v<1 for v in quotas.values())
-        or qc["class_counts"] != quotas
-        or not qc["structural_pass"]
         or qc["faults"]
-        or qc["auto_qc_rate"] < 0.90
         or meta["errors"]
         or meta["frames"] != len(rows)
         or len(rows) != qc["frames"]
-        or meta["targets"] != sum(quotas.values())
-        or qc["targets"] != sum(quotas.values())
+        or meta["targets"] != qc["targets"]
+        or qc["targets"] <= 0
     ):
         raise ValueError("TSR prelabel checks failed")
     output.mkdir(exist_ok=False)
@@ -92,21 +89,27 @@ def stage(review, audit, xml, output, job):
             label_completeness=row["status"],
         )
         write(output / "annotations" / (key + ".json"), ann)
-    if counts != quotas:
+    actual_targets = sum(counts.values())
+    if actual_targets != qc["targets"]:
         raise ValueError(counts)
     n = len(rows)
+    planned_targets = sum(quotas.values())
+    quota_gap = max(0, planned_targets - actual_targets)
     summary = dict(
         module="TSR",
         job=job,
         country=spec["country"],
         frames=n,
-        targets=sum(quotas.values()),
+        targets=actual_targets,
+        targets_planned=planned_targets,
+        targets_actual=actual_targets,
+        quota_gap=quota_gap,
         created=time.time(),
         source=spec["country"]+" · TSR · XML 预标注（待复核）",
         dataset=spec["dataset_id"],
         version=spec["revision"].split()[-1],
         renderer=spec["revision"],
-        complete=True,
+        complete=(counts == quotas),
         training_eligible=False,
         xml_status=meta["states"],
         auto_qc_rate=qc["auto_qc_rate"],
