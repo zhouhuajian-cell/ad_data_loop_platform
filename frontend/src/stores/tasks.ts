@@ -14,9 +14,31 @@ export interface TaskRow {
   versions?: Record<string, string>;
 }
 
+export interface TaskDetail {
+  job?: string;
+  n?: number;
+  country?: string;
+  dataset?: string;
+  version?: string;
+  renderer?: string;
+  auto_qc_rate?: number;
+  quota_gap?: number;
+  targets_planned?: number;
+  targets_actual?: number;
+  quota_shortfall?: Record<string, number>;
+  training_eligible?: boolean;
+  complete?: boolean;
+  statuses?: Record<string, string>;
+  source_root?: string;
+  source_path?: string;
+  xml_status?: Record<string, number>;
+}
+
 export const useTasksStore = defineStore("tasks", {
   state: () => ({
     tasks: [] as TaskRow[],
+    details: {} as Record<string, TaskDetail>,
+    detailLoading: false,
     loading: false,
     error: "",
     lastSync: 0,
@@ -89,6 +111,31 @@ export const useTasksStore = defineStore("tasks", {
       } finally {
         this.loading = false;
       }
+    },
+    async fetchDetail(job: string) {
+      if (this.details[job]) return this.details[job];
+      this.detailLoading = true;
+      try {
+        let url = "";
+        if (/^(objtask_|gndtask_)/i.test(job)) {
+          url = `/api/taskclip/status?job=${encodeURIComponent(job)}`;
+        } else if (/^(obj_|gnd_)/i.test(job)) {
+          url = `/api/render/job?id=${encodeURIComponent(job)}`;
+        } else {
+          url = `/api/tsr/job_detail?job=${encodeURIComponent(job)}`;
+        }
+        const r = await fetch(url, { cache: "no-store" });
+        if (r.ok) {
+          const data = (await r.json()) as TaskDetail;
+          this.details[job] = data;
+          return data;
+        }
+      } catch (e) {
+        this.error = String(e);
+      } finally {
+        this.detailLoading = false;
+      }
+      return null;
     },
   },
 });

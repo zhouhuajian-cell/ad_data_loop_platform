@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useTasksStore, type TaskRow } from "../stores/tasks";
 
 const store = useTasksStore();
 const activeModule = ref("ALL");
 const query = ref("");
 const timer = ref<number | null>(null);
+const page = ref(1);
+const pageSize = 15;
+const selectedJob = ref("");
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -14,6 +17,18 @@ const filtered = computed(() => {
     if (!q) return true;
     return `${t.job} ${t.module} ${t.source || ""}`.toLowerCase().includes(q);
   });
+});
+
+const paged = computed(() => {
+  const start = (page.value - 1) * pageSize;
+  return filtered.value.slice(start, start + pageSize);
+});
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
+const selectedDetail = computed(() => store.details[selectedJob.value] || null);
+
+watch([activeModule, query], () => {
+  page.value = 1;
 });
 
 const counts = computed(() => {
@@ -30,6 +45,39 @@ function stateLabel(s?: string) {
 
 function openLegacy(t: TaskRow) {
   window.location.href = "/";
+}
+
+function selectTask(t: TaskRow) {
+  selectedJob.value = t.job;
+  store.fetchDetail(t.job);
+}
+
+function stateCn(s?: string) {
+  return (
+    {
+      done: "完成",
+      running: "运行",
+      queued: "排队",
+      failed: "失败",
+      stopped: "停止",
+      unknown: "未知",
+      satisfied: "已满足",
+      unmet: "未满足",
+      none: "无配额",
+      passed: "通过",
+      failed_quality: "未通过",
+      pending_review: "待复核",
+      unchecked: "未检查",
+      complete: "完整",
+      partial: "部分",
+      prelabel_only: "仅预标注",
+      not_exported: "未导出",
+    } as Record<string, string>
+  )[s || ""] || s || "未知";
+}
+
+function pct(v?: number) {
+  return v == null ? "—" : `${(v * 100).toFixed(1)}%`;
 }
 
 onMounted(() => {
@@ -85,14 +133,14 @@ onUnmounted(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="t in filtered" :key="t.job">
+          <tr v-for="t in paged" :key="t.job" :class="{ selected: selectedJob === t.job }" @click="selectTask(t)">
             <td><span class="mod" :class="t.module.toLowerCase()">{{ t.module }}</span></td>
             <td><span class="state" :class="t.state">{{ stateLabel(t.state) }}</span></td>
             <td class="mono">{{ t.job }}</td>
             <td>{{ t.country || "—" }}</td>
             <td class="num">{{ t.n ?? 0 }}</td>
             <td class="path" :title="t.source || ''">{{ t.source || "—" }}</td>
-            <td><button class="link-btn" @click="openLegacy(t)">旧版查看</button></td>
+            <td><button class="link-btn" @click.stop="openLegacy(t)">旧版查看</button></td>
           </tr>
           <tr v-if="!filtered.length">
             <td colspan="7" class="empty">{{ store.loading ? "加载中…" : "暂无任务" }}</td>
@@ -100,5 +148,37 @@ onUnmounted(() => {
         </tbody>
       </table>
     </div>
+    <div class="pager">
+      <button @click="page = Math.max(1, page - 1)" :disabled="page <= 1">上一页</button>
+      <span>第 {{ page }} / {{ pageCount }} 页 · 共 {{ filtered.length }} 条</span>
+      <button @click="page = Math.min(pageCount, page + 1)" :disabled="page >= pageCount">下一页</button>
+    </div>
+    <section v-if="selectedJob" class="detail">
+      <div class="detail-head">
+        <strong>{{ selectedJob }}</strong>
+        <button class="link-btn" @click="selectedJob = ''">关闭</button>
+      </div>
+      <div v-if="store.detailLoading" class="muted">加载详情…</div>
+      <div v-else-if="selectedDetail" class="detail-grid">
+        <div><span>版本</span><b>{{ selectedDetail.version || selectedDetail.renderer || "未记录" }}</b></div>
+        <div><span>数据集</span><b>{{ selectedDetail.dataset || "—" }}</b></div>
+        <div><span>国家</span><b>{{ selectedDetail.country || "—" }}</b></div>
+        <div><span>图片数</span><b>{{ selectedDetail.n ?? "—" }}</b></div>
+        <div><span>意图配额</span><b>{{ selectedDetail.targets_planned ?? "—" }}</b></div>
+        <div><span>实际产出</span><b>{{ selectedDetail.targets_actual ?? "—" }}</b></div>
+        <div><span>配额缺口</span><b :class="{ warn: selectedDetail.quota_gap }">{{ selectedDetail.quota_gap ?? "—" }}</b></div>
+        <div><span>自动质检</span><b>{{ pct(selectedDetail.auto_qc_rate) }}</b></div>
+        <div><span>训练资格</span><b>{{ selectedDetail.training_eligible ? "通过" : "未通过" }}</b></div>
+        <div><span>任务状态</span><b>{{ stateCn(selectedDetail.statuses?.run) }}</b></div>
+        <div><span>配额状态</span><b>{{ stateCn(selectedDetail.statuses?.quota) }}</b></div>
+        <div><span>质量状态</span><b>{{ stateCn(selectedDetail.statuses?.quality) }}</b></div>
+        <div><span>标注状态</span><b>{{ stateCn(selectedDetail.statuses?.annotation) }}</b></div>
+        <div><span>交付状态</span><b>{{ stateCn(selectedDetail.statuses?.delivery) }}</b></div>
+        <div class="wide"><span>数据路径</span><b>{{ selectedDetail.source_root || selectedDetail.source_path || "—" }}</b></div>
+        <div v-if="selectedDetail.quota_shortfall && Object.keys(selectedDetail.quota_shortfall).length" class="wide">
+          <span>缺额明细</span><b>{{ Object.entries(selectedDetail.quota_shortfall).map(([k,v]) => `${k}: ${v}`).join(" · ") }}</b>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
