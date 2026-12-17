@@ -85,3 +85,8 @@ rs.sh
 /tools/good_cutouts.json
 /tools/rear_cutouts.json
 /推送说明.md
+
+# 本地数据复核与交接目录（不入库）
+/server_tsr_review/
+/仿真交接/
+/数据交付/
