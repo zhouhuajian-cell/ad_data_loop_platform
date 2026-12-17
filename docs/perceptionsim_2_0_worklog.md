@@ -81,6 +81,7 @@
 | 2026-12-17 11:55 | 1.20.0 | TSR 工作台策略增强：指定标牌模式接通素材库类别选择与真实提交；按类配额可视化模板表（FI_STRICT_20x50 / FI_STRICT_950）、素材预览、数量编辑、总量、全部设50/清空、JSON导入导出；新增 `/api/tsr/quota_templates`；回归 27 项通过 | 已完成 |
 | 2026-12-17 11:56 | 1.20.0 | 严格配额任务真实提交接入：新增 `/api/tsr/quota_start`（模板+配额快照、素材/正整数校验、单配额任务互斥）与 `/api/tsr/quota_progress`；新增 `tools/quota_job_runner.py` 串联 tsr_quota→audit→XML→stage；V2 配额模式可提交并轮询进度，任务摘要与任务中心展示运行中配额任务；生产无效配额提交验证 400 不创建任务 | 已完成 |
 | 2026-12-17 11:57 | 1.20.0 | 配额可视化增加形状可用槽位/需求缺口估算：`/api/tsr/quota_templates` 缓存统计（当前 circle 8873 / triangle 3226 / rect_or_square 1386 / images 9747），V2 配额表按形状显示可用与需求并高亮超量；模板接口首次统计 0.36s；回归 28 项通过 | 已完成 |
+| 2026-12-17 12:03 | 1.20.0 | 严格配额 runner 端到端冒烟：临时 2 类各 1 张配置跑通 review(2帧/2目标)→audit(structural_pass=true)→XML(1 matched/1 synthetic_only)→stage；发现并修复 runner 把 XML 预标注非零退出码当失败的问题（索引/summary 有效且 errors 为空即继续 stage）；验证 job_detail quota_gap=0/QC=1.0/五维状态；测试任务与目录已清理，回归 28 项通过 | 已完成 |
 | 2026-12-17 11:50 | 1.19.0 | V2 任务中心增加状态筛选；新增 `/legacy/`、`/legacy/<path>` 回退重定向到旧版并保留查询参数；新增前端构建/部署说明 README；生产 predeploy PASS（24 项回归） | 已完成 |
 
 ## 6. 下一步（1.19.0 继续）

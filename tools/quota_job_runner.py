@@ -48,9 +48,25 @@ def main():
         return rc
     write("xml", step="xml")
     rc = step("xml", [str(BASE / "tools/tsr_xml_review.py"), str(review), str(xml)])
-    if rc:
-        write("failed", step="xml", error="tsr_xml_review exit %s" % rc)
-        return rc
+    # tsr_xml_review intentionally returns 1 when any frame is
+    # synthetic_only/partial_source (prelabel is still publishable).  Only
+    # treat it as failure when index/summary are missing or contain errors.
+    xml_ok = (xml / "index.json").is_file() and (xml / "summary.json").is_file()
+    xml_err = ""
+    if xml_ok:
+        try:
+            _xm = json.loads((xml / "summary.json").read_text(encoding="utf-8"))
+            if _xm.get("errors"):
+                xml_err = "xml labels have errors"
+                xml_ok = False
+        except Exception as exc:
+            xml_err = "xml summary unreadable: %s" % exc
+            xml_ok = False
+    else:
+        xml_err = "tsr_xml_review exit %s (no index/summary)" % rc
+    if not xml_ok:
+        write("failed", step="xml", error=xml_err)
+        return 1
     write("staging", step="stage")
     rc = step("stage", [str(BASE / "tools/tsr_stage_task.py"), str(review),
                         str(audit), str(xml), str(output), job])
