@@ -91,6 +91,12 @@ def main():
     check(code == 200 and d.get("ok") is True and isinstance(d.get("tasks"), list),
           "manual TSR list contract intact")
 
+    # quality/quota metadata on TSR job detail
+    code, body, _ = fetch(base + "/api/tsr/job_detail?job=FI_20261216_ACTUAL_950")
+    d = json.loads(body.decode("utf-8")) if code == 200 else {}
+    check(code == 200 and d.get("auto_qc_rate") is not None, "job_detail exposes auto_qc_rate")
+    check("quota_gap" in d and "targets_actual" in d, "job_detail exposes quota metadata")
+
     # distribution page
     code, _, _ = fetch(base + "/tsr_dataset?job=FI_20261216_ACTUAL_950")
     check(code == 200, "TSR dataset page = 200")

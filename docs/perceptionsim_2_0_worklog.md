@@ -35,7 +35,7 @@
 - [x] 记录改造启动时间与基线
 - [x] 任务中心：模块行按钮修正——非 TSR 任务不再显示 `分布` 链接（涉及 OBJ 行的错误 TSR 分布入口）
 - [x] 任务中心：按模块动态字段/列标题（TSR「指定标牌」、OBJ「目标类别」、GND「标线类型」；非 TSR 产出单位统一为帧）
-- [ ] 任务中心：状态/进度/版本/配额缺口与质量状态统一数据来源
+- [x] 任务中心：质量/配额/版本统一数据来源——`job_detail` 输出 `auto_qc_rate/quota_gap/targets_planned/targets_actual/version/training_eligible`；任务行显示版本、QC 通过率与配额缺口（后续再做五维状态完整枚举）
 - [x] 任务列表：新增 `/api/tasks/summary` 聚合接口，任务中心同步由 6 个列表请求合并为 1 个（前端保留旧路径回退）；页面隐藏时停止任务中心渲染与检查
 - [x] 前端提交防重锁：对 TSR 批量/预检/选中渲染/检测及任务片段创建 POST，相同 URL+body 在途复用同一响应、成功后 6 秒内复用，失败不缓存
 - [x] 后端幂等校验：任务创建类 POST 以 `path + sha256(body)` 为指纹，10 秒内成功响应复用；错误不缓存；`/api/tsr/render` 统一走 `_body()` 以兼容预读 body
@@ -63,6 +63,7 @@
 | 2026-12-17 12:50 | 1.18.0 | 新增 dashboard 回归测试脚本 `tools/test_dashboard_regression.py`；生产执行 16 项检查 0 失败（页面标记、summary/manual/job_list 契约、分布页、错误参数不建任务、延迟阈值） | 已完成 |
 | 2026-12-17 11:42 | 1.18.0 | 新增隐藏媒体清理（MEDIA-PAUSE）：视图隐藏或标签页后台时暂停 video/audio，切换导航/模块触发检查；生产页面验证标记生效 | 已完成 |
 | 2026-12-17 11:43 | 1.18.0 | 任务中心详情请求竞态治理：引入 AbortController，新一轮渲染取消上一轮未完成详情请求，配合 revision 防止旧数据覆盖；生产页面验证标记生效 | 已完成 |
+| 2026-12-17 11:50 | 1.18.0 | 任务中心质量/配额元数据统一：job_detail 从 summary/dataset/distribution 输出 auto_qc_rate、quota_gap、targets、version；任务行显示版本/QC/缺口；生产回归 18 项 0 失败 | 已完成 |
 | 2026-12-17 11:42 | 1.18.0 | 新增对象 URL 垃圾回收（OBJECT-URL-GC）：跟踪 blob URL，导航/页面变化时释放未被 DOM 引用且超过 30 秒的 URL；生产页面验证标记生效 | 已完成 |
 
 ## 6. 下一步（1.18.0 继续）

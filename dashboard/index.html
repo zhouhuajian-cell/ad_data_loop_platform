@@ -10929,7 +10929,9 @@ pipe = SignRealismPipeline(cfg)`;
       var cc = d.country || t.country || '';
       if (!/^[A-Z]{2}$/.test(cc)) cc = '';
       var pin = d.pin_class || '';
-      var vv=t.versions||{}, vtitle=vv.platform?('平台 v'+vv.platform+' · '+mod+' v'+(vv[mod.toLowerCase()]||'未记录')):'创建时版本未记录';
+      var vv=t.versions||{};
+      var modVer = vv[mod.toLowerCase()] || d.version || '';
+      var vtitle=vv.platform?('平台 v'+vv.platform+' · '+mod+' v'+(modVer||'未记录')):(modVer?(mod+' v'+modVer):'创建时版本未记录');
       var n = d.n != null ? d.n : (t.n || 0);
       // PATH-FALLBACK: detail 只给 source_path（单帧 jpg）时，取它所在目录
     var path = d.source_root || d.source || d.root || t.path || d.source_path || '';
@@ -10955,13 +10957,15 @@ pipe = SignRealismPipeline(cfg)`;
       return '<tr>' +
         '<td class="jt-mod" style="color:'+MC[mod]+'">'+mod+'</td>' +
         '<td class="jt-type" style="color:'+tagC+'">'+tag+'</td>' +
-        '<td class="jt-id" data-task-copy="'+htmlEsc(k)+'" title="'+htmlEsc(k+'\n'+vtitle+'\n双击复制完整任务名称')+'">'+htmlEsc(k)+'<br><small style="color:#94a3b8">'+(vv[mod.toLowerCase()]?'v'+vv[mod.toLowerCase()]:'版本未记录')+'</small></td>' +
+        '<td class="jt-id" data-task-copy="'+htmlEsc(k)+'" title="'+htmlEsc(k+'\n'+vtitle+'\n双击复制完整任务名称')+'">'+htmlEsc(k)+'<br><small style="color:#94a3b8">'+(modVer?'v'+modVer:'版本未记录')+'</small></td>' +
         '<td class="jt-cc">'+(cc ? cn(cc)+' ('+cc+')' : '-')+'</td>' +
         '<td class="jt-pin">'+(mod === 'TSR' ? (pin || '\u4e0d\u9650') : (pin || '—'))+'</td>' +
         '<td class="jt-time">'+fd(st)+'</td>' +
         '<td class="jt-dur">'+fdu(du)+'</td>' +
         '<td class="jt-prog"><div class="jt-bar"><i style="width:'+pc+'%;background:'+pcC+'"></i></div>' +
-          '<em style="color:'+pcC+'">'+(ph==='unknown'?'待获取':ph==='stopped'?'失败':ph==='scan'?'扫描中':pc+'%')+'</em>'+(ph==='stopped'?'<br><button class="jt-error" data-job="'+k+'" title="'+reasonEsc+'" style="color:#fca5a5;background:none;border:0;padding:0;cursor:pointer">失败原因</button>':'')+'</td>' +
+          '<em style="color:'+pcC+'">'+(ph==='unknown'?'待获取':ph==='stopped'?'失败':ph==='scan'?'扫描中':pc+'%')+'</em>'+(ph==='stopped'?'<br><button class="jt-error" data-job="'+k+'" title="'+reasonEsc+'" style="color:#fca5a5;background:none;border:0;padding:0;cursor:pointer">失败原因</button>':'')+
+          (d.auto_qc_rate != null ? '<br><small title="自动质检通过率" style="color:#8b949e">QC '+(Math.round(d.auto_qc_rate*1000)/10).toFixed(1)+'%</small>' : '')+
+          (d.quota_gap ? '<br><small title="配额缺口" style="color:#f59e0b">缺口 '+d.quota_gap+'</small>' : '')+'</td>' +
         '<td class="jt-out">'+n+unit+'</td>' +
         '<td class="jt-path" data-task-copy="'+htmlEsc(path)+'" title="'+htmlEsc(path||'-')+'">'+htmlEsc(path||'-')+'</td>' +
         '<td class="jt-act">' +

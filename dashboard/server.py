@@ -3026,7 +3026,9 @@ class H(BaseHTTPRequestHandler):
                     with open(sf0, "r", encoding="utf-8") as _f:
                         _sm = json.load(_f)
                     for k in ("module", "type", "bg", "layout", "lines",
-                              "frames", "source_root", "country"):
+                              "frames", "source_root", "country",
+                              "targets", "complete", "auto_qc_rate", "dataset",
+                              "renderer", "version", "training_eligible", "xml_status"):
                         if k in _sm:
                             info[k] = _sm[k]
                     if _sm.get("source_root"):
@@ -3047,13 +3049,42 @@ class H(BaseHTTPRequestHandler):
                     with open(sf, "r", encoding="utf-8") as f:
                         sd = json.load(f)
                     for k in ("module", "country", "source_root", "pin_class", "pin_material",
-                              "min_sign", "conf", "limit", "type", "from_detect"):
+                              "min_sign", "conf", "limit", "type", "from_detect",
+                              "targets", "frames", "complete", "auto_qc_rate", "dataset",
+                              "renderer", "version", "training_eligible", "xml_status"):
                         if k in sd:
                             info[k] = sd[k]
                     if "source_root" in sd:
                         info["root"] = sd["source_root"]
                 except Exception:
                     pass
+
+            # QUALITY-QUOTA-META: uniform task quality/quota fields from the
+            # same dataset/distribution files used by the dataset page.
+            try:
+                _dsp = os.path.join(dp, "dataset.json")
+                _stp = os.path.join(dp, "distribution_stats.json")
+                if os.path.isfile(_dsp) and os.path.isfile(_stp):
+                    _ds = json.load(open(_dsp, encoding="utf-8"))
+                    _st = json.load(open(_stp, encoding="utf-8"))
+                    _by = _st.get("by_class") or {}
+                    _quotas = {c.get("class"): int(c.get("quota") or 0)
+                               for c in (_ds.get("classes") or []) if c.get("class")}
+                    if _quotas and any(_quotas.values()):
+                        _plan = sum(_quotas.values())
+                        _actual = sum(int(_by.get(k, 0)) for k in _quotas)
+                        info["targets_planned"] = _plan
+                        info["targets_actual"] = _actual
+                        info["quota_gap"] = max(0, _plan - _actual)
+                        info["quota_shortfall"] = {
+                            k: max(0, v - int(_by.get(k, 0)))
+                            for k, v in _quotas.items()
+                            if int(_by.get(k, 0)) < v
+                        }
+                        if not info.get("dataset"):
+                            info["dataset"] = _ds.get("dataset_id") or ""
+            except Exception:
+                pass
 
             # 从任一标注读 source_path
             if os.path.isdir(ad):
