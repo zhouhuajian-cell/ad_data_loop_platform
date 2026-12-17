@@ -31,6 +31,7 @@ export interface TaskDetail {
   statuses?: Record<string, string>;
   source_root?: string;
   source_path?: string;
+  dir?: string;
   xml_status?: Record<string, number>;
 }
 

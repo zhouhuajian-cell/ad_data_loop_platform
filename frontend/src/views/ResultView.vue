@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useRoute } from "vue-router";
+
+const route = useRoute();
+const job = computed(() => String(route.params.job || ""));
+const dir = ref("");
+const items = ref<any[]>([]);
+const detail = ref<any>({});
+const index = ref(0);
+const mode = ref<"compare" | "sim" | "orig">("compare");
+const loading = ref(true);
+const error = ref("");
+
+const cur = computed(() => items.value[index.value] || null);
+const total = computed(() => items.value.length);
+
+function origUrl(it: any) {
+  return `/api/tsr/src?dir=${encodeURIComponent(dir.value)}&stem=${encodeURIComponent(it.stem)}&max=1920`;
+}
+function simUrl(it: any) {
+  return `/api/tsr/result?dir=${encodeURIComponent(dir.value)}&file=${encodeURIComponent(it.composed)}&max=1920`;
+}
+function go(delta: number) {
+  index.value = Math.max(0, Math.min(items.value.length - 1, index.value + delta));
+}
+function onKey(e: KeyboardEvent) {
+  if (e.key === "ArrowLeft") go(-1);
+  if (e.key === "ArrowRight") go(1);
+}
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    const dr = await fetch(`/api/tsr/job_detail?job=${encodeURIComponent(job.value)}`, { cache: "no-store" });
+    if (!dr.ok) throw new Error("任务不存在或详情不可读");
+    detail.value = await dr.json();
+    if (!detail.value.dir) throw new Error("该任务没有仿真结果目录");
+    dir.value = detail.value.dir;
+    const gr = await fetch(`/api/tsr/gallery?dir=${encodeURIComponent(dir.value)}&limit=500`, { cache: "no-store" });
+    if (!gr.ok) throw new Error("结果目录不可读取");
+    const g = await gr.json();
+    items.value = (g.items || []).filter((x: any) => !!x.composed);
+    if (!items.value.length) throw new Error("该任务没有可显示的仿真图");
+  } catch (e) {
+    error.value = String((e as Error).message || e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => {
+  load();
+  window.addEventListener("keydown", onKey);
+});
+onUnmounted(() => window.removeEventListener("keydown", onKey));
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1>TSR 结果查看</h1>
+        <p class="sub">{{ job }} · 只读对比查看（V2 试点）</p>
+      </div>
+      <div class="head-actions">
+        <router-link class="btn ghost" to="/tasks">返回任务中心</router-link>
+        <a class="btn ghost" :href="`/?tsr_job=${encodeURIComponent(job)}`">旧版查看器</a>
+      </div>
+    </div>
+    <div v-if="loading" class="detail muted">加载结果中…</div>
+    <div v-else-if="error" class="error">{{ error }}</div>
+    <template v-else-if="cur">
+      <div class="viewer-toolbar">
+        <div class="tabs">
+          <button :class="{ active: mode === 'compare' }" @click="mode = 'compare'">左右对比</button>
+          <button :class="{ active: mode === 'sim' }" @click="mode = 'sim'">仿真图</button>
+          <button :class="{ active: mode === 'orig' }" @click="mode = 'orig'">原图</button>
+        </div>
+        <div class="frame-ctl">
+          <button @click="go(-1)" :disabled="index <= 0">上一帧</button>
+          <span class="mono">{{ index + 1 }} / {{ total }}</span>
+          <button @click="go(1)" :disabled="index >= total - 1">下一帧</button>
+        </div>
+        <div class="viewer-meta">
+          <span>{{ detail.dataset || "—" }}</span>
+          <span v-if="detail.auto_qc_rate != null">QC {{ (detail.auto_qc_rate * 100).toFixed(1) }}%</span>
+          <span v-if="detail.statuses?.quality">质量 {{ detail.statuses.quality }}</span>
+        </div>
+      </div>
+      <div class="viewer-grid" :class="{ single: mode !== 'compare' }">
+        <figure v-if="mode !== 'sim'" class="frame-card">
+          <figcaption>原图 · {{ cur.stem }}</figcaption>
+          <img :src="origUrl(cur)" alt="原图" />
+        </figure>
+        <figure v-if="mode !== 'orig'" class="frame-card">
+          <figcaption>仿真图</figcaption>
+          <img :src="simUrl(cur)" alt="仿真图" />
+        </figure>
+      </div>
+      <div class="frame-strip">
+        <button
+          v-for="(it, i) in items"
+          :key="it.stem"
+          class="thumb"
+          :class="{ active: i === index }"
+          :title="it.stem"
+          @click="index = i"
+        >
+          <img :src="simUrl(it)" loading="lazy" alt="" />
+        </button>
+      </div>
+    </template>
+  </div>
+</template>

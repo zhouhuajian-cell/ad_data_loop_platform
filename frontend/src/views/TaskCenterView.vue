@@ -140,7 +140,10 @@ onUnmounted(() => {
             <td>{{ t.country || "—" }}</td>
             <td class="num">{{ t.n ?? 0 }}</td>
             <td class="path" :title="t.source || ''">{{ t.source || "—" }}</td>
-            <td><button class="link-btn" @click.stop="openLegacy(t)">旧版查看</button></td>
+            <td>
+              <router-link v-if="t.module === 'TSR'" class="link-btn" :to="`/results/${encodeURIComponent(t.job)}`" @click.stop>结果</router-link>
+              <button class="link-btn" @click.stop="openLegacy(t)">旧版查看</button>
+            </td>
           </tr>
           <tr v-if="!filtered.length">
             <td colspan="7" class="empty">{{ store.loading ? "加载中…" : "暂无任务" }}</td>
@@ -177,6 +180,10 @@ onUnmounted(() => {
         <div class="wide"><span>数据路径</span><b>{{ selectedDetail.source_root || selectedDetail.source_path || "—" }}</b></div>
         <div v-if="selectedDetail.quota_shortfall && Object.keys(selectedDetail.quota_shortfall).length" class="wide">
           <span>缺额明细</span><b>{{ Object.entries(selectedDetail.quota_shortfall).map(([k,v]) => `${k}: ${v}`).join(" · ") }}</b>
+        </div>
+        <div v-if="selectedDetail.dir" class="wide">
+          <span>结果查看</span>
+          <router-link class="link-btn" :to="`/results/${encodeURIComponent(selectedJob)}`">在 V2 对比查看器中打开</router-link>
         </div>
       </div>
     </section>
