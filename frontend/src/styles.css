@@ -146,6 +146,8 @@ tr.selected td { background: #1b2c44; }
 .quota-table small { display: block; color: var(--muted); font-size: 10px; }
 .quota-table input { width: 64px; height: 26px; border-radius: 4px; border: 1px solid var(--border); background: var(--input); color: var(--text); padding: 0 6px; }
 .quota-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.capacity { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 8px; font-size: 11px; color: var(--text); }
+.capacity .warn { color: var(--danger); font-weight: 600; }
 .quota-import { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .quota-import textarea { min-height: 80px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
 @media (max-width: 1100px) { .wb-grid { grid-template-columns: 1fr; } }

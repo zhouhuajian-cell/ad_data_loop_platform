@@ -31,6 +31,26 @@ const classOptions = computed(() => {
   return row ? row.classes || [] : [];
 });
 const quotaTotal = computed(() => quotaRows.value.reduce((sum, r) => sum + (Number(r.quota) || 0), 0));
+const selectedTemplateInfo = computed(() =>
+  templates.value.find((t) => t.id === selectedTemplate.value) || null
+);
+const requestedFamilies = computed(() => {
+  const out: Record<string, number> = {};
+  for (const r of quotaRows.value) {
+    const f = r.shape_family || r.shape || "unknown";
+    out[f] = (out[f] || 0) + (Number(r.quota) || 0);
+  }
+  return out;
+});
+const familyLabel: Record<string, string> = {
+  circle: "圆形", rect_or_square: "方/矩形", triangle_up: "三角",
+  octagon: "八角", diamond: "菱形", hexagon: "六角",
+};
+const familyKeys = computed(() =>
+  selectedTemplateInfo.value?.capacity
+    ? Object.keys(selectedTemplateInfo.value.capacity).filter((k) => k !== "images_total")
+    : []
+);
 
 const QUOTA_PLACEHOLDER: Record<string, string> = {
   circle: "圆形", triangle: "三角", rect: "矩形", square: "方形",
@@ -293,6 +313,15 @@ onUnmounted(() => {
                 </tr>
               </tbody>
             </table>
+          </div>
+          <div v-if="selectedTemplateInfo?.capacity" class="capacity">
+            <span class="muted">可用槽位：</span>
+            <span v-for="f in familyKeys" :key="f">{{ familyLabel[f] || f }} {{ selectedTemplateInfo.capacity[f] || 0 }}</span>
+            <span class="muted">需求：</span>
+            <span v-for="(n, f) in requestedFamilies" :key="'need' + f"
+                  :class="{ warn: n > (selectedTemplateInfo.capacity[f] || 0) }">
+              {{ familyLabel[f] || f }} {{ n }}
+            </span>
           </div>
           <div class="quota-summary">
             <span>目标总量 <b>{{ quotaTotal }}</b></span>

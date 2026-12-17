@@ -1389,6 +1389,52 @@ _TASK_CREATE_PATHS = {
     "/api/real/place", "/api/real/dispatch", "/api/hybrid/submit", "/api/run",
 }
 
+_TSR_CAP_LOCK = threading.Lock()
+_TSR_CAP_CACHE = {}
+
+
+def _tsr_slot_capacity(roots, ttl=120.0):
+    """Count geometry slots across the same slot roots used by strict quota."""
+    if not roots:
+        return {}
+    key = tuple(roots)
+    now = time.time()
+    with _TSR_CAP_LOCK:
+        hit = _TSR_CAP_CACHE.get(key)
+        if hit and now - hit[0] < ttl:
+            return dict(hit[1])
+    base = "/data/avsynth/experiments/tsr_crossshape_test"
+    seen = set()
+    cap = {}
+    for root in roots:
+        ad = os.path.join(base, "slots_" + root, "annotations")
+        if not os.path.isdir(ad):
+            continue
+        try:
+            names = os.listdir(ad)
+        except OSError:
+            continue
+        for fn in names:
+            if not fn.endswith(".json"):
+                continue
+            try:
+                a = json.load(open(os.path.join(ad, fn), encoding="utf-8"))
+            except Exception:
+                continue
+            img = a.get("image")
+            if img in seen:
+                continue
+            seen.add(img)
+            for o in a.get("objects") or []:
+                sh = str(o.get("shape") or "other")
+                fam = {"square": "rect_or_square", "rect": "rect_or_square",
+                       "rectangle": "rect_or_square", "triangle": "triangle_up"}.get(sh, sh)
+                cap[fam] = cap.get(fam, 0) + 1
+    cap["images_total"] = len(seen)
+    with _TSR_CAP_LOCK:
+        _TSR_CAP_CACHE[key] = (now, dict(cap))
+    return cap
+
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -1547,6 +1593,7 @@ class H(BaseHTTPRequestHandler):
                         "country": d.get("country") or "",
                         "total": sum(int(c.get("quota") or 0) for c in classes),
                         "shape_distribution": d.get("shape_distribution") or {},
+                        "capacity": _tsr_slot_capacity((d.get("base_library") or {}).get("roots") or []),
                         "classes": [{
                             "class": c.get("class"),
                             "label_zh": c.get("label_zh") or c.get("class"),
