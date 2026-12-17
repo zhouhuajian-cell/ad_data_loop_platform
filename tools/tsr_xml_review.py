@@ -118,17 +118,74 @@ def export_annotation(ann,dest,assets=None,country=None):
                     raise ValueError("point outside image")
                 attrs[f"edgePts{i:02d}{axis}"] = f"{value:.2f}"
         new.append(ET.SubElement(group, "Object", attrs))
+
+    # Ensure every unreplaced real sign in the final simulated scene also has a prelabel box
+    real_added = []
+    existing_boxes = [bounds(n) for n in group.findall("Object")]
+    candidates_real = list(ann.get("existing_objects") or []) + list(ann.get("detections_after") or [])
+    for robj in candidates_real:
+        rb = robj.get("bbox") or robj.get("bbox2d")
+        if not (isinstance(rb, list) and len(rb) == 4):
+            continue
+        rx1, ry1, rx2, ry2 = map(float, rb)
+        if not (0 <= rx1 < rx2 <= ann["width"] and 0 <= ry1 < ry2 <= ann["height"]):
+            continue
+        # Pad 2% outward so sign border is fully enclosed
+        rpad = max(1.0, min(rx2 - rx1, ry2 - ry1) * 0.02)
+        rx1 = max(0.0, rx1 - rpad)
+        ry1 = max(0.0, ry1 - rpad)
+        rx2 = min(float(ann["width"]), rx2 + rpad)
+        ry2 = min(float(ann["height"]), ry2 + rpad)
+        rarea = max(1.0, (rx2 - rx1) * (ry2 - ry1))
+        covered = False
+        for ex1, ey1, ex2, ey2 in existing_boxes:
+            inter = max(0.0, min(rx2, ex2) - max(rx1, ex1)) * max(0.0, min(ry2, ey2) - max(ry1, ey1))
+            if inter > 0:
+                earea = max(1.0, (ex2 - ex1) * (ey2 - ey1))
+                iou = inter / max(1.0, rarea + earea - inter)
+                if iou >= 0.30 or inter >= 0.65 * min(rarea, earea):
+                    covered = True
+                    break
+        if covered:
+            continue
+        idx = 1
+        while str(idx) in ids:
+            idx += 1
+        ids.add(str(idx))
+        raw_shape = str(robj.get("shape") or "").lower()
+        xml_shape = {
+            "circle": "CIRCLE", "round": "CIRCLE",
+            "triangle": "TRIANGLE", "triangle_up": "TRIANGLE",
+            "octagon": "OCTAGON", "diamond": "DIAMOND",
+        }.get(raw_shape, "RECTANGLE")
+        rattrs = {
+            "shape": xml_shape,
+            "firstAttribute": "OTHER",
+            "semanticClass": str(robj.get("class") or robj.get("category") or "real_sign"),
+            "ID": str(idx),
+            "isVirtualScene": "false",
+            "labelType": "POS",
+            "definition": "unverified",
+            "edgePts00X": f"{rx1:.2f}",
+            "edgePts00Y": f"{ry1:.2f}",
+            "edgePts01X": f"{rx2:.2f}",
+            "edgePts01Y": f"{ry2:.2f}",
+        }
+        real_added.append(ET.SubElement(group, "Object", rattrs))
+        existing_boxes.append([rx1, ry1, rx2, ry2])
+
     group.set("Amount", str(len(group.findall("Object"))))
     output = dest / src.with_suffix(".xml").name
     if output.exists():
         raise ValueError("duplicate export stem")
     tree.write(output, encoding="utf-8", xml_declaration=True)
     readback = ET.parse(output).findall("LabelInfo/TrafficSign/Object")
-    if len(readback) != len(old) - len(removed) + len(new) or len(
+    if len(readback) != len(old) - len(removed) + len(new) + len(real_added) or len(
         {n.get("ID") for n in readback}
     ) != len(readback):
         raise ValueError("count or ID mismatch")
-    for n, m in zip(readback[-len(new) :], new):
+    added_nodes = new + real_added
+    for n, m in zip(readback[-len(added_nodes) :], added_nodes):
         if n.attrib != m.attrib:
             raise ValueError("readback")
         assert_bbox(bounds(n), ann["width"], ann["height"])
@@ -139,6 +196,7 @@ def export_annotation(ann,dest,assets=None,country=None):
         matched=len(removed),
         added=unmatched,
         targets=len(new),
+        real_backfilled=len(real_added),
         retained=len(old) - len(removed),
         status=(
             "source_matched"

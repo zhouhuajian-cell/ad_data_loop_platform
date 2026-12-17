@@ -372,20 +372,37 @@ def project(patch, c, red, blue, asset, coords, family):
     )
     if inter < 0.65 * (w * h + k * l - inter):
         return
+    # Full visible footprint (including feathered outer border + 1~2px safety pad)
+    vis = ((soft[:, :, 0] > 0.08) | new).astype("uint8")
+    pad_px = max(1, round(min(w, h) * 0.02))
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad_px + 1, 2 * pad_px + 1))
+    vis_pad = cv2.dilate(vis, ker)
+    bi, bj, bk, bl = cv2.boundingRect(vis_pad)
+    ph, pw = patch.shape[:2]
+    bx1 = max(0, X + bi)
+    by1 = max(0, Y + bj)
+    bx2 = min(X + pw, X + bi + bk)
+    by2 = min(Y + ph, Y + bj + bl)
     points = None
     if family in ("triangle_up", "rect_or_square"):
-        # Enclosing lines intersect outside rounded corners. Label the visible face.
-        pixels = cv2.findNonZero(new.astype("uint8")).reshape(-1, 2)
-        points = [
-            (pixels[np.argmin(np.sum((pixels - tip) ** 2, axis=1))] + [X, Y]).tolist()
-            for tip in q
-        ]
+        # Expand outer projected vertices slightly from centroid so edges fully enclose rounded corners & border.
+        q_arr = np.asarray(q, dtype=float)
+        center = q_arr.mean(axis=0)
+        scale = 1.0 + max(0.025, 2.0 / max(16.0, float(min(w, h))))
+        q_exp = center + (q_arr - center) * scale + np.array([X, Y], dtype=float)
+        q_exp[:, 0] = np.clip(q_exp[:, 0], 0.0, float(X + pw))
+        q_exp[:, 1] = np.clip(q_exp[:, 1], 0.0, float(Y + ph))
+        points = [[round(float(px), 2), round(float(py), 2)] for px, py in q_exp]
+        bx1 = min(bx1, float(np.min(q_exp[:, 0])))
+        by1 = min(by1, float(np.min(q_exp[:, 1])))
+        bx2 = max(bx2, float(np.max(q_exp[:, 0])))
+        by2 = max(by2, float(np.max(q_exp[:, 1])))
     return (
         X,
         Y,
         out,
         (erase > 0) | (soft[:, :, 0] > 0.01),
-        [X + i, Y + j, X + i + k, Y + j + l],
+        [round(float(bx1), 2), round(float(by1), 2), round(float(bx2), 2), round(float(by2), 2)],
         float(iou),
         points,
     )
