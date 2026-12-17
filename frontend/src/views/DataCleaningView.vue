@@ -95,6 +95,29 @@ const inspectFilteredTotal = ref(0);
 const inspectTimeFilter = ref<"" | "day" | "night">("");
 const inspectLoading = ref(false);
 const showBoxes = ref(true);
+const tsrOnlyBoxes = ref(true);
+
+function isTsrBox(b: BoxItem): boolean {
+  const s = `${b.label || ""} ${b.engine || ""}`.toLowerCase();
+  return (
+    s.includes("sign") ||
+    s.includes("tsr") ||
+    s.includes("stop") ||
+    s.includes("limit") ||
+    s.includes("标牌") ||
+    s.includes("标志")
+  );
+}
+
+function tsrBoxCount(sf: SampleFrame): number {
+  return (sf.boxes || []).filter(isTsrBox).length;
+}
+
+const visiblePreviewBoxes = computed(() => {
+  if (!previewFrame.value) return [];
+  const all = previewFrame.value.boxes || [];
+  return tsrOnlyBoxes.value ? all.filter(isTsrBox) : all;
+});
 
 // Raw directory form
 const rawDir = ref("");
@@ -635,9 +658,16 @@ onMounted(() => {
               @click="previewFrame = sf"
             >
               <img :src="thumbUrl(sf.path, 320)" :alt="sf.name" loading="lazy" style="width: 100%; height: 78px; object-fit: cover; display: block" />
-              <div style="padding: 4px 6px; font-size: 11px; display: flex; justify-content: space-between">
+              <div style="padding: 4px 6px; font-size: 11px; display: flex; justify-content: space-between; align-items: center">
                 <span class="muted">{{ sf.time_tag }}</span>
-                <span class="mono" style="color: #6EA8FE">{{ sf.boxes.length }} 框</span>
+                <span
+                  v-if="tsrBoxCount(sf) > 0"
+                  class="mono"
+                  style="color: #FBBF24; font-weight: 700"
+                >
+                  TSR {{ tsrBoxCount(sf) }} 框
+                </span>
+                <span v-else class="mono muted">无 TSR</span>
               </div>
             </div>
           </div>
@@ -710,7 +740,14 @@ onMounted(() => {
           <img :src="thumbUrl(sf.path, 360)" :alt="sf.name" loading="lazy" style="width: 100%; height: 88px; object-fit: cover; display: block" />
           <div style="padding: 5px 7px; display: flex; align-items: center; justify-content: space-between; font-size: 11px">
             <span class="muted">{{ sf.time_tag }}</span>
-            <span class="mono" style="color: #6EA8FE">{{ sf.boxes.length }} 框</span>
+            <span
+              v-if="tsrBoxCount(sf) > 0"
+              class="mono"
+              style="color: #FBBF24; font-weight: 700"
+            >
+              TSR {{ tsrBoxCount(sf) }} 框
+            </span>
+            <span v-else class="mono muted">无 TSR</span>
           </div>
         </div>
       </div>
@@ -727,14 +764,19 @@ onMounted(() => {
           <div style="display: flex; align-items: center; gap: 8px">
             <strong>{{ previewFrame.name }}</strong>
             <span class="badge neutral">{{ previewFrame.time_tag }}</span>
-            <span class="badge running">{{ previewFrame.boxes.length }} 个检测框</span>
+            <span class="badge warn">TSR {{ tsrBoxCount(previewFrame) }} 框</span>
+            <span v-if="!tsrOnlyBoxes" class="badge running">全部 {{ previewFrame.boxes.length }} 框</span>
           </div>
           <div style="display: flex; align-items: center; gap: 10px">
             <button type="button" class="btn sm secondary" @click="stepPreviewFrame(-1)">← 上一帧</button>
             <button type="button" class="btn sm secondary" @click="stepPreviewFrame(1)">下一帧 →</button>
             <label style="display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer">
+              <input v-model="tsrOnlyBoxes" type="checkbox" />
+              <span>仅看 TSR 标牌框</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer">
               <input v-model="showBoxes" type="checkbox" />
-              <span>显示 YOLO/Label 框</span>
+              <span>显示框</span>
             </label>
             <button type="button" class="btn sm secondary" @click="previewFrame = null">关闭</button>
           </div>
@@ -747,18 +789,24 @@ onMounted(() => {
             :viewBox="`0 0 ${previewFrame.width} ${previewFrame.height}`"
             style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"
           >
-            <g v-for="(b, idx) in previewFrame.boxes" :key="idx">
+            <g v-for="(b, idx) in visiblePreviewBoxes" :key="idx">
               <rect
                 :x="b.box[0]"
                 :y="b.box[1]"
                 :width="Math.max(2, b.box[2] - b.box[0])"
                 :height="Math.max(2, b.box[3] - b.box[1])"
-                fill="rgba(34, 197, 139, 0.12)"
-                stroke="#22C58B"
-                stroke-width="3"
+                :fill="isTsrBox(b) ? 'rgba(251, 191, 36, 0.16)' : 'rgba(34, 197, 139, 0.10)'"
+                :stroke="isTsrBox(b) ? '#FBBF24' : '#22C58B'"
+                :stroke-width="isTsrBox(b) ? 4 : 2"
               />
-              <text :x="b.box[0]" :y="Math.max(20, b.box[1] - 6)" fill="#22C58B" font-size="22" font-weight="700">
-                {{ b.label }} {{ (b.confidence * 100).toFixed(0) }}%
+              <text
+                :x="b.box[0]"
+                :y="Math.max(22, b.box[1] - 6)"
+                :fill="isTsrBox(b) ? '#FBBF24' : '#22C58B'"
+                font-size="22"
+                font-weight="700"
+              >
+                {{ isTsrBox(b) ? 'TSR · ' : '' }}{{ b.label }} {{ (b.confidence * 100).toFixed(0) }}%
               </text>
             </g>
           </svg>
