@@ -1376,11 +1376,14 @@ def _render_job_status(jid):
 _IDEM_LOCK = threading.Lock()
 _IDEM = {}
 _IDEM_TTL = 10.0
+_QUOTA_START_LOCK = threading.Lock()
+_QUOTA_JOBS_DIR = "/data/avsynth/experiments/tsr_crossshape_test/quota_jobs"
 # Task-create POST paths: retries with the same body within 10s reuse the
 # original JSON response instead of creating a second task.
 _TASK_CREATE_PATHS = {
     "/api/tsr/walk", "/api/tsr/prescreen", "/api/tsr/render_selected",
     "/api/tsr/detect", "/api/tsr/render", "/api/tsr/batch", "/api/tsr/replace",
+    "/api/tsr/quota_start",
     "/api/taskclip/batch-start", "/api/taskclip/start",
     "/api/gnd/render", "/api/gnd/run", "/api/obj/dispatch", "/api/obj/place",
     "/api/real/place", "/api/real/dispatch", "/api/hybrid/submit", "/api/run",
@@ -1471,7 +1474,28 @@ class H(BaseHTTPRequestHandler):
                         clip[k] = _tc.list_gnd_tasks(k)
                 except Exception as exc:
                     clip = {'error': str(exc)[:200]}
-                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip})
+                quota = []
+                try:
+                    import glob as _glob
+                    for sp in _glob.glob(os.path.join(_QUOTA_JOBS_DIR, "*", "status.json")):
+                        try:
+                            sd = json.load(open(sp, encoding="utf-8"))
+                        except Exception:
+                            continue
+                        phase = str(sd.get("phase") or "")
+                        state = "done" if phase == "done" else ("failed" if phase == "failed" else "running")
+                        quota.append({
+                            "job": sd.get("job"), "module": "TSR", "state": state,
+                            "created": int(sd.get("updated") or 0),
+                            "frames": int(sd.get("frames") or 0), "done": 0,
+                            "output_count": int(sd.get("targets") or 0),
+                            "source": sd.get("output") or "", "country": "FI",
+                            "error": sd.get("error") or "",
+                            "_quota": True, "phase": phase, "step": sd.get("step"),
+                        })
+                except Exception:
+                    quota = []
+                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'quota': quota})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
         if u.path == '/api/tsr/path_info':
@@ -3302,6 +3326,19 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers(); self.wfile.write(body); return
+
+        if u.path == "/api/tsr/quota_progress":
+            job = (q.get("job") or [""])[0]
+            if not job or not __import__("re").fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job):
+                return self._send(400, {"ok": False, "error": "invalid job"})
+            sp = os.path.join(_QUOTA_JOBS_DIR, job, "status.json")
+            if not os.path.isfile(sp):
+                return self._send(200, {"ok": True, "job": job, "phase": "queued"})
+            try:
+                d = json.load(open(sp, encoding="utf-8"))
+                return self._send(200, dict(d, ok=True))
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:200]})
 
         if u.path == "/api/tsr/job_list":
             jobs = []
@@ -5971,6 +6008,91 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             return self._send(200, res)
 
         # [TSR-API] 批量替换
+        if u.path == "/api/tsr/quota_start":
+            # WORKBENCH-QUOTA-START: accept a quota template + per-class quota
+            # overrides, write a snapshot config and run the existing strict
+            # review -> audit -> XML -> stage pipeline in the background.
+            try:
+                import glob as _glob
+                import uuid as _uuid
+                body = self._body()
+                if not isinstance(body, dict):
+                    return self._send(400, {"ok": False, "error": "参数无效"})
+                tid = str(body.get("template_id") or "").strip()
+                overrides = body.get("quotas") or {}
+                if not tid or not isinstance(overrides, dict):
+                    return self._send(400, {"ok": False, "error": "缺少 template_id 或 quotas"})
+                cfg_dir = os.path.realpath(os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), "..", "config"))
+                spec = None
+                for fp in sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))):
+                    if fp.endswith(".bak.json"):
+                        continue
+                    try:
+                        d = json.load(open(fp, encoding="utf-8"))
+                    except Exception:
+                        continue
+                    if d.get("dataset_id") == tid:
+                        spec = d
+                        break
+                if spec is None:
+                    return self._send(404, {"ok": False, "error": "配额模板不存在"})
+                classes = spec.get("classes") or []
+                for c in classes:
+                    name = c.get("class")
+                    if name in overrides:
+                        val = overrides[name]
+                        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                            return self._send(400, {"ok": False, "error": "配额必须为正整数: " + str(name)})
+                        c["quota"] = val
+                total = sum(int(c.get("quota") or 0) for c in classes)
+                if total <= 0:
+                    return self._send(400, {"ok": False, "error": "目标总量必须大于 0"})
+                lib = load_config().get("tsr_library") or DEFAULT_TSR_LIBRARY
+                for c in classes:
+                    mat = str(c.get("material") or "")
+                    if not mat or not os.path.isfile(os.path.join(lib, mat)):
+                        return self._send(400, {"ok": False, "error": "素材不存在: " + str(c.get("class"))})
+                fam = {}
+                for c in classes:
+                    f = c.get("shape_family") or "unknown"
+                    fam[f] = fam.get(f, 0) + int(c.get("quota") or 0)
+                spec["shape_distribution"] = fam
+                spec["task"]["total_targets"] = total
+                spec["task"]["note"] = "V2 工作台提交 · 配额快照 total=%d" % total
+                job = "FI_" + time.strftime("%Y%m%d_%H%M%S") + "_Q" + _uuid.uuid4().hex[:4].upper()
+                with _QUOTA_START_LOCK:
+                    active = []
+                    for sp in _glob.glob(os.path.join(_QUOTA_JOBS_DIR, "*", "status.json")):
+                        try:
+                            sd = json.load(open(sp, encoding="utf-8"))
+                        except Exception:
+                            continue
+                        if sd.get("phase") not in ("done", "failed"):
+                            active.append(sd.get("job") or os.path.basename(os.path.dirname(sp)))
+                    if active:
+                        return self._send(409, {"ok": False, "error": "已有配额任务运行中: " + ", ".join(active)})
+                    os.makedirs(_QUOTA_JOBS_DIR, exist_ok=True)
+                    work = os.path.join(_QUOTA_JOBS_DIR, job)
+                    os.makedirs(work, exist_ok=False)
+                    cfg_out = os.path.join(work, "config.json")
+                    json.dump(spec, open(cfg_out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                    json.dump({"job": job, "phase": "queued", "updated": time.time()},
+                              open(os.path.join(work, "status.json"), "w", encoding="utf-8"),
+                              ensure_ascii=False)
+                    env = dict(os.environ, PYTHONPATH=TOOLS_DIR)
+                    with open(os.path.join(work, "runner.log"), "ab") as logf:
+                        subprocess.Popen(
+                            ["/opt/ad_mining/venv/bin/python", "-u",
+                             os.path.join(TOOLS_DIR, "quota_job_runner.py"),
+                             cfg_out, job, work],
+                            stdout=logf, stderr=subprocess.STDOUT,
+                            start_new_session=True, env=env)
+                return self._send(200, {"ok": True, "job": job, "total": total,
+                                        "output": "/data/render/tsr_v3_10/walk_" + job})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:400]})
+
         if u.path == "/api/tsr/walk":
             try:
                 import clip_task_api as _tc

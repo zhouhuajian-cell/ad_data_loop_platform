@@ -91,6 +91,22 @@ export const useTasksStore = defineStore("tasks", {
           }
         }
         const seen = new Set(rows.map((r) => r.job));
+        for (const q of summary.quota || []) {
+          if (!q.job || seen.has(q.job)) continue;
+          rows.push({
+            job: q.job,
+            module: "TSR",
+            state: q.state,
+            created: q.created,
+            frames: q.frames || 0,
+            done: 0,
+            n: q.output_count || 0,
+            source: q.source || "",
+            country: q.country || "FI",
+            error: q.error || "",
+          });
+          seen.add(q.job);
+        }
         for (const j of tsr.jobs || []) {
           if (seen.has(j.job)) continue;
           rows.push({

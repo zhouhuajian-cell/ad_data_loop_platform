@@ -14,6 +14,7 @@ const checkError = ref("");
 const submitting = ref(false);
 const submitError = ref("");
 const job = ref("");
+const jobKind = ref<"walk" | "quota">("walk");
 const progress = ref<any>({});
 const showAdvanced = ref(false);
 const libraryCountries = ref<any[]>([]);
@@ -123,7 +124,8 @@ onMounted(async () => {
 async function poll() {
   if (!job.value) return;
   try {
-    const r = await fetch(`/api/tsr/walk_progress?job=${encodeURIComponent(job.value)}`, { cache: "no-store" });
+    const endpoint = jobKind.value === "quota" ? "/api/tsr/quota_progress" : "/api/tsr/walk_progress";
+    const r = await fetch(`${endpoint}?job=${encodeURIComponent(job.value)}`, { cache: "no-store" });
     if (r.ok) {
       progress.value = await r.json();
       const phase = String(progress.value.phase || "");
@@ -144,23 +146,38 @@ async function start() {
     submitError.value = "请先填写数据来源";
     return;
   }
-  if (mode.value !== "auto") {
-    if (mode.value === "pin") {
-      if (!selectedPinClass.value) {
-        submitError.value = "请选择指定标牌";
-        return;
-      }
-    } else {
-      submitError.value = "按类配额任务创建接口将在后续迭代接入；当前可查看/编辑配额模板";
+    if (mode.value === "pin" && !selectedPinClass.value) {
+      submitError.value = "请选择指定标牌";
       return;
     }
+    if (mode.value === "quota") {
+      if (!quotaRows.value.length) {
+        submitError.value = "配额表为空，请选择模板或导入 JSON";
+        return;
+      }
+      if (quotaRows.value.some((r) => !Number.isInteger(Number(r.quota)) || Number(r.quota) < 1)) {
+        submitError.value = "配额必须为正整数";
+        return;
+      }
   }
   submitting.value = true;
   submitError.value = "";
   job.value = "";
   progress.value = {};
-  try {
-    const r = await fetch("/api/tsr/walk", {
+    try {
+    let r: Response;
+    if (mode.value === "quota") {
+      r = await fetch("/api/tsr/quota_start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          template_id: selectedTemplate.value,
+          quotas: Object.fromEntries(quotaRows.value.map((x) => [x.class, Number(x.quota)])),
+        }),
+      });
+      jobKind.value = "quota";
+    } else {
+      r = await fetch("/api/tsr/walk", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -173,7 +190,9 @@ async function start() {
         pin_class: mode.value === "pin" ? selectedPinClass.value : "",
         pin_material: mode.value === "pin" ? `${selectedPinClass.value}.png` : "",
       }),
-    });
+      });
+      jobKind.value = "walk";
+    }
     const d = await r.json();
     if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
     job.value = d.job || d.tag || "";
@@ -188,6 +207,12 @@ async function start() {
 function progressPct() {
   const p = progress.value || {};
   if (p.phase === "done") return 100;
+  if (p.phase === "failed") return 100;
+  if (p.phase === "staging") return 88;
+  if (p.phase === "xml") return 75;
+  if (p.phase === "auditing") return 55;
+  if (p.phase === "running") return 25;
+  if (p.phase === "queued") return 5;
   if (!p.total) return 0;
   return Math.max(0, Math.min(99, Math.round((Number(p.done) || 0) / Number(p.total) * 100)));
 }
@@ -280,7 +305,7 @@ onUnmounted(() => {
             <textarea v-model="quotaImportText" placeholder='粘贴 {"classes":[{"class":"...","quota":50}]}'></textarea>
             <button class="btn" @click="importQuota">解析导入</button>
           </div>
-          <p class="muted">配额表可编辑/导出；严格配额任务的创建接口将在下一轮接入统一任务服务。</p>
+          <p class="muted">提交后后台按 review → audit → XML → staging 运行，完成后自动进入任务中心与结果查看器。</p>
         </div>
         <button class="link-btn" @click="showAdvanced = !showAdvanced">{{ showAdvanced ? "收起" : "展开" }}高级参数</button>
         <div v-if="showAdvanced" class="adv-grid">
@@ -299,7 +324,11 @@ onUnmounted(() => {
             <router-link v-if="progress.phase === 'done'" class="link-btn" :to="`/results/${encodeURIComponent(job)}`">查看结果</router-link>
           </div>
           <div class="progress"><i :style="{ width: progressPct() + '%' }"></i></div>
-          <div class="muted">{{ progress.phase || "提交成功" }} · {{ progress.done || 0 }} / {{ progress.total || 0 }}</div>
+          <div class="muted">
+            {{ progress.phase || "提交成功" }}<template v-if="progress.step"> · {{ progress.step }}</template>
+            <template v-if="jobKind === 'walk'"> · {{ progress.done || 0 }} / {{ progress.total || 0 }}</template>
+            <template v-if="progress.error"> · {{ progress.error }}</template>
+          </div>
         </div>
       </section>
     </div>

@@ -136,6 +136,12 @@ def main():
     d = json.loads(body.decode("utf-8")) if body else {}
     check(code == 400 and d.get("ok") is False, "malformed render POST -> 400")
 
+    # invalid quota submit must be rejected without creating a quota job
+    code, body, _ = fetch(base + "/api/tsr/quota_start", method="POST",
+                          data=b'{"template_id":"FI_STRICT_950","quotas":{"speed_limit_60_v2":0}}')
+    d = json.loads(body.decode("utf-8")) if body else {}
+    check(code == 400 and d.get("ok") is False, "invalid quota_start -> 400")
+
     print("SUMMARY %d checks, %d failed" % (checks, len(failures)))
     return 1 if failures else 0
 
