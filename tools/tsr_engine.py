@@ -10,6 +10,8 @@ FAMILY = dict(
     circle="circle",
     triangle="triangle_up",
     octagon="octagon",
+    hexagon="hexagon",
+    diamond="diamond",
 )
 KEEP = {"guide", "signal", "crosswalk", "aux", "supplement"}
 
@@ -372,31 +374,65 @@ def project(patch, c, red, blue, asset, coords, family):
     )
     if inter < 0.65 * (w * h + k * l - inter):
         return
-    # Full visible footprint (including feathered outer border + 2~4px safety pad so no rim leaks outside)
+    # Exact visible outer mask (includes anti-aliased rim, +1px flush margin — neither leaking nor bloated)
     vis = ((soft[:, :, 0] > 0.05) | new).astype("uint8")
-    pad_px = max(2, round(min(w, h) * 0.04))
-    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad_px + 1, 2 * pad_px + 1))
-    vis_pad = cv2.dilate(vis, ker)
-    bi, bj, bk, bl = cv2.boundingRect(vis_pad)
+    vis_flush = cv2.dilate(vis, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    bi, bj, bk, bl = cv2.boundingRect(vis_flush)
     ph, pw = patch.shape[:2]
     bx1 = max(0, X + bi)
     by1 = max(0, Y + bj)
     bx2 = min(X + pw, X + bi + bk)
     by2 = min(Y + ph, Y + bj + bl)
+
     points = None
-    if family in ("triangle_up", "rect_or_square"):
-        # Expand outer projected vertices from centroid so all edges sit cleanly outside the yellow/red outer rim.
-        q_arr = np.asarray(q, dtype=float)
-        center = q_arr.mean(axis=0)
-        scale = 1.0 + max(0.065, 4.0 / max(16.0, float(min(w, h))))
-        q_exp = center + (q_arr - center) * scale + np.array([X, Y], dtype=float)
-        q_exp[:, 0] = np.clip(q_exp[:, 0], 0.0, float(X + pw))
-        q_exp[:, 1] = np.clip(q_exp[:, 1], 0.0, float(Y + ph))
-        points = [[round(float(px), 2), round(float(py), 2)] for px, py in q_exp]
-        bx1 = min(bx1, float(np.min(q_exp[:, 0])))
-        by1 = min(by1, float(np.min(q_exp[:, 1])))
-        bx2 = max(bx2, float(np.max(q_exp[:, 0])))
-        by2 = max(by2, float(np.max(q_exp[:, 1])))
+    nz = cv2.findNonZero(vis_flush)
+    if nz is not None and len(nz) >= 3:
+        pts_xy = nz.reshape(-1, 2).astype(np.float32)
+        if family == "triangle_up":
+            # Mathematically minimum-area enclosing triangle around 100% of visible sign pixels
+            area_t, tri = cv2.minEnclosingTriangle(pts_xy)
+            if tri is not None and len(tri) == 3:
+                tri_xy = tri.reshape(3, 2) + np.array([X, Y], dtype=np.float32)
+                # Order: top (min y), then left (min x), then right (max x)
+                top_i = int(np.argmin(tri_xy[:, 1]))
+                rest = [idx for idx in range(3) if idx != top_i]
+                left_i, right_i = (rest[0], rest[1]) if tri_xy[rest[0], 0] <= tri_xy[rest[1], 0] else (rest[1], rest[0])
+                ordered = tri_xy[[top_i, left_i, right_i]]
+                ordered[:, 0] = np.clip(ordered[:, 0], 0.0, float(X + pw))
+                ordered[:, 1] = np.clip(ordered[:, 1], 0.0, float(Y + ph))
+                points = [[round(float(px), 2), round(float(py), 2)] for px, py in ordered]
+        elif family == "rect_or_square":
+            # Exact minimum-area enclosing rotated rectangle (4 corners flush on sign border)
+            rect = cv2.minAreaRect(pts_xy)
+            box4 = cv2.boxPoints(rect) + np.array([X, Y], dtype=np.float32)
+            # Order clockwise from top-left
+            c = box4.mean(axis=0)
+            ang = np.arctan2(box4[:, 1] - c[1], box4[:, 0] - c[0])
+            box4 = box4[np.argsort(ang)]
+            box4[:, 0] = np.clip(box4[:, 0], 0.0, float(X + pw))
+            box4[:, 1] = np.clip(box4[:, 1], 0.0, float(Y + ph))
+            points = [[round(float(px), 2), round(float(py), 2)] for px, py in box4]
+        elif family in ("hexagon", "octagon", "diamond"):
+            # Exact convex hull polygon matching target side count (6 / 8 / 4)
+            target_n = {"hexagon": 6, "octagon": 8, "diamond": 4}[family]
+            hull = cv2.convexHull(pts_xy).reshape(-1, 2)
+            peri = cv2.arcLength(hull.reshape(-1, 1, 2), True)
+            poly = hull
+            for eps in np.linspace(0.004, 0.08, 30):
+                cand = cv2.approxPolyDP(hull.reshape(-1, 1, 2), float(eps * peri), True).reshape(-1, 2)
+                if len(cand) <= target_n:
+                    poly = cand
+                    break
+            poly_abs = poly + np.array([X, Y], dtype=np.float32)
+            poly_abs[:, 0] = np.clip(poly_abs[:, 0], 0.0, float(X + pw))
+            poly_abs[:, 1] = np.clip(poly_abs[:, 1], 0.0, float(Y + ph))
+            points = [[round(float(px), 2), round(float(py), 2)] for px, py in poly_abs]
+        if points:
+            pa = np.asarray(points, dtype=float)
+            bx1 = min(bx1, float(np.min(pa[:, 0])))
+            by1 = min(by1, float(np.min(pa[:, 1])))
+            bx2 = max(bx2, float(np.max(pa[:, 0])))
+            by2 = max(by2, float(np.max(pa[:, 1])))
     return (
         X,
         Y,
