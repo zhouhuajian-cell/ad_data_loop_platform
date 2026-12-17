@@ -863,3 +863,22 @@ def list_clean_tasks_for_summary():
         except Exception:
             continue
     return out
+
+
+def start_tsr_detect_pool(pool_id, conf=0.25, filter_empty=False):
+    """Spawn /opt/ad_mining/venv/bin/python tools/run_tsr_detect_pool.py asynchronously."""
+    if not pool_id or "/" in pool_id or "\\" in pool_id or ".." in pool_id:
+        return {"ok": False, "error": "无效的清洗池 ID"}
+    fp = os.path.join(POOLS_DIR, pool_id + ".json")
+    if not os.path.isfile(fp):
+        return {"ok": False, "error": "清洗池不存在"}
+    import subprocess
+    py_bin = "/opt/ad_mining/venv/bin/python"
+    if not os.path.isfile(py_bin):
+        py_bin = "python3"
+    script = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tsr_detect_pool.py"))
+    cmd = [py_bin, script, "--manifest", fp, "--conf", str(float(conf or 0.25))]
+    if filter_empty:
+        cmd.append("--filter-empty")
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True, "pool_id": pool_id, "state": "running"}

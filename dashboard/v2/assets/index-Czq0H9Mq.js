@@ -17401,39 +17401,39 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-D183LqO1.js'),
+            component: () => import('./DataCleaningView-CeeXZYv-.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-Z2yL7mXi.js'),
+            component: () => import('./DeliveryView-DYMqZMWP.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-Dq60UK0P.js'),
+            component: () => import('./AssetLibraryView-IVpxEafF.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-BYVbqUtR.js'),
+            component: () => import('./AssetStudioView-BMyCye_O.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-CdNlx-kO.js'),
+            component: () => import('./SystemSettingsView-CxxmykJ8.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView--Xt81hX0.js'),
+            component: () => import('./ResultView-iZa0kcge.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-D-jSgb6y.js'),
+            component: () => import('./QualityReportView-DNV9jafP.js'),
         },
     ],
 });

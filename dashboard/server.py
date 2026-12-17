@@ -7045,6 +7045,19 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
+        if u.path == "/api/mining/pool/detect_tsr":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                body = self._body() if not isinstance(p, dict) else p
+                pid = str((body or {}).get("pool_id") or "").strip()
+                conf = float((body or {}).get("conf") or 0.25)
+                filt = bool((body or {}).get("filter_empty", False))
+                res = _mb.start_tsr_detect_pool(pid, conf=conf, filter_empty=filt)
+                return self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/mining/pool/delete":
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
