@@ -63,12 +63,14 @@ def stage(review, audit, xml, output, job):
             raise ValueError(fn)
         nodes = ET.parse(xml / fn).findall("LabelInfo/TrafficSign/Object")
         targets = ann["objects"]
+        real_bf = int(row.get("real_backfilled") or 0)
         if (
             len(targets) != row["targets"]
-            or len(nodes) != len(targets) + row["retained"]
+            or len(nodes) != len(targets) + row["retained"] + real_bf
         ):
             raise ValueError(fn)
-        for n, o in zip(nodes[-len(targets) :], targets):
+        synth_nodes = [n for n in nodes if n.get("isVirtualScene") == "true"][-len(targets):]
+        for n, o in zip(synth_nodes, targets):
             if (
                 n.get("isVirtualScene") != "true"
                 or n.get("semanticClass") != o["class"]
