@@ -1373,6 +1373,20 @@ def _render_job_status(jid):
     return rec
 
 
+_IDEM_LOCK = threading.Lock()
+_IDEM = {}
+_IDEM_TTL = 10.0
+# Task-create POST paths: retries with the same body within 10s reuse the
+# original JSON response instead of creating a second task.
+_TASK_CREATE_PATHS = {
+    "/api/tsr/walk", "/api/tsr/prescreen", "/api/tsr/render_selected",
+    "/api/tsr/detect", "/api/tsr/render", "/api/tsr/batch", "/api/tsr/replace",
+    "/api/taskclip/batch-start", "/api/taskclip/start",
+    "/api/gnd/render", "/api/gnd/run", "/api/obj/dispatch", "/api/obj/place",
+    "/api/real/place", "/api/real/dispatch", "/api/hybrid/submit", "/api/run",
+}
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1384,6 +1398,17 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+        try:
+            key = getattr(self, "_idem_key", None)
+            if (key and code == 200 and ctype.startswith("application/json")
+                    and isinstance(obj, dict) and obj.get("ok") is not False):
+                with _IDEM_LOCK:
+                    _IDEM[key] = {"t": time.time(), "code": code, "body": obj}
+                    if len(_IDEM) > 200:
+                        for k0 in sorted(_IDEM, key=lambda x: _IDEM[x]["t"])[:80]:
+                            _IDEM.pop(k0, None)
+        finally:
+            self._idem_key = None
     def _send_image(self, max_w=900):
         """返回一个「读文件→按需缩放→发出」的闭包。缩放用 PIL，没有就原样发。"""
         def _go(path):
@@ -1411,6 +1436,12 @@ class H(BaseHTTPRequestHandler):
         return _go
 
     def _body(self):
+        raw = getattr(self, "_raw_body", None)
+        if raw is not None:
+            try:
+                return json.loads(raw.decode("utf-8")) if raw else {}
+            except Exception:
+                return {}
         n = int(self.headers.get("Content-Length") or 0)
         if not n:
             return {}
@@ -4341,6 +4372,28 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
         u = urlparse(self.path)
         q = parse_qs(u.query)
 
+        # API-IDEMPOTENCY: protect task-create endpoints from duplicate API
+        # retries; the browser submit lock is only the first line of defense.
+        if u.path in _TASK_CREATE_PATHS:
+            try:
+                import hashlib as _hashlib
+                n = int(self.headers.get("Content-Length") or 0)
+                self._raw_body = self.rfile.read(n) if n > 0 else b""
+                fp = u.path + "|" + _hashlib.sha256(self._raw_body).hexdigest()
+                now = time.time()
+                with _IDEM_LOCK:
+                    rec = _IDEM.get(fp)
+                    if rec and now - rec["t"] < _IDEM_TTL:
+                        self._idem_key = None
+                        self._send(rec["code"], rec["body"])
+                        return
+                    stale = [k for k, v in _IDEM.items() if now - v["t"] >= _IDEM_TTL]
+                    for k in stale:
+                        _IDEM.pop(k, None)
+                    self._idem_key = fp
+            except Exception:
+                self._idem_key = None
+
         # DELIVERY-EXPORT-POST: 导出处理器位于 do_GET 分支，POST 请求转发过去
         if u.path == "/api/delivery/export":
             return self.do_GET()
@@ -4499,13 +4552,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
 
         # -------- TSR-RENDER-API --------
         if u.path == "/api/tsr/render":
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(n).decode("utf-8")) \
-                    if n else {}
-            except Exception as e:
-                return self._send(400, {"ok": False,
-                                        "error": "bad json: %s" % e})
+            body = self._body()
             batch = str(body.get("batch") or "")
             clip = str(body.get("clip") or "")
             params = body.get("params") or {}
