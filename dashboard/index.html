@@ -10469,7 +10469,7 @@ pipe = SignRealismPipeline(cfg)`;
       '<td style="color:#5C6675;font-family:monospace;font-size:9px" title="' + (path||'') + '">' + (path || '-') + '</td>' +
       '<td style="text-align:right;padding-right:5px;white-space:nowrap">' +
         '<button class="tfView" data-job="' + k + '" style="background:#1F6FEB;color:#fff;border:0;border-radius:3px;padding:1px 5px;font-size:9px;cursor:pointer">查看</button>' +
-        '<a class="tfDist" href="/tsr_dataset?job=' + encodeURIComponent(k) + '" target="_blank" style="background:#238636;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;text-decoration:none;margin-left:2px">分布</a>' +
+        (mod === 'TSR' ? '<a class="tfDist" href="/tsr_dataset?job=' + encodeURIComponent(k) + '" target="_blank" style="background:#238636;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;text-decoration:none;margin-left:2px">分布</a>' : '') +
         '<button class="tfDel" data-job="' + k + '" style="background:transparent;color:#5C6675;border:1px solid #2A323D;border-radius:3px;padding:1px 4px;font-size:9px;cursor:pointer;margin-left:2px">删</button>' +
       '</td></tr>';
   }
@@ -10957,7 +10957,7 @@ pipe = SignRealismPipeline(cfg)`;
         '<td class="jt-path" data-task-copy="'+htmlEsc(path)+'" title="'+htmlEsc(path||'-')+'">'+htmlEsc(path||'-')+'</td>' +
         '<td class="jt-act">' +
           '<button class="jt-view" data-job="'+k+'">\u67e5\u770b</button>' +
-          '<a class="jt-dist" href="/tsr_dataset?job='+encodeURIComponent(k)+'" target="_blank" style="margin-left:3px;background:#238636;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;text-decoration:none">\u5206\u5e03</a>' +
+          (mod === 'TSR' ? '<a class="jt-dist" href="/tsr_dataset?job='+encodeURIComponent(k)+'" target="_blank" style="margin-left:3px;background:#238636;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;text-decoration:none">\u5206\u5e03</a>' : '') +
           '<button class="jt-del" data-job="'+k+'">\u5220</button>' +
         '</td></tr>';
     }).join('');
