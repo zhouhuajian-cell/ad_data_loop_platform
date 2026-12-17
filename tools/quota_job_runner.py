@@ -45,8 +45,10 @@ def main():
 
     write("running", step="quota")
     rc = step("quota", [str(BASE / "tools/tsr_quota.py"), str(config), str(review)])
-    if rc:
-        write("failed", step="quota", error="tsr_quota exit %s" % rc)
+    ann_dir = review / "annotations"
+    has_outputs = ann_dir.is_dir() and any(ann_dir.glob("*.json"))
+    if rc and not has_outputs:
+        write("failed", step="quota", error="tsr_quota exit %s (0 outputs)" % rc)
         return rc
     write("auditing", step="audit")
     rc = step("audit", [str(BASE / "tools/review_tsr_quota.py"), str(review), str(audit)])
