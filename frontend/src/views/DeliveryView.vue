@@ -1,0 +1,120 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+
+const datasets = ref<any[]>([]);
+const loading = ref(true);
+const error = ref("");
+const query = ref("");
+const filter = ref("ALL");
+
+const counts = computed(() => {
+  const c: Record<string, number> = { ALL: datasets.value.length, pending: 0, prelabel: 0, complete: 0, restricted: 0 };
+  for (const d of datasets.value) {
+    if (d.quality_status === "pending_review") c.pending++;
+    if (d.annotation_status === "prelabel_only") c.prelabel++;
+    if (d.annotation_status === "complete") c.complete++;
+    if (d.training_eligible !== true) c.restricted++;
+  }
+  return c;
+});
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return datasets.value.filter((d) => {
+    if (filter.value === "pending" && d.quality_status !== "pending_review") return false;
+    if (filter.value === "prelabel" && d.annotation_status !== "prelabel_only") return false;
+    if (filter.value === "complete" && d.annotation_status !== "complete") return false;
+    if (filter.value === "restricted" && d.training_eligible === true) return false;
+    if (!q) return true;
+    return `${d.job} ${d.dataset} ${d.source}`.toLowerCase().includes(q);
+  });
+});
+
+function stateCn(s?: string) {
+  return ({
+    complete: "完整匹配", partial: "部分匹配", prelabel_only: "仅预标注", unknown: "未知",
+    passed: "通过", pending_review: "待复核", unchecked: "未检查", failed: "未通过",
+  } as Record<string, string>)[s || ""] || s || "未知";
+}
+function pct(v: any) {
+  return v == null ? "—" : `${(Number(v) * 100).toFixed(1)}%`;
+}
+
+onMounted(async () => {
+  try {
+    const r = await fetch("/api/delivery/datasets", { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || "数据集列表不可读");
+    datasets.value = d.datasets || [];
+  } catch (e) {
+    error.value = String((e as Error).message || e);
+  } finally {
+    loading.value = false;
+  }
+});
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1>数据交付</h1>
+        <p class="sub">2.0.0 起步 · 数据集交付前检查视图；正式导出暂仍使用旧版导出入口</p>
+      </div>
+      <a class="btn ghost" href="/legacy/">旧版导出</a>
+    </div>
+    <div v-if="loading" class="panel muted">加载数据集…</div>
+    <div v-else-if="error" class="error">{{ error }}</div>
+    <template v-else>
+      <div class="stat-row">
+        <div class="stat-card"><span>数据集总数</span><b>{{ counts.ALL }}</b></div>
+        <div class="stat-card blue"><span>待复核</span><b>{{ counts.pending }}</b></div>
+        <div class="stat-card green"><span>XML 完整匹配</span><b>{{ counts.complete }}</b></div>
+        <div class="stat-card red"><span>训练受限</span><b>{{ counts.restricted }}</b></div>
+      </div>
+      <div class="filters">
+        <div class="tabs">
+          <button :class="{ active: filter === 'ALL' }" @click="filter = 'ALL'">全部</button>
+          <button :class="{ active: filter === 'pending' }" @click="filter = 'pending'">待复核</button>
+          <button :class="{ active: filter === 'prelabel' }" @click="filter = 'prelabel'">仅预标注</button>
+          <button :class="{ active: filter === 'complete' }" @click="filter = 'complete'">完整匹配</button>
+          <button :class="{ active: filter === 'restricted' }" @click="filter = 'restricted'">训练受限</button>
+        </div>
+        <input v-model="query" placeholder="搜索任务 / 数据集 / 路径…" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>数据集 / 任务</th><th>图片</th><th>目标</th><th>QC</th>
+              <th>标注状态</th><th>人工复核</th><th>训练资格</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="d in filtered" :key="d.job">
+              <td>
+                <strong>{{ d.dataset || d.job }}</strong>
+                <div class="mono muted">{{ d.job }}</div>
+              </td>
+              <td class="num">{{ d.frames }}</td>
+              <td class="num">{{ d.targets ?? "—" }}</td>
+              <td class="num" :class="{ 'warn-text': d.quality_status === 'pending_review' }">{{ pct(d.auto_qc_rate) }} · {{ stateCn(d.quality_status) }}</td>
+              <td>{{ stateCn(d.annotation_status) }}</td>
+              <td>通过{{ d.review?.approved || 0 }} / 问题{{ d.review?.issue || 0 }} / 待复核{{ d.review?.pending || 0 }}</td>
+              <td>{{ d.training_eligible === true ? "通过" : "受限" }}</td>
+              <td class="ops">
+                <router-link class="link-btn" :to="`/quality/${encodeURIComponent(d.job)}`">质量报告</router-link>
+                <router-link class="link-btn" :to="`/results/${encodeURIComponent(d.job)}`">结果</router-link>
+                <a class="link-btn" href="/legacy/">旧版导出</a>
+              </td>
+            </tr>
+            <tr v-if="!filtered.length"><td colspan="8" class="empty">暂无匹配数据集</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="margin-top: 10px">
+        当前为交付前检查视图：正式导出包、导出记录、校验和清单将在 2.0.0 后续迭代接入；本页不会修改或导出任何数据。
+      </p>
+    </template>
+  </div>
+</template>

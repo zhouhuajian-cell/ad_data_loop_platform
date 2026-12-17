@@ -1571,6 +1571,75 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'quota': quota})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
+        if u.path == "/api/delivery/datasets":
+            # DELIVERY-DATA-VIEW: dataset-level overview for the 2.0 delivery
+            # page. Read-only; actual export still uses the existing routes.
+            try:
+                items = []
+                for name in os.listdir(TSR_OUT_DIR):
+                    dp = os.path.join(TSR_OUT_DIR, name)
+                    ad = os.path.join(dp, "annotations")
+                    if not os.path.isdir(ad):
+                        continue
+                    job = name[5:] if name.startswith("walk_") else name
+                    try:
+                        n = len([x for x in os.listdir(ad) if x.endswith(".json")])
+                    except OSError:
+                        continue
+                    if not n:
+                        continue
+                    sm = {}
+                    for fn in ("summary.json", "task.json", "distribution_stats.json"):
+                        fp = os.path.join(dp, fn)
+                        if os.path.isfile(fp):
+                            try:
+                                sm = json.load(open(fp, encoding="utf-8"))
+                                break
+                            except Exception:
+                                pass
+                    rv = _review_load(job)
+                    rc = {"approved": 0, "issue": 0, "pending": 0}
+                    for r in rv.values():
+                        if r.get("status") in rc:
+                            rc[r.get("status")] += 1
+                    xs = sm.get("xml_status") or {}
+                    frames = int(sm.get("frames") or n)
+                    if frames and int(xs.get("source_matched") or 0) >= frames:
+                        ann = "complete"
+                    elif int(xs.get("partial_source") or 0) > 0:
+                        ann = "partial"
+                    elif int(xs.get("synthetic_only") or 0) > 0:
+                        ann = "prelabel_only"
+                    else:
+                        ann = "unknown"
+                    qc = sm.get("auto_qc_rate")
+                    if qc is None:
+                        quality = "unchecked"
+                    elif sm.get("training_eligible") is False:
+                        quality = "pending_review"
+                    elif float(qc) >= 0.90:
+                        quality = "passed"
+                    else:
+                        quality = "failed"
+                    items.append({
+                        "job": job, "dir": dp, "frames": frames, "n": n,
+                        "targets": sm.get("targets"),
+                        "dataset": sm.get("dataset") or "",
+                        "version": sm.get("version") or sm.get("renderer") or "",
+                        "country": sm.get("country") or "",
+                        "source": sm.get("source") or "",
+                        "auto_qc_rate": qc,
+                        "training_eligible": sm.get("training_eligible"),
+                        "quality_status": quality,
+                        "annotation_status": ann,
+                        "quota_gap": sm.get("quota_gap"),
+                        "review": rc,
+                        "created": sm.get("created") or os.path.getmtime(dp),
+                    })
+                items.sort(key=lambda x: x.get("created") or 0, reverse=True)
+                return self._send(200, {"ok": True, "datasets": items})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == '/api/tsr/path_info':
             # WORKBENCH-PATH-CHECK: lightweight TSR source scan (no VLM, no job).
             try:

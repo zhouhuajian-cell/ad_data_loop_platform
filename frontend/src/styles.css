@@ -117,6 +117,8 @@ tr.selected td { background: #1b2c44; }
 .obj-badges { display: flex; gap: 4px; }
 .obj-badges i { font-style: normal; font-size: 10px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; }
 .obj-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.ops { display: flex; gap: 8px; flex-wrap: wrap; }
+.ops .link-btn { text-decoration: none; }
 @media (max-width: 1000px) { .obj-layout { grid-template-columns: 1fr; } .obj-groups { max-height: 220px; } }
 .viewer-toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .frame-ctl { display: flex; align-items: center; gap: 10px; }

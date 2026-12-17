@@ -4,6 +4,7 @@ import ResultView from "./views/ResultView.vue";
 import WorkbenchView from "./views/WorkbenchView.vue";
 import QualityReportView from "./views/QualityReportView.vue";
 import AssetLibraryView from "./views/AssetLibraryView.vue";
+import DeliveryView from "./views/DeliveryView.vue";
 
 export default createRouter({
   history: createWebHistory("/v2/"),
@@ -14,5 +15,6 @@ export default createRouter({
     { path: "/workbench", name: "workbench", component: WorkbenchView },
     { path: "/quality/:job", name: "quality", component: QualityReportView },
     { path: "/library", name: "library", component: AssetLibraryView },
+    { path: "/delivery", name: "delivery", component: DeliveryView },
   ],
 });
