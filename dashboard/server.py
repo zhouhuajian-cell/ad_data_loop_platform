@@ -6521,19 +6521,19 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
 
                     if mode == "preview":
                         for im in images:
-                            add_file(os.path.join(src, im), im, compute_hash=False)
+                            add_file(os.path.join(src, im), im)
                     else:
                         for fn in anns:
                             a = json.load(open(os.path.join(ad, fn), encoding="utf-8"))
                             im = a.get("image")
                             if im and os.path.isfile(os.path.join(src, im)):
-                                add_file(os.path.join(src, im), im, compute_hash=False)
+                                add_file(os.path.join(src, im), im)
                         for fn in anns:
-                            add_file(os.path.join(ad, fn), os.path.join("annotations", fn), False)
+                            add_file(os.path.join(ad, fn), os.path.join("annotations", fn))
                         if mode in ("prelabel", "formal") and os.path.isdir(prelabels):
                             for fn in sorted(os.listdir(prelabels)):
                                 if fn.endswith(".xml"):
-                                    add_file(os.path.join(prelabels, fn), os.path.join("prelabels", fn), False)
+                                    add_file(os.path.join(prelabels, fn), os.path.join("prelabels", fn))
                     manifest = {"job": job, "dataset": sm.get("dataset") or "", "mode": mode,
                                 "created": time.time(), "source_dir": src,
                                 "files": files, "file_count": len(files),
