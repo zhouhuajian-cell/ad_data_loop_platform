@@ -18562,6 +18562,34 @@ window.__deleteServerTask=async function(job){
  localStorage.setItem('psim.jobs',JSON.stringify(window.__JOB_REG||{}));
 };
 </script>
+<script>/* TASK-SUBMIT-LOCK: collapse double-click / repeat submits for task-create POSTs.
+  Same URL+body while in flight returns the same Response clone; successful
+  responses are reused for 6s (errors are never cached). */
+(function(){
+  'use strict';
+  var orig = window.fetch;
+  var CREATE = /\/api\/(tsr\/(walk|prescreen|render_selected|detect)|taskclip\/(batch-start|start))(\?|$)/;
+  var inflight = {}, recent = {};
+  window.fetch = function(input, init){
+    var url = typeof input === 'string' ? input : ((input && input.url) || '');
+    var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (method !== 'POST' || !CREATE.test(url)) return orig.apply(this, arguments);
+    var body = init && init.body;
+    var key = url + '|' + (typeof body === 'string' ? body : '');
+    var now = Date.now();
+    Object.keys(recent).forEach(function(k){ if (now - recent[k].t > 6000) delete recent[k]; });
+    if (inflight[key]) return inflight[key].then(function(r){ return r.clone(); });
+    if (recent[key]) return Promise.resolve(recent[key].resp.clone());
+    var p = orig.apply(this, arguments).then(function(r){
+      delete inflight[key];
+      if (r.ok) recent[key] = {t: Date.now(), resp: r.clone()};
+      return r;
+    }, function(err){ delete inflight[key]; throw err; });
+    inflight[key] = p;
+    return p.then(function(r){ return r.clone(); });
+  };
+})();
+</script>
 <script type="module" src="/static/obj_bev3d.js?v=asset-motion-capability"></script>
 <script src="/static/obj_workspace_controls.js?v=1"></script>
 <script src="/static/obj_scene_editor.js?v=asset-motion-capability"></script>
