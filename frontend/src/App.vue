@@ -5,7 +5,7 @@ const nav = [
   { key: "workbench", label: "仿真工作台", to: "/workbench", status: "" },
   { key: "tasks", label: "任务中心", to: "/tasks", status: "" },
   { key: "delivery", label: "数据交付", status: "2.0" },
-  { key: "library", label: "素材库", status: "1.22" },
+  { key: "library", label: "素材库", to: "/library", status: "" },
   { key: "studio", label: "素材工坊", status: "1.22" },
   { key: "settings", label: "系统配置", status: "" },
 ];
