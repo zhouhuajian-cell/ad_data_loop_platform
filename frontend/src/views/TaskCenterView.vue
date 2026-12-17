@@ -446,15 +446,15 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width: 34px" />
-          <col style="width: 28%" />
-          <col style="width: 64px" />
-          <col style="width: 20%" />
-          <col style="width: 78px" />
-          <col style="width: 148px" />
+          <col style="width: 36px" />
+          <col style="width: 26%" />
+          <col style="width: 68px" />
+          <col style="width: 22%" />
+          <col style="width: 84px" />
+          <col style="width: 176px" />
+          <col style="width: 104px" />
           <col style="width: 98px" />
-          <col style="width: 94px" />
-          <col style="width: 154px" />
+          <col style="width: 142px" />
         </colgroup>
         <thead>
           <tr>
@@ -514,13 +514,13 @@ onUnmounted(() => {
             <td>{{ countryLabel(t.country) }}</td>
 
             <td>
-              <div style="display: flex; flex-direction: column; gap: 5px">
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px">
+              <div class="progress-cell">
+                <div class="progress-head">
                   <span class="badge" :class="rowBadgeClass(t)">
-                    <i v-if="t.state === 'running'" class="live-dot" />
+                    <i class="status-lamp" :class="rowBadgeClass(t)" />
                     {{ rowBadgeText(t) }}
                   </span>
-                  <span class="mono muted" style="font-size: 11px">{{ rowProgressPct(t) }}%</span>
+                  <span class="progress-pct mono">{{ rowProgressPct(t) }}%</span>
                 </div>
                 <div
                   class="progress-track"

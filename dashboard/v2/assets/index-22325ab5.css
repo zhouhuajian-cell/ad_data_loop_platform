@@ -2124,3 +2124,204 @@ textarea {
 .stat-card b {
   font-size: 19px;
 }
+
+
+/* ==================== V2.0 REFINED POLISH, BREATHING LIGHTS & PROGRESS ==================== */
+@keyframes breathe-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 139, 0.65);
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(34, 197, 139, 0);
+    opacity: 0.85;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 139, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes breathe-ring-blue {
+  0% {
+    box-shadow: 0 0 0 0 rgba(50, 125, 245, 0.75);
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(50, 125, 245, 0);
+    opacity: 0.85;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(50, 125, 245, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes breathe-ring-amber {
+  0% {
+    box-shadow: 0 0 0 0 rgba(233, 162, 59, 0.65);
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(233, 162, 59, 0);
+    opacity: 0.8;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(233, 162, 59, 0);
+    opacity: 1;
+  }
+}
+
+/* Topbar breathing status light */
+.status-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22C58B;
+  animation: breathe-ring 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.status-dot.busy {
+  background: #4C9AFF;
+  animation: breathe-ring-blue 1.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.status-dot.offline {
+  background: #F06067;
+  box-shadow: 0 0 8px rgba(240, 96, 103, 0.65);
+  animation: none;
+}
+
+/* Task Center status lamps inside badges */
+.status-lamp {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+.status-lamp.running {
+  background: #5FA0FF;
+  animation: breathe-ring-blue 1.35s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.status-lamp.queued {
+  background: #F0B44C;
+  animation: breathe-ring-amber 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.status-lamp.done {
+  background: #22C58B;
+  box-shadow: 0 0 6px rgba(34, 197, 139, 0.7);
+}
+.status-lamp.warn,
+.status-lamp.pending_review {
+  background: #E9A23B;
+  box-shadow: 0 0 6px rgba(233, 162, 59, 0.65);
+}
+.status-lamp.failed {
+  background: #F06067;
+  box-shadow: 0 0 6px rgba(240, 96, 103, 0.75);
+}
+.status-lamp.neutral {
+  background: #7B8EA4;
+}
+
+/* Refined progress cell & high-contrast gradient progress bars */
+.progress-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.progress-pct {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.progress-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563EB, #60A5FA);
+  transition: width 360ms cubic-bezier(0.2, 0, 0, 1);
+}
+.progress-track.done i {
+  background: linear-gradient(90deg, #16A374, #34D399);
+  box-shadow: 0 0 8px rgba(34, 197, 139, 0.35);
+}
+.progress-track.warn i {
+  background: linear-gradient(90deg, #D98A1C, #FBBF24);
+  box-shadow: 0 0 8px rgba(233, 162, 59, 0.35);
+}
+.progress-track.failed i {
+  background: linear-gradient(90deg, #DC2626, #F87171);
+}
+.progress-track.running i {
+  background-color: #327DF5;
+  background-image: linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0.22) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 18px 18px;
+  box-shadow: 0 0 10px rgba(50, 125, 245, 0.55);
+}
+
+/* Overall platform UI refinement */
+.topbar {
+  background: rgba(17, 24, 32, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.sidebar .nav-item.router-link-active {
+  position: relative;
+  background: linear-gradient(90deg, rgba(50, 125, 245, 0.16), rgba(50, 125, 245, 0.04));
+  color: #EBF3FF;
+}
+.sidebar .nav-item.router-link-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #3B82F6;
+  box-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
+}
+.stat-card {
+  background: linear-gradient(180deg, rgba(28, 38, 52, 0.92), rgba(20, 28, 39, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+.data-table th {
+  background: #121A24;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+.data-table tbody tr .task-id-sub .icon-btn {
+  opacity: 0.35;
+  transition: opacity 140ms ease;
+}
+.data-table tbody tr:hover .task-id-sub .icon-btn {
+  opacity: 1;
+}
