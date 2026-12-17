@@ -10824,6 +10824,7 @@ pipe = SignRealismPipeline(cfg)`;
   var MC = {TSR:'#3B82F6', OBJ:'#22C55E', GND:'#EAB308'};
   var PAGE = {p: 0, size: 10};
   var tableRenderRevision = 0;
+  var __jtAbort = null;
 
   function $(id){ return document.getElementById(id); }
   function cn(c){if(!c)return '-';try{return CN[c]||new Intl.DisplayNames(['zh-CN'],{type:'region'}).of(c)||c}catch(e){return CN[c]||c}}
@@ -10859,6 +10860,9 @@ pipe = SignRealismPipeline(cfg)`;
 
   async function render(){
     if (document.hidden) return;
+    if (__jtAbort) { try { __jtAbort.abort(); } catch(e) {} }
+    __jtAbort = new AbortController();
+    var __detailSignal = __jtAbort.signal;
     var revision=++tableRenderRevision;
     var v = $('view-tasks');
     if (!v) return;
@@ -10895,7 +10899,7 @@ pipe = SignRealismPipeline(cfg)`;
       try {
         var cache=window.__taskDetailCache||(window.__taskDetailCache=new Map()),hit=cache.get(key);
         if(hit&&Date.now()-hit.time<30000){D[key]=hit.data;return;}
-        var r=await fetch(detailUrl,{cache:'no-store'});
+        var r=await fetch(detailUrl,{cache:'no-store',signal:__detailSignal});
         if(r.ok){var data=await r.json();D[key]=data;cache.set(key,{time:Date.now(),data:data});if(cache.size>100)cache.delete(cache.keys().next().value);}
         else if(r.status===404){
           // DETAIL-404-GC: 服务端产出已不存在（被删/被清理），本地注册表同步移除，避免残留僵尸行

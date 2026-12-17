@@ -41,7 +41,8 @@
 - [x] 后端幂等校验：任务创建类 POST 以 `path + sha256(body)` 为指纹，10 秒内成功响应复用；错误不缓存；`/api/tsr/render` 统一走 `_body()` 以兼容预读 body
 - [x] 播放器资源释放第一步：隐藏视图/后台标签页时暂停 video/audio，切换导航/模块后触发清理
 - [x] 图片对象 URL 释放：跟踪 `URL.createObjectURL`，页面/导航变化时回收未被 DOM 引用且超过 30 秒的 blob URL
-- [ ] Canvas/WebGL 资源释放与模块切换请求竞态
+- [x] 任务中心详情请求竞态：每次渲染使用新的 AbortController，取消上一轮未完成的 detail 请求；渲染 revision 校验保留
+- [ ] Canvas/WebGL 资源释放
 - [x] 性能基线脚本：新增 `tools/perf_probe.py` 并采集生产 7 组接口基线（见 `docs/perf_baseline_20261217.md`）
 - [x] 任务中心渲染器收敛第一步：禁用已被 TASK-CENTER/TASK-CENTER-2 取代的 legacy `TASKS-JS`（不再轮询错误接口）；删除 `server.py` 中不可达的重复 `/api/render/jobs` 路由
 - [x] 回归测试自动化：新增 `tools/test_dashboard_regression.py`，生产运行 16 项检查全部通过
@@ -61,6 +62,7 @@
 | 2026-12-17 12:40 | 1.18.0 | 后端 API 幂等：任务创建 POST path+body hash 10 秒成功响应复用，错误不缓存；`/api/tsr/render` 统一 `_body()`；生产重启后 summary 与 render 参数校验正常 | 已完成 |
 | 2026-12-17 12:50 | 1.18.0 | 新增 dashboard 回归测试脚本 `tools/test_dashboard_regression.py`；生产执行 16 项检查 0 失败（页面标记、summary/manual/job_list 契约、分布页、错误参数不建任务、延迟阈值） | 已完成 |
 | 2026-12-17 11:42 | 1.18.0 | 新增隐藏媒体清理（MEDIA-PAUSE）：视图隐藏或标签页后台时暂停 video/audio，切换导航/模块触发检查；生产页面验证标记生效 | 已完成 |
+| 2026-12-17 11:43 | 1.18.0 | 任务中心详情请求竞态治理：引入 AbortController，新一轮渲染取消上一轮未完成详情请求，配合 revision 防止旧数据覆盖；生产页面验证标记生效 | 已完成 |
 | 2026-12-17 11:42 | 1.18.0 | 新增对象 URL 垃圾回收（OBJECT-URL-GC）：跟踪 blob URL，导航/页面变化时释放未被 DOM 引用且超过 30 秒的 URL；生产页面验证标记生效 | 已完成 |
 
 ## 6. 下一步（1.18.0 继续）
