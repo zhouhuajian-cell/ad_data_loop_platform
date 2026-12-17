@@ -39,6 +39,9 @@ interface CleanPool {
     res_dist?: DistItem[];
   } | null;
   zero_copy: boolean;
+  state?: string;
+  target_frames?: number;
+  error?: string;
   common_dir: string;
   manifest_path: string;
   created_at: number;
@@ -583,8 +586,17 @@ onMounted(() => {
                   <span class="badge" :class="p.module.toLowerCase()">{{ p.module }}</span>
                 </td>
                 <td>
-                  <div class="num" style="font-weight: 600">{{ p.frame_count }} 帧</div>
-                  <div class="muted mono" style="font-size: 11px">扫描 {{ p.scanned_count || p.frame_count }}</div>
+                  <div v-if="p.state === 'running'" style="display: flex; align-items: center; gap: 6px">
+                    <span class="badge running"><i class="status-lamp running" />运行中</span>
+                    <span class="mono" style="font-size: 11.5px">{{ p.frame_count }}/{{ p.target_frames || "…" }}</span>
+                  </div>
+                  <div v-else-if="p.state === 'failed'">
+                    <span class="badge failed" :title="p.error">失败</span>
+                  </div>
+                  <template v-else>
+                    <div class="num" style="font-weight: 600">{{ p.frame_count }} 帧</div>
+                    <div class="muted mono" style="font-size: 11px">扫描 {{ p.scanned_count || p.frame_count }}</div>
+                  </template>
                 </td>
                 <td>
                   <div class="mono" style="font-size: 12px; color: #F5B84B; font-weight: 600">
