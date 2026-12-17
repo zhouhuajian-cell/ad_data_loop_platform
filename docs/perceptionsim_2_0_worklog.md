@@ -42,7 +42,7 @@
 - [ ] 播放器/图片资源释放与请求竞态修复
 - [x] 性能基线脚本：新增 `tools/perf_probe.py` 并采集生产 7 组接口基线（见 `docs/perf_baseline_20261217.md`）
 - [x] 任务中心渲染器收敛第一步：禁用已被 TASK-CENTER/TASK-CENTER-2 取代的 legacy `TASKS-JS`（不再轮询错误接口）；删除 `server.py` 中不可达的重复 `/api/render/jobs` 路由
-- [ ] 回归测试自动化
+- [x] 回归测试自动化：新增 `tools/test_dashboard_regression.py`，生产运行 16 项检查全部通过
 - [ ] 生产备份、同步、验证与 git 提交
 
 ## 5. 改造时间记录
@@ -57,6 +57,7 @@
 | 2026-12-17 11:38 | 1.18.0 | 收敛任务中心渲染器：禁用已被替换的 legacy TASKS-JS，移除 server.py 中不可达的重复 `/api/render/jobs` 路由；生产重启后首页、手动任务列表、summary 接口均验证正常 | 已完成 |
 | 2026-12-17 12:30 | 1.18.0 | 新增前端任务提交防重锁（TASK-SUBMIT-LOCK）：任务创建 POST 在途合并 + 成功后 6 秒同请求复用，错误不缓存；生产页面验证标记生效 | 已完成 |
 | 2026-12-17 12:40 | 1.18.0 | 后端 API 幂等：任务创建 POST path+body hash 10 秒成功响应复用，错误不缓存；`/api/tsr/render` 统一 `_body()`；生产重启后 summary 与 render 参数校验正常 | 已完成 |
+| 2026-12-17 12:50 | 1.18.0 | 新增 dashboard 回归测试脚本 `tools/test_dashboard_regression.py`；生产执行 16 项检查 0 失败（页面标记、summary/manual/job_list 契约、分布页、错误参数不建任务、延迟阈值） | 已完成 |
 
 ## 6. 下一步（1.18.0 继续）
 

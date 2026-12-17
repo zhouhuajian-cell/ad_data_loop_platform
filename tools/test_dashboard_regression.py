@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""1.18.0 dashboard regression checks (stdlib only, safe against production).
+
+Checks:
+  * core pages and task-center APIs return 200
+  * task-center aggregate API keeps its manual/clip contract
+  * TSR task list still exposes the current actual-950 task
+  * deployed HTML contains the 1.18.0 guards/markers
+  * response latency against a broad server-side budget
+  * a malformed /api/tsr/render POST does not create a task
+
+No task is created by this script.
+"""
+import argparse
+import json
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def fetch(url, method="GET", data=None, timeout=30):
+    req = urllib.request.Request(url, method=method, data=data)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read()
+            return resp.status, body, (time.perf_counter() - t0) * 1000.0
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(), (time.perf_counter() - t0) * 1000.0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://127.0.0.1:8010")
+    args = ap.parse_args()
+    base = args.base.rstrip("/")
+    failures = []
+    checks = 0
+
+    def check(cond, name):
+        nonlocal checks
+        checks += 1
+        if cond:
+            print("PASS", name)
+        else:
+            print("FAIL", name)
+            failures.append(name)
+
+    # page + markers
+    code, body, ms = fetch(base + "/")
+    html = body.decode("utf-8", "replace")
+    check(code == 200, "GET / = 200")
+    check("api/tasks/summary" in html, "HTML uses tasks summary API")
+    check("pinHeader" in html, "HTML has module-aware task columns")
+    check("TASK-SUBMIT-LOCK" in html, "HTML has task submit lock")
+    check("LEGACY-TASKS-JS-DISABLED" in html, "legacy TASKS-JS disabled")
+    check(ms < 500, "GET / latency < 500ms")
+
+    # task-center aggregate
+    lat = []
+    payload = None
+    codes = []
+    for _ in range(3):
+        code, body, ms = fetch(base + "/api/tasks/summary")
+        lat.append(ms)
+        codes.append(code)
+        if code == 200:
+            payload = json.loads(body.decode("utf-8"))
+    check(all(c == 200 for c in codes) and payload is not None, "GET /api/tasks/summary = 200 JSON")
+    check(isinstance(payload, dict) and payload.get("ok") is True, "summary ok=True")
+    manual = (payload or {}).get("manual") or {}
+    clip = (payload or {}).get("clip") or {}
+    check(all(k in manual for k in ("obj", "gnd", "tsr")), "summary manual keys")
+    check(all(k in clip and isinstance(clip[k], list) for k in ("obj", "gnd", "tsr")), "summary clip lists")
+    check(statistics.median(lat) < 2000, "summary median latency < 2000ms")
+
+    # TSR job list
+    code, body, ms = fetch(base + "/api/tsr/job_list")
+    jobs = json.loads(body.decode("utf-8")).get("jobs", []) if code == 200 else []
+    names = {j.get("job") for j in jobs}
+    check(code == 200 and "FI_20261216_ACTUAL_950" in names, "TSR job list exposes FI_20261216_ACTUAL_950")
+    check(ms < 2000, "TSR job list latency < 2000ms")
+
+    # manual task list route remains
+    code, body, ms = fetch(base + "/api/render/jobs?module=tsr")
+    d = json.loads(body.decode("utf-8")) if code == 200 else {}
+    check(code == 200 and d.get("ok") is True and isinstance(d.get("tasks"), list),
+          "manual TSR list contract intact")
+
+    # distribution page
+    code, _, _ = fetch(base + "/tsr_dataset?job=FI_20261216_ACTUAL_950")
+    check(code == 200, "TSR dataset page = 200")
+
+    # malformed render POST must fail without creating a task
+    code, body, _ = fetch(base + "/api/tsr/render", method="POST",
+                          data=b'{"foo":1}')
+    d = json.loads(body.decode("utf-8")) if body else {}
+    check(code == 400 and d.get("ok") is False, "malformed render POST -> 400")
+
+    print("SUMMARY %d checks, %d failed" % (checks, len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
