@@ -158,7 +158,11 @@ def run_clean_pool(params):
     min_h = max(0, int(params.get("min_height") or 0))
     dedup = bool(params.get("dedup", True))
     stride = max(1, min(50, int(params.get("stride") or 1)))
-    max_frames = max(10, min(10000, int(params.get("max_frames") or 500)))
+    day_quota = max(0, min(10000, int(params.get("day_quota") or 0)))
+    night_quota = max(0, min(10000, int(params.get("night_quota") or 0)))
+    require_tsr = bool(params.get("require_tsr", False))
+    quota_mode = (day_quota > 0 or night_quota > 0)
+    max_frames = (day_quota + night_quota) if quota_mode else max(10, min(10000, int(params.get("max_frames") or 500)))
     only_existing = bool(params.get("only_existing", False))
 
     con = _ro_conn(MINING_DB)
@@ -185,13 +189,15 @@ def run_clean_pool(params):
     if min_h > 0:
         where.append("(height IS NULL OR height >= ?)")
         args.append(min_h)
+    if require_tsr:
+        where.append("(detections LIKE '%sign%' OR detections LIKE '%tsr%' OR detections LIKE '%stop%' OR ai_tags LIKE '%sign%' OR ai_tags LIKE '%标牌%')")
     if keyword:
         like = "%" + keyword + "%"
         where.append("(image_path LIKE ? OR ai_tags LIKE ? OR final_tags LIKE ? OR detections LIKE ?)")
         args.extend([like, like, like, like])
 
     # Fetch a bounded candidate window for fast zero-copy filtering
-    scan_limit = min(max_frames * stride * 4, 80000)
+    scan_limit = min(max_frames * max(stride, 4) * 6, 120000) if quota_mode else min(max_frames * stride * 4, 80000)
     sql = (
         "SELECT asset_id, image_path, width, height, ai_tags, final_tags, detections, asset_metadata "
         "FROM assets WHERE " + " AND ".join(where) + " LIMIT ?"
@@ -204,6 +210,8 @@ def run_clean_pool(params):
     dedup_dropped = 0
     time_dist = {}
     res_dist = {}
+    day_got = 0
+    night_got = 0
 
     for asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw in cur.execute(sql, args):
         scanned += 1
@@ -212,7 +220,7 @@ def run_clean_pool(params):
         p = str(img_path or "").strip()
         if not p:
             continue
-        if only_existing and not os.path.isfile(p):
+        if (only_existing or quota_mode) and not os.path.isfile(p):
             continue
         if dedup:
             key = os.path.join(os.path.basename(os.path.dirname(p)), os.path.basename(p))
@@ -220,8 +228,31 @@ def run_clean_pool(params):
                 dedup_dropped += 1
                 continue
             seen_keys.add(key)
+
         boxes = _parse_boxes(det_raw)
-        t_tag, w_tag = _infer_time_weather(ai_tags, final_tags, meta_raw, p if len(frames) < 40 else None)
+        if require_tsr:
+            has_tsr = any(
+                any(sk in (b.get("label") or "").lower() for sk in ("sign", "tsr", "stop", "limit", "标牌", "标志"))
+                for b in boxes
+            )
+            if not has_tsr and boxes:
+                continue
+
+        do_luma = quota_mode or (len(frames) < 40)
+        t_tag, w_tag = _infer_time_weather(ai_tags, final_tags, meta_raw, p if do_luma else None)
+
+        if quota_mode:
+            if t_tag == "白天":
+                if day_got >= day_quota:
+                    continue
+                day_got += 1
+            elif t_tag in ("夜间", "黄昏/阴暗"):
+                if night_got >= night_quota:
+                    continue
+                night_got += 1
+            else:
+                continue
+
         if t_tag != "未知":
             time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
         if w and h:
@@ -238,7 +269,10 @@ def run_clean_pool(params):
             "boxes": boxes,
             "tags": (final_tags or ai_tags or "")[:180],
         })
-        if len(frames) >= max_frames:
+        if quota_mode:
+            if day_got >= day_quota and night_got >= night_quota:
+                break
+        elif len(frames) >= max_frames:
             break
 
     con.close()
@@ -246,7 +280,7 @@ def run_clean_pool(params):
     if not frames:
         return {
             "ok": False,
-            "error": "未筛选出符合条件的原始帧（请放宽关键词或分辨率条件）",
+            "error": "未筛选出符合条件的原始帧（若开启了必含 TSR 或昼夜配额，请尝试切换「全部项目」跨库筛选）",
             "scanned_count": scanned,
         }
 
@@ -262,6 +296,11 @@ def run_clean_pool(params):
         "dedup_ratio": dedup_ratio,
         "quality_dropped": 0,
         "valid_count": len(frames),
+        "require_tsr": require_tsr,
+        "day_quota": day_quota,
+        "night_quota": night_quota,
+        "day_got": day_got,
+        "night_got": night_got,
         "time_dist": [{"name": k, "count": v} for k, v in sorted(time_dist.items(), key=lambda kv: -kv[1])],
         "res_dist": [{"name": k, "count": v} for k, v in sorted(res_dist.items(), key=lambda kv: -kv[1])[:5]],
     }

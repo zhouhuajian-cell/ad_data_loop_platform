@@ -105,6 +105,9 @@ const minHeight = ref(720);
 const stride = ref(2);
 const maxFrames = ref(500);
 const dedup = ref(true);
+const dayQuota = ref(500);
+const nightQuota = ref(500);
+const requireTsr = ref(true);
 
 const totalPoolFrames = computed(() =>
   pools.value.reduce((acc, p) => acc + (p.frame_count || 0), 0)
@@ -230,6 +233,9 @@ async function runCleanProject(autoSend = false) {
         stride: stride.value,
         max_frames: maxFrames.value,
         dedup: dedup.value,
+        day_quota: dayQuota.value,
+        night_quota: nightQuota.value,
+        require_tsr: requireTsr.value,
       }),
     });
     const d = await r.json();
@@ -403,14 +409,22 @@ onMounted(() => {
           </label>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
             <label class="field">
-              <span>抽帧步长 (Stride)</span>
-              <input v-model.number="stride" type="number" min="1" max="50" />
+              <span>白天配额 (帧)</span>
+              <input v-model.number="dayQuota" type="number" min="0" max="10000" step="100" />
             </label>
-            <label class="field" style="justify-content: flex-end">
-              <span style="display: flex; align-items: center; gap: 6px; cursor: pointer; padding-top: 18px">
-                <input v-model="dedup" type="checkbox" />
-                <span>启用路径去重</span>
-              </span>
+            <label class="field">
+              <span>黑夜/暗光配额 (帧)</span>
+              <input v-model.number="nightQuota" type="number" min="0" max="10000" step="100" />
+            </label>
+          </div>
+          <div style="display: flex; align-items: center; gap: 14px; font-size: 12px">
+            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer">
+              <input v-model="requireTsr" type="checkbox" />
+              <span>必含 TSR 标牌</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer">
+              <input v-model="dedup" type="checkbox" />
+              <span>启用去重</span>
             </label>
           </div>
         </template>
