@@ -23,8 +23,8 @@
 
 | 版本 | 范围 | 状态 |
 |---|---|---|
-| 1.18.0 | 现有平台治理：任务中心字段/状态/链接修正、任务索引与摘要、防重复提交、列表增量刷新、性能基线、回归测试 | **进行中** |
-| 1.19.0 | Vue 新壳 + 统一导航 + 任务中心 + TSR 结果只读接入；`/v2/` 试点、`/legacy/` 回退 | 未开始 |
+| 1.18.0 | 现有平台治理：任务中心字段/状态/链接修正、任务索引与摘要、防重复提交、列表增量刷新、性能基线、回归测试 | **完成（治理范围，Canvas/WebGL 释放转入 1.19 查看器迁移）** |
+| 1.19.0 | Vue 新壳 + 统一导航 + 任务中心 + TSR 结果只读接入；`/v2/` 试点、`/legacy/` 回退 | 下一阶段 |
 | 1.20.0 | TSR 工作台、快速/精细模式、配额可视化、缺额补齐、父子任务、底图去重 | 未开始 |
 | 1.21.0 | 统一结果查看器、诊断层、人工复核、质量报告 | 未开始 |
 | 1.22.0 | 素材库/素材工坊、素材能力字段与质量分级 | 未开始 |
@@ -48,7 +48,8 @@
 - [x] 性能基线脚本：新增 `tools/perf_probe.py` 并采集生产 7 组接口基线（见 `docs/perf_baseline_20261217.md`）
 - [x] 任务中心渲染器收敛第一步：禁用已被 TASK-CENTER/TASK-CENTER-2 取代的 legacy `TASKS-JS`（不再轮询错误接口）；删除 `server.py` 中不可达的重复 `/api/render/jobs` 路由
 - [x] 回归测试自动化：新增 `tools/test_dashboard_regression.py`，生产运行 16 项检查全部通过
-- [ ] 生产备份、同步、验证与 git 提交
+- [x] 生产备份、同步、验证与 git 提交（1.18.0 各次改动均先备份再同步，回归通过后提交）
+- [x] 发布前检查脚本：`tools/predeploy_check.py` + `docs/release_checklist_1_18_0.md`；生产执行 PREDEPLOY PASS（20/20）
 
 ## 5. 改造时间记录
 
@@ -68,6 +69,7 @@
 | 2026-12-17 11:50 | 1.18.0 | 任务中心质量/配额元数据统一：job_detail 从 summary/dataset/distribution 输出 auto_qc_rate、quota_gap、targets、version；任务行显示版本/QC/缺口；生产回归 18 项 0 失败 | 已完成 |
 | 2026-12-17 12:00 | 1.18.0 | 五维任务状态后端枚举：job_detail.statuses 输出 run/quota/quality/annotation/delivery（actual-950: done/satisfied/pending_review/partial/not_exported）；生产回归 20 项 0 失败 | 已完成 |
 | 2026-12-17 12:10 | 1.18.0 | 任务中心前端展示五维状态：QC 行增加质量状态标签，进度列 tooltip 显示完整 statuses；生产页面验证标记生效 | 已完成 |
+| 2026-12-17 12:20 | 1.18.0 | 新增发布前检查脚本 `predeploy_check.py` 与 1.18.0 发布检查单；生产执行 PREDEPLOY PASS，回归 20 项 0 失败；Canvas/WebGL 释放转入 1.19 查看器迁移 | 已完成 |
 | 2026-12-17 11:42 | 1.18.0 | 新增对象 URL 垃圾回收（OBJECT-URL-GC）：跟踪 blob URL，导航/页面变化时释放未被 DOM 引用且超过 30 秒的 URL；生产页面验证标记生效 | 已完成 |
 
 ## 6. 下一步（1.18.0 继续）
