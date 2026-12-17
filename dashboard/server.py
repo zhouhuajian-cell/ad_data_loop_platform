@@ -1613,10 +1613,37 @@ class H(BaseHTTPRequestHandler):
                         state = "done" if phase == "done" else ("failed" if phase == "failed" else "running")
                         frames = int(sd.get("frames") or 0)
                         out_cnt = int(sd.get("targets") or 0)
+                        done_cnt = frames if state == "done" else 0
                         err_msg = sd.get("error") or ""
                         dataset = ""
                         qc_rate = None
                         quota_gap = None
+                        # Read live progress.json during running quota step
+                        qdir = os.path.dirname(sp)
+                        qp_file = os.path.join(qdir, "review", "progress.json")
+                        qcfg_file = os.path.join(qdir, "config.json")
+                        if os.path.isfile(qcfg_file):
+                            try:
+                                qcfg = json.load(open(qcfg_file, encoding="utf-8"))
+                                dataset = qcfg.get("dataset_id") or dataset
+                                planned = int((qcfg.get("task") or {}).get("total_targets") or 0)
+                                if planned > 0 and frames == 0:
+                                    frames = planned
+                            except Exception:
+                                pass
+                        if state == "running" and os.path.isfile(qp_file):
+                            try:
+                                qpd = json.load(open(qp_file, encoding="utf-8"))
+                                rem_map = qpd.get("remaining") or {}
+                                rem_sum = sum(int(v or 0) for v in rem_map.values())
+                                if frames > 0:
+                                    done_cnt = max(0, frames - rem_sum)
+                                    out_cnt = done_cnt
+                                else:
+                                    done_cnt = int(qpd.get("frames") or 0)
+                                    out_cnt = done_cnt
+                            except Exception:
+                                pass
                         wdir = os.path.join(TSR_OUT_DIR, "walk_" + str(qjob))
                         wsf = os.path.join(wdir, "summary.json")
                         wad = os.path.join(wdir, "annotations")
@@ -1646,7 +1673,7 @@ class H(BaseHTTPRequestHandler):
                         quota.append({
                             "job": qjob, "module": "TSR", "state": state,
                             "created": int(sd.get("updated") or 0),
-                            "frames": frames, "done": frames if state == "done" else 0,
+                            "frames": frames, "done": frames if state == "done" else done_cnt,
                             "output_count": out_cnt,
                             "source": sd.get("output") or "", "country": "FI",
                             "error": err_msg,

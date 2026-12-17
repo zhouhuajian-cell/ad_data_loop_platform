@@ -516,12 +516,15 @@ onUnmounted(() => {
             <td>
               <div style="display: flex; flex-direction: column; gap: 5px">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px">
-                  <span class="badge" :class="rowBadgeClass(t)">{{ rowBadgeText(t) }}</span>
+                  <span class="badge" :class="rowBadgeClass(t)">
+                    <i v-if="t.state === 'running'" class="live-dot" />
+                    {{ rowBadgeText(t) }}
+                  </span>
                   <span class="mono muted" style="font-size: 11px">{{ rowProgressPct(t) }}%</span>
                 </div>
                 <div
                   class="progress-track"
-                  :class="isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : t.state === 'done' ? 'done' : ''"
+                  :class="t.state === 'running' ? 'running' : isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : t.state === 'done' ? 'done' : ''"
                 >
                   <i :style="{ width: rowProgressPct(t) + '%' }" />
                 </div>

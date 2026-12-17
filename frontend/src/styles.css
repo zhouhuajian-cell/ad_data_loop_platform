@@ -2043,3 +2043,49 @@ textarea {
 .cmdk-item.active {
   background: var(--primary-soft);
 }
+
+
+/* ==================== ANIMATED RUNNING PROGRESS & TASK CENTER POLISH ==================== */
+@keyframes stripe-flow {
+  from { background-position: 0 0; }
+  to { background-position: 28px 0; }
+}
+.progress-track {
+  height: 7px;
+  border-radius: 999px;
+}
+.progress-track i {
+  border-radius: 999px;
+  transition: width 360ms cubic-bezier(0.2, 0, 0, 1);
+}
+.progress-track.running i {
+  background-image: linear-gradient(
+    -45deg,
+    #327DF5 25%,
+    #5FA0FF 25%,
+    #5FA0FF 50%,
+    #327DF5 50%,
+    #327DF5 75%,
+    #5FA0FF 75%,
+    #5FA0FF
+  );
+  background-size: 28px 28px;
+  animation: stripe-flow 0.9s linear infinite;
+  box-shadow: 0 0 8px rgba(50, 125, 245, 0.55);
+}
+.live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6EA8FE;
+  box-shadow: 0 0 6px #6EA8FE;
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+.data-table th,
+.data-table td {
+  padding: 10px 12px;
+}
+.data-table tbody tr {
+  transition: background 140ms ease;
+}
