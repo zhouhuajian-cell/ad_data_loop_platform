@@ -106,6 +106,10 @@ tr.selected td { background: #1b2c44; }
 .bbox.sim { border-color: #a855f7; color: #a855f7; }
 .bbox span { position: absolute; left: 0; top: -18px; font-size: 10px; line-height: 16px; background: rgba(0,0,0,.75); padding: 0 4px; white-space: nowrap; }
 .box-toggle { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.anomaly-note { color: var(--warn); font-size: 12px; }
+.anomaly-tag { margin-left: 8px; color: var(--danger); font-size: 11px; }
+.thumb.anomaly { border-color: #7f1d1d; }
+.thumb.anomaly.active { border-color: var(--primary); }
 .frame-strip { display: flex; gap: 8px; overflow-x: auto; margin-top: 12px; padding-bottom: 4px; }
 .thumb { flex: 0 0 88px; height: 56px; padding: 0; border-radius: 6px; border: 2px solid transparent; background: var(--panel); overflow: hidden; cursor: pointer; }
 .thumb.active { border-color: var(--primary); }

@@ -20,6 +20,7 @@ const error = ref("");
 
 const cur = computed(() => items.value[index.value] || null);
 const total = computed(() => items.value.length);
+const anomalyCount = computed(() => items.value.filter(isAnomaly).length);
 const zoomStyle = computed(() => ({
   transform: `translate(${panX.value}px, ${panY.value}px) scale(${zoom.value})`,
 }));
@@ -29,6 +30,25 @@ function origUrl(it: any) {
 }
 function simUrl(it: any) {
   return `/api/tsr/result?dir=${encodeURIComponent(dir.value)}&file=${encodeURIComponent(it.composed)}&max=1920`;
+}
+function isAnomaly(it: any) {
+  const objs = it.objects || [];
+  if (!objs.length) return true;
+  return objs.some((o: any) =>
+    !Array.isArray(o.bbox) || !Array.isArray(o.source_bbox) ||
+    (typeof o.mask_iou === "number" && o.mask_iou < 0.9));
+}
+function jumpAnomaly(dir: number) {
+  if (!anomalyCount.value) return;
+  let i = index.value;
+  for (let step = 0; step < items.value.length; step++) {
+    i = (i + dir + items.value.length) % items.value.length;
+    if (isAnomaly(items.value[i])) {
+      index.value = i;
+      resetView();
+      return;
+    }
+  }
 }
 function bboxStyle(b: any, it: any) {
   if (!Array.isArray(b) || b.length !== 4) return { display: "none" };
@@ -139,6 +159,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span class="mono">{{ index + 1 }} / {{ total }}</span>
           <button @click="go(1)" :disabled="index >= total - 1">下一帧</button>
         </div>
+        <div class="frame-ctl">
+          <span class="anomaly-note">低覆盖 {{ anomalyCount }}</span>
+          <button title="上一低覆盖帧" :disabled="!anomalyCount" @click="jumpAnomaly(-1)">上一异常</button>
+          <button title="下一低覆盖帧" :disabled="!anomalyCount" @click="jumpAnomaly(1)">下一异常</button>
+        </div>
         <div class="viewer-meta">
           <span>{{ detail.dataset || "—" }}</span>
           <span v-if="detail.auto_qc_rate != null">QC {{ (detail.auto_qc_rate * 100).toFixed(1) }}%</span>
@@ -147,7 +172,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       </div>
       <div class="viewer-grid" :class="{ single: mode !== 'compare' }">
         <figure v-if="mode !== 'sim'" class="frame-card">
-          <figcaption>原图 · {{ cur.stem }}</figcaption>
+          <figcaption>原图 · {{ cur.stem }}<span v-if="isAnomaly(cur)" class="anomaly-tag">低覆盖/异常</span></figcaption>
           <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel">
             <div class="img-zoom" :style="zoomStyle" @pointerdown="onPointerDown"
                  @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
@@ -162,7 +187,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           </div>
         </figure>
         <figure v-if="mode !== 'orig'" class="frame-card">
-          <figcaption>仿真图</figcaption>
+          <figcaption>仿真图<span v-if="isAnomaly(cur)" class="anomaly-tag">低覆盖/异常</span></figcaption>
           <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel">
             <div class="img-zoom" :style="zoomStyle" @pointerdown="onPointerDown"
                  @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
@@ -182,7 +207,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           v-for="(it, i) in items"
           :key="it.stem"
           class="thumb"
-          :class="{ active: i === index }"
+          :class="{ active: i === index, anomaly: isAnomaly(it) }"
           :title="it.stem"
           @click="index = i; resetView()"
         >
