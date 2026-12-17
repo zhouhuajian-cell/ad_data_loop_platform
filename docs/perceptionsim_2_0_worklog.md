@@ -84,6 +84,7 @@
 | 2026-12-17 12:03 | 1.20.0 | 严格配额 runner 端到端冒烟：临时 2 类各 1 张配置跑通 review(2帧/2目标)→audit(structural_pass=true)→XML(1 matched/1 synthetic_only)→stage；发现并修复 runner 把 XML 预标注非零退出码当失败的问题（索引/summary 有效且 errors 为空即继续 stage）；验证 job_detail quota_gap=0/QC=1.0/五维状态；测试任务与目录已清理，回归 28 项通过 | 已完成 |
 | 2026-12-17 12:05 | 1.20.0 | 缺额补齐/父子任务：任务详情展示缺额明细与“仅补齐缺额”入口；/v2/workbench?parent= 自动读取父任务 quota_shortfall 预填配额并随配额任务提交 parent_job；quota_start 允许 0 配额并按 >0 保留类别，校验父任务存在；runner 将 parent_job 写入状态与产出 summary/task/distribution，job_detail 暴露 parent_job_id；生产部署回归 28 项通过（仅验证无副作用路径，未提交新任务） | 已完成 |
 | 2026-12-17 12:05 | 1.21.0 | V2 结果查看器异常帧辅助：按 mask_iou<0.90/缺 bbox/source_bbox 标记低覆盖异常帧，显示异常计数、上一/下一异常帧跳转、缩略图与标题异常标记；部署回归 28 项通过 | 已完成 |
+| 2026-12-17 12:09 | 1.21.0 | 人工复核接入：新增 `/api/task_review` GET/POST（按 job+stem 存储通过/存在问题/待复核、TSR问题类型、备注，原子写入并带锁）；V2 结果查看器增加复核栏、问题类型多选、备注与保存状态，显示任务级复核计数；修复 POST 重复读取 body 导致挂起（改用 do_POST 的统一 `p`）；回归 29 项通过 | 已完成 |
 | 2026-12-17 11:50 | 1.19.0 | V2 任务中心增加状态筛选；新增 `/legacy/`、`/legacy/<path>` 回退重定向到旧版并保留查询参数；新增前端构建/部署说明 README；生产 predeploy PASS（24 项回归） | 已完成 |
 
 ## 6. 下一步（1.19.0 继续）

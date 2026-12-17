@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 const route = useRoute();
@@ -17,6 +17,12 @@ const dragging = ref(false);
 let dragLast = { x: 0, y: 0 };
 const loading = ref(true);
 const error = ref("");
+const reviewStatus = ref("");
+const reviewIssues = ref<string[]>([]);
+const reviewNote = ref("");
+const reviewSavedAt = ref(0);
+const reviewSaving = ref(false);
+const TSR_ISSUES = ["形状错误", "标牌漏边", "位置偏移", "双牌覆盖", "光照失真", "XML错误"];
 
 const cur = computed(() => items.value[index.value] || null);
 const total = computed(() => items.value.length);
@@ -98,6 +104,46 @@ function onKey(e: KeyboardEvent) {
   if (e.key === "ArrowRight") go(1);
 }
 
+async function loadReview(it: any) {
+  if (!it) return;
+  try {
+    const r = await fetch(`/api/task_review?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(it.stem)}`, { cache: "no-store" });
+    const d = await r.json();
+    const rv = d.review || {};
+    reviewStatus.value = rv.status || "";
+    reviewIssues.value = rv.issues || [];
+    reviewNote.value = rv.note || "";
+    reviewSavedAt.value = 0;
+  } catch (_) {}
+}
+
+async function saveReview() {
+  const it = cur.value;
+  if (!it || !reviewStatus.value) return;
+  reviewSaving.value = true;
+  try {
+    const r = await fetch("/api/task_review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        job: job.value, stem: it.stem, status: reviewStatus.value,
+        issues: reviewIssues.value, note: reviewNote.value,
+      }),
+    });
+    if (r.ok) reviewSavedAt.value = Date.now();
+  } finally {
+    reviewSaving.value = false;
+  }
+}
+
+function setStatus(s: string) { reviewStatus.value = s; saveReview(); }
+function toggleIssue(issue: string) {
+  const i = reviewIssues.value.indexOf(issue);
+  if (i >= 0) reviewIssues.value.splice(i, 1);
+  else reviewIssues.value.push(issue);
+  saveReview();
+}
+
 async function load() {
   loading.value = true;
   error.value = "";
@@ -124,6 +170,7 @@ onMounted(() => {
   window.addEventListener("keydown", onKey);
 });
 onUnmounted(() => window.removeEventListener("keydown", onKey));
+watch(cur, (it) => loadReview(it));
 </script>
 
 <template>
@@ -168,7 +215,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span>{{ detail.dataset || "—" }}</span>
           <span v-if="detail.auto_qc_rate != null">QC {{ (detail.auto_qc_rate * 100).toFixed(1) }}%</span>
           <span v-if="detail.statuses?.quality">质量 {{ detail.statuses.quality }}</span>
+          <span v-if="detail.review">复核 通过{{ detail.review.approved || 0 }} / 问题{{ detail.review.issue || 0 }} / 待复核{{ detail.review.pending || 0 }}</span>
         </div>
+      </div>
+      <div class="review-bar">
+        <span class="muted">人工复核：</span>
+        <button :class="{ active: reviewStatus === 'approved' }" @click="setStatus('approved')">通过</button>
+        <button :class="{ active: reviewStatus === 'issue' }" @click="setStatus('issue')">存在问题</button>
+        <button :class="{ active: reviewStatus === 'pending' }" @click="setStatus('pending')">待复核</button>
+        <span v-if="reviewStatus === 'issue'" class="issue-chips">
+          <label v-for="iss in TSR_ISSUES" :key="iss">
+            <input type="checkbox" :checked="reviewIssues.includes(iss)" @change="toggleIssue(iss)" /> {{ iss }}
+          </label>
+        </span>
+        <input class="review-note" v-model="reviewNote" placeholder="复核备注" @blur="saveReview" />
+        <span class="muted" v-if="reviewSaving">保存中…</span>
+        <span class="saved" v-else-if="reviewSavedAt">已保存 {{ new Date(reviewSavedAt).toLocaleTimeString() }}</span>
       </div>
       <div class="viewer-grid" :class="{ single: mode !== 'compare' }">
         <figure v-if="mode !== 'sim'" class="frame-card">

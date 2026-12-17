@@ -108,6 +108,13 @@ tr.selected td { background: #1b2c44; }
 .box-toggle { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
 .anomaly-note { color: var(--warn); font-size: 12px; }
 .anomaly-tag { margin-left: 8px; color: var(--danger); font-size: 11px; }
+.review-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 12px; }
+.review-bar button { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); cursor: pointer; }
+.review-bar button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.review-bar .issue-chips { display: flex; gap: 8px; flex-wrap: wrap; color: var(--text); }
+.review-bar .issue-chips label { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; }
+.review-note { height: 28px; min-width: 160px; flex: 1; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); padding: 0 8px; }
+.review-bar .saved { color: var(--success); font-size: 11px; }
 .thumb.anomaly { border-color: #7f1d1d; }
 .thumb.anomaly.active { border-color: var(--primary); }
 .frame-strip { display: flex; gap: 8px; overflow-x: auto; margin-top: 12px; padding-bottom: 4px; }

@@ -1391,6 +1391,8 @@ _TASK_CREATE_PATHS = {
 
 _TSR_CAP_LOCK = threading.Lock()
 _TSR_CAP_CACHE = {}
+_REVIEW_LOCK = threading.Lock()
+_REVIEW_DIR = "/data/avsynth/state/task_reviews"
 
 
 def _tsr_slot_capacity(roots, ttl=120.0):
@@ -1434,6 +1436,18 @@ def _tsr_slot_capacity(roots, ttl=120.0):
     with _TSR_CAP_LOCK:
         _TSR_CAP_CACHE[key] = (now, dict(cap))
     return cap
+
+
+def _review_path(job):
+    return os.path.join(_REVIEW_DIR, job + ".json")
+
+
+def _review_load(job):
+    try:
+        d = json.load(open(_review_path(job), encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
 
 
 class H(BaseHTTPRequestHandler):
@@ -3303,6 +3317,16 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+            try:
+                _rv = _review_load(job)
+                _rc = {"approved": 0, "issue": 0, "pending": 0}
+                for _r in _rv.values():
+                    if _r.get("status") in _rc:
+                        _rc[_r.get("status")] += 1
+                info["review"] = _rc
+            except Exception:
+                pass
+
             return self._send(200, info)
 
         if u.path == "/api/tsr/dataset":
@@ -3389,6 +3413,23 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(200, dict(d, ok=True))
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:200]})
+
+        if u.path == "/api/task_review":
+            job = (q.get("job") or [""])[0]
+            stem = (q.get("stem") or [""])[0]
+            if not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job or ""):
+                return self._send(400, {"ok": False, "error": "invalid job"})
+            data = _review_load(job)
+            if stem:
+                return self._send(200, {"ok": True, "job": job, "stem": stem,
+                                        "review": data.get(stem)})
+            counts = {"approved": 0, "issue": 0, "pending": 0}
+            for r in data.values():
+                st = r.get("status")
+                if st in counts:
+                    counts[st] += 1
+            return self._send(200, {"ok": True, "job": job, "counts": counts,
+                                    "reviews": data})
 
         if u.path == "/api/tsr/job_list":
             jobs = []
@@ -6058,6 +6099,38 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             return self._send(200, res)
 
         # [TSR-API] 批量替换
+        if u.path == "/api/task_review":
+            try:
+                body = p
+                if not isinstance(body, dict):
+                    return self._send(400, {"ok": False, "error": "参数无效"})
+                job = str(body.get("job") or "")
+                stem = str(body.get("stem") or "")
+                status = str(body.get("status") or "")
+                issues = body.get("issues") or []
+                note = str(body.get("note") or "")[:500]
+                if not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job):
+                    return self._send(400, {"ok": False, "error": "invalid job"})
+                if not re.fullmatch(r"[A-Za-z0-9_.\-]+", stem):
+                    return self._send(400, {"ok": False, "error": "invalid stem"})
+                if status not in ("approved", "issue", "pending"):
+                    return self._send(400, {"ok": False, "error": "invalid status"})
+                if not isinstance(issues, list) or any(not isinstance(x, str) for x in issues):
+                    return self._send(400, {"ok": False, "error": "issues must be a list of strings"})
+                rec = {"job": job, "stem": stem, "status": status,
+                       "issues": issues[:20], "note": note, "updated": time.time()}
+                with _REVIEW_LOCK:
+                    os.makedirs(_REVIEW_DIR, exist_ok=True)
+                    data = _review_load(job)
+                    data[stem] = rec
+                    tmp = _review_path(job) + ".tmp"
+                    json.dump(data, open(tmp, "w", encoding="utf-8"),
+                              ensure_ascii=False, indent=1)
+                    os.replace(tmp, _review_path(job))
+                return self._send(200, {"ok": True, "review": rec})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/tsr/quota_start":
             # WORKBENCH-QUOTA-START: accept a quota template + per-class quota
             # overrides, write a snapshot config and run the existing strict

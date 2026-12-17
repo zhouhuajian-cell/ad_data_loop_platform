@@ -142,6 +142,12 @@ def main():
     d = json.loads(body.decode("utf-8")) if body else {}
     check(code == 400 and d.get("ok") is False, "invalid quota_start -> 400")
 
+    # manual review input validation (does not write a record)
+    code, body, _ = fetch(base + "/api/task_review", method="POST",
+                          data=b'{"job":"bad","stem":"x","status":"approved"}')
+    d = json.loads(body.decode("utf-8")) if body else {}
+    check(code == 400 and d.get("ok") is False, "invalid task_review -> 400")
+
     print("SUMMARY %d checks, %d failed" % (checks, len(failures)))
     return 1 if failures else 0
 
