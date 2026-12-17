@@ -1218,8 +1218,14 @@ onMounted(async () => {
   if (route.query.path || route.query.source) {
     path.value = String(route.query.path || route.query.source);
   }
+  if (route.query.country) {
+    country.value = String(route.query.country).toUpperCase();
+  }
   if (route.query.pool_id) {
     ui.toast(`已从数据清洗中心载入零拷贝清洗池：${String(route.query.pool_id)}`, "success");
+    setTimeout(() => {
+      if (route.query.country) country.value = String(route.query.country).toUpperCase();
+    }, 50);
   }
 
   await Promise.all([assetsStore.ensureTsrLibrary(), assetsStore.ensureQuotaTemplates()]);

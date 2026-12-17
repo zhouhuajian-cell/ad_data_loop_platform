@@ -193,7 +193,7 @@ def run_clean_pool(params):
     # Fetch a bounded candidate window for fast zero-copy filtering
     scan_limit = min(max_frames * stride * 4, 80000)
     sql = (
-        "SELECT asset_id, image_path, width, height, ai_tags, final_tags "
+        "SELECT asset_id, image_path, width, height, ai_tags, final_tags, detections, asset_metadata "
         "FROM assets WHERE " + " AND ".join(where) + " LIMIT ?"
     )
     args.append(scan_limit)
@@ -202,9 +202,10 @@ def run_clean_pool(params):
     seen_keys = set()
     scanned = 0
     dedup_dropped = 0
-    idx = 0
+    time_dist = {}
+    res_dist = {}
 
-    for asset_id, img_path, w, h, ai_tags, final_tags in cur.execute(sql, args):
+    for asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw in cur.execute(sql, args):
         scanned += 1
         if stride > 1 and (scanned - 1) % stride != 0:
             continue
@@ -214,20 +215,29 @@ def run_clean_pool(params):
         if only_existing and not os.path.isfile(p):
             continue
         if dedup:
-            # Fast zero-copy dedup key: normalized filename + parent dir
             key = os.path.join(os.path.basename(os.path.dirname(p)), os.path.basename(p))
             if key in seen_keys:
                 dedup_dropped += 1
                 continue
             seen_keys.add(key)
+        boxes = _parse_boxes(det_raw)
+        t_tag, w_tag = _infer_time_weather(ai_tags, final_tags, meta_raw, p if len(frames) < 40 else None)
+        if t_tag != "未知":
+            time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
+        if w and h:
+            rk = "%dx%d" % (int(w), int(h))
+            res_dist[rk] = res_dist.get(rk, 0) + 1
         frames.append({
             "asset_id": asset_id,
             "path": p,
+            "name": os.path.basename(p),
             "width": int(w or 0),
             "height": int(h or 0),
+            "time_tag": t_tag,
+            "weather_tag": w_tag,
+            "boxes": boxes,
             "tags": (final_tags or ai_tags or "")[:180],
         })
-        idx += 1
         if len(frames) >= max_frames:
             break
 
@@ -240,11 +250,21 @@ def run_clean_pool(params):
             "scanned_count": scanned,
         }
 
-    # Compute common parent directory so TSR workbench can also inspect it directly
     try:
         common_dir = os.path.commonpath([os.path.dirname(f["path"]) for f in frames[:200]])
     except Exception:
         common_dir = os.path.dirname(frames[0]["path"])
+
+    dedup_ratio = round((dedup_dropped / float(scanned)) * 100.0, 1) if scanned > 0 else 0.0
+    quality_summary = {
+        "scanned_count": scanned,
+        "dedup_dropped": dedup_dropped,
+        "dedup_ratio": dedup_ratio,
+        "quality_dropped": 0,
+        "valid_count": len(frames),
+        "time_dist": [{"name": k, "count": v} for k, v in sorted(time_dist.items(), key=lambda kv: -kv[1])],
+        "res_dist": [{"name": k, "count": v} for k, v in sorted(res_dist.items(), key=lambda kv: -kv[1])[:5]],
+    }
 
     pool_id = "CLEAN_%s_%s_%s" % (
         module,
@@ -266,6 +286,9 @@ def run_clean_pool(params):
         "frame_count": len(frames),
         "scanned_count": scanned,
         "dedup_dropped": dedup_dropped,
+        "dedup_ratio": dedup_ratio,
+        "quality_dropped": 0,
+        "quality_summary": quality_summary,
         "common_dir": common_dir,
         "filters": {
             "keyword": keyword,
@@ -440,10 +463,13 @@ def get_project_stats(project_name, sample_limit=1200):
     res_dist = {}
     sign_frames = 0
     samples = []
+    luma_stride = max(1, len(rows) // 60)
 
-    for asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw in rows:
-        t_tag, w_tag = _infer_time_weather(ai_tags, final_tags, meta_raw, img_path)
-        time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
+    for idx_r, (asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw) in enumerate(rows):
+        do_luma = (idx_r % luma_stride == 0) or (len(samples) < 16)
+        t_tag, w_tag = _infer_time_weather(ai_tags, final_tags, meta_raw, img_path if do_luma else None)
+        if t_tag != "未知":
+            time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
         weather_dist[w_tag] = weather_dist.get(w_tag, 0) + 1
         if w and h:
             rk = "%dx%d" % (int(w), int(h))

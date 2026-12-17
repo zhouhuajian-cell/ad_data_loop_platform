@@ -14638,8 +14638,15 @@ const _sfc_main$1 = defineComponent({
             if (route.query.path || route.query.source) {
                 path.value = String(route.query.path || route.query.source);
             }
+            if (route.query.country) {
+                country.value = String(route.query.country).toUpperCase();
+            }
             if (route.query.pool_id) {
                 ui.toast(`已从数据清洗中心载入零拷贝清洗池：${String(route.query.pool_id)}`, "success");
+                setTimeout(() => {
+                    if (route.query.country)
+                        country.value = String(route.query.country).toUpperCase();
+                }, 50);
             }
             await Promise.all([assetsStore.ensureTsrLibrary(), assetsStore.ensureQuotaTemplates()]);
             if (assetsStore.quotaTemplates.length && !selectedTemplate.value) {
@@ -17368,39 +17375,39 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-BrG9spSn.js'),
+            component: () => import('./DataCleaningView-CqeL-Sc2.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-BjCUb1FS.js'),
+            component: () => import('./DeliveryView-DxmKUVL_.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-C0nRwl1o.js'),
+            component: () => import('./AssetLibraryView-BNvkXYQE.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-Rwq5r3uk.js'),
+            component: () => import('./AssetStudioView-CNc_Bgf1.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-DsaIpVrC.js'),
+            component: () => import('./SystemSettingsView-_fG-c_ef.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-D3OeND4D.js'),
+            component: () => import('./ResultView-Dl73BGX_.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-DEhf0Xe_.js'),
+            component: () => import('./QualityReportView-BWwqCW2R.js'),
         },
     ],
 });

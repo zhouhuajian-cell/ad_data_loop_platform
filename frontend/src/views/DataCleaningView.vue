@@ -162,9 +162,6 @@ async function fetchAll(force = false) {
       selectedProject.value = eu.name;
     }
     pools.value = Array.isArray(pl.pools) ? pl.pools : [];
-    if (selectedProject.value) {
-      fetchStats(selectedProject.value);
-    }
   } catch (e) {
     ui.toast(`加载索引失败：${String((e as Error).message || e)}`, "error");
   } finally {
@@ -273,11 +270,12 @@ async function openPoolConfirm(pool: CleanPool) {
 }
 
 function sendToWorkbench(pool: CleanPool) {
-  ui.activeModule = pool.module || "TSR";
+  const mod = (pool.module || "TSR").toLowerCase() as "tsr" | "obj" | "gnd";
+  ui.setActiveModule(mod);
   router.push({
     path: "/workbench",
     query: {
-      module: pool.module || "TSR",
+      module: mod,
       source: pool.common_dir || pool.manifest_path,
       country: pool.country || "FI",
       pool_id: pool.pool_id,
@@ -352,7 +350,7 @@ onMounted(() => {
     </div>
 
     <!-- 主工作区：左侧操作配置，右侧清洗池与下游质量确认 -->
-    <div style="display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 16px; align-items: start">
+    <div style="display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start">
       <!-- 左侧：新建清洗分析任务 -->
       <div class="panel" style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
         <div class="tabs" style="width: 100%">

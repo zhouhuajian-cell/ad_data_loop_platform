@@ -1,10 +1,10 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, c as createElementBlock, a as createBaseVNode, b as createTextVNode, e as createVNode, t as toDisplayString, f as createCommentVNode, g as createStaticVNode, n as normalizeClass, F as Fragment, h as withDirectives, v as vModelText, i as vModelSelect, r as renderList, j as vModelCheckbox, k as withModifiers, l as ref, m as useRouter, p as openBlock, _ as _sfc_main$1, q as normalizeStyle } from './index-BlBO5QxT.js';
+import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, c as createElementBlock, a as createBaseVNode, b as createTextVNode, e as createVNode, t as toDisplayString, f as createCommentVNode, g as createStaticVNode, n as normalizeClass, F as Fragment, h as withDirectives, v as vModelText, i as vModelSelect, r as renderList, j as vModelCheckbox, k as withModifiers, l as ref, m as useRouter, p as openBlock, _ as _sfc_main$1, q as normalizeStyle } from './index-DZfgK3Ib.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
 const _hoisted_3 = { class: "head-actions" };
 const _hoisted_4 = ["disabled"];
-const _hoisted_5 = { style: { "display": "grid", "grid-template-columns": "400px minmax(0, 1fr)", "gap": "16px", "align-items": "start" } };
+const _hoisted_5 = { style: { "display": "grid", "grid-template-columns": "340px minmax(0, 1fr)", "gap": "16px", "align-items": "start" } };
 const _hoisted_6 = {
     class: "panel",
     style: { "padding": "16px", "display": "flex", "flex-direction": "column", "gap": "12px" }
@@ -256,9 +256,6 @@ const _sfc_main = defineComponent({
                     selectedProject.value = eu.name;
                 }
                 pools.value = Array.isArray(pl.pools) ? pl.pools : [];
-                if (selectedProject.value) {
-                    fetchStats(selectedProject.value);
-                }
             }
             catch (e) {
                 ui.toast(`加载索引失败：${String(e.message || e)}`, "error");
@@ -371,11 +368,12 @@ const _sfc_main = defineComponent({
             }
         }
         function sendToWorkbench(pool) {
-            ui.activeModule = pool.module || "TSR";
+            const mod = (pool.module || "TSR").toLowerCase();
+            ui.setActiveModule(mod);
             router.push({
                 path: "/workbench",
                 query: {
-                    module: pool.module || "TSR",
+                    module: mod,
                     source: pool.common_dir || pool.manifest_path,
                     country: pool.country || "FI",
                     pool_id: pool.pool_id,
