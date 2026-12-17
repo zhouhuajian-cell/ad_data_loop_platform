@@ -31,6 +31,16 @@ const paged = computed(() => {
 
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
 const selectedDetail = computed(() => store.details[selectedJob.value] || null);
+const stats = computed(() => {
+  let running = 0, done = 0, failed = 0;
+  for (const t of store.tasks) {
+    const s = t.state || "";
+    if (s === "running" || s === "queued") running++;
+    else if (s === "failed" || s === "stopped") failed++;
+    else if (s === "done") done++;
+  }
+  return { total: store.tasks.length, running, done, failed };
+});
 
 watch([activeModule, activeState, query], () => {
   page.value = 1;
@@ -111,6 +121,12 @@ onUnmounted(() => {
       </div>
     </div>
     <div v-if="store.error" class="error">加载失败：{{ store.error }}</div>
+    <div class="stat-row">
+      <div class="stat-card"><span>全部任务</span><b>{{ stats.total }}</b></div>
+      <div class="stat-card blue"><span>运行 / 排队</span><b>{{ stats.running }}</b></div>
+      <div class="stat-card green"><span>已完成</span><b>{{ stats.done }}</b></div>
+      <div class="stat-card red"><span>失败 / 停止</span><b>{{ stats.failed }}</b></div>
+    </div>
     <div class="filters">
       <div class="tabs">
         <button
@@ -173,7 +189,10 @@ onUnmounted(() => {
     <section v-if="selectedJob" class="detail">
       <div class="detail-head">
         <strong>{{ selectedJob }}</strong>
-        <button class="link-btn" @click="selectedJob = ''">关闭</button>
+        <div>
+          <button class="link-btn" @click="store.fetchDetail(selectedJob, true)">刷新详情</button>
+          <button class="link-btn" style="margin-left: 12px" @click="selectedJob = ''">关闭</button>
+        </div>
       </div>
       <div v-if="store.detailLoading" class="muted">加载详情…</div>
       <div v-else-if="selectedDetail" class="detail-grid">

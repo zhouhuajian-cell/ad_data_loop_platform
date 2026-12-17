@@ -113,8 +113,9 @@ export const useTasksStore = defineStore("tasks", {
         this.loading = false;
       }
     },
-    async fetchDetail(job: string) {
-      if (this.details[job]) return this.details[job];
+    async fetchDetail(job: string, force = false) {
+      if (!force && this.details[job]) return this.details[job];
+      if (force) delete this.details[job];
       this.detailLoading = true;
       try {
         let url = "";
