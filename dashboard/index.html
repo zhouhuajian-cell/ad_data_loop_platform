@@ -10457,7 +10457,7 @@ pipe = SignRealismPipeline(cfg)`;
       '<td style="color:' + tagC + '">' + tag + '</td>' +
       '<td style="color:#58A6FF;font-family:monospace">' + k + '</td>' +
       '<td>' + (cc ? cn(cc) + '（' + cc + '）' : '-') + '</td>' +
-      '<td style="color:#A371F7">' + (pin || '不限') + '</td>' +
+      '<td style="color:#A371F7">' + (mod === 'TSR' ? (pin || '不限') : (pin || '—')) + '</td>' +
       '<td style="color:#5C6675">' + fmtDate(started) + '</td>' +
       '<td style="text-align:right;color:#D29922">' + fmtDur(dur) + '</td>' +
       '<td><div style="display:flex;align-items:center;gap:3px">' +
@@ -10875,6 +10875,7 @@ pipe = SignRealismPipeline(cfg)`;
     });
 
     var tools=window.__taskRecordTools, module=window.__taskCenterModule||'TSR';
+    var pinHeader = module === 'OBJ' ? '目标类别' : (module === 'GND' ? '标线类型' : '指定标牌');
     var totalRecords=keys.length, searchQuery=tools?tools.query(module):'';
     if(tools&&searchQuery.trim())keys=keys.filter(function(k){
       var hit=(window.__taskDetailCache||new Map()).get(k);
@@ -10941,14 +10942,14 @@ pipe = SignRealismPipeline(cfg)`;
 
       var st = t.started || 0, en = t.ended || 0;
       var du = (st && en && en > st) ? (en - st) : 0;
-      var unit = type === 'detect' ? ' \u5e27' : ' \u5f20';
+      var unit = (type === 'detect' || mod !== 'TSR') ? ' \u5e27' : ' \u5f20';
 
       return '<tr>' +
         '<td class="jt-mod" style="color:'+MC[mod]+'">'+mod+'</td>' +
         '<td class="jt-type" style="color:'+tagC+'">'+tag+'</td>' +
         '<td class="jt-id" data-task-copy="'+htmlEsc(k)+'" title="'+htmlEsc(k+'\n'+vtitle+'\n双击复制完整任务名称')+'">'+htmlEsc(k)+'<br><small style="color:#94a3b8">'+(vv[mod.toLowerCase()]?'v'+vv[mod.toLowerCase()]:'版本未记录')+'</small></td>' +
         '<td class="jt-cc">'+(cc ? cn(cc)+' ('+cc+')' : '-')+'</td>' +
-        '<td class="jt-pin">'+(pin || '\u4e0d\u9650')+'</td>' +
+        '<td class="jt-pin">'+(mod === 'TSR' ? (pin || '\u4e0d\u9650') : (pin || '—'))+'</td>' +
         '<td class="jt-time">'+fd(st)+'</td>' +
         '<td class="jt-dur">'+fdu(du)+'</td>' +
         '<td class="jt-prog"><div class="jt-bar"><i style="width:'+pc+'%;background:'+pcC+'"></i></div>' +
@@ -10979,7 +10980,7 @@ pipe = SignRealismPipeline(cfg)`;
         '</colgroup>' +
         '<thead><tr>' +
         '<th>\u6a21\u5757</th><th>\u7c7b\u578b</th><th>\u4efb\u52a1ID</th><th>\u56fd\u5bb6</th>' +
-        '<th>\u6307\u5b9a\u6807\u724c</th><th>\u521b\u5efa\u65f6\u95f4</th><th>\u8017\u65f6</th>' +
+        '<th>' + pinHeader + '</th><th>\u521b\u5efa\u65f6\u95f4</th><th>\u8017\u65f6</th>' +
         '<th>\u8fdb\u5ea6</th><th>\u4ea7\u51fa</th><th>\u6570\u636e\u8def\u5f84</th><th></th>' +
       '</tr></thead><tbody>'+(rows||'<tr><td colspan="11" style="text-align:center;color:#94a3b8">'+(searchQuery.trim()?'没有匹配的任务':'暂无任务记录')+'</td></tr>')+'</tbody></table>';
     // Keep existing buttons and search input alive while progress changes.
