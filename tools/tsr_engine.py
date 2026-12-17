@@ -372,9 +372,9 @@ def project(patch, c, red, blue, asset, coords, family):
     )
     if inter < 0.65 * (w * h + k * l - inter):
         return
-    # Full visible footprint (including feathered outer border + 1~2px safety pad)
-    vis = ((soft[:, :, 0] > 0.08) | new).astype("uint8")
-    pad_px = max(1, round(min(w, h) * 0.02))
+    # Full visible footprint (including feathered outer border + 2~4px safety pad so no rim leaks outside)
+    vis = ((soft[:, :, 0] > 0.05) | new).astype("uint8")
+    pad_px = max(2, round(min(w, h) * 0.04))
     ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad_px + 1, 2 * pad_px + 1))
     vis_pad = cv2.dilate(vis, ker)
     bi, bj, bk, bl = cv2.boundingRect(vis_pad)
@@ -385,10 +385,10 @@ def project(patch, c, red, blue, asset, coords, family):
     by2 = min(Y + ph, Y + bj + bl)
     points = None
     if family in ("triangle_up", "rect_or_square"):
-        # Expand outer projected vertices slightly from centroid so edges fully enclose rounded corners & border.
+        # Expand outer projected vertices from centroid so all edges sit cleanly outside the yellow/red outer rim.
         q_arr = np.asarray(q, dtype=float)
         center = q_arr.mean(axis=0)
-        scale = 1.0 + max(0.025, 2.0 / max(16.0, float(min(w, h))))
+        scale = 1.0 + max(0.065, 4.0 / max(16.0, float(min(w, h))))
         q_exp = center + (q_arr - center) * scale + np.array([X, Y], dtype=float)
         q_exp[:, 0] = np.clip(q_exp[:, 0], 0.0, float(X + pw))
         q_exp[:, 1] = np.clip(q_exp[:, 1], 0.0, float(Y + ph))
