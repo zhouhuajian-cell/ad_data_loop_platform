@@ -50,14 +50,12 @@ def main():
             print("FAIL", name)
             failures.append(name)
 
-    # page + markers
+    # unified 2.0 root entry
     code, body, ms = fetch(base + "/")
     html = body.decode("utf-8", "replace")
     check(code == 200, "GET / = 200")
-    check("api/tasks/summary" in html, "HTML uses tasks summary API")
-    check("pinHeader" in html, "HTML has module-aware task columns")
-    check("TASK-SUBMIT-LOCK" in html, "HTML has task submit lock")
-    check("LEGACY-TASKS-JS-DISABLED" in html, "legacy TASKS-JS disabled")
+    check("/v2/assets/" in html, "GET / serves unified PerceptionSim 2.0 bundle")
+    check("PerceptionSim 2.0" in html, "GET / title is PerceptionSim 2.0")
     check(ms < 500, "GET / latency < 500ms")
 
     # task-center aggregate

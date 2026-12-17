@@ -31,18 +31,15 @@ def main():
         except Exception as exc:
             errors.append("syntax %s: %s" % (os.path.basename(path), exc))
 
-    html_path = os.path.join(root, "dashboard", "index.html")
+    v2_html_path = os.path.join(root, "dashboard", "v2", "index.html")
     try:
-        html = open(html_path, encoding="utf-8").read()
+        v2_html = open(v2_html_path, encoding="utf-8").read()
+        if "/v2/assets/" not in v2_html:
+            errors.append("missing /v2/assets/ in dashboard/v2/index.html")
     except Exception as exc:
-        html = ""
-        errors.append("read index.html: %s" % exc)
-    for marker in ("api/tasks/summary", "pinHeader", "TASK-SUBMIT-LOCK",
-                   "MEDIA-PAUSE", "OBJECT-URL-GC"):
-        if marker not in html:
-            errors.append("missing HTML marker: " + marker)
+        errors.append("read v2/index.html: %s" % exc)
 
-    for path in ("/api/tasks/summary", "/api/tsr/job_list", "/v2/", "/legacy/"):
+    for path in ("/", "/api/tasks/summary", "/api/tsr/job_list", "/v2/"):
         try:
             with urllib.request.urlopen(args.base.rstrip("/") + path, timeout=20) as r:
                 if r.status != 200:

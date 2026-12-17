@@ -450,10 +450,17 @@ def list_gnd_tasks(module='gnd'):
         try:
             with open(os.path.join(OUT,job,'task.json'),encoding='utf8') as f: meta=json.load(f)
             v=status(job)
+            specs = meta.get('asset_specs') or []
+            classes = [s.get('class') for s in specs if isinstance(s, dict) and s.get('class')]
             result.append({'job':job,'state':v['state'],'frames':v['frames'],'done':v['done'],
                 'created':meta.get('created'),'elapsed':_elapsed_s(os.path.join(OUT,job),meta.get('created')),
                 'country':meta.get('country',''),
-                'mode':meta.get('marking_mode','add'),'source':meta.get('source',''), 'batch':v['batch'], 'clip':v['clip'], 'module':module,'versions':meta.get('versions'),'error':v.get('error')})
+                'mode':meta.get('marking_mode','add'),
+                'mat':meta.get('mat',''),
+                'lanes':meta.get('lanes'),
+                'trajectory':meta.get('trajectory',''),
+                'asset_classes':classes,
+                'source':meta.get('source',''), 'batch':v['batch'], 'clip':v['clip'], 'module':module,'versions':meta.get('versions'),'error':v.get('error')})
         except (OSError,ValueError,KeyError,TypeError):
             continue
     return result
@@ -463,26 +470,64 @@ def list_tsr_tasks():
     base='/data/render/tsr_v3_10'; result=[]
     for mp in glob.glob(os.path.join(base,'walk_*','task.json')):
         try:
+            job_dir = os.path.dirname(mp)
             with open(mp,encoding='utf8') as f: meta=json.load(f)
             job=meta['job']; prog=os.path.join(base,'walk_'+job+'_progress.json')
+            has_prog = os.path.isfile(prog)
             try:
                 with open(prog,encoding='utf8') as f: v=json.load(f)
             except (OSError,ValueError): v={}
-            phase=v.get('phase','queued');pid=int(meta.get('pid') or 0)
-            alive=False
-            if pid:
+            sm = {}
+            sf = os.path.join(job_dir, 'summary.json')
+            if os.path.isfile(sf):
                 try:
-                    with open('/proc/%d/stat'%pid) as f: alive=f.read().split(') ',1)[1][:1]!='Z'
-                except OSError: pass
-            empty=phase=='done' and int(v.get('ok') or 0)==0
-            state='failed' if phase=='failed' or empty else ('done' if phase=='done' else ('running' if alive else 'failed'))
-            error=None
-            if state=='failed':
-                if empty:error='扫描完成但没有生成合成图：无标牌 %s，过小或不匹配 %s，渲染失败 %s'%(v.get('skip_no_sign',0),v.get('skip_small',0),v.get('fail',0))
-                else:error=v.get('error') or _last_error(os.path.dirname(mp))
-            result.append({'job':job,'state':state,'frames':v.get('total') or meta.get('frames',0),
-              'done':v.get('done',0),'created':meta.get('created'),'country':meta.get('country',''),
-              'source':meta.get('source',''),'module':'tsr','mode':meta.get('renderer') or 'pipeline6_preview','quotas':meta.get('quotas',{}),'missing':v.get('missing',{}),'output_count':v.get('ok',0),'versions':meta.get('versions'),'error':error})
+                    with open(sf, encoding='utf8') as f: sm = json.load(f)
+                except (OSError, ValueError): sm = {}
+            ann_dir = os.path.join(job_dir, 'annotations')
+            ann_count = 0
+            if os.path.isdir(ann_dir):
+                try:
+                    ann_count = sum(1 for x in os.listdir(ann_dir) if x.endswith('.json'))
+                except OSError:
+                    ann_count = 0
+            if not has_prog and (sm.get('complete') or ann_count > 0):
+                frames_val = int(sm.get('frames') or meta.get('frames') or ann_count)
+                state = 'done'
+                done_val = frames_val
+                out_cnt = int(sm.get('targets') or ann_count)
+                error = None
+            else:
+                phase=v.get('phase','queued');pid=int(meta.get('pid') or 0)
+                alive=False
+                if pid:
+                    try:
+                        with open('/proc/%d/stat'%pid) as f: alive=f.read().split(') ',1)[1][:1]!='Z'
+                    except OSError: pass
+                ok_val = int(v.get('ok') or ann_count or 0)
+                empty=phase=='done' and ok_val==0
+                state='failed' if phase=='failed' or empty else ('done' if (phase=='done' or (not alive and ann_count > 0)) else ('running' if alive else 'failed'))
+                error=None
+                if state=='failed':
+                    if empty:error='扫描完成但没有生成合成图：无标牌 %s，过小或不匹配 %s，渲染失败 %s'%(v.get('skip_no_sign',0),v.get('skip_small',0),v.get('fail',0))
+                    else:error=v.get('error') or _last_error(job_dir)
+                frames_val = v.get('total') or sm.get('frames') or meta.get('frames',0) or ann_count
+                done_val = v.get('done',0) or (frames_val if state == 'done' else 0)
+                out_cnt = ok_val
+            result.append({'job':job,'state':state,'frames':frames_val,
+              'done':done_val,'created':meta.get('created') or sm.get('created') or os.path.getmtime(job_dir),
+              'country':meta.get('country') or sm.get('country') or '',
+              'source':meta.get('source') or sm.get('source_root') or sm.get('source') or '',
+              'module':'tsr','mode':meta.get('renderer') or sm.get('renderer') or 'pipeline6_preview',
+              'dataset':sm.get('dataset') or meta.get('dataset') or '',
+              'pin_class':sm.get('pin_class') or meta.get('pin_class') or '',
+              'auto_qc_rate':sm.get('auto_qc_rate'),
+              'quota_gap':sm.get('quota_gap'),
+              'targets_actual':sm.get('targets'),
+              'training_eligible':sm.get('training_eligible'),
+              'parent_job':sm.get('parent_job_id') or meta.get('parent_job_id') or '',
+              'quotas':meta.get('quotas',{}),'missing':v.get('missing',{}),
+              'output_count':out_cnt,'versions':meta.get('versions') or ({'tsr': sm.get('version')} if sm.get('version') else None),
+              'error':error})
         except (OSError,ValueError,KeyError,TypeError): continue
     # PROGRESS-ONLY-FALLBACK: 有进度文件但缺 task.json 的 TSR 任务也要列出
     try:

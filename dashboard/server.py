@@ -1378,6 +1378,7 @@ _IDEM = {}
 _IDEM_TTL = 10.0
 _QUOTA_START_LOCK = threading.Lock()
 _QUOTA_JOBS_DIR = "/data/avsynth/experiments/tsr_crossshape_test/quota_jobs"
+_QUOTA_TEMPLATE_DIR = "/data/avsynth/state/quota_templates"
 # Task-create POST paths: retries with the same body within 10s reuse the
 # original JSON response instead of creating a second task.
 _TASK_CREATE_PATHS = {
@@ -1397,8 +1398,11 @@ _ASSET_META_LOCK = threading.Lock()
 _ASSET_META_CACHE = {}
 _ASSET_STATE_LOCK = threading.Lock()
 _ASSET_STATE_PATH = "/data/avsynth/state/asset_lifecycle.json"
+_TASK_META_LOCK = threading.Lock()
+_TASK_META_PATH = "/data/avsynth/state/task_meta.json"
 _EXPORT_LOCK = threading.Lock()
 _EXPORT_ROOT = "/data/delivery/v2"
+_JOB_ID_RE = re.compile(r"(?:[A-Z]{2}_[A-Za-z0-9_]+|(?:obj|gnd)(?:task|3d)?_[A-Za-z0-9_]+|tsr_[A-Za-z0-9_]+)")
 
 
 def _tsr_slot_capacity(roots, ttl=120.0):
@@ -1464,6 +1468,60 @@ def _asset_state_load():
         return {}
 
 
+def _task_meta_load():
+    try:
+        d = json.load(open(_TASK_META_PATH, encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _manual_summary_item(rec):
+    if not isinstance(rec, dict):
+        return rec
+    out = {}
+    for k in ("id", "kind", "state", "t0", "t1", "total", "n", "source",
+              "country", "err", "versions", "batch", "clip"):
+        if k in rec:
+            out[k] = rec[k]
+    params = rec.get("params")
+    if isinstance(params, dict):
+        slim = {}
+        for pk in ("cls", "asset_id", "count", "trajectory_mode", "mat", "marking_mode", "lanes"):
+            if pk in params:
+                slim[pk] = params[pk]
+        if slim:
+            out["params"] = slim
+    return out
+
+
+def _resize_image_bytes(path, max_w):
+    if max_w and max_w > 0:
+        try:
+            from PIL import Image
+            import io as _io
+            im = Image.open(path)
+            if im.width > max_w:
+                h = max(1, int(im.height * max_w / float(im.width)))
+                resample = getattr(Image, "BILINEAR", Image.NEAREST) if max_w <= 360 else Image.LANCZOS
+                im = im.resize((max_w, h), resample)
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            elif im.mode == "RGBA":
+                bg = Image.new("RGB", im.size, (11, 17, 24))
+                bg.paste(im, mask=im.split()[3])
+                im = bg
+            buf = _io.BytesIO()
+            im.save(buf, "JPEG", quality=82 if max_w <= 360 else 88)
+            return buf.getvalue(), "image/jpeg"
+        except Exception:
+            pass
+    with open(path, "rb") as f:
+        raw = f.read()
+    ctype = "image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n") or path.lower().endswith(".png") else "image/jpeg"
+    return raw, ctype
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1486,30 +1544,24 @@ class H(BaseHTTPRequestHandler):
                             _IDEM.pop(k0, None)
         finally:
             self._idem_key = None
-    def _send_image(self, max_w=900):
+    def _send_image(self, max_w=900, cache_sec=0):
         """返回一个「读文件→按需缩放→发出」的闭包。缩放用 PIL，没有就原样发。"""
         def _go(path):
-            try:
-                with open(path, "rb") as f:
-                    blob = f.read()
-            except OSError:
+            if not os.path.isfile(path):
                 return self._send(404, {"error": "image not found"})
             try:
-                from PIL import Image
-                import io as _io
-                im = Image.open(path)
-                if im.width > max_w:
-                    h = int(im.height * max_w / float(im.width))
-                    im = im.resize((max_w, h), Image.LANCZOS)
-                if im.mode not in ("RGB", "RGBA"):
-                    im = im.convert("RGB")
-                buf = _io.BytesIO()
-                im.save(buf, "JPEG", quality=88)
-                blob = buf.getvalue()
-                return self._send(200, blob, "image/jpeg")
-            except Exception:
-                ctype = "image/png" if path.lower().endswith(".png") else "image/jpeg"
-                return self._send(200, blob, ctype)
+                blob, ctype = _resize_image_bytes(path, max_w)
+            except OSError:
+                return self._send(404, {"error": "image not found"})
+            if cache_sec and cache_sec > 0:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(blob)))
+                self.send_header("Cache-Control", "private, max-age=%d" % int(cache_sec))
+                self.end_headers()
+                self.wfile.write(blob)
+                return
+            return self._send(200, blob, ctype)
         return _go
 
     def _body(self):
@@ -1540,7 +1592,7 @@ class H(BaseHTTPRequestHandler):
             # render/jobs list polls used by the task center (front-end keeps
             # the old path as fallback).
             try:
-                manual = {k: _manual_list(k) for k in ('obj', 'gnd', 'tsr')}
+                manual = {k: [_manual_summary_item(r) for r in _manual_list(k)] for k in ('obj', 'gnd', 'tsr')}
                 clip = {}
                 try:
                     import clip_task_api as _tc
@@ -1556,23 +1608,192 @@ class H(BaseHTTPRequestHandler):
                             sd = json.load(open(sp, encoding="utf-8"))
                         except Exception:
                             continue
+                        qjob = sd.get("job") or os.path.basename(os.path.dirname(sp))
                         phase = str(sd.get("phase") or "")
                         state = "done" if phase == "done" else ("failed" if phase == "failed" else "running")
+                        frames = int(sd.get("frames") or 0)
+                        out_cnt = int(sd.get("targets") or 0)
+                        err_msg = sd.get("error") or ""
+                        dataset = ""
+                        qc_rate = None
+                        quota_gap = None
+                        wdir = os.path.join(TSR_OUT_DIR, "walk_" + str(qjob))
+                        wsf = os.path.join(wdir, "summary.json")
+                        wad = os.path.join(wdir, "annotations")
+                        if os.path.isfile(wsf):
+                            try:
+                                wsm = json.load(open(wsf, encoding="utf-8"))
+                                if wsm.get("complete") or int(wsm.get("frames") or 0) > 0:
+                                    state = "done"
+                                    frames = int(wsm.get("frames") or frames)
+                                    out_cnt = int(wsm.get("targets") or frames or out_cnt)
+                                    err_msg = ""
+                                    dataset = wsm.get("dataset") or ""
+                                    qc_rate = wsm.get("auto_qc_rate")
+                                    quota_gap = wsm.get("quota_gap")
+                            except Exception:
+                                pass
+                        elif os.path.isdir(wad) and state == "failed":
+                            try:
+                                ac = sum(1 for x in os.listdir(wad) if x.endswith(".json"))
+                                if ac > 0:
+                                    state = "done"
+                                    frames = ac
+                                    out_cnt = ac
+                                    err_msg = ""
+                            except OSError:
+                                pass
                         quota.append({
-                            "job": sd.get("job"), "module": "TSR", "state": state,
+                            "job": qjob, "module": "TSR", "state": state,
                             "created": int(sd.get("updated") or 0),
-                            "frames": int(sd.get("frames") or 0), "done": 0,
-                            "output_count": int(sd.get("targets") or 0),
+                            "frames": frames, "done": frames if state == "done" else 0,
+                            "output_count": out_cnt,
                             "source": sd.get("output") or "", "country": "FI",
-                            "error": sd.get("error") or "",
+                            "error": err_msg,
+                            "dataset": dataset, "auto_qc_rate": qc_rate, "quota_gap": quota_gap,
                             "_quota": True, "phase": phase, "step": sd.get("step"),
                             "parent_job": sd.get("parent_job") or "",
                         })
                 except Exception:
                     quota = []
-                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'quota': quota})
+                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip,
+                                        'quota': quota, 'task_meta': _task_meta_load()})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
+        if u.path == "/api/v2/task_meta":
+            return self._send(200, {"ok": True, "meta": _task_meta_load()})
+        if u.path == "/api/v2/task_frames":
+            try:
+                job = (q.get("job") or [""])[0].strip()
+                if not _JOB_ID_RE.fullmatch(job):
+                    return self._send(400, {"ok": False, "error": "invalid job"})
+                limit = max(1, min(5000, int((q.get("limit") or ["2000"])[0] or 2000)))
+                offset = max(0, int((q.get("offset") or ["0"])[0] or 0))
+                cands = [
+                    (os.path.join(TSR_OUT_DIR, "walk_" + job), "TSR"),
+                    (os.path.join(TSR_OUT_DIR, job), "TSR"),
+                    (os.path.join("/data/render_hybrid", job), "GND" if job.lower().startswith("gnd") else "OBJ"),
+                    (os.path.join("/data/render", job), "GND" if job.lower().startswith("gnd") else "OBJ"),
+                    (os.path.join("/data/render_hybrid", "obj3d_" + job), "OBJ"),
+                    (os.path.join("/data/render", "obj3d_" + job), "OBJ"),
+                    (os.path.join("/data/render_hybrid", "manual_gnd_" + job), "GND"),
+                    (os.path.join("/data/render", "manual_gnd_" + job), "GND"),
+                    (os.path.join("/mnt/Data_Platform/zhj_datasim", job), "TSR"),
+                ]
+                dp, mod = next(((p, m) for p, m in cands if os.path.isdir(p)), ("", ""))
+                if not dp:
+                    return self._send(404, {"ok": False, "error": "任务结果目录不存在: " + job})
+                sm = {}
+                for fn in ("summary.json", "task.json"):
+                    fp = os.path.join(dp, fn)
+                    if os.path.isfile(fp):
+                        try:
+                            d0 = json.load(open(fp, encoding="utf-8"))
+                            if isinstance(d0, dict):
+                                for k0, v0 in d0.items():
+                                    sm.setdefault(k0, v0)
+                        except Exception:
+                            pass
+                if sm.get("module"):
+                    mod = str(sm.get("module")).upper()
+                batch = str(sm.get("batch") or "")
+                clip_name = str(sm.get("clip") or "")
+                if (not batch or not clip_name) and os.path.isfile(os.path.join(dp, "config.json")):
+                    try:
+                        cfg0 = json.load(open(os.path.join(dp, "config.json"), encoding="utf-8"))
+                        batch = batch or str(cfg0.get("batch") or "")
+                        clip_name = clip_name or str(cfg0.get("clip") or "")
+                    except Exception:
+                        pass
+                ad = os.path.join(dp, "annotations")
+                ann_files = sorted(f for f in os.listdir(ad) if f.endswith(".json")) if os.path.isdir(ad) else []
+                total_all = len(ann_files)
+                items = []
+                has_3d = False
+                has_mask = os.path.isdir(os.path.join(dp, "masks"))
+                has_xml = os.path.isdir(os.path.join(dp, "prelabels"))
+                for fn in ann_files[offset:offset + limit]:
+                    try:
+                        a = json.load(open(os.path.join(ad, fn), encoding="utf-8"))
+                    except Exception:
+                        continue
+                    stem = str(a.get("frame") or fn[:-5])
+                    objs = a.get("objects") or []
+                    if any(isinstance(o, dict) and len(o.get("corners") or []) == 8 for o in objs):
+                        has_3d = True
+                    if mod == "TSR":
+                        comp = a.get("image") or (stem + "_composed.jpg")
+                        if not os.path.isfile(os.path.join(dp, comp)):
+                            continue
+                        orig_u = "/api/tsr/src?dir=%s&stem=%s&max=1920" % (quote(dp), quote(fn[:-5]))
+                        sim_u = "/api/tsr/result?dir=%s&file=%s&max=1920" % (quote(dp), quote(comp))
+                        thumb_u = "/api/tsr/result?dir=%s&file=%s&max=240" % (quote(dp), quote(comp))
+                        anomaly = (not objs) or any(
+                            not isinstance(o.get("bbox"), list) or not isinstance(o.get("source_bbox"), list) or
+                            (isinstance(o.get("mask_iou"), (int, float)) and o.get("mask_iou") < 0.9)
+                            for o in objs if isinstance(o, dict)
+                        )
+                    else:
+                        suf = "_gnd.jpg" if mod == "GND" else "_obj.jpg"
+                        img_name = a.get("image") or (stem + suf)
+                        if not os.path.isfile(os.path.join(dp, img_name)) and not os.path.isfile(os.path.join(dp, "frames", img_name)):
+                            continue
+                        sim_u = "/api/render_job_image?job=%s&name=%s&max=1920" % (quote(job), quote(img_name))
+                        thumb_u = "/api/render_job_image?job=%s&name=%s&max=240" % (quote(job), quote(img_name))
+                        orig_u = ("/api/real/image?batch=%s&clip=%s&stem=%s&max=1920" % (quote(batch), quote(clip_name), quote(stem))) if (batch and clip_name) else sim_u
+                        anomaly = bool(a.get("unresolved_overlap") or a.get("collision") or any(
+                            isinstance(o, dict) and (o.get("footprint_warning") or o.get("occlusion_warning"))
+                            for o in objs
+                        ))
+                    items.append({
+                        "stem": fn[:-5] if mod == "TSR" else stem,
+                        "composed": a.get("image") or "",
+                        "width": a.get("width") or 1920,
+                        "height": a.get("height") or 1080,
+                        "orig_url": orig_u,
+                        "sim_url": sim_u,
+                        "thumb_url": thumb_u,
+                        "objects": objs,
+                        "anomaly": anomaly,
+                    })
+                # Fallback for OBJ/GND jobs without annotations/*.json yet
+                if not items and mod in ("OBJ", "GND"):
+                    suf = "_gnd.jpg" if mod == "GND" else "_obj.jpg"
+                    jpgs = sorted(f for f in os.listdir(dp) if f.endswith(suf))
+                    total_all = len(jpgs)
+                    for fn in jpgs[offset:offset + limit]:
+                        stem = fn[:-len(suf)]
+                        sim_u = "/api/render_job_image?job=%s&name=%s&max=1920" % (quote(job), quote(fn))
+                        thumb_u = "/api/render_job_image?job=%s&name=%s&max=240" % (quote(job), quote(fn))
+                        orig_u = ("/api/real/image?batch=%s&clip=%s&stem=%s&max=1920" % (quote(batch), quote(clip_name), quote(stem))) if (batch and clip_name) else sim_u
+                        items.append({
+                            "stem": stem, "composed": fn, "width": 1920, "height": 1080,
+                            "orig_url": orig_u, "sim_url": sim_u, "thumb_url": thumb_u,
+                            "objects": [], "anomaly": False,
+                        })
+                rv = _review_load(job)
+                rc = {"approved": 0, "issue": 0, "pending": 0}
+                for r0 in rv.values():
+                    if r0.get("status") in rc:
+                        rc[r0.get("status")] += 1
+                layers = {
+                    "diff": True,
+                    "bbox2d": mod in ("TSR", "OBJ"),
+                    "bbox3d": has_3d,
+                    "mask": has_mask,
+                    "depth": False,
+                    "bev": False,
+                    "lidar": False,
+                    "occlusion": False,
+                    "xml": has_xml,
+                }
+                return self._send(200, {
+                    "ok": True, "job": job, "module": mod, "dir": dp,
+                    "total": total_all, "count": len(items), "offset": offset,
+                    "layers": layers, "review_counts": rc, "meta": sm, "items": items,
+                })
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == "/api/delivery/datasets":
             # DELIVERY-DATA-VIEW: dataset-level overview for the 2.0 delivery
             # page. Read-only; actual export still uses the existing routes.
@@ -1657,6 +1878,36 @@ class H(BaseHTTPRequestHandler):
                             pass
                 recs.sort(key=lambda x: x.get("created") or 0, reverse=True)
                 return self._send(200, {"ok": True, "records": recs[:200]})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/delivery/target_info":
+            try:
+                import shutil as _shutil
+                raw = (q.get("path") or [""])[0].strip()
+                if not raw:
+                    return self._send(400, {"ok": False, "error": "缺少路径"})
+                norm = normalize_net_path(raw)
+                real = os.path.realpath(norm)
+                if not (real == "/mnt" or real.startswith("/mnt/") or
+                        real == "/data" or real.startswith("/data/")):
+                    return self._send(400, {"ok": False, "error": "仅支持 /mnt 或 /data 下的已挂载网盘目录"})
+                exists = os.path.exists(real)
+                check_dir = real
+                if not exists:
+                    check_dir = os.path.dirname(real)
+                while check_dir and not os.path.exists(check_dir):
+                    check_dir = os.path.dirname(check_dir)
+                writable = bool(check_dir and os.path.isdir(check_dir) and os.access(check_dir, os.W_OK))
+                try:
+                    du = _shutil.disk_usage(check_dir or "/")
+                    free_gb = round(du.free / (1024 ** 3), 2)
+                    total_gb = round(du.total / (1024 ** 3), 2)
+                except Exception:
+                    free_gb = total_gb = None
+                return self._send(200, {"ok": True, "path": real, "normalized": norm,
+                                        "exists": exists, "writable": writable,
+                                        "free_gb": free_gb, "total_gb": total_gb})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
@@ -1805,7 +2056,9 @@ class H(BaseHTTPRequestHandler):
                 cfg_dir = os.path.realpath(os.path.join(
                     os.path.dirname(os.path.abspath(__file__)), "..", "config"))
                 templates = []
-                for fp in sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))):
+                _tfiles = sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))) + \
+                    sorted(_glob.glob(os.path.join(_QUOTA_TEMPLATE_DIR, "*.json")))
+                for fp in _tfiles:
                     if fp.endswith(".bak.json"):
                         continue
                     try:
@@ -1822,6 +2075,7 @@ class H(BaseHTTPRequestHandler):
                         "total": sum(int(c.get("quota") or 0) for c in classes),
                         "shape_distribution": d.get("shape_distribution") or {},
                         "capacity": _tsr_slot_capacity((d.get("base_library") or {}).get("roots") or []),
+                        "custom": fp.startswith(_QUOTA_TEMPLATE_DIR),
                         "classes": [{
                             "class": c.get("class"),
                             "label_zh": c.get("label_zh") or c.get("class"),
@@ -3210,7 +3464,11 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "bad sub"})
             # RENDER-JOB-HYBRID-ROOT: 兼容 /data/render 与 /data/render_hybrid
             _bases = [os.path.join("/data/render", job),
-                      os.path.join("/data/render_hybrid", job)]
+                      os.path.join("/data/render_hybrid", job),
+                      os.path.join("/data/render", "obj3d_" + job),
+                      os.path.join("/data/render_hybrid", "obj3d_" + job),
+                      os.path.join("/data/render", "manual_gnd_" + job),
+                      os.path.join("/data/render_hybrid", "manual_gnd_" + job)]
             fp = None
             for base in _bases:
                 cand = (os.path.join(base, sub, name) if sub
@@ -3234,18 +3492,7 @@ class H(BaseHTTPRequestHandler):
             data = None
             if _mx2 and _mx2 > 0:
                 try:
-                    import cv2 as _cv2b
-                    _im2 = _cv2b.imread(fp)
-                    if _im2 is not None and _im2.shape[1] > _mx2:
-                        _sc2 = _mx2 / float(_im2.shape[1])
-                        _im2 = _cv2b.resize(
-                            _im2, (int(_im2.shape[1] * _sc2),
-                                   int(_im2.shape[0] * _sc2)),
-                            interpolation=_cv2b.INTER_AREA)
-                        _ok2, _buf2 = _cv2b.imencode(
-                            ".jpg", _im2, [int(_cv2b.IMWRITE_JPEG_QUALITY), 88])
-                        if _ok2:
-                            data = _buf2.tobytes()
+                    data, _ = _resize_image_bytes(fp, _mx2)
                 except Exception:
                     data = None
             if data is None:
@@ -3424,27 +3671,49 @@ class H(BaseHTTPRequestHandler):
             # QUALITY-QUOTA-META: uniform task quality/quota fields from the
             # same dataset/distribution files used by the dataset page.
             try:
+                _tf0 = os.path.join(dp, "task.json")
+                if os.path.isfile(_tf0):
+                    _td0 = json.load(open(_tf0, encoding="utf-8"))
+                    if isinstance(_td0, dict):
+                        info.setdefault("module", str(_td0.get("module") or "").upper())
+                        info.setdefault("country", _td0.get("country") or "")
+                        info.setdefault("source_root", _td0.get("source") or "")
+                        info.setdefault("frames", _td0.get("frames"))
+                        if not info.get("version") and isinstance(_td0.get("versions"), dict):
+                            _mlow = str(info.get("module") or "tsr").lower()
+                            info["version"] = _td0["versions"].get(_mlow) or _td0["versions"].get("platform") or ""
                 _dsp = os.path.join(dp, "dataset.json")
                 _stp = os.path.join(dp, "distribution_stats.json")
-                if os.path.isfile(_dsp) and os.path.isfile(_stp):
-                    _ds = json.load(open(_dsp, encoding="utf-8"))
+                if os.path.isfile(_stp):
                     _st = json.load(open(_stp, encoding="utf-8"))
                     _by = _st.get("by_class") or {}
-                    _quotas = {c.get("class"): int(c.get("quota") or 0)
-                               for c in (_ds.get("classes") or []) if c.get("class")}
-                    if _quotas and any(_quotas.values()):
-                        _plan = sum(_quotas.values())
-                        _actual = sum(int(_by.get(k, 0)) for k in _quotas)
-                        info["targets_planned"] = _plan
-                        info["targets_actual"] = _actual
-                        info["quota_gap"] = max(0, _plan - _actual)
-                        info["quota_shortfall"] = {
-                            k: max(0, v - int(_by.get(k, 0)))
-                            for k, v in _quotas.items()
-                            if int(_by.get(k, 0)) < v
-                        }
-                        if not info.get("dataset"):
-                            info["dataset"] = _ds.get("dataset_id") or ""
+                    info["by_class"] = _by
+                    if os.path.isfile(_dsp):
+                        _ds = json.load(open(_dsp, encoding="utf-8"))
+                        _quotas = {c.get("class"): int(c.get("quota") or 0)
+                                   for c in (_ds.get("classes") or []) if c.get("class")}
+                        _labels = {c.get("class"): (c.get("label_zh") or c.get("class"))
+                                   for c in (_ds.get("classes") or []) if c.get("class")}
+                        if _quotas and any(_quotas.values()):
+                            _plan = sum(_quotas.values())
+                            _actual = sum(int(_by.get(k, 0)) for k in _quotas)
+                            info["targets_planned"] = _plan
+                            info["targets_actual"] = _actual
+                            info["quota_gap"] = max(0, _plan - _actual)
+                            info["quota_shortfall"] = {
+                                k: max(0, v - int(_by.get(k, 0)))
+                                for k, v in _quotas.items()
+                                if int(_by.get(k, 0)) < v
+                            }
+                            info["quota_breakdown"] = [{
+                                "class": k,
+                                "label_zh": _labels.get(k) or k,
+                                "planned": v,
+                                "actual": int(_by.get(k, 0)),
+                                "gap": max(0, v - int(_by.get(k, 0))),
+                            } for k, v in _quotas.items()]
+                            if not info.get("dataset"):
+                                info["dataset"] = _ds.get("dataset_id") or ""
             except Exception:
                 pass
 
@@ -3630,7 +3899,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
         if u.path == "/api/task_review":
             job = (q.get("job") or [""])[0]
             stem = (q.get("stem") or [""])[0]
-            if not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job or ""):
+            if not _JOB_ID_RE.fullmatch(job or ""):
                 return self._send(400, {"ok": False, "error": "invalid job"})
             data = _review_load(job)
             if stem:
@@ -3863,7 +4132,16 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(200, open(fp, "rb").read(), "text/html; charset=utf-8")
             ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
             with open(fp, "rb") as f:
-                return self._send(200, f.read(), ctype)
+                blob = f.read()
+            if name.startswith("assets/"):
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(blob)))
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                self.end_headers()
+                self.wfile.write(blob)
+                return
+            return self._send(200, blob, ctype)
 
         # [STATIC] 前端依赖（tailwind / chart.js / tabler-icons）
         if u.path.startswith("/static/"):
@@ -3904,21 +4182,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     return self._send(200, f.read(), "image/jpeg" if kind == "sheet" else "application/json")
             return self._send(404, {"error": "结果文件不存在"})
         if u.path in ("/", "/index.html"):
-            # 每次读最新文件 + 禁止缓存，避免改了页面还要手动加 ?v=
-            try:
-                with open(os.path.join(BASE, "index.html"), encoding="utf-8") as _f:
-                    _page = _f.read()
-            except Exception:
-                _page = HTML_PAGE
-            body = _page.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-            self.send_header("Pragma", "no-cache")
-            self.send_header("Expires", "0")
+            self.send_response(302)
+            self.send_header("Location", "/v2/workbench")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
             return
         # [TSR-API] 提供 tsr.html
         if u.path in ("/tsr", "/tsr.html"):
@@ -4141,14 +4408,20 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             d = os.path.join(root, _tsr_slug(country))
             target = None
             if os.path.isdir(d) and cls:
-                for f in sorted(os.listdir(d)):
-                    if os.path.splitext(f)[0].split("_v")[0] == cls and \
-                            f.lower().endswith((".png", ".jpg", ".jpeg")):
+                cls_base = cls.split("_v")[0]
+                files = [f for f in sorted(os.listdir(d)) if f.lower().endswith((".png", ".jpg", ".jpeg"))]
+                for f in files:
+                    if os.path.splitext(f)[0] == cls:
                         target = os.path.join(d, f)
                         break
+                if not target:
+                    for f in files:
+                        if os.path.splitext(f)[0].split("_v")[0] == cls_base:
+                            target = os.path.join(d, f)
+                            break
             if not target or not os.path.isfile(target):
                 return self._send(404, {"error": "asset not found"})
-            return self._send_image(max_w=140)(target)
+            return self._send_image(max_w=140, cache_sec=3600)(target)
 
         if u.path == "/api/tsr/library_meta":
             try:
@@ -4309,7 +4582,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     sp = _alt
             if not sp or not os.path.isfile(sp):
                 return self._send(404, {"error": "原图不存在"})
-            return self._send_image(max_w=maxw)(sp)
+            return self._send_image(max_w=maxw, cache_sec=600)(sp)
 
         if u.path == "/api/tsr/image":
             d = (q.get("dir") or [""])[0]
@@ -4473,15 +4746,21 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     p = alt
                 else:
                     return self._send(404, {"error": "not found"})
-            with open(p, "rb") as fh:
-                blob = fh.read()
-            # ⚠️ 必须 no-store：预览图文件名固定（xxx_preview.jpg），
-            #    浏览器会缓存旧图，导致改了参数重新生成后看到的还是旧结果
+            maxw = 0
+            try:
+                maxw = int((q.get("max") or ["0"])[0] or 0)
+            except Exception:
+                maxw = 0
+            is_preview = f.lower().endswith("_preview.jpg") or f.lower().endswith("_preview.png")
+            blob, ctype = _resize_image_bytes(p, maxw)
             self.send_response(200)
-            self.send_header("Content-Type", "image/png" if p.endswith(".png") else "image/jpeg")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(blob)))
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            self.send_header("Pragma", "no-cache")
+            if is_preview:
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+            else:
+                self.send_header("Cache-Control", "private, max-age=600")
             self.end_headers()
             self.wfile.write(blob)
             return
@@ -6443,7 +6722,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 status = str(body.get("status") or "")
                 issues = body.get("issues") or []
                 note = str(body.get("note") or "")[:500]
-                if not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job):
+                if not _JOB_ID_RE.fullmatch(job):
                     return self._send(400, {"ok": False, "error": "invalid job"})
                 if not re.fullmatch(r"[A-Za-z0-9_.\-]+", stem):
                     return self._send(400, {"ok": False, "error": "invalid stem"})
@@ -6474,7 +6753,24 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     return self._send(400, {"ok": False, "error": "参数无效"})
                 job = str(body.get("job") or "")
                 mode = str(body.get("mode") or "preview")
-                if not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job):
+                target_raw = str(body.get("target_path") or "").strip()
+                export_root = _EXPORT_ROOT
+                target_display = ""
+                if target_raw:
+                    target_norm = normalize_net_path(target_raw)
+                    target_real = os.path.realpath(target_norm)
+                    if not (target_real == "/mnt" or target_real.startswith("/mnt/") or
+                            target_real == "/data" or target_real.startswith("/data/")):
+                        return self._send(400, {"ok": False, "error": "导出路径仅支持 /mnt 或 /data 下的已挂载网盘目录"})
+                    try:
+                        os.makedirs(target_real, exist_ok=True)
+                    except Exception as exc:
+                        return self._send(400, {"ok": False, "error": "导出目录不可创建: " + str(exc)[:160]})
+                    if not os.path.isdir(target_real):
+                        return self._send(400, {"ok": False, "error": "导出路径不是目录"})
+                    export_root = target_real
+                    target_display = target_real
+                if not _JOB_ID_RE.fullmatch(job):
                     return self._send(400, {"ok": False, "error": "invalid job"})
                 if mode not in ("preview", "prelabel", "qc", "formal"):
                     return self._send(400, {"ok": False, "error": "invalid mode"})
@@ -6510,14 +6806,46 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                         return self._send(400, {"ok": False, "error": "自动质检通过率未达 0.90，禁止导出 %s" % mode})
                 if mode == "formal" and sm.get("training_eligible") is not True:
                     return self._send(400, {"ok": False, "error": "training_eligible=false，禁止正式交付包"})
+                if mode != "preview":
+                    # STANDARD-EXPORT: prelabel/qc/formal use the legacy
+                    # validated image + XML exporter (timestamp-named frames).
+                    _mod = "tsr"
+                    if job.startswith(("objtask_", "obj3d_", "obj_")):
+                        _mod = "obj"
+                    elif job.startswith(("gndtask_", "manual_gnd_", "gnd_")):
+                        _mod = "gnd"
+                    out_base = export_root.rstrip("/")
+                    if os.path.basename(out_base) == job:
+                        out_base = os.path.dirname(out_base)
+                    cmd = [ALGO_PYTHON, os.path.join(TOOLS_DIR, "delivery_export.py"),
+                           "--module", _mod, "--job-dir", src, "--out", out_base]
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
+                                          env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
+                    lines = (proc.stdout or "").splitlines()
+                    try:
+                        xres = json.loads(lines[-1]) if lines else {"ok": False, "error": (proc.stderr or "导出器没有返回结果")[-1200:]}
+                    except Exception:
+                        xres = {"ok": False, "error": (proc.stderr or proc.stdout or "导出器返回无效结果")[-1200:]}
+                    if not xres.get("ok"):
+                        return self._send(400, {"ok": False, "error": xres.get("error") or "标准格式导出失败",
+                                                "detail": xres.get("failures") or []})
+                    rec = {"job": job, "mode": mode, "out": xres.get("out"), "file_count": xres.get("total") or xres.get("count") or 0,
+                           "frames": xres.get("count") or 0, "target_path": target_display,
+                           "format": "standard-image-xml-timestamp", "manifest": xres.get("manifest"),
+                           "created": time.time()}
+                    with _EXPORT_LOCK:
+                        os.makedirs(_EXPORT_ROOT, exist_ok=True)
+                        with open(os.path.join(_EXPORT_ROOT, "export_records.jsonl"), "a", encoding="utf-8") as rf:
+                            rf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    return self._send(200, {"ok": True, **rec, "warning": xres.get("warning")})
                 prelabels = os.path.join(src, "prelabels")
                 with _EXPORT_LOCK:
                     stamp = time.strftime("%Y%m%d_%H%M%S")
-                    out = os.path.join(_EXPORT_ROOT, job, "%s_%s" % (mode, stamp))
+                    out = os.path.join(export_root, job, "%s_%s" % (mode, stamp))
                     k = 1
                     while os.path.exists(out):
                         k += 1
-                        out = os.path.join(_EXPORT_ROOT, job, "%s_%s_%d" % (mode, stamp, k))
+                        out = os.path.join(export_root, job, "%s_%s_%d" % (mode, stamp, k))
                     os.makedirs(out, exist_ok=False)
                     files = []
 
@@ -6559,11 +6887,95 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     json.dump(manifest, open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"),
                               ensure_ascii=False, indent=1)
                     rec = {"job": job, "mode": mode, "out": out, "file_count": len(files),
+                           "target_path": target_display,
                            "created": time.time()}
                     os.makedirs(_EXPORT_ROOT, exist_ok=True)
                     with open(os.path.join(_EXPORT_ROOT, "export_records.jsonl"), "a", encoding="utf-8") as rf:
                         rf.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 return self._send(200, {"ok": True, **rec})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/v2/task_meta":
+            try:
+                body = self._body() if not isinstance(p, dict) else p
+                job = str((body or {}).get("job") or "").strip()
+                if not _JOB_ID_RE.fullmatch(job):
+                    return self._send(400, {"ok": False, "error": "invalid job"})
+                with _TASK_META_LOCK:
+                    os.makedirs(os.path.dirname(_TASK_META_PATH), exist_ok=True)
+                    data = _task_meta_load()
+                    cur = dict(data.get(job) or {})
+                    if "name" in body:
+                        cur["name"] = str(body.get("name") or "").strip()[:80]
+                    if "archived" in body:
+                        cur["archived"] = bool(body.get("archived"))
+                    cur["updated"] = time.time()
+                    data[job] = cur
+                    tmp = _TASK_META_PATH + ".tmp"
+                    json.dump(data, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                    os.replace(tmp, _TASK_META_PATH)
+                return self._send(200, {"ok": True, "job": job, "record": cur})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/tsr/quota_templates":
+            try:
+                body = self._body() if not isinstance(p, dict) else p
+                name = str((body or {}).get("name") or "").strip()[:64]
+                country = str((body or {}).get("country") or "FI").strip().upper()
+                base_id = str((body or {}).get("base_template_id") or "").strip()
+                classes = (body or {}).get("classes") or []
+                if not name or not re.fullmatch(r"[A-Z]{2}", country):
+                    return self._send(400, {"ok": False, "error": "请提供有效的模板名称与国家代码"})
+                if not isinstance(classes, list) or not classes:
+                    return self._send(400, {"ok": False, "error": "配额类别不能为空"})
+                slug = re.sub(r"[^A-Za-z0-9_]+", "_", str((body or {}).get("id") or "")).strip("_")
+                if not slug:
+                    slug = "%s_CUSTOM_%s" % (country, time.strftime("%Y%m%d_%H%M%S"))
+                cfg_dir = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config"))
+                base_spec = {}
+                import glob as _glob
+                for fp in sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))):
+                    try:
+                        d0 = json.load(open(fp, encoding="utf-8"))
+                        if not base_id or d0.get("dataset_id") == base_id:
+                            base_spec = d0
+                            break
+                    except Exception:
+                        pass
+                clean_classes = []
+                for c in classes:
+                    if not isinstance(c, dict) or not c.get("class"):
+                        continue
+                    qv = int(c.get("quota") or 0)
+                    if qv < 0:
+                        return self._send(400, {"ok": False, "error": "配额不能为负数"})
+                    cls_name = str(c.get("class")).strip()
+                    clean_classes.append({
+                        "class": cls_name,
+                        "label_zh": str(c.get("label_zh") or cls_name),
+                        "shape": str(c.get("shape") or "circle"),
+                        "shape_family": str(c.get("shape_family") or c.get("shape") or "circle"),
+                        "material": str(c.get("material") or ("%s/%s.png" % (country, cls_name))),
+                        "quota": qv,
+                    })
+                if not clean_classes:
+                    return self._send(400, {"ok": False, "error": "没有有效的配额类别"})
+                doc = {
+                    "dataset_id": slug,
+                    "name": name,
+                    "country": country,
+                    "base_library": base_spec.get("base_library") or {},
+                    "task": dict(base_spec.get("task") or {}, total_targets=sum(x["quota"] for x in clean_classes)),
+                    "classes": clean_classes,
+                }
+                os.makedirs(_QUOTA_TEMPLATE_DIR, exist_ok=True)
+                out_fp = os.path.join(_QUOTA_TEMPLATE_DIR, slug + ".json")
+                tmp_fp = out_fp + ".tmp"
+                json.dump(doc, open(tmp_fp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                os.replace(tmp_fp, out_fp)
+                return self._send(200, {"ok": True, "id": slug, "name": name})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
@@ -6591,7 +7003,9 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 cfg_dir = os.path.realpath(os.path.join(
                     os.path.dirname(os.path.abspath(__file__)), "..", "config"))
                 spec = None
-                for fp in sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))):
+                _tfiles = sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))) + \
+                    sorted(_glob.glob(os.path.join(_QUOTA_TEMPLATE_DIR, "*.json")))
+                for fp in _tfiles:
                     if fp.endswith(".bak.json"):
                         continue
                     try:

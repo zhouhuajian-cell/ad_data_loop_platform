@@ -2,31 +2,58 @@ import { defineStore } from "pinia";
 
 export interface TaskRow {
   job: string;
-  module: string;
-  state?: string;
-  created?: number;
-  frames?: number;
-  done?: number;
-  n?: number;
-  source?: string;
-  country?: string;
+  displayName: string;
+  customName?: string;
+  archived?: boolean;
+  module: "TSR" | "OBJ" | "GND";
+  state: string;
+  created: number;
+  elapsed?: number | null;
+  frames: number;
+  done: number;
+  n: number;
+  source: string;
+  country: string;
   error?: string;
   versions?: Record<string, string>;
   parent_job?: string;
+  dataset?: string;
+  pin_class?: string;
+  trajectory?: string;
+  asset_classes?: string[];
+  mat?: string;
+  lanes?: number;
+  marking_mode?: string;
+  auto_qc_rate?: number | null;
+  quota_gap?: number | null;
+  training_eligible?: boolean | null;
+  phase?: string;
+  step?: string;
 }
 
 export interface TaskDetail {
   job?: string;
+  module?: string;
   n?: number;
+  frames?: number;
   country?: string;
   dataset?: string;
   version?: string;
   renderer?: string;
+  pin_class?: string;
   auto_qc_rate?: number;
   quota_gap?: number;
   targets_planned?: number;
   targets_actual?: number;
   quota_shortfall?: Record<string, number>;
+  quota_breakdown?: Array<{
+    class: string;
+    label_zh: string;
+    planned: number;
+    actual: number;
+    gap: number;
+  }>;
+  by_class?: Record<string, number>;
   training_eligible?: boolean;
   complete?: boolean;
   statuses?: Record<string, string>;
@@ -35,128 +62,347 @@ export interface TaskDetail {
   dir?: string;
   xml_status?: Record<string, number>;
   parent_job_id?: string;
+  total?: number;
+  done?: number;
+  ok?: number;
 }
+
+const COUNTRY_CN: Record<string, string> = {
+  FI: "芬兰",
+  CN: "中国",
+  TH: "泰国",
+  RU: "俄罗斯",
+  DE: "德国",
+  FR: "法国",
+  US: "美国",
+  JP: "日本",
+  KR: "韩国",
+  SE: "瑞典",
+  NO: "挪威",
+  AI: "通用区域",
+};
+
+const TRAJ_CN: Record<string, string> = {
+  random: "随机多轨迹",
+  follow_road: "沿自车道路",
+  straight: "道路直行",
+  turn: "左转轨迹",
+  right: "右转轨迹",
+  cross_lr: "左向右横穿",
+  cross_rl: "右向左横穿",
+  manual_world: "场景精细摆放",
+};
+
+const MAT_CN: Record<string, string> = {
+  lane_solid_white: "白色实线",
+  lane_dashed_white: "白色虚线",
+  lane_solid_yellow: "黄色实线",
+  lane_dashed_yellow: "黄色虚线",
+};
+
+export function countryLabel(code?: string): string {
+  if (!code) return "—";
+  const up = code.trim().toUpperCase();
+  return COUNTRY_CN[up] ? `${COUNTRY_CN[up]} ${up}` : up;
+}
+
+export function buildDefaultTaskName(row: Partial<TaskRow>): string {
+  const cc = (row.country || "").trim().toUpperCase();
+  const cName = COUNTRY_CN[cc] || (cc ? `${cc} 地区` : "");
+  if (row.module === "TSR") {
+    if (row.dataset) {
+      if (row.dataset.includes("20x50")) return `${cName || "芬兰"}标牌 · 20类严格配额`;
+      if (row.dataset.includes("950")) return `${cName || "芬兰"}标牌 · 950配额生产`;
+      return `${cName || "TSR"}标牌 · ${row.dataset}`;
+    }
+    if (row.pin_class) return `${cName || "TSR"}标牌 · 指定 ${row.pin_class}`;
+    if (row.job?.includes("_Q")) return `${cName || "TSR"}标牌 · 按类配额`;
+    return `${cName || "道路"}标牌 · 批量自动替换`;
+  }
+  if (row.module === "OBJ") {
+    const traj = row.trajectory ? TRAJ_CN[row.trajectory] || row.trajectory : "";
+    const clsCount = row.asset_classes?.length || 0;
+    const suffix = traj || (clsCount > 1 ? `多目标(${clsCount})` : "目标障碍物仿真");
+    return `${cName || "实拍道路"} · ${suffix}`;
+  }
+  if (row.module === "GND") {
+    const mName = row.mat ? MAT_CN[row.mat] || row.mat : row.marking_mode === "replace" ? "擦除重绘" : "标线叠加";
+    return `${cName || "道路标线"} · ${mName}`;
+  }
+  return row.job || "未命名仿真任务";
+}
+
+export function moduleFeatureSummary(t: TaskRow): string {
+  if (t.module === "TSR") {
+    if (t.dataset) return `配额模板 · ${t.dataset}`;
+    if (t.pin_class) return `指定 · ${t.pin_class}`;
+    return "同形状自动匹配";
+  }
+  if (t.module === "OBJ") {
+    const classes = t.asset_classes?.length ? Array.from(new Set(t.asset_classes)).join("/") : "3D目标";
+    const traj = t.trajectory ? TRAJ_CN[t.trajectory] || t.trajectory : "默认轨迹";
+    return `${classes} · ${traj}`;
+  }
+  if (t.module === "GND") {
+    const mat = t.mat ? MAT_CN[t.mat] || t.mat : t.marking_mode === "replace" ? "擦除重绘" : "保留叠加";
+    const lanes = t.lanes ? `${t.lanes}车道` : "";
+    return [mat, lanes].filter(Boolean).join(" · ") || "世界系标线重绘";
+  }
+  return "—";
+}
+
+let fetchSeq = 0;
+let detailAbort: AbortController | null = null;
 
 export const useTasksStore = defineStore("tasks", {
   state: () => ({
     tasks: [] as TaskRow[],
+    taskMeta: {} as Record<string, { name?: string; archived?: boolean }>,
     details: {} as Record<string, TaskDetail>,
     detailLoading: false,
     loading: false,
+    initialized: false,
     error: "",
     lastSync: 0,
   }),
+  getters: {
+    activeQueue(state): TaskRow[] {
+      return state.tasks
+        .filter((t) => t.state === "running" || t.state === "queued")
+        .sort((a, b) => {
+          if (a.state !== b.state) return a.state === "running" ? -1 : 1;
+          return (a.created || 0) - (b.created || 0);
+        });
+    },
+    activeCount(): number {
+      return this.activeQueue.length;
+    },
+  },
   actions: {
-    async fetchAll() {
-      this.loading = true;
+    async fetchAll(silent = false) {
+      const seq = ++fetchSeq;
+      if (!silent && !this.initialized) this.loading = true;
       this.error = "";
       try {
         const [summaryRes, tsrRes] = await Promise.all([
           fetch("/api/tasks/summary", { cache: "no-store" }),
           fetch("/api/tsr/job_list", { cache: "no-store" }),
         ]);
+        if (seq !== fetchSeq) return;
         const summary = await summaryRes.json();
         const tsr = await tsrRes.json();
-        const rows: TaskRow[] = [];
+        const metaMap: Record<string, { name?: string; archived?: boolean }> = summary?.task_meta || this.taskMeta || {};
+        this.taskMeta = metaMap;
+
+        // Build lookup of verified completed TSR output folders so stale failed status never hides real output
+        const tsrOutputMap = new Map<string, any>();
+        for (const j of tsr.jobs || []) {
+          if (j?.job && Number(j.n) > 0) {
+            tsrOutputMap.set(String(j.job), j);
+          }
+        }
+
+        const byJob = new Map<string, TaskRow>();
+        const upsert = (row: Omit<TaskRow, "displayName" | "customName" | "archived">) => {
+          if (!row.job) return;
+          const verifiedTsr = row.module === "TSR" ? tsrOutputMap.get(row.job) : null;
+          let state = row.state || "unknown";
+          let frames = Number(row.frames) || 0;
+          let done = Number(row.done) || 0;
+          let n = Number(row.n) || 0;
+          let source = row.source || "";
+          let error = row.error || "";
+
+          if (verifiedTsr && (state === "failed" || n === 0)) {
+            state = "done";
+            frames = frames || Number(verifiedTsr.n) || 0;
+            done = frames;
+            n = Number(verifiedTsr.n) || n;
+            source = source || verifiedTsr.source || "";
+            error = "";
+          }
+
+          const custom = metaMap[row.job];
+          const existing = byJob.get(row.job);
+          const merged: TaskRow = {
+            ...(existing || {}),
+            ...row,
+            state,
+            frames,
+            done,
+            n,
+            source: source || existing?.source || "",
+            country: (row.country || existing?.country || (row.job.match(/^([A-Z]{2})_/)?.[1] ?? "")).toUpperCase(),
+            error,
+            customName: custom?.name || "",
+            archived: Boolean(custom?.archived),
+            displayName: "",
+          };
+          merged.displayName = merged.customName || buildDefaultTaskName(merged);
+          byJob.set(row.job, merged);
+        };
+
         const manual = summary?.manual || {};
         const clip = summary?.clip || {};
-        for (const mod of ["obj", "gnd", "tsr"]) {
+        for (const mod of ["obj", "gnd", "tsr"] as const) {
+          const modUp = mod.toUpperCase() as "TSR" | "OBJ" | "GND";
           for (const t of clip[mod] || []) {
-            rows.push({
+            upsert({
               job: t.job,
-              module: String(t.module || mod).toUpperCase(),
-              state: t.state,
-              created: t.created,
-              frames: t.frames,
-              done: t.done,
-              n: t.output_count ?? t.done ?? 0,
-              source: t.source,
-              country: t.country,
-              error: t.error,
+              module: (String(t.module || modUp).toUpperCase() as "TSR" | "OBJ" | "GND"),
+              state: t.state || "unknown",
+              created: Number(t.created) || 0,
+              elapsed: t.elapsed ?? null,
+              frames: Number(t.frames) || 0,
+              done: Number(t.done) || 0,
+              n: Number(t.output_count ?? t.done ?? 0),
+              source: t.source || "",
+              country: t.country || "",
+              error: t.error || "",
               versions: t.versions,
+              dataset: t.dataset || "",
+              pin_class: t.pin_class || "",
+              trajectory: t.trajectory || "",
+              asset_classes: t.asset_classes || [],
+              mat: t.mat || "",
+              lanes: t.lanes,
+              marking_mode: t.mode || "",
+              auto_qc_rate: t.auto_qc_rate ?? null,
+              quota_gap: t.quota_gap ?? null,
+              training_eligible: t.training_eligible ?? null,
+              parent_job: t.parent_job || "",
             });
           }
           for (const r of manual[mod] || []) {
-            rows.push({
+            const p = r.params || {};
+            upsert({
               job: r.id,
-              module: String(r.kind || mod).toUpperCase(),
-              state: r.state,
-              created: r.t0,
-              frames: r.total || 0,
-              done: r.n || 0,
-              n: r.n || 0,
-              source: r.source,
-              country: r.country,
-              error: r.err,
+              module: (String(r.kind || modUp).toUpperCase() as "TSR" | "OBJ" | "GND"),
+              state: r.state || "unknown",
+              created: Number(r.t0) || 0,
+              elapsed: r.t1 && r.t0 ? Math.max(0, Number(r.t1) - Number(r.t0)) : null,
+              frames: Number(r.total) || 0,
+              done: Number(r.n) || 0,
+              n: Number(r.n) || 0,
+              source: r.source || "",
+              country: r.country || "",
+              error: r.err || "",
               versions: r.versions,
+              trajectory: p.trajectory_mode || "",
+              asset_classes: p.cls ? [p.cls] : [],
+              mat: p.mat || "",
+              lanes: p.lanes,
+              marking_mode: p.marking_mode || "",
             });
           }
         }
-        const seen = new Set(rows.map((r) => r.job));
-        for (const q of summary.quota || []) {
-          if (!q.job || seen.has(q.job)) continue;
-          rows.push({
+
+        for (const q of summary?.quota || []) {
+          if (!q.job) continue;
+          upsert({
             job: q.job,
             module: "TSR",
-            state: q.state,
-            created: q.created,
-            frames: q.frames || 0,
-            done: 0,
-            n: q.output_count || 0,
+            state: q.state || "unknown",
+            created: Number(q.created) || 0,
+            frames: Number(q.frames) || 0,
+            done: q.state === "done" ? Number(q.frames) || 0 : 0,
+            n: Number(q.output_count) || 0,
             source: q.source || "",
             country: q.country || "FI",
             error: q.error || "",
+            dataset: q.dataset || "",
+            auto_qc_rate: q.auto_qc_rate ?? null,
+            quota_gap: q.quota_gap ?? null,
             parent_job: q.parent_job || "",
+            phase: q.phase,
+            step: q.step,
           });
-          seen.add(q.job);
         }
+
         for (const j of tsr.jobs || []) {
-          if (seen.has(j.job)) continue;
-          rows.push({
+          if (!j.job || byJob.has(j.job)) continue;
+          upsert({
             job: j.job,
-            module: String(j.module || "TSR").toUpperCase(),
+            module: (String(j.module || "TSR").toUpperCase() as "TSR" | "OBJ" | "GND"),
             state: "done",
-            created: j.mtime,
-            frames: j.n || 0,
-            done: j.n || 0,
-            n: j.n || 0,
-            source: j.source,
+            created: Number(j.mtime) || 0,
+            frames: Number(j.n) || 0,
+            done: Number(j.n) || 0,
+            n: Number(j.n) || 0,
+            source: j.source || j.path || "",
             country: "",
           });
         }
-        this.tasks = rows.sort((a, b) => (b.created || 0) - (a.created || 0));
+
+        this.tasks = Array.from(byJob.values()).sort((a, b) => (b.created || 0) - (a.created || 0));
         this.lastSync = Date.now();
+        this.initialized = true;
       } catch (e) {
-        this.error = String(e);
+        this.error = String((e as Error).message || e);
       } finally {
         this.loading = false;
       }
     },
+
     async fetchDetail(job: string, force = false) {
+      if (!job) return null;
       if (!force && this.details[job]) return this.details[job];
-      if (force) delete this.details[job];
+      if (detailAbort) detailAbort.abort();
+      detailAbort = new AbortController();
       this.detailLoading = true;
       try {
-        let url = "";
-        if (/^(objtask_|gndtask_)/i.test(job)) {
-          url = `/api/taskclip/status?job=${encodeURIComponent(job)}`;
-        } else if (/^(obj_|gnd_)/i.test(job)) {
-          url = `/api/render/job?id=${encodeURIComponent(job)}`;
-        } else {
-          url = `/api/tsr/job_detail?job=${encodeURIComponent(job)}`;
-        }
-        const r = await fetch(url, { cache: "no-store" });
+        // Unified: try /api/tsr/job_detail first (supports walk_*, /data/render_hybrid/*), fallback to taskclip/render status
+        let data: TaskDetail | null = null;
+        const primaryUrl = `/api/tsr/job_detail?job=${encodeURIComponent(job)}`;
+        const r = await fetch(primaryUrl, { cache: "no-store", signal: detailAbort.signal });
         if (r.ok) {
-          const data = (await r.json()) as TaskDetail;
+          data = (await r.json()) as TaskDetail;
+        } else if (/^(objtask_|gndtask_)/i.test(job)) {
+          const r2 = await fetch(`/api/taskclip/status?job=${encodeURIComponent(job)}`, {
+            cache: "no-store",
+            signal: detailAbort.signal,
+          });
+          if (r2.ok) data = (await r2.json()) as TaskDetail;
+        } else if (/^(obj_|gnd_)/i.test(job)) {
+          const r2 = await fetch(`/api/render/job?id=${encodeURIComponent(job)}`, {
+            cache: "no-store",
+            signal: detailAbort.signal,
+          });
+          if (r2.ok) data = (await r2.json()) as TaskDetail;
+        }
+        if (data) {
           this.details[job] = data;
           return data;
         }
-      } catch (e) {
-        this.error = String(e);
+      } catch (e: any) {
+        if (e?.name !== "AbortError") {
+          this.error = String(e);
+        }
       } finally {
         this.detailLoading = false;
       }
       return null;
+    },
+
+    async updateTaskMeta(job: string, patch: { name?: string; archived?: boolean }) {
+      const r = await fetch("/api/v2/task_meta", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job, ...patch }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || "保存失败");
+      this.taskMeta[job] = d.record;
+      const row = this.tasks.find((t) => t.job === job);
+      if (row) {
+        if (patch.name !== undefined) {
+          row.customName = d.record.name || "";
+          row.displayName = row.customName || buildDefaultTaskName(row);
+        }
+        if (patch.archived !== undefined) {
+          row.archived = Boolean(d.record.archived);
+        }
+      }
     },
   },
 });
