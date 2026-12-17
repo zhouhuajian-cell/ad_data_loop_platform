@@ -114,6 +114,14 @@ def main():
     check(code == 200 and b"/v2/assets/" in body, "V2 SPA history fallback = 200")
     code, body, _ = fetch(base + "/v2/results/FI_20261216_ACTUAL_950")
     check(code == 200 and b"/v2/assets/" in body, "V2 result viewer fallback = 200")
+    code, body, _ = fetch(base + "/v2/workbench")
+    check(code == 200 and b"/v2/assets/" in body, "V2 workbench fallback = 200")
+    quote = __import__("urllib.parse", fromlist=["quote"]).quote
+    sample_path = "/mnt/to_label_new/05_tlts/待送标/result/芬兰(FI)-已仿真/day_2212"
+    code, body, _ = fetch(base + "/api/tsr/path_info?path=" + quote(sample_path))
+    info = json.loads(body.decode("utf-8")) if code == 200 else {}
+    check(code == 200 and info.get("ok") is True and info.get("country") == "FI",
+          "TSR path check returns country/count")
     code, body, _ = fetch(base + "/legacy/")
     check(code == 200 and b"PerceptionSim" in body, "legacy fallback redirect resolves to old page")
 

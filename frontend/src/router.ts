@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import TaskCenterView from "./views/TaskCenterView.vue";
 import ResultView from "./views/ResultView.vue";
+import WorkbenchView from "./views/WorkbenchView.vue";
 
 export default createRouter({
   history: createWebHistory("/v2/"),
@@ -8,5 +9,6 @@ export default createRouter({
     { path: "/", redirect: "/tasks" },
     { path: "/tasks", name: "tasks", component: TaskCenterView },
     { path: "/results/:job", name: "result", component: ResultView },
+    { path: "/workbench", name: "workbench", component: WorkbenchView },
   ],
 });

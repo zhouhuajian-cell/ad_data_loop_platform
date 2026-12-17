@@ -1474,6 +1474,31 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {'ok': True, 'manual': manual, 'clip': clip})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
+        if u.path == '/api/tsr/path_info':
+            # WORKBENCH-PATH-CHECK: lightweight TSR source scan (no VLM, no job).
+            try:
+                import re as _re
+                path = normalize_net_path((q.get("path") or [""])[0].strip())
+                if not path:
+                    return self._send(400, {"ok": False, "error": "missing path"})
+                rp = os.path.realpath(path)
+                if not (rp == "/mnt" or rp.startswith("/mnt/") or rp == "/data" or rp.startswith("/data/")):
+                    return self._send(400, {"ok": False, "error": "only /mnt or /data paths are allowed"})
+                if not os.path.isdir(rp):
+                    return self._send(404, {"ok": False, "error": "目录不存在"})
+                images = 0
+                for base, _dirs, files in os.walk(rp):
+                    for name in files:
+                        if name.lower().endswith((".jpg", ".jpeg", ".png")):
+                            images += 1
+                    if images > 20000:
+                        break
+                m = _re.search(r"[（(]([A-Z]{2})[）)]", rp)
+                country = m.group(1) if m else ""
+                return self._send(200, {"ok": True, "path": rp, "images": images,
+                                        "country": country, "dir_name": os.path.basename(rp)})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == '/api/platform/versions':
             try:
                 with open('/opt/ue5_synth/dashboard/release_versions.json',encoding='utf8') as f: data=json.load(f)
