@@ -1393,6 +1393,8 @@ _TSR_CAP_LOCK = threading.Lock()
 _TSR_CAP_CACHE = {}
 _REVIEW_LOCK = threading.Lock()
 _REVIEW_DIR = "/data/avsynth/state/task_reviews"
+_ASSET_META_LOCK = threading.Lock()
+_ASSET_META_CACHE = {}
 
 
 def _tsr_slot_capacity(roots, ttl=120.0):
@@ -3921,6 +3923,70 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             if not target or not os.path.isfile(target):
                 return self._send(404, {"error": "asset not found"})
             return self._send_image(max_w=140)(target)
+
+        if u.path == "/api/tsr/library_meta":
+            try:
+                country = (q.get("country") or [""])[0].strip()
+                if not re.fullmatch(r"[A-Z]{2}", country):
+                    return self._send(400, {"ok": False, "error": "invalid country"})
+                root = load_config().get("tsr_library") or DEFAULT_TSR_LIBRARY
+                cdir = os.path.join(root, _tsr_slug(country))
+                if not os.path.isdir(cdir):
+                    return self._send(404, {"ok": False, "error": "country library not found"})
+                idx_path = os.path.join(TOOLS_DIR, "asset_index.json")
+                man_path = os.path.join(TOOLS_DIR, "..", "datasets", "tsr_alpha_import_manifest.json")
+                with _ASSET_META_LOCK:
+                    key = (idx_path, man_path)
+                    now = time.time()
+                    hit = _ASSET_META_CACHE.get(key)
+                    if hit and now - hit[0] < 300:
+                        idx_map, share_targets = hit[1], hit[2]
+                    else:
+                        idx_map = {}
+                        try:
+                            for a in json.load(open(idx_path, encoding="utf-8")).get("assets", []):
+                                idx_map[a.get("path")] = a
+                        except Exception:
+                            pass
+                        share_targets = set()
+                        try:
+                            for m in json.load(open(man_path, encoding="utf-8")):
+                                if m.get("target"):
+                                    share_targets.add(m["target"])
+                        except Exception:
+                            pass
+                        _ASSET_META_CACHE[key] = (now, idx_map, share_targets)
+                groups = {}
+                for fn in sorted(os.listdir(cdir)):
+                    if not fn.lower().endswith((".png", ".jpg", ".jpeg")):
+                        continue
+                    base = os.path.splitext(fn)[0]
+                    cls = base.split("_v")[0]
+                    rel = country + "/" + fn
+                    rec = idx_map.get(rel, {})
+                    g = groups.setdefault(cls, {"class": cls, "count": 0,
+                                                "shapes": {}, "colors": {},
+                                                "sources": {}})
+                    g["count"] += 1
+                    sh = rec.get("shape") or "unknown"
+                    co = rec.get("color_type") or "unknown"
+                    g["shapes"][sh] = g["shapes"].get(sh, 0) + 1
+                    g["colors"][co] = g["colors"].get(co, 0) + 1
+                    src = "share_alpha" if rel in share_targets else "platform"
+                    g["sources"][src] = g["sources"].get(src, 0) + 1
+                out = []
+                for cls, g in sorted(groups.items()):
+                    top = lambda d: max(d, key=d.get) if d else "unknown"
+                    out.append({
+                        "class": cls, "count": g["count"],
+                        "shape": top(g["shapes"]), "color_type": top(g["colors"]),
+                        "source": top(g["sources"]),
+                        "lifecycle": "unrated", "verified": False,
+                    })
+                return self._send(200, {"ok": True, "country": country,
+                                        "classes": out, "total": sum(x["count"] for x in out)})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
         # [TSR-API] 某类别的全部素材（小图列表用）
         if u.path == "/api/tsr/library/class":

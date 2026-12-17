@@ -120,6 +120,10 @@ def main():
     check(code == 200 and b"/v2/assets/" in body, "V2 quality report fallback = 200")
     code, body, _ = fetch(base + "/v2/library")
     check(code == 200 and b"/v2/assets/" in body, "V2 asset library fallback = 200")
+    code, body, _ = fetch(base + "/api/tsr/library_meta?country=FI")
+    md = json.loads(body.decode("utf-8")) if code == 200 else {}
+    check(code == 200 and md.get("ok") is True and len(md.get("classes") or []) > 0,
+          "TSR asset metadata API ok")
     quote = __import__("urllib.parse", fromlist=["quote"]).quote
     sample_path = "/mnt/to_label_new/05_tlts/待送标/result/芬兰(FI)-已仿真/day_2212"
     code, body, _ = fetch(base + "/api/tsr/path_info?path=" + quote(sample_path))
