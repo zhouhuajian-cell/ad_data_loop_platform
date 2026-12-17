@@ -824,6 +824,18 @@ def start_clean_async(params, mode="mining"):
                 init_payload["pool_id"] = pool_id
                 init_payload["state"] = "done"
                 _write_pool_atomic(manifest_path, init_payload)
+
+            # Default pipeline for TSR cleaning: automatically run dedicated tsr_sign.pt detector
+            if module == "TSR" and params.get("auto_tsr_detect", True):
+                import subprocess
+                py_bin = "/opt/ad_mining/venv/bin/python"
+                if not os.path.isfile(py_bin):
+                    py_bin = "python3"
+                script = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tsr_detect_pool.py"))
+                cmd = [py_bin, script, "--manifest", manifest_path, "--conf", "0.25"]
+                if params.get("require_tsr", False):
+                    cmd.append("--filter-empty")
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as exc:
             init_payload["state"] = "failed"
             init_payload["error"] = str(exc)[:300]
