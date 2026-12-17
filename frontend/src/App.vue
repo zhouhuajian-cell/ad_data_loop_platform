@@ -35,6 +35,7 @@ function onGlobalKey(ev: KeyboardEvent) {
 }
 
 const primaryNav = [
+  { key: "cleaning", label: "数据清洗", icon: "filter", to: "/cleaning" },
   { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
   { key: "tasks", label: "任务中心", icon: "tasks", to: "/tasks", badge: true },
   { key: "delivery", label: "数据交付", icon: "delivery", to: "/delivery" },
@@ -104,8 +105,8 @@ onUnmounted(() => {
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark">◈</span>
-        <strong>PerceptionSim</strong>
-        <span class="brand-sub">感知仿真平台</span>
+        <strong>数据闭环管理平台</strong>
+        <span class="brand-sub">PerceptionSim 2.0</span>
       </div>
 
       <div class="top-actions">

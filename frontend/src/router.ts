@@ -6,6 +6,11 @@ export default createRouter({
   history: createWebHistory("/v2/"),
   routes: [
     { path: "/", redirect: "/workbench" },
+    {
+      path: "/cleaning",
+      name: "cleaning",
+      component: () => import("./views/DataCleaningView.vue"),
+    },
     { path: "/workbench", name: "workbench", component: WorkbenchView },
     { path: "/tasks", name: "tasks", component: TaskCenterView },
     {

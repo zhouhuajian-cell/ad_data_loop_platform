@@ -2075,6 +2075,30 @@ class H(BaseHTTPRequestHandler):
                                         "country": country, "dir_name": os.path.basename(rp)})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/mining/projects":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                force = (qs.get("force", ["0"])[0] in ("1", "true"))
+                return self._send(200, _mb.list_projects(force=force))
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/mining/pools":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                return self._send(200, _mb.list_clean_pools())
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/mining/pool":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                pid = (qs.get("id", [""])[0] or "").strip()
+                res = _mb.get_clean_pool(pid)
+                return self._send(200 if res.get("ok") else 404, res)
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == "/api/tsr/quota_templates":
             # WORKBENCH-QUOTA-TEMPLATES: expose existing strict quota configs
             # (FI_STRICT_20x50 / FI_STRICT_950 etc.) to the V2 workbench.
@@ -6943,6 +6967,27 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     json.dump(data, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
                     os.replace(tmp, _TASK_META_PATH)
                 return self._send(200, {"ok": True, "job": job, "record": cur})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/mining/clean":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                body = self._body() if not isinstance(p, dict) else p
+                res = _mb.run_clean_pool(body or {})
+                return self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/mining/pool/delete":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                body = self._body() if not isinstance(p, dict) else p
+                pid = str((body or {}).get("pool_id") or "").strip()
+                res = _mb.delete_clean_pool(pid)
+                return self._send(200 if res.get("ok") else 400, res)
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 

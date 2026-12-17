@@ -12174,6 +12174,7 @@ const _sfc_main$4 = defineComponent({
             }
         }
         const primaryNav = [
+            { key: "cleaning", label: "数据清洗", icon: "filter", to: "/cleaning" },
             { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
             { key: "tasks", label: "任务中心", icon: "tasks", to: "/tasks", badge: true },
             { key: "delivery", label: "数据交付", icon: "delivery", to: "/delivery" },
@@ -12243,8 +12244,8 @@ const _sfc_main$4 = defineComponent({
                 createBaseVNode("header", _hoisted_2$4, [
                     _cache[11] || (_cache[11] = createBaseVNode("div", { class: "brand" }, [
                         createBaseVNode("span", { class: "brand-mark" }, "◈"),
-                        createBaseVNode("strong", null, "PerceptionSim"),
-                        createBaseVNode("span", { class: "brand-sub" }, "感知仿真平台")
+                        createBaseVNode("strong", null, "数据闭环管理平台"),
+                        createBaseVNode("span", { class: "brand-sub" }, "PerceptionSim 2.0")
                     ], -1)),
                     createBaseVNode("div", _hoisted_3$3, [
                         createBaseVNode("button", {
@@ -17361,41 +17362,46 @@ var router = createRouter({
     history: createWebHistory("/v2/"),
     routes: [
         { path: "/", redirect: "/workbench" },
+        {
+            path: "/cleaning",
+            name: "cleaning",
+            component: () => import('./DataCleaningView-CPD2gZdM.js'),
+        },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-BvUZhppm.js'),
+            component: () => import('./DeliveryView-DOk9bnxt.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-Cn4OUEyF.js'),
+            component: () => import('./AssetLibraryView-B1oYKewc.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-BfSEllDo.js'),
+            component: () => import('./AssetStudioView-CupatXO3.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-BsjE-sEb.js'),
+            component: () => import('./SystemSettingsView-BvMxHvvJ.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-4E5YZKvD.js'),
+            component: () => import('./ResultView-DUAUxCcp.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-CTlCjfwh.js'),
+            component: () => import('./QualityReportView-xzbILXc1.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { onUnmounted as A, vModelSelect as B, createStaticVNode as C, useRouter as D, _sfc_main$2 as E, Fragment as F, readableTsrCategory as G, readableObjGroup as H, createBlock as I, withKeys as J, vModelCheckbox as K, buildDefaultTaskName as L, nextTick as M, _sfc_main$7 as _, useTasksStore as a, createBaseVNode as b, createElementBlock as c, defineComponent as d, createVNode as e, createTextVNode as f, withDirectives as g, createCommentVNode as h, withCtx as i, ref as j, computed as k, useRoute as l, resolveComponent as m, normalizeClass as n, onMounted as o, openBlock as p, _sfc_main$8 as q, renderList as r, withModifiers as s, toDisplayString as t, useUiStore as u, vModelText as v, watch as w, normalizeStyle as x, unref as y, useAssetsStore as z };
+export { withModifiers as A, normalizeStyle as B, unref as C, useAssetsStore as D, onUnmounted as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, createBlock as J, withKeys as K, buildDefaultTaskName as L, nextTick as M, _sfc_main$8 as _, createBaseVNode as a, createTextVNode as b, createElementBlock as c, defineComponent as d, createVNode as e, createCommentVNode as f, createStaticVNode as g, vModelText as h, vModelCheckbox as i, ref as j, computed as k, useRouter as l, openBlock as m, normalizeClass as n, onMounted as o, useTasksStore as p, watch as q, renderList as r, withCtx as s, toDisplayString as t, useUiStore as u, vModelSelect as v, withDirectives as w, _sfc_main$7 as x, useRoute as y, resolveComponent as z };

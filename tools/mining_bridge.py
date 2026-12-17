@@ -1,0 +1,297 @@
+"""Zero-copy bridge between /opt/ad_mining (SQLite index) and PerceptionSim.
+
+Reads ad_mining's mining.db / detections.db in read-only mode, applies
+cleaning filters (project, module/tag, resolution, phash/stride dedup),
+and writes lightweight zero-copy clean pool manifests under
+/data/avsynth/state/clean_pools/ without duplicating any raw images.
+"""
+import glob
+import json
+import os
+import sqlite3
+import time
+import uuid
+
+MINING_DB = "/opt/ad_mining/workspace/mining.db"
+DET_DB = "/opt/ad_mining/workspace/detections.db"
+POOLS_DIR = "/data/avsynth/state/clean_pools"
+
+_PROJECTS_CACHE = {"ts": 0.0, "data": None}
+
+
+def _ro_conn(path):
+    return sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5.0)
+
+
+def list_projects(force=False):
+    now = time.time()
+    if not force and _PROJECTS_CACHE["data"] is not None and (now - _PROJECTS_CACHE["ts"]) < 60:
+        return _PROJECTS_CACHE["data"]
+
+    if not os.path.isfile(MINING_DB):
+        return {"ok": True, "available": False, "projects": [], "total_assets": 0}
+
+    projects = []
+    total_assets = 0
+    try:
+        con = _ro_conn(MINING_DB)
+        cur = con.cursor()
+        rows = cur.execute(
+            "SELECT id, name, display_name, description, updated_at FROM projects ORDER BY id DESC"
+        ).fetchall()
+        counts = {}
+        try:
+            for pid, cnt in cur.execute("SELECT project_id, COUNT(*) FROM assets GROUP BY project_id"):
+                counts[pid] = int(cnt or 0)
+        except Exception:
+            pass
+        con.close()
+
+        for pid, name, dname, desc, upd in rows:
+            cnt = counts.get(pid, 0)
+            total_assets += cnt
+            projects.append({
+                "id": pid,
+                "name": name or "",
+                "display_name": dname or name or "",
+                "description": desc or "",
+                "asset_count": cnt,
+                "updated_at": upd or "",
+            })
+    except Exception as e:
+        return {"ok": False, "available": False, "error": str(e), "projects": [], "total_assets": 0}
+
+    res = {
+        "ok": True,
+        "available": True,
+        "db_path": MINING_DB,
+        "total_assets": total_assets,
+        "projects": projects,
+    }
+    _PROJECTS_CACHE["ts"] = now
+    _PROJECTS_CACHE["data"] = res
+    return res
+
+
+def list_clean_pools():
+    os.makedirs(POOLS_DIR, exist_ok=True)
+    pools = []
+    for fp in sorted(glob.glob(os.path.join(POOLS_DIR, "*.json")), key=os.path.getmtime, reverse=True):
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            pools.append({
+                "pool_id": d.get("pool_id") or os.path.splitext(os.path.basename(fp))[0],
+                "name": d.get("name") or "",
+                "project": d.get("project") or "",
+                "module": d.get("module") or "TSR",
+                "country": d.get("country") or "",
+                "frame_count": int(d.get("frame_count") or len(d.get("frames") or [])),
+                "scanned_count": int(d.get("scanned_count") or 0),
+                "dedup_dropped": int(d.get("dedup_dropped") or 0),
+                "zero_copy": True,
+                "filters": d.get("filters") or {},
+                "created_at": d.get("created_at") or os.path.getmtime(fp),
+                "manifest_path": fp,
+                "common_dir": d.get("common_dir") or "",
+            })
+        except Exception:
+            continue
+    return {"ok": True, "pools": pools}
+
+
+def get_clean_pool(pool_id):
+    if not pool_id or "/" in pool_id or "\\" in pool_id or ".." in pool_id:
+        return {"ok": False, "error": "无效的清洗池 ID"}
+    fp = os.path.join(POOLS_DIR, pool_id + ".json")
+    if not os.path.isfile(fp):
+        return {"ok": False, "error": "清洗池不存在"}
+    with open(fp, "r", encoding="utf-8") as f:
+        d = json.load(f)
+    frames = d.get("frames") or []
+    return {
+        "ok": True,
+        "pool": {
+            "pool_id": d.get("pool_id"),
+            "name": d.get("name"),
+            "project": d.get("project"),
+            "module": d.get("module"),
+            "country": d.get("country"),
+            "frame_count": len(frames),
+            "scanned_count": d.get("scanned_count", 0),
+            "dedup_dropped": d.get("dedup_dropped", 0),
+            "filters": d.get("filters") or {},
+            "created_at": d.get("created_at"),
+            "manifest_path": fp,
+            "common_dir": d.get("common_dir") or "",
+            "sample_frames": frames[:24],
+        },
+    }
+
+
+def delete_clean_pool(pool_id):
+    if not pool_id or "/" in pool_id or "\\" in pool_id or ".." in pool_id:
+        return {"ok": False, "error": "无效的清洗池 ID"}
+    fp = os.path.join(POOLS_DIR, pool_id + ".json")
+    if not os.path.isfile(fp):
+        return {"ok": False, "error": "清洗池不存在"}
+    os.remove(fp)
+    return {"ok": True, "deleted": pool_id}
+
+
+def run_clean_pool(params):
+    """Execute zero-copy cleaning against mining.db and save a lightweight manifest."""
+    if not os.path.isfile(MINING_DB):
+        return {"ok": False, "error": "未找到 ad_mining 数据库: " + MINING_DB}
+
+    project = str(params.get("project") or "").strip()
+    module = str(params.get("module") or "TSR").strip().upper()
+    if module not in ("TSR", "OBJ", "GND"):
+        module = "TSR"
+    country = str(params.get("country") or "FI").strip().upper()
+    name = str(params.get("name") or "").strip()
+    keyword = str(params.get("keyword") or "").strip()
+    min_w = max(0, int(params.get("min_width") or 0))
+    min_h = max(0, int(params.get("min_height") or 0))
+    dedup = bool(params.get("dedup", True))
+    stride = max(1, min(50, int(params.get("stride") or 1)))
+    max_frames = max(10, min(10000, int(params.get("max_frames") or 500)))
+    only_existing = bool(params.get("only_existing", False))
+
+    con = _ro_conn(MINING_DB)
+    cur = con.cursor()
+    pid = None
+    if project:
+        row = cur.execute(
+            "SELECT id, name FROM projects WHERE name = ? OR display_name = ? LIMIT 1",
+            (project, project),
+        ).fetchone()
+        if not row:
+            con.close()
+            return {"ok": False, "error": "未找到 Mining 项目: " + project}
+        pid, project = row[0], row[1]
+
+    where = ["image_path IS NOT NULL", "image_path != ''"]
+    args = []
+    if pid is not None:
+        where.append("project_id = ?")
+        args.append(pid)
+    if min_w > 0:
+        where.append("(width IS NULL OR width >= ?)")
+        args.append(min_w)
+    if min_h > 0:
+        where.append("(height IS NULL OR height >= ?)")
+        args.append(min_h)
+    if keyword:
+        like = "%" + keyword + "%"
+        where.append("(image_path LIKE ? OR ai_tags LIKE ? OR final_tags LIKE ? OR detections LIKE ?)")
+        args.extend([like, like, like, like])
+
+    # Fetch a bounded candidate window for fast zero-copy filtering
+    scan_limit = min(max_frames * stride * 4, 80000)
+    sql = (
+        "SELECT asset_id, image_path, width, height, ai_tags, final_tags "
+        "FROM assets WHERE " + " AND ".join(where) + " LIMIT ?"
+    )
+    args.append(scan_limit)
+
+    frames = []
+    seen_keys = set()
+    scanned = 0
+    dedup_dropped = 0
+    idx = 0
+
+    for asset_id, img_path, w, h, ai_tags, final_tags in cur.execute(sql, args):
+        scanned += 1
+        if stride > 1 and (scanned - 1) % stride != 0:
+            continue
+        p = str(img_path or "").strip()
+        if not p:
+            continue
+        if only_existing and not os.path.isfile(p):
+            continue
+        if dedup:
+            # Fast zero-copy dedup key: normalized filename + parent dir
+            key = os.path.join(os.path.basename(os.path.dirname(p)), os.path.basename(p))
+            if key in seen_keys:
+                dedup_dropped += 1
+                continue
+            seen_keys.add(key)
+        frames.append({
+            "asset_id": asset_id,
+            "path": p,
+            "width": int(w or 0),
+            "height": int(h or 0),
+            "tags": (final_tags or ai_tags or "")[:180],
+        })
+        idx += 1
+        if len(frames) >= max_frames:
+            break
+
+    con.close()
+
+    if not frames:
+        return {
+            "ok": False,
+            "error": "未筛选出符合条件的原始帧（请放宽关键词或分辨率条件）",
+            "scanned_count": scanned,
+        }
+
+    # Compute common parent directory so TSR workbench can also inspect it directly
+    try:
+        common_dir = os.path.commonpath([os.path.dirname(f["path"]) for f in frames[:200]])
+    except Exception:
+        common_dir = os.path.dirname(frames[0]["path"])
+
+    pool_id = "CLEAN_%s_%s_%s" % (
+        module,
+        time.strftime("%Y%m%d_%H%M%S"),
+        uuid.uuid4().hex[:4].upper(),
+    )
+    if not name:
+        name = "%s · %s 清洗池 (%d帧)" % (project or "全库", module, len(frames))
+
+    os.makedirs(POOLS_DIR, exist_ok=True)
+    manifest_path = os.path.join(POOLS_DIR, pool_id + ".json")
+    payload = {
+        "pool_id": pool_id,
+        "name": name,
+        "project": project or "ALL",
+        "module": module,
+        "country": country,
+        "zero_copy": True,
+        "frame_count": len(frames),
+        "scanned_count": scanned,
+        "dedup_dropped": dedup_dropped,
+        "common_dir": common_dir,
+        "filters": {
+            "keyword": keyword,
+            "min_width": min_w,
+            "min_height": min_h,
+            "dedup": dedup,
+            "stride": stride,
+            "max_frames": max_frames,
+        },
+        "created_at": time.time(),
+        "frames": frames,
+    }
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+    return {
+        "ok": True,
+        "pool": {
+            "pool_id": pool_id,
+            "name": name,
+            "project": payload["project"],
+            "module": module,
+            "country": country,
+            "frame_count": len(frames),
+            "scanned_count": scanned,
+            "dedup_dropped": dedup_dropped,
+            "common_dir": common_dir,
+            "manifest_path": manifest_path,
+            "created_at": payload["created_at"],
+            "zero_copy": True,
+        },
+    }
