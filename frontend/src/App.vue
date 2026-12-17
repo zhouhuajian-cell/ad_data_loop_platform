@@ -1,16 +1,38 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useUiStore } from "./stores/ui";
 import { useTasksStore } from "./stores/tasks";
 import SvgIcon from "./components/SvgIcon.vue";
 import SlideDrawer from "./components/SlideDrawer.vue";
 import ToastHost from "./components/ToastHost.vue";
+import CommandPalette from "./components/CommandPalette.vue";
 
 const route = useRoute();
 const router = useRouter();
 const ui = useUiStore();
 const tasksStore = useTasksStore();
+const cmdOpen = ref(false);
+const gpuHistory = ref<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
+
+const gpuSparkPoints = computed(() => {
+  const arr = gpuHistory.value;
+  if (arr.length < 2) return "0,12 36,12";
+  return arr
+    .map((v, i) => {
+      const x = (i / (arr.length - 1)) * 36;
+      const y = 13 - Math.max(0, Math.min(100, v)) * 0.11;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+});
+
+function onGlobalKey(ev: KeyboardEvent) {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    cmdOpen.value = !cmdOpen.value;
+  }
+}
 
 const primaryNav = [
   { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
@@ -55,18 +77,24 @@ function estimateEta(t: any): string {
 let sysTimer: number | null = null;
 
 onMounted(() => {
-  ui.fetchSysInfo();
+  window.addEventListener("keydown", onGlobalKey);
+  ui.fetchSysInfo().then(() => {
+    if (ui.gpu) gpuHistory.value = [...gpuHistory.value.slice(-15), Math.round(ui.gpu.utilization)];
+  });
   ui.fetchVersions();
   tasksStore.fetchAll(true);
   sysTimer = window.setInterval(() => {
     if (!document.hidden) {
-      ui.fetchSysInfo();
+      ui.fetchSysInfo().then(() => {
+        if (ui.gpu) gpuHistory.value = [...gpuHistory.value.slice(-15), Math.round(ui.gpu.utilization)];
+      });
       tasksStore.fetchAll(true);
     }
   }, 15000) as unknown as number;
 });
 
 onUnmounted(() => {
+  window.removeEventListener("keydown", onGlobalKey);
   if (sysTimer) window.clearInterval(sysTimer);
 });
 </script>
@@ -84,6 +112,17 @@ onUnmounted(() => {
         <button
           type="button"
           class="sys-pill"
+          title="全局快捷搜索与跳转 (Ctrl+K)"
+          @click="cmdOpen = true"
+        >
+          <SvgIcon name="search" :size="13" />
+          <span class="muted">搜索任务 / 跳转</span>
+          <kbd class="cmdk-kbd">Ctrl K</kbd>
+        </button>
+
+        <button
+          type="button"
+          class="sys-pill"
           title="查看 GPU 资源与渲染任务队列"
           @click="ui.queueDrawerOpen = true"
         >
@@ -93,6 +132,9 @@ onUnmounted(() => {
           />
           <span>{{ ui.serviceOk ? "服务正常" : "连接异常" }}</span>
           <span class="muted">·</span>
+          <svg width="36" height="14" viewBox="0 0 36 14" style="display: block">
+            <polyline :points="gpuSparkPoints" fill="none" stroke="#327DF5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
           <span class="mono">{{ gpuLabel }}</span>
           <span v-if="vramLabel" class="muted mono">{{ vramLabel }}</span>
           <span v-if="tasksStore.activeCount > 0" class="badge running">
@@ -253,6 +295,7 @@ onUnmounted(() => {
       </section>
     </SlideDrawer>
 
+    <CommandPalette :open="cmdOpen" @close="cmdOpen = false" />
     <ToastHost />
   </div>
 </template>

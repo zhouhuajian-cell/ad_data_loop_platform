@@ -699,6 +699,59 @@ watch([showDiffLayer, subTab], () => {
   }
 });
 
+const exportingSnap = ref(false);
+async function exportCompareSnapshot() {
+  const it = cur.value;
+  if (!it || exportingSnap.value) return;
+  exportingSnap.value = true;
+  try {
+    const loadImg = (src: string) =>
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const im = new Image();
+        im.crossOrigin = "anonymous";
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = src;
+      });
+    const [imOrig, imSim] = await Promise.all([loadImg(displayOrigUrl(it)), loadImg(displaySimUrl(it))]);
+    const w = Math.min(1280, imSim.naturalWidth || 1280);
+    const h = Math.round(((imSim.naturalHeight || 720) / Math.max(1, imSim.naturalWidth || 1280)) * w);
+    const pad = 12;
+    const headH = 38;
+    const cvs = document.createElement("canvas");
+    cvs.width = w * 2 + pad * 3;
+    cvs.height = h + headH + pad * 2;
+    const ctx = cvs.getContext("2d");
+    if (!ctx) throw new Error("Canvas 不可用");
+    ctx.fillStyle = "#0D1117";
+    ctx.fillRect(0, 0, cvs.width, cvs.height);
+    ctx.fillStyle = "#E6EDF5";
+    ctx.font = "600 15px -apple-system, Segoe UI, Microsoft YaHei, sans-serif";
+    ctx.fillText(`PerceptionSim 2.0 · ${moduleType.value} · ${job.value} · #${index.value + 1}/${total.value} (${it.stem})`, pad, 25);
+    ctx.drawImage(imOrig, pad, headH + pad, w, h);
+    ctx.drawImage(imSim, w + pad * 2, headH + pad, w, h);
+    ctx.fillStyle = "rgba(13,17,23,0.78)";
+    ctx.fillRect(pad + 10, headH + pad + 10, 78, 24);
+    ctx.fillRect(w + pad * 2 + 10, headH + pad + 10, 78, 24);
+    ctx.fillStyle = "#F59E0B";
+    ctx.font = "600 12px sans-serif";
+    ctx.fillText("实拍原图", pad + 22, headH + pad + 26);
+    ctx.fillStyle = "#A855F7";
+    ctx.fillText("合成仿真", w + pad * 2 + 22, headH + pad + 26);
+    const url = cvs.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${job.value}_${it.stem}_compare.png`;
+    a.click();
+    cvs.width = 0;
+    ui.toast("对比图 PNG 已导出", "success");
+  } catch (e) {
+    ui.toast("导出对比图失败：" + String((e as Error).message || e), "error");
+  } finally {
+    exportingSnap.value = false;
+  }
+}
+
 watch(job, () => load());
 
 onMounted(() => {
@@ -729,6 +782,16 @@ onUnmounted(() => {
       </div>
 
       <div class="head-actions">
+        <button
+          v-if="cur"
+          type="button"
+          class="btn sm ghost"
+          :disabled="exportingSnap"
+          title="将当前帧原图与仿真图拼接导出为 PNG 汇报图"
+          @click="exportCompareSnapshot"
+        >
+          {{ exportingSnap ? "合成中…" : "导出对比图" }}
+        </button>
         <router-link class="btn sm secondary" :to="`/quality/${encodeURIComponent(job)}`">
           数据质量报告
         </router-link>
