@@ -9,6 +9,7 @@ const items = ref<any[]>([]);
 const detail = ref<any>({});
 const index = ref(0);
 const mode = ref<"compare" | "sim" | "orig">("compare");
+const showBoxes = ref(true);
 const loading = ref(true);
 const error = ref("");
 
@@ -20,6 +21,18 @@ function origUrl(it: any) {
 }
 function simUrl(it: any) {
   return `/api/tsr/result?dir=${encodeURIComponent(dir.value)}&file=${encodeURIComponent(it.composed)}&max=1920`;
+}
+function bboxStyle(b: any, it: any) {
+  if (!Array.isArray(b) || b.length !== 4) return { display: "none" };
+  const w = Number(it.width) || 1920;
+  const h = Number(it.height) || 1080;
+  const [x1, y1, x2, y2] = b.map(Number);
+  return {
+    left: `${(x1 / w) * 100}%`,
+    top: `${(y1 / h) * 100}%`,
+    width: `${Math.max(0, ((x2 - x1) / w) * 100)}%`,
+    height: `${Math.max(0, ((y2 - y1) / h) * 100)}%`,
+  };
 }
 function go(delta: number) {
   index.value = Math.max(0, Math.min(items.value.length - 1, index.value + delta));
@@ -78,6 +91,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <button :class="{ active: mode === 'sim' }" @click="mode = 'sim'">仿真图</button>
           <button :class="{ active: mode === 'orig' }" @click="mode = 'orig'">原图</button>
         </div>
+        <label class="box-toggle"><input type="checkbox" v-model="showBoxes" /> BBox 诊断</label>
         <div class="frame-ctl">
           <button @click="go(-1)" :disabled="index <= 0">上一帧</button>
           <span class="mono">{{ index + 1 }} / {{ total }}</span>
@@ -92,11 +106,27 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <div class="viewer-grid" :class="{ single: mode !== 'compare' }">
         <figure v-if="mode !== 'sim'" class="frame-card">
           <figcaption>原图 · {{ cur.stem }}</figcaption>
-          <img :src="origUrl(cur)" alt="原图" />
+          <div class="img-stage">
+            <img :src="origUrl(cur)" alt="原图" />
+            <template v-if="showBoxes">
+              <div v-for="(o, i) in (cur.objects || [])" :key="'o' + i" class="bbox real"
+                   :style="bboxStyle(o.source_bbox, cur)">
+                <span>原 {{ o.orig_class || o.detected_as || o.source_class || 'sign' }}</span>
+              </div>
+            </template>
+          </div>
         </figure>
         <figure v-if="mode !== 'orig'" class="frame-card">
           <figcaption>仿真图</figcaption>
-          <img :src="simUrl(cur)" alt="仿真图" />
+          <div class="img-stage">
+            <img :src="simUrl(cur)" alt="仿真图" />
+            <template v-if="showBoxes">
+              <div v-for="(o, i) in (cur.objects || [])" :key="'s' + i" class="bbox sim"
+                   :style="bboxStyle(o.bbox || o.bbox2d, cur)">
+                <span>{{ o.class || o.cls || 'sign' }}</span>
+              </div>
+            </template>
+          </div>
         </figure>
       </div>
       <div class="frame-strip">

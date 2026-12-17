@@ -86,7 +86,13 @@ tr.selected td { background: #1b2c44; }
 .viewer-grid.single { grid-template-columns: 1fr; }
 .frame-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 .frame-card figcaption { padding: 8px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); }
+.img-stage { position: relative; background: #05090f; line-height: 0; }
 .frame-card img { display: block; width: 100%; height: auto; max-height: 72vh; object-fit: contain; background: #05090f; }
+.bbox { position: absolute; border: 2px solid; box-sizing: border-box; pointer-events: none; }
+.bbox.real { border-color: #f59e0b; color: #f59e0b; }
+.bbox.sim { border-color: #a855f7; color: #a855f7; }
+.bbox span { position: absolute; left: 0; top: -18px; font-size: 10px; line-height: 16px; background: rgba(0,0,0,.75); padding: 0 4px; white-space: nowrap; }
+.box-toggle { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
 .frame-strip { display: flex; gap: 8px; overflow-x: auto; margin-top: 12px; padding-bottom: 4px; }
 .thumb { flex: 0 0 88px; height: 56px; padding: 0; border-radius: 6px; border: 2px solid transparent; background: var(--panel); overflow: hidden; cursor: pointer; }
 .thumb.active { border-color: var(--primary); }
