@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-VERSION="1.9.0"
+VERSION="1.9.1"
 FAMILY = dict(
     rect="rect_or_square",
     rectangle="rect_or_square",
