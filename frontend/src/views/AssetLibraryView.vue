@@ -20,6 +20,7 @@ const LIFECYCLE_LABEL: Record<string, string> = {
   unrated: "未评级", pending: "待处理", corrected: "已校正",
   verified: "已验证", production: "生产可用", disabled: "已停用",
 };
+const lifecycleOptions = ["unrated", "pending", "corrected", "verified", "production", "disabled"];
 
 const currentCountry = computed(() =>
   countries.value.find((c) => c.country === activeCountry.value) || null
@@ -98,6 +99,26 @@ async function loadObjAssets() {
   } finally {
     objLoading.value = false;
   }
+}
+
+async function onLifecycleChange(item: any, ev: Event) {
+  const value = String((ev.target as HTMLSelectElement).value);
+  if (!value) return;
+  try {
+    const r = await fetch("/api/assets/lifecycle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        module: "tsr", country: activeCountry.value, class: item.class,
+        lifecycle: value, verified: value === "verified" || value === "production",
+      }),
+    });
+    const d = await r.json();
+    if (r.ok && d.ok) {
+      item.lifecycle = d.record.lifecycle;
+      item.verified = d.record.verified;
+    }
+  } catch (_) {}
 }
 
 watch(activeTab, (tab) => {
@@ -227,7 +248,10 @@ watch(activeCountry, () => {
             <strong :title="item.class">{{ item.class }}</strong>
             <span class="muted">{{ activeCountry }} · 交通标牌<template v-if="item.count"> · {{ item.count }} 个文件</template></span>
             <div class="asset-tags">
-              <span>{{ LIFECYCLE_LABEL[item.lifecycle] || "未评级" }}</span>
+              <select class="lifecycle-select" :value="item.lifecycle" title="修改生命周期会写入生产记录"
+                      @change="onLifecycleChange(item, $event)">
+                <option v-for="opt in lifecycleOptions" :key="opt" :value="opt">{{ LIFECYCLE_LABEL[opt] }}</option>
+              </select>
               <span>{{ item.verified ? "已验证" : "待验证" }}</span>
               <span v-if="item.shape && item.shape !== 'unknown'">{{ item.shape }}</span>
               <span v-if="item.source">{{ item.source === 'share_alpha' ? 'share alpha' : '平台库' }}</span>
