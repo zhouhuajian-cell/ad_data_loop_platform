@@ -2079,7 +2079,8 @@ class H(BaseHTTPRequestHandler):
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
                 from tools import mining_bridge as _mb
-                force = (qs.get("force", ["0"])[0] in ("1", "true"))
+                _q = parse_qs(u.query)
+                force = (_q.get("force", ["0"])[0] in ("1", "true"))
                 return self._send(200, _mb.list_projects(force=force))
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
@@ -2094,7 +2095,8 @@ class H(BaseHTTPRequestHandler):
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
                 from tools import mining_bridge as _mb
-                pid = (qs.get("id", [""])[0] or "").strip()
+                _q = parse_qs(u.query)
+                pid = (_q.get("id", [""])[0] or "").strip()
                 res = _mb.get_clean_pool(pid)
                 return self._send(200 if res.get("ok") else 404, res)
             except Exception as exc:
