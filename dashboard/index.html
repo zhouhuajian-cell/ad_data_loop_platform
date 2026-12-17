@@ -10929,6 +10929,11 @@ pipe = SignRealismPipeline(cfg)`;
       var cc = d.country || t.country || '';
       if (!/^[A-Z]{2}$/.test(cc)) cc = '';
       var pin = d.pin_class || '';
+      var stt = d.statuses || {};
+      var qStLabel = {unchecked:'未检查', pending_review:'待复核', passed:'通过', failed:'未通过'}[stt.quality] || '';
+      var statusTitle = '运行:' + (stt.run || 'unknown') + ' 配额:' + (stt.quota || 'unknown') +
+        ' 质量:' + (stt.quality || 'unknown') + ' 标注:' + (stt.annotation || 'unknown') +
+        ' 交付:' + (stt.delivery || 'unknown');
       var vv=t.versions||{};
       var modVer = vv[mod.toLowerCase()] || d.version || '';
       var vtitle=vv.platform?('平台 v'+vv.platform+' · '+mod+' v'+(modVer||'未记录')):(modVer?(mod+' v'+modVer):'创建时版本未记录');
@@ -10962,9 +10967,9 @@ pipe = SignRealismPipeline(cfg)`;
         '<td class="jt-pin">'+(mod === 'TSR' ? (pin || '\u4e0d\u9650') : (pin || '—'))+'</td>' +
         '<td class="jt-time">'+fd(st)+'</td>' +
         '<td class="jt-dur">'+fdu(du)+'</td>' +
-        '<td class="jt-prog"><div class="jt-bar"><i style="width:'+pc+'%;background:'+pcC+'"></i></div>' +
+        '<td class="jt-prog" title="'+htmlEsc(statusTitle)+'"><div class="jt-bar"><i style="width:'+pc+'%;background:'+pcC+'"></i></div>' +
           '<em style="color:'+pcC+'">'+(ph==='unknown'?'待获取':ph==='stopped'?'失败':ph==='scan'?'扫描中':pc+'%')+'</em>'+(ph==='stopped'?'<br><button class="jt-error" data-job="'+k+'" title="'+reasonEsc+'" style="color:#fca5a5;background:none;border:0;padding:0;cursor:pointer">失败原因</button>':'')+
-          (d.auto_qc_rate != null ? '<br><small title="自动质检通过率" style="color:#8b949e">QC '+(Math.round(d.auto_qc_rate*1000)/10).toFixed(1)+'%</small>' : '')+
+          (d.auto_qc_rate != null ? '<br><small title="自动质检通过率 / 质量状态" style="color:#8b949e">QC '+(Math.round(d.auto_qc_rate*1000)/10).toFixed(1)+'%'+(qStLabel?' · '+qStLabel:'')+'</small>' : (qStLabel?'<br><small title="质量状态" style="color:#8b949e">质量 '+qStLabel+'</small>':''))+
           (d.quota_gap ? '<br><small title="配额缺口" style="color:#f59e0b">缺口 '+d.quota_gap+'</small>' : '')+'</td>' +
         '<td class="jt-out">'+n+unit+'</td>' +
         '<td class="jt-path" data-task-copy="'+htmlEsc(path)+'" title="'+htmlEsc(path||'-')+'">'+htmlEsc(path||'-')+'</td>' +
