@@ -4,7 +4,7 @@
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
     "platform": "2.0.0",
-    "tsr": "1.9.1",
+    "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
   },
@@ -1028,6 +1028,12 @@
       "component": "tsr",
       "version": "1.9.1",
       "summary": "外扩可见羽化轮廓与三角/矩形/圆形完全外包框（不露牌边）；XML 预标注自动补全仿真后全场景未替换真实标牌框（isVirtualScene=false），保证全场景标牌无漏框"
+    },
+    {
+      "date": "2026-12-18T00:02:00+08:00",
+      "component": "tsr",
+      "version": "1.9.2",
+      "summary": "预标注框改用最小外接几何拟合（minEnclosingTriangle / minAreaRect / convexHull 6/8/4边形 / 贴边外接圆框），基于可见羽化轮廓严丝合缝外包，既不漏牌边也不过度放大"
     }
   ]
 }
