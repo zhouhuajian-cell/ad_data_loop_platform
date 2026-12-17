@@ -402,7 +402,7 @@ def project(patch, c, red, blue, asset, coords, family):
         Y,
         out,
         (erase > 0) | (soft[:, :, 0] > 0.01),
-        [round(float(bx1), 2), round(float(by1), 2), round(float(bx2), 2), round(float(by2), 2)],
+        [int(np.floor(bx1)), int(np.floor(by1)), int(np.ceil(bx2)), int(np.ceil(by2))],
         float(iou),
         points,
     )
