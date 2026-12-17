@@ -52,7 +52,7 @@ def main():
         return rc
     write("auditing", step="audit")
     rc = step("audit", [str(BASE / "tools/review_tsr_quota.py"), str(review), str(audit)])
-    if rc:
+    if rc and not (audit / "audit.json").is_file() and not any(audit.glob("*.json")):
         write("failed", step="audit", error="review_tsr_quota exit %s" % rc)
         return rc
     write("xml", step="xml")
