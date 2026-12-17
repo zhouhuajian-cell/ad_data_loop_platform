@@ -89,6 +89,9 @@ def list_clean_pools():
                 "frame_count": int(d.get("frame_count") or len(d.get("frames") or [])),
                 "scanned_count": int(d.get("scanned_count") or 0),
                 "dedup_dropped": int(d.get("dedup_dropped") or 0),
+                "dedup_ratio": float(d.get("dedup_ratio") or (round((int(d.get("dedup_dropped") or 0) / float(max(1, int(d.get("scanned_count") or 1)))) * 100.0, 1) if d.get("scanned_count") else 0.0)),
+                "quality_dropped": int(d.get("quality_dropped") or 0),
+                "quality_summary": d.get("quality_summary") or None,
                 "zero_copy": True,
                 "filters": d.get("filters") or {},
                 "created_at": d.get("created_at") or os.path.getmtime(fp),
@@ -300,31 +303,43 @@ def run_clean_pool(params):
 _STATS_CACHE = {}
 
 
+def _pixel_luma(img_path):
+    """Fast mean luminance (0..255) on a tiny thumbnail to avoid UTC timestamp mistakes."""
+    if not img_path or not os.path.isfile(img_path):
+        return None
+    try:
+        from PIL import Image
+        with Image.open(img_path) as im:
+            im = im.convert("L").resize((48, 27))
+            px = list(im.getdata())
+            if not px:
+                return None
+            return sum(px) / float(len(px))
+    except Exception:
+        return None
+
+
 def _infer_time_weather(ai_tags_raw, final_tags_raw, meta_raw, img_path):
-    """Extract time-of-day and weather from tags, metadata, or video filename."""
+    """Extract time-of-day (pixel-verified, never guessed from UTC filename) and weather."""
     text = " ".join([
         str(final_tags_raw or ""),
         str(ai_tags_raw or ""),
-        str(img_path or ""),
     ]).lower()
 
     time_tag = "未知"
-    if any(k in text for k in ("night", "夜间", "夜晚", "黑夜", "dark")):
+    if any(k in text for k in ("night", "夜间", "夜晚", "黑夜")):
         time_tag = "夜间"
-    elif any(k in text for k in ("dusk", "dawn", "黄昏", "傍晚", "黎明", "sunset")):
-        time_tag = "黄昏/黎明"
+    elif any(k in text for k in ("dusk", "dawn", "黄昏", "傍晚", "黎明")):
+        time_tag = "黄昏/阴暗"
     elif any(k in text for k in ("day", "白天", "日间", "daytime")):
         time_tag = "白天"
     else:
-        # Infer from timestamp HHMMSS in filename/metadata (e.g. _215252_ -> 21:52 -> 夜间)
-        import re
-        m = re.search(r"202\d{5}[_-](\d{2})\d{4}", str(meta_raw or "") + " " + str(img_path or ""))
-        if m:
-            hh = int(m.group(1))
-            if 6 <= hh <= 17:
+        luma = _pixel_luma(img_path)
+        if luma is not None:
+            if luma >= 82.0:
                 time_tag = "白天"
-            elif hh in (18, 19, 5):
-                time_tag = "黄昏/黎明"
+            elif luma >= 48.0:
+                time_tag = "黄昏/阴暗"
             else:
                 time_tag = "夜间"
 
@@ -337,8 +352,8 @@ def _infer_time_weather(ai_tags_raw, final_tags_raw, meta_raw, img_path):
         weather_tag = "阴天"
     elif any(k in text for k in ("sun", "clear", "晴天", "晴朗")):
         weather_tag = "晴天"
-    elif time_tag in ("白天", "夜间", "黄昏/黎明"):
-        weather_tag = "正常/晴"
+    else:
+        weather_tag = "未标注(待VLM)"
 
     return time_tag, weather_tag
 
@@ -473,3 +488,171 @@ def get_project_stats(project_name, sample_limit=1200):
     }
     _STATS_CACHE[key] = {"ts": now, "data": res}
     return res
+
+
+def _win_to_linux_path(p):
+    s = str(p or "").strip()
+    if not s:
+        return ""
+    s = s.replace("\\", "/")
+    low = s.lower()
+    if low.startswith("w:/"):
+        return "/mnt/Data_Platform/" + s[3:]
+    if low.startswith("v:/"):
+        return "/mnt/logs_new/" + s[3:]
+    if low.startswith("z:/"):
+        return "/mnt/" + s[3:]
+    return s
+
+
+def _dhash64(im):
+    """64-bit difference hash on a grayscale PIL Image for perceptual dedup."""
+    g = im.convert("L").resize((9, 8))
+    px = list(g.getdata())
+    bits = 0
+    for row in range(8):
+        off = row * 9
+        for col in range(8):
+            if px[off + col] > px[off + col + 1]:
+                bits |= 1 << (row * 8 + col)
+    return bits
+
+
+def _hamming(a, b):
+    return bin(a ^ b).count("1")
+
+
+def analyze_raw_dir(params):
+    """Zero-copy raw directory scan: stride sampling + dHash perceptual dedup + pixel luma day/night + quality check."""
+    raw_dir = _win_to_linux_path(params.get("source_dir") or "")
+    if not raw_dir or not os.path.isdir(raw_dir):
+        return {"ok": False, "error": "原始数据目录不存在或不可访问：" + str(params.get("source_dir") or "")}
+
+    module = str(params.get("module") or "TSR").strip().upper()
+    if module not in ("TSR", "OBJ", "GND"):
+        module = "TSR"
+    country = str(params.get("country") or "FI").strip().upper()
+    name = str(params.get("name") or "").strip()
+    stride = max(1, min(100, int(params.get("stride") or 1)))
+    dedup_thresh = max(0, min(20, int(params.get("dedup_threshold") if params.get("dedup_threshold") is not None else 6)))
+    max_frames = max(10, min(5000, int(params.get("max_frames") or 500)))
+
+    from PIL import Image
+
+    img_exts = (".jpg", ".jpeg", ".png")
+    vid_exts = (".avi", ".mp4", ".mkv", ".mov")
+    all_imgs = []
+    video_count = 0
+    for root, _dirs, files in os.walk(raw_dir):
+        for fn in sorted(files):
+            low = fn.lower()
+            if low.endswith(img_exts):
+                all_imgs.append(os.path.join(root, fn))
+            elif low.endswith(vid_exts):
+                video_count += 1
+        if len(all_imgs) >= max_frames * stride * 3:
+            break
+
+    if not all_imgs:
+        msg = "目录下未发现图片文件"
+        if video_count > 0:
+            msg += "（发现 %d 个视频文件，请先使用 ad_mining 抽帧或指定抽帧后图片目录）" % video_count
+        return {"ok": False, "error": msg}
+
+    scanned = 0
+    dedup_dropped = 0
+    quality_dropped = 0
+    kept_hashes = []
+    frames = []
+    time_dist = {}
+    res_dist = {}
+
+    for idx, fp in enumerate(all_imgs):
+        if stride > 1 and (idx % stride) != 0:
+            continue
+        scanned += 1
+        try:
+            with Image.open(fp) as im:
+                w, h = im.size
+                small = im.convert("L").resize((48, 27))
+                px = list(small.getdata())
+                luma = sum(px) / float(len(px)) if px else 0.0
+                if w < 320 or h < 240 or luma < 8.0:
+                    quality_dropped += 1
+                    continue
+                dh = _dhash64(im)
+        except Exception:
+            quality_dropped += 1
+            continue
+
+        if dedup_thresh > 0 and any(_hamming(dh, kh) <= dedup_thresh for kh in kept_hashes[-64:]):
+            dedup_dropped += 1
+            continue
+        kept_hashes.append(dh)
+
+        if luma >= 82.0:
+            t_tag = "白天"
+        elif luma >= 48.0:
+            t_tag = "黄昏/阴暗"
+        else:
+            t_tag = "夜间"
+        time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
+        rk = "%dx%d" % (w, h)
+        res_dist[rk] = res_dist.get(rk, 0) + 1
+
+        frames.append({
+            "asset_id": "raw_%d" % idx,
+            "path": fp,
+            "name": os.path.basename(fp),
+            "width": w,
+            "height": h,
+            "luma": round(luma, 1),
+            "time_tag": t_tag,
+            "weather_tag": "原图直读",
+            "boxes": [],
+        })
+        if len(frames) >= max_frames:
+            break
+
+    if not frames:
+        return {"ok": False, "error": "全部样本均被质量/去重过滤，请调小去重阈值或检查原图"}
+
+    dedup_ratio = round((dedup_dropped / float(scanned)) * 100.0, 1) if scanned > 0 else 0.0
+    pool_id = "CLEAN_%s_%s_%s" % (module, time.strftime("%Y%m%d_%H%M%S"), uuid.uuid4().hex[:4].upper())
+    if not name:
+        name = "%s · 零拷贝清洗池 (%d帧)" % (os.path.basename(raw_dir.rstrip("/")) or "原目录", len(frames))
+
+    os.makedirs(POOLS_DIR, exist_ok=True)
+    manifest_path = os.path.join(POOLS_DIR, pool_id + ".json")
+    quality_summary = {
+        "scanned_count": scanned,
+        "dedup_dropped": dedup_dropped,
+        "dedup_ratio": dedup_ratio,
+        "quality_dropped": quality_dropped,
+        "valid_count": len(frames),
+        "video_count": video_count,
+        "time_dist": [{"name": k, "count": v} for k, v in sorted(time_dist.items(), key=lambda kv: -kv[1])],
+        "res_dist": [{"name": k, "count": v} for k, v in sorted(res_dist.items(), key=lambda kv: -kv[1])[:5]],
+    }
+    payload = {
+        "pool_id": pool_id,
+        "name": name,
+        "project": os.path.basename(raw_dir.rstrip("/")) or raw_dir,
+        "module": module,
+        "country": country,
+        "zero_copy": True,
+        "frame_count": len(frames),
+        "scanned_count": scanned,
+        "dedup_dropped": dedup_dropped,
+        "dedup_ratio": dedup_ratio,
+        "quality_dropped": quality_dropped,
+        "quality_summary": quality_summary,
+        "common_dir": raw_dir,
+        "filters": {"source_dir": raw_dir, "stride": stride, "dedup_threshold": dedup_thresh, "max_frames": max_frames},
+        "created_at": time.time(),
+        "frames": frames,
+    }
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+    return {"ok": True, "pool": {k: v for k, v in payload.items() if k != "frames"}, "samples": frames[:16]}

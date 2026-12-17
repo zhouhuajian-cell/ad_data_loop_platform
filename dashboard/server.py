@@ -7010,6 +7010,16 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
+        if u.path == "/api/mining/analyze_dir":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                body = self._body() if not isinstance(p, dict) else p
+                res = _mb.analyze_raw_dir(body or {})
+                return self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/mining/clean":
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))

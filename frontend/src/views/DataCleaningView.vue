@@ -13,6 +13,11 @@ interface MiningProject {
   updated_at: string;
 }
 
+interface DistItem {
+  name: string;
+  count: number;
+}
+
 interface CleanPool {
   pool_id: string;
   name: string;
@@ -22,15 +27,21 @@ interface CleanPool {
   frame_count: number;
   scanned_count: number;
   dedup_dropped: number;
+  dedup_ratio: number;
+  quality_dropped: number;
+  quality_summary?: {
+    scanned_count: number;
+    dedup_dropped: number;
+    dedup_ratio: number;
+    quality_dropped: number;
+    valid_count: number;
+    time_dist?: DistItem[];
+    res_dist?: DistItem[];
+  } | null;
   zero_copy: boolean;
   common_dir: string;
   manifest_path: string;
   created_at: number;
-}
-
-interface DistItem {
-  name: string;
-  count: number;
 }
 
 interface BoxItem {
@@ -66,6 +77,7 @@ interface ProjectStats {
 const router = useRouter();
 const ui = useUiStore();
 
+const sourceMode = ref<"raw_dir" | "mining_project">("raw_dir");
 const loading = ref(false);
 const statsLoading = ref(false);
 const cleaning = ref(false);
@@ -74,9 +86,15 @@ const projects = ref<MiningProject[]>([]);
 const pools = ref<CleanPool[]>([]);
 const stats = ref<ProjectStats | null>(null);
 const previewFrame = ref<SampleFrame | null>(null);
+const inspectPool = ref<CleanPool | null>(null);
+const inspectSamples = ref<SampleFrame[]>([]);
 const showBoxes = ref(true);
 
-// Form state
+// Raw directory form
+const rawDir = ref("");
+const dedupThreshold = ref(6);
+
+// Shared form
 const selectedProject = ref("");
 const targetModule = ref<"TSR" | "OBJ" | "GND">("TSR");
 const country = ref("FI");
@@ -148,7 +166,7 @@ async function fetchAll(force = false) {
       fetchStats(selectedProject.value);
     }
   } catch (e) {
-    ui.toast(`加载 Mining 索引失败：${String((e as Error).message || e)}`, "error");
+    ui.toast(`加载索引失败：${String((e as Error).message || e)}`, "error");
   } finally {
     loading.value = false;
   }
@@ -158,7 +176,46 @@ watch(selectedProject, (val) => {
   if (val !== undefined) fetchStats(val);
 });
 
-async function runClean(autoSendToWorkbench = false) {
+async function runAnalyzeRawDir(autoSend = false) {
+  if (!rawDir.value.trim()) {
+    ui.toast("请先输入原始数据目录路径（支持 Linux 路径或 W:\\ 网盘路径）", "warn");
+    return;
+  }
+  cleaning.value = true;
+  try {
+    const r = await fetch("/api/mining/analyze_dir", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_dir: rawDir.value.trim(),
+        module: targetModule.value,
+        country: country.value,
+        name: poolName.value.trim(),
+        stride: stride.value,
+        dedup_threshold: dedupThreshold.value,
+        max_frames: maxFrames.value,
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || "分析失败");
+    const pool = d.pool as CleanPool;
+    ui.toast(
+      `清洗完成：扫描 ${pool.scanned_count} 帧，去重 ${pool.dedup_dropped} 帧 (${pool.dedup_ratio}%)，产出 ${pool.frame_count} 帧`,
+      "success"
+    );
+    poolName.value = "";
+    await fetchAll(false);
+    inspectPool.value = pool;
+    inspectSamples.value = Array.isArray(d.samples) ? d.samples : [];
+    if (autoSend) sendToWorkbench(pool);
+  } catch (e) {
+    ui.toast(String((e as Error).message || e), "error");
+  } finally {
+    cleaning.value = false;
+  }
+}
+
+async function runCleanProject(autoSend = false) {
   if (cleaning.value) return;
   cleaning.value = true;
   try {
@@ -184,13 +241,34 @@ async function runClean(autoSendToWorkbench = false) {
     ui.toast(`零拷贝清洗完成：产出 ${pool.frame_count} 帧索引池`, "success");
     poolName.value = "";
     await fetchAll(false);
-    if (autoSendToWorkbench) {
-      sendToWorkbench(pool);
-    }
+    if (autoSend) sendToWorkbench(pool);
   } catch (e) {
     ui.toast(String((e as Error).message || e), "error");
   } finally {
     cleaning.value = false;
+  }
+}
+
+async function openPoolConfirm(pool: CleanPool) {
+  inspectPool.value = pool;
+  inspectSamples.value = [];
+  try {
+    const r = await fetch(`/api/mining/pool?id=${encodeURIComponent(pool.pool_id)}`);
+    const d = await r.json();
+    if (d.ok && d.pool && Array.isArray(d.pool.sample_frames)) {
+      inspectSamples.value = d.pool.sample_frames.map((f: any) => ({
+        asset_id: f.asset_id || f.path,
+        path: f.path,
+        name: f.name || String(f.path || "").split("/").pop() || "",
+        width: f.width || 0,
+        height: f.height || 0,
+        time_tag: f.time_tag || "已检",
+        weather_tag: f.weather_tag || "原图",
+        boxes: f.boxes || [],
+      }));
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -217,6 +295,7 @@ async function deletePool(pool: CleanPool) {
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "删除失败");
+    if (inspectPool.value?.pool_id === pool.pool_id) inspectPool.value = null;
     ui.toast("已删除清洗池索引", "info");
     await fetchAll(false);
   } catch (e) {
@@ -236,7 +315,7 @@ onMounted(() => {
         <h1>数据清洗中心</h1>
         <span class="badge done">
           <i class="status-lamp done" />
-          ad_mining 零拷贝索引 · 按需读帧
+          零拷贝索引 · 像素亮度判定 · 感知去重
         </span>
       </div>
       <div class="head-actions">
@@ -247,81 +326,301 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 数据闭环 4 步 Pipeline 流程条 -->
-    <div class="panel" style="padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap">
-      <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px">
-        <span class="badge running">① 原始数据抽帧</span>
-        <span class="muted">→</span>
-        <span class="badge running">② YOLO / VLM 标牌·时间·天气分析</span>
-        <span class="muted">→</span>
-        <span class="badge done">③ 零拷贝筛选建池</span>
-        <span class="muted">→</span>
-        <span class="badge warn">④ 一键送入仿真工作台</span>
+    <!-- 清晰的 3 步闭环操作指引 -->
+    <div class="panel" style="padding: 12px 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+      <div style="display: flex; align-items: center; gap: 10px">
+        <span class="badge running">步骤 1</span>
+        <div>
+          <strong style="font-size: 13px">指定原始目录 / 选 Mining 项目</strong>
+          <div class="muted" style="font-size: 11.5px">输入服务器路径或复用已有 350w 帧索引库</div>
+        </div>
       </div>
-      <span class="muted" style="font-size: 11.5px">不另存抽帧副本 · 全程按索引指针直读原图</span>
-    </div>
-
-    <div class="stat-row">
-      <div class="stat-card blue">
-        <span>Mining 索引总帧数</span>
-        <b>{{ formatNum(totalAssets) }}</b>
+      <div style="display: flex; align-items: center; gap: 10px">
+        <span class="badge done">步骤 2</span>
+        <div>
+          <strong style="font-size: 13px">抽帧去重与质量/分布核验</strong>
+          <div class="muted" style="font-size: 11.5px">自动计算去重比例、像素昼夜分布与目标框</div>
+        </div>
       </div>
-      <div class="stat-card">
-        <span>已接入数据项目</span>
-        <b>{{ projects.length }}</b>
-      </div>
-      <div class="stat-card green">
-        <span>可用清洗底图池</span>
-        <b>{{ pools.length }}</b>
-      </div>
-      <div class="stat-card warn">
-        <span>已沉淀清洗帧索引</span>
-        <b>{{ formatNum(totalPoolFrames) }}</b>
+      <div style="display: flex; align-items: center; gap: 10px">
+        <span class="badge warn">步骤 3</span>
+        <div>
+          <strong style="font-size: 13px">确认质量后一键送入仿真</strong>
+          <div class="muted" style="font-size: 11.5px">零拷贝直通 TSR / OBJ / GND 仿真工作台</div>
+        </div>
       </div>
     </div>
 
-    <!-- 项目数据分布分析（时间 / 天气 / YOLO 标牌与目标标签） -->
+    <!-- 主工作区：左侧操作配置，右侧清洗池与下游质量确认 -->
+    <div style="display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 16px; align-items: start">
+      <!-- 左侧：新建清洗分析任务 -->
+      <div class="panel" style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
+        <div class="tabs" style="width: 100%">
+          <button type="button" style="flex: 1" :class="{ active: sourceMode === 'raw_dir' }" @click="sourceMode = 'raw_dir'">
+            ① 指定原始目录分析
+          </button>
+          <button type="button" style="flex: 1" :class="{ active: sourceMode === 'mining_project' }" @click="sourceMode = 'mining_project'">
+            ② 已有 Mining 项目
+          </button>
+        </div>
+
+        <!-- 模式 A：指定原始目录 -->
+        <template v-if="sourceMode === 'raw_dir'">
+          <label class="field">
+            <span>原始数据目录路径（支持 Linux / W:\ 网盘路径）</span>
+            <input
+              v-model="rawDir"
+              placeholder="例如：/mnt/Data_Platform/zhj_datamining/... 或 W:\..."
+            />
+          </label>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <label class="field">
+              <span>抽帧步长 (每 N 帧取 1 帧)</span>
+              <input v-model.number="stride" type="number" min="1" max="100" />
+            </label>
+            <label class="field">
+              <span>感知去重阈值 (dHash 0-20)</span>
+              <input v-model.number="dedupThreshold" type="number" min="0" max="20" />
+            </label>
+          </div>
+          <div class="muted" style="font-size: 11px; margin-top: -4px">
+            去重阈值说明：0=不去重，6=推荐（过滤连续相似帧），10+=严格去重
+          </div>
+        </template>
+
+        <!-- 模式 B：已有 Mining 项目 -->
+        <template v-else>
+          <label class="field">
+            <span>选择 Mining 数据项目（共 {{ formatNum(totalAssets) }} 帧）</span>
+            <select v-model="selectedProject">
+              <option value="">全部项目（跨库筛选）</option>
+              <option v-for="p in projects" :key="p.id" :value="p.name">
+                {{ p.display_name }} ({{ formatNum(p.asset_count) }} 帧)
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>YOLO 标签 / 路径关键词（可选）</span>
+            <input v-model="keyword" placeholder="如：car / truck / traffic_sign…" />
+          </label>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <label class="field">
+              <span>抽帧步长 (Stride)</span>
+              <input v-model.number="stride" type="number" min="1" max="50" />
+            </label>
+            <label class="field" style="justify-content: flex-end">
+              <span style="display: flex; align-items: center; gap: 6px; cursor: pointer; padding-top: 18px">
+                <input v-model="dedup" type="checkbox" />
+                <span>启用路径去重</span>
+              </span>
+            </label>
+          </div>
+        </template>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px">
+          <label class="field">
+            <span>下游模块</span>
+            <select v-model="targetModule">
+              <option value="TSR">TSR 标牌</option>
+              <option value="OBJ">OBJ 目标</option>
+              <option value="GND">GND 标线</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>国家/区域</span>
+            <select v-model="country">
+              <option value="FI">芬兰 FI</option>
+              <option value="DE">德国 DE</option>
+              <option value="EU">欧洲 EU</option>
+              <option value="CN">中国 CN</option>
+              <option value="BR">巴西 BR</option>
+              <option value="TH">泰国 TH</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>最大帧数</span>
+            <input v-model.number="maxFrames" type="number" min="10" max="5000" step="100" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>清洗池名称（留空自动生成）</span>
+          <input v-model="poolName" placeholder="例如：下周 TSR 芬兰仿真底图池" />
+        </label>
+
+        <div style="display: flex; gap: 8px; margin-top: 4px">
+          <button
+            type="button"
+            class="btn secondary"
+            style="flex: 1"
+            :disabled="cleaning"
+            @click="sourceMode === 'raw_dir' ? runAnalyzeRawDir(false) : runCleanProject(false)"
+          >
+            <span>{{ cleaning ? "分析中…" : "分析并生成清洗池" }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn"
+            style="flex: 1"
+            :disabled="cleaning"
+            @click="sourceMode === 'raw_dir' ? runAnalyzeRawDir(true) : runCleanProject(true)"
+          >
+            <span>{{ cleaning ? "处理中…" : "清洗并送入仿真 →" }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 右侧：已建清洗池列表（含去重比例与质量确认入口） -->
+      <div style="display: flex; flex-direction: column; gap: 14px">
+        <div class="table-wrap">
+          <table class="data-table">
+            <colgroup>
+              <col style="width: 28%" />
+              <col style="width: 58px" />
+              <col style="width: 112px" />
+              <col style="width: 118px" />
+              <col style="width: 92px" />
+              <col style="width: 186px" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>清洗池名称 / 索引 ID</th>
+                <th>模块</th>
+                <th>有效 / 扫描帧</th>
+                <th>去重比例 / 质检</th>
+                <th>创建时间</th>
+                <th class="col-sticky-right">确认与交付下游</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!pools.length">
+                <td colspan="6" class="muted" style="text-align: center; height: 90px">
+                  暂无清洗池。在左侧指定原始目录或选择 Mining 项目即可生成零拷贝清洗池
+                </td>
+              </tr>
+              <tr v-for="p in pools" :key="p.pool_id">
+                <td>
+                  <div class="task-title-cell">
+                    <strong :title="p.name">{{ p.name }}</strong>
+                    <div class="task-id-sub mono">
+                      <span :title="p.common_dir">{{ p.pool_id }}</span>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span class="badge" :class="p.module.toLowerCase()">{{ p.module }}</span>
+                </td>
+                <td>
+                  <div class="num" style="font-weight: 600">{{ p.frame_count }} 帧</div>
+                  <div class="muted mono" style="font-size: 11px">扫描 {{ p.scanned_count || p.frame_count }}</div>
+                </td>
+                <td>
+                  <div class="mono" style="font-size: 12px; color: #F5B84B; font-weight: 600">
+                    去重 {{ p.dedup_ratio || 0 }}% (-{{ p.dedup_dropped || 0 }})
+                  </div>
+                  <div v-if="p.quality_dropped > 0" class="muted mono" style="font-size: 11px">
+                    质检过滤 -{{ p.quality_dropped }}
+                  </div>
+                </td>
+                <td class="mono muted">{{ formatTime(p.created_at) }}</td>
+                <td class="col-sticky-right">
+                  <div class="row-actions">
+                    <button type="button" class="btn sm secondary" @click="openPoolConfirm(p)">
+                      质量确认
+                    </button>
+                    <button type="button" class="btn sm" @click="sendToWorkbench(p)">
+                      送入仿真
+                    </button>
+                    <button type="button" class="icon-btn" title="删除" @click="deletePool(p)">
+                      <SvgIcon name="trash" :size="13" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 下游交付质量与分布确认单 -->
+        <div v-if="inspectPool" class="panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <strong style="font-size: 13.5px">下游交付质量与分布确认：{{ inspectPool.name }}</strong>
+              <span class="badge done">去重率 {{ inspectPool.dedup_ratio || 0 }}%</span>
+              <span class="badge running">可交付 {{ inspectPool.frame_count }} 帧</span>
+            </div>
+            <div style="display: flex; gap: 8px">
+              <button type="button" class="btn sm" @click="sendToWorkbench(inspectPool)">确认合格 · 送入仿真 →</button>
+              <button type="button" class="btn sm secondary" @click="inspectPool = null">收起</button>
+            </div>
+          </div>
+
+          <div v-if="inspectPool.quality_summary?.time_dist?.length" style="display: flex; gap: 10px; flex-wrap: wrap">
+            <span v-for="t in inspectPool.quality_summary.time_dist" :key="t.name" class="badge neutral">
+              {{ t.name }}：<b class="mono">{{ t.count }}</b> 帧
+            </span>
+            <span v-for="r in (inspectPool.quality_summary.res_dist || [])" :key="r.name" class="badge neutral">
+              分辨率 {{ r.name }}：<b class="mono">{{ r.count }}</b>
+            </span>
+          </div>
+
+          <div v-if="inspectSamples.length" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px">
+            <div
+              v-for="sf in inspectSamples.slice(0, 8)"
+              :key="sf.asset_id"
+              style="background: #0D141D; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; cursor: pointer"
+              @click="previewFrame = sf"
+            >
+              <img :src="thumbUrl(sf.path, 320)" :alt="sf.name" loading="lazy" style="width: 100%; height: 78px; object-fit: cover; display: block" />
+              <div style="padding: 4px 6px; font-size: 11px; display: flex; justify-content: space-between">
+                <span class="muted">{{ sf.time_tag }}</span>
+                <span class="mono" style="color: #6EA8FE">{{ sf.boxes.length }} 框</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 已有 Mining 项目实时分布与样本预览（基于像素亮度 + YOLO 检测） -->
     <div class="panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap">
         <div style="display: flex; align-items: center; gap: 10px">
-          <strong style="font-size: 14px">项目数据分布分析（YOLO / 标签统计）</strong>
+          <strong style="font-size: 14px">Mining 历史项目分布看板（像素亮度昼夜判定 + YOLO 标签）</strong>
           <select v-model="selectedProject" style="min-width: 220px">
-            <option value="">全部项目（跨库统计）</option>
+            <option value="">全部项目</option>
             <option v-for="p in projects" :key="p.id" :value="p.name">
               {{ p.display_name }} ({{ formatNum(p.asset_count) }} 帧)
             </option>
           </select>
         </div>
         <span v-if="stats" class="muted mono" style="font-size: 11.5px">
-          项目总帧 {{ formatNum(stats.total_assets) }} · 抽样分析 {{ stats.sampled }} 帧
+          总帧 {{ formatNum(stats.total_assets) }} · 抽样 {{ stats.sampled }} 帧
         </span>
       </div>
 
-      <div v-if="statsLoading" class="muted" style="padding: 16px 0; font-size: 12.5px">正在读取 YOLO 与场景标签分布…</div>
+      <div v-if="statsLoading" class="muted" style="padding: 12px 0; font-size: 12.5px">正在读取像素亮度与 YOLO 分布…</div>
       <div v-else-if="stats" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">
-        <!-- 时间分布 -->
         <div style="background: rgba(13, 20, 29, 0.7); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px">
-          <div class="muted" style="font-size: 11.5px; margin-bottom: 8px">时间 / 光照分布</div>
+          <div class="muted" style="font-size: 11.5px; margin-bottom: 8px">昼夜光照分布（基于图像真实像素亮度）</div>
           <div v-for="item in stats.time_dist" :key="item.name" style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px">
-            <span style="width: 66px; flex-shrink: 0">{{ item.name }}</span>
+            <span style="width: 72px; flex-shrink: 0">{{ item.name }}</span>
             <div class="progress-track" style="flex: 1"><i :style="{ width: barPct(item.count, stats.time_dist) }" /></div>
             <span class="mono muted" style="width: 40px; text-align: right">{{ item.count }}</span>
           </div>
         </div>
 
-        <!-- 天气分布 -->
         <div style="background: rgba(13, 20, 29, 0.7); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px">
-          <div class="muted" style="font-size: 11.5px; margin-bottom: 8px">天气场景分布</div>
+          <div class="muted" style="font-size: 11.5px; margin-bottom: 8px">天气标签分布</div>
           <div v-for="item in stats.weather_dist" :key="item.name" style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px">
-            <span style="width: 66px; flex-shrink: 0">{{ item.name }}</span>
+            <span style="width: 96px; flex-shrink: 0">{{ item.name }}</span>
             <div class="progress-track done" style="flex: 1"><i :style="{ width: barPct(item.count, stats.weather_dist) }" /></div>
             <span class="mono muted" style="width: 40px; text-align: right">{{ item.count }}</span>
           </div>
         </div>
 
-        <!-- YOLO 检测目标与标牌分布 -->
         <div style="background: rgba(13, 20, 29, 0.7); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px">
-          <div class="muted" style="font-size: 11.5px; margin-bottom: 8px">YOLO 检测目标 / 标牌分布（点击可快速筛选）</div>
+          <div class="muted" style="font-size: 11.5px; margin-bottom: 8px">YOLO 检测标签（点击填入筛选词）</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
             <button
               v-for="item in stats.label_dist.slice(0, 10)"
@@ -329,179 +628,28 @@ onMounted(() => {
               type="button"
               class="badge neutral"
               style="cursor: pointer; border: 1px solid var(--border)"
-              @click="keyword = item.name"
+              @click="sourceMode = 'mining_project'; keyword = item.name"
             >
               <span>{{ item.name }}</span>
               <b class="mono" style="margin-left: 4px; color: #6EA8FE">{{ item.count }}</b>
             </button>
-            <span v-if="!stats.label_dist.length" class="muted" style="font-size: 12px">当前抽样暂无 YOLO 检测框</span>
           </div>
         </div>
       </div>
 
-      <!-- 抽样图片与 Label 预览条 -->
-      <div v-if="stats && stats.samples.length" style="margin-top: 2px">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
-          <span class="muted" style="font-size: 12px">抽样原图与 Label 预览（点击查看大图与检测框）</span>
-          <span class="muted mono" style="font-size: 11px">{{ stats.samples.length }} 张样本</span>
-        </div>
-        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px">
-          <div
-            v-for="sf in stats.samples.slice(0, 8)"
-            :key="sf.asset_id"
-            style="background: #0D141D; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; cursor: pointer"
-            @click="previewFrame = sf"
-          >
-            <img
-              :src="thumbUrl(sf.path, 360)"
-              :alt="sf.name"
-              loading="lazy"
-              style="width: 100%; height: 88px; object-fit: cover; display: block"
-            />
-            <div style="padding: 5px 7px; display: flex; align-items: center; justify-content: space-between; font-size: 11px">
-              <span class="muted">{{ sf.time_tag }} · {{ sf.weather_tag }}</span>
-              <span class="mono" style="color: #6EA8FE">{{ sf.boxes.length }} 框</span>
-            </div>
+      <div v-if="stats && stats.samples.length" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px">
+        <div
+          v-for="sf in stats.samples.slice(0, 8)"
+          :key="sf.asset_id"
+          style="background: #0D141D; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; cursor: pointer"
+          @click="previewFrame = sf"
+        >
+          <img :src="thumbUrl(sf.path, 360)" :alt="sf.name" loading="lazy" style="width: 100%; height: 88px; object-fit: cover; display: block" />
+          <div style="padding: 5px 7px; display: flex; align-items: center; justify-content: space-between; font-size: 11px">
+            <span class="muted">{{ sf.time_tag }}</span>
+            <span class="mono" style="color: #6EA8FE">{{ sf.boxes.length }} 框</span>
           </div>
         </div>
-      </div>
-    </div>
-
-    <div style="display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start">
-      <!-- 左侧：新建零拷贝清洗任务 -->
-      <div class="panel" style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
-        <div style="display: flex; align-items: center; justify-content: space-between">
-          <strong style="font-size: 14px">新建零拷贝清洗池</strong>
-          <span class="muted" style="font-size: 11px">筛选 → 建池 → 仿真</span>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <label class="field">
-            <span>目标仿真模块</span>
-            <select v-model="targetModule">
-              <option value="TSR">交通标牌 TSR</option>
-              <option value="OBJ">目标障碍物 OBJ</option>
-              <option value="GND">道路标线 GND</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>国家 / 区域</span>
-            <select v-model="country">
-              <option value="FI">芬兰 FI</option>
-              <option value="DE">德国 DE</option>
-              <option value="EU">欧洲 EU</option>
-              <option value="CN">中国 CN</option>
-              <option value="RU">俄罗斯 RU</option>
-              <option value="BR">巴西 BR</option>
-              <option value="TH">泰国 TH</option>
-            </select>
-          </label>
-        </div>
-
-        <label class="field">
-          <span>标签 / 路径关键词（如 traffic_sign / car）</span>
-          <input v-model="keyword" placeholder="点击上方 YOLO 标签可自动填入…" />
-        </label>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <label class="field">
-            <span>最小宽度 (px)</span>
-            <input v-model.number="minWidth" type="number" min="0" step="160" />
-          </label>
-          <label class="field">
-            <span>抽帧步长 (Stride)</span>
-            <input v-model.number="stride" type="number" min="1" max="50" />
-          </label>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <label class="field">
-            <span>最大产出帧数</span>
-            <input v-model.number="maxFrames" type="number" min="10" max="10000" step="100" />
-          </label>
-          <label class="field" style="justify-content: flex-end">
-            <span style="display: flex; align-items: center; gap: 6px; cursor: pointer; padding-top: 18px">
-              <input v-model="dedup" type="checkbox" />
-              <span>启用帧去重</span>
-            </span>
-          </label>
-        </div>
-
-        <label class="field">
-          <span>清洗池名称（留空自动生成）</span>
-          <input v-model="poolName" placeholder="例如：欧洲高质标牌底图池" />
-        </label>
-
-        <div style="display: flex; gap: 8px; margin-top: 4px">
-          <button type="button" class="btn secondary" style="flex: 1" :disabled="cleaning" @click="runClean(false)">
-            <span>{{ cleaning ? "清洗中…" : "仅生成清洗池" }}</span>
-          </button>
-          <button type="button" class="btn" style="flex: 1" :disabled="cleaning" @click="runClean(true)">
-            <span>{{ cleaning ? "处理中…" : "清洗并进入仿真 →" }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 右侧：已建零拷贝清洗池列表 -->
-      <div class="table-wrap">
-        <table class="data-table">
-          <colgroup>
-            <col style="width: 30%" />
-            <col style="width: 64px" />
-            <col style="width: 16%" />
-            <col style="width: 112px" />
-            <col style="width: 96px" />
-            <col style="width: 138px" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>清洗池名称 / 索引 ID</th>
-              <th>模块</th>
-              <th>来源项目</th>
-              <th>有效帧 / 去重</th>
-              <th>创建时间</th>
-              <th class="col-sticky-right">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!pools.length">
-              <td colspan="6" class="muted" style="text-align: center; height: 96px">
-                暂无清洗池，在左侧选择筛选条件即可秒级生成零拷贝仿真底图池
-              </td>
-            </tr>
-            <tr v-for="p in pools" :key="p.pool_id">
-              <td>
-                <div class="task-title-cell">
-                  <strong :title="p.name">{{ p.name }}</strong>
-                  <div class="task-id-sub mono">
-                    <span :title="p.manifest_path">{{ p.pool_id }}</span>
-                  </div>
-                </div>
-              </td>
-              <td>
-                <span class="badge" :class="p.module.toLowerCase()">{{ p.module }}</span>
-              </td>
-              <td :title="p.project">{{ p.project }}</td>
-              <td>
-                <div class="num" style="font-weight: 600">{{ p.frame_count }} 帧</div>
-                <div v-if="p.dedup_dropped > 0" class="muted mono" style="font-size: 11px">
-                  去重 -{{ p.dedup_dropped }}
-                </div>
-              </td>
-              <td class="mono muted">{{ formatTime(p.created_at) }}</td>
-              <td class="col-sticky-right">
-                <div class="row-actions">
-                  <button type="button" class="btn sm" @click="sendToWorkbench(p)">
-                    送入仿真
-                  </button>
-                  <button type="button" class="icon-btn" title="删除清洗池索引" @click="deletePool(p)">
-                    <SvgIcon name="trash" :size="13" />
-                  </button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
       </div>
     </div>
 
@@ -516,7 +664,6 @@ onMounted(() => {
           <div style="display: flex; align-items: center; gap: 8px">
             <strong>{{ previewFrame.name }}</strong>
             <span class="badge neutral">{{ previewFrame.time_tag }}</span>
-            <span class="badge neutral">{{ previewFrame.weather_tag }}</span>
             <span class="badge running">{{ previewFrame.boxes.length }} 个检测框</span>
           </div>
           <div style="display: flex; align-items: center; gap: 10px">
@@ -529,11 +676,7 @@ onMounted(() => {
         </div>
 
         <div style="position: relative; width: 100%; background: #000; border-radius: 6px; overflow: hidden">
-          <img
-            :src="thumbUrl(previewFrame.path, 1280)"
-            :alt="previewFrame.name"
-            style="width: 100%; display: block"
-          />
+          <img :src="thumbUrl(previewFrame.path, 1280)" :alt="previewFrame.name" style="width: 100%; display: block" />
           <svg
             v-if="showBoxes && previewFrame.width > 0 && previewFrame.height > 0"
             :viewBox="`0 0 ${previewFrame.width} ${previewFrame.height}`"
@@ -549,13 +692,7 @@ onMounted(() => {
                 stroke="#22C58B"
                 stroke-width="3"
               />
-              <text
-                :x="b.box[0]"
-                :y="Math.max(20, b.box[1] - 6)"
-                fill="#22C58B"
-                font-size="22"
-                font-weight="700"
-              >
+              <text :x="b.box[0]" :y="Math.max(20, b.box[1] - 6)" fill="#22C58B" font-size="22" font-weight="700">
                 {{ b.label }} {{ (b.confidence * 100).toFixed(0) }}%
               </text>
             </g>
