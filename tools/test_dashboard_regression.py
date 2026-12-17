@@ -114,6 +114,8 @@ def main():
     check(code == 200 and b"/v2/assets/" in body, "V2 SPA history fallback = 200")
     code, body, _ = fetch(base + "/v2/results/FI_20261216_ACTUAL_950")
     check(code == 200 and b"/v2/assets/" in body, "V2 result viewer fallback = 200")
+    code, body, _ = fetch(base + "/legacy/")
+    check(code == 200 and b"PerceptionSim" in body, "legacy fallback redirect resolves to old page")
 
     # malformed render POST must fail without creating a task
     code, body, _ = fetch(base + "/api/tsr/render", method="POST",

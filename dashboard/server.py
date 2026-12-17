@@ -3408,6 +3408,21 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(200, f.read(), "image/png")
 
         # [V2-STATIC] PerceptionSim 2.0 Vue 前端试点入口（旧版 / 保持不变）
+        if u.path in ("/legacy", "/legacy/"):
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if u.path.startswith("/legacy/"):
+            target = "/" + u.path[len("/legacy/"):]
+            if u.query:
+                target += "?" + u.query
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if u.path in ("/v2", "/v2/"):
             fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v2", "index.html")
             if not os.path.isfile(fp):

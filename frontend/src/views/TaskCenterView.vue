@@ -4,6 +4,7 @@ import { useTasksStore, type TaskRow } from "../stores/tasks";
 
 const store = useTasksStore();
 const activeModule = ref("ALL");
+const activeState = ref("ALL");
 const query = ref("");
 const timer = ref<number | null>(null);
 const page = ref(1);
@@ -14,6 +15,10 @@ const filtered = computed(() => {
   const q = query.value.trim().toLowerCase();
   return store.tasks.filter((t) => {
     if (activeModule.value !== "ALL" && t.module !== activeModule.value) return false;
+    if (activeState.value !== "ALL") {
+      const s = t.state || "";
+      if (activeState.value === "failed" ? !(s === "failed" || s === "stopped") : s !== activeState.value) return false;
+    }
     if (!q) return true;
     return `${t.job} ${t.module} ${t.source || ""}`.toLowerCase().includes(q);
   });
@@ -27,7 +32,7 @@ const paged = computed(() => {
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
 const selectedDetail = computed(() => store.details[selectedJob.value] || null);
 
-watch([activeModule, query], () => {
+watch([activeModule, activeState, query], () => {
   page.value = 1;
 });
 
@@ -117,7 +122,16 @@ onUnmounted(() => {
           {{ m === "ALL" ? "全部" : m }} <small>{{ counts[m] || 0 }}</small>
         </button>
       </div>
-      <input v-model="query" placeholder="搜索任务 ID / 路径…" />
+      <div class="filter-right">
+        <input v-model="query" placeholder="搜索任务 ID / 路径…" />
+        <select v-model="activeState" class="state-filter">
+          <option value="ALL">全部状态</option>
+          <option value="running">运行中</option>
+          <option value="queued">排队中</option>
+          <option value="done">已完成</option>
+          <option value="failed">失败 / 停止</option>
+        </select>
+      </div>
     </div>
     <div class="table-wrap">
       <table>

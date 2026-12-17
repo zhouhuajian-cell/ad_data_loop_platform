@@ -21,7 +21,7 @@ const nav = [
         <span class="version">2.0 · v2 试点</span>
       </div>
       <div class="top-actions">
-        <a class="legacy-link" href="/">旧版工作台（legacy）</a>
+        <a class="legacy-link" href="/legacy/">旧版工作台（legacy）</a>
       </div>
     </header>
     <div class="body">

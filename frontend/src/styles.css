@@ -46,6 +46,8 @@ h1 { margin: 0; font-size: 20px; font-weight: 650; }
 .tabs button.active { background: var(--primary); color: #fff; }
 .tabs small { opacity: .75; margin-left: 2px; }
 .filters input { width: 280px; height: 36px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--text); padding: 0 12px; }
+.filters .filter-right { display: flex; align-items: center; gap: 8px; }
+.filters .state-filter { height: 36px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--text); padding: 0 10px; }
 .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); background: #131b25; position: sticky; top: 0; }
