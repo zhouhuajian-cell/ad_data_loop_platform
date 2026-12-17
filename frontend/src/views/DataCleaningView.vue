@@ -335,27 +335,6 @@ function stepPreviewFrame(delta: number) {
   if (next) previewFrame.value = next;
 }
 
-async function runTsrDetectOnPool(pool: CleanPool, filterEmpty = false) {
-  try {
-    const r = await fetch("/api/mining/pool/detect_tsr", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pool_id: pool.pool_id, conf: 0.25, filter_empty: filterEmpty }),
-    });
-    const d = await r.json();
-    if (!r.ok || !d.ok) throw new Error(d.error || "启动 TSR 检测失败");
-    ui.toast(`已启动 tsr_sign.pt 专用标牌检测（${pool.pool_id}），可在任务中心查看实时进度`, "success");
-    setTimeout(() => fetchAll(false), 3000);
-    setTimeout(() => {
-      if (inspectPool.value?.pool_id === pool.pool_id) {
-        fetchPoolPage(pool.pool_id, inspectPage.value);
-      }
-    }, 8000);
-  } catch (e) {
-    ui.toast(String((e as Error).message || e), "error");
-  }
-}
-
 function sendToWorkbench(pool: CleanPool) {
   const mod = (pool.module || "TSR").toLowerCase() as "tsr" | "obj" | "gnd";
   ui.setActiveModule(mod);
@@ -643,8 +622,6 @@ onMounted(() => {
               <span class="badge running">可交付 {{ inspectPool.frame_count }} 帧</span>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap">
-              <button type="button" class="btn sm secondary" @click="runTsrDetectOnPool(inspectPool, false)">运行 tsr_sign.pt 标牌检测</button>
-              <button type="button" class="btn sm secondary" @click="runTsrDetectOnPool(inspectPool, true)">检测并剔除无标牌帧</button>
               <button type="button" class="btn sm" @click="sendToWorkbench(inspectPool)">确认合格 · 送入仿真 →</button>
               <button type="button" class="btn sm secondary" @click="inspectPool = null">收起</button>
             </div>
