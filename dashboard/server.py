@@ -1538,6 +1538,7 @@ class H(BaseHTTPRequestHandler):
                             "source": sd.get("output") or "", "country": "FI",
                             "error": sd.get("error") or "",
                             "_quota": True, "phase": phase, "step": sd.get("step"),
+                            "parent_job": sd.get("parent_job") or "",
                         })
                 except Exception:
                     quota = []
@@ -3160,7 +3161,8 @@ class H(BaseHTTPRequestHandler):
                     for k in ("module", "type", "bg", "layout", "lines",
                               "frames", "source_root", "country",
                               "targets", "complete", "auto_qc_rate", "dataset",
-                              "renderer", "version", "training_eligible", "xml_status"):
+                              "renderer", "version", "training_eligible", "xml_status",
+                              "parent_job_id"):
                         if k in _sm:
                             info[k] = _sm[k]
                     if _sm.get("source_root"):
@@ -3183,7 +3185,8 @@ class H(BaseHTTPRequestHandler):
                     for k in ("module", "country", "source_root", "pin_class", "pin_material",
                               "min_sign", "conf", "limit", "type", "from_detect",
                               "targets", "frames", "complete", "auto_qc_rate", "dataset",
-                              "renderer", "version", "training_eligible", "xml_status"):
+                              "renderer", "version", "training_eligible", "xml_status",
+                              "parent_job_id"):
                         if k in sd:
                             info[k] = sd[k]
                     if "source_root" in sd:
@@ -6067,8 +6070,15 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     return self._send(400, {"ok": False, "error": "参数无效"})
                 tid = str(body.get("template_id") or "").strip()
                 overrides = body.get("quotas") or {}
+                parent_job = str(body.get("parent_job") or "").strip()
                 if not tid or not isinstance(overrides, dict):
                     return self._send(400, {"ok": False, "error": "缺少 template_id 或 quotas"})
+                if parent_job and not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", parent_job):
+                    return self._send(400, {"ok": False, "error": "父任务 ID 无效"})
+                if parent_job and not (
+                        os.path.isdir(os.path.join(TSR_OUT_DIR, "walk_" + parent_job)) or
+                        os.path.isdir(os.path.join(_QUOTA_JOBS_DIR, parent_job))):
+                    return self._send(400, {"ok": False, "error": "父任务不存在"})
                 cfg_dir = os.path.realpath(os.path.join(
                     os.path.dirname(os.path.abspath(__file__)), "..", "config"))
                 spec = None
@@ -6089,9 +6099,13 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     name = c.get("class")
                     if name in overrides:
                         val = overrides[name]
-                        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
-                            return self._send(400, {"ok": False, "error": "配额必须为正整数: " + str(name)})
+                        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                            return self._send(400, {"ok": False, "error": "配额必须为非负整数: " + str(name)})
                         c["quota"] = val
+                classes = [c for c in classes if int(c.get("quota") or 0) > 0]
+                spec["classes"] = classes
+                if not classes:
+                    return self._send(400, {"ok": False, "error": "至少保留一个配额大于 0 的类别"})
                 total = sum(int(c.get("quota") or 0) for c in classes)
                 if total <= 0:
                     return self._send(400, {"ok": False, "error": "目标总量必须大于 0"})
@@ -6107,6 +6121,8 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 spec["shape_distribution"] = fam
                 spec["task"]["total_targets"] = total
                 spec["task"]["note"] = "V2 工作台提交 · 配额快照 total=%d" % total
+                if parent_job:
+                    spec["parent_job_id"] = parent_job
                 job = "FI_" + time.strftime("%Y%m%d_%H%M%S") + "_Q" + _uuid.uuid4().hex[:4].upper()
                 with _QUOTA_START_LOCK:
                     active = []
@@ -6124,7 +6140,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     os.makedirs(work, exist_ok=False)
                     cfg_out = os.path.join(work, "config.json")
                     json.dump(spec, open(cfg_out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-                    json.dump({"job": job, "phase": "queued", "updated": time.time()},
+                    _qs = {"job": job, "phase": "queued", "updated": time.time()}
+                    if parent_job:
+                        _qs["parent_job"] = parent_job
+                    json.dump(_qs,
                               open(os.path.join(work, "status.json"), "w", encoding="utf-8"),
                               ensure_ascii=False)
                     env = dict(os.environ, PYTHONPATH=TOOLS_DIR)
@@ -6136,6 +6155,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                             stdout=logf, stderr=subprocess.STDOUT,
                             start_new_session=True, env=env)
                 return self._send(200, {"ok": True, "job": job, "total": total,
+                                        "parent_job": parent_job,
                                         "output": "/data/render/tsr_v3_10/walk_" + job})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:400]})

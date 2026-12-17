@@ -213,6 +213,11 @@ onUnmounted(() => {
         <div class="wide"><span>数据路径</span><b>{{ selectedDetail.source_root || selectedDetail.source_path || "—" }}</b></div>
         <div v-if="selectedDetail.quota_shortfall && Object.keys(selectedDetail.quota_shortfall).length" class="wide">
           <span>缺额明细</span><b>{{ Object.entries(selectedDetail.quota_shortfall).map(([k,v]) => `${k}: ${v}`).join(" · ") }}</b>
+          <router-link class="link-btn" :to="`/workbench?parent=${encodeURIComponent(selectedJob)}`">仅补齐缺额</router-link>
+        </div>
+        <div v-if="selectedDetail.parent_job_id" class="wide">
+          <span>父任务</span>
+          <router-link class="link-btn" to="/tasks">{{ selectedDetail.parent_job_id }}</router-link>
         </div>
         <div v-if="selectedDetail.dir" class="wide">
           <span>结果查看</span>

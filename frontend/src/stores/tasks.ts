@@ -12,6 +12,7 @@ export interface TaskRow {
   country?: string;
   error?: string;
   versions?: Record<string, string>;
+  parent_job?: string;
 }
 
 export interface TaskDetail {
@@ -33,6 +34,7 @@ export interface TaskDetail {
   source_path?: string;
   dir?: string;
   xml_status?: Record<string, number>;
+  parent_job_id?: string;
 }
 
 export const useTasksStore = defineStore("tasks", {
@@ -104,6 +106,7 @@ export const useTasksStore = defineStore("tasks", {
             source: q.source || "",
             country: q.country || "FI",
             error: q.error || "",
+            parent_job: q.parent_job || "",
           });
           seen.add(q.job);
         }

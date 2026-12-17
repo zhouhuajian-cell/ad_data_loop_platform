@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 
+const route = useRoute();
 const moduleName = ref("tsr");
 const path = ref("");
 const country = ref("FI");
@@ -20,6 +22,7 @@ const showAdvanced = ref(false);
 const libraryCountries = ref<any[]>([]);
 const templates = ref<any[]>([]);
 const selectedTemplate = ref("");
+const parentJob = ref("");
 const quotaRows = ref<any[]>([]);
 const selectedPinClass = ref("");
 const quotaImportText = ref("");
@@ -138,6 +141,24 @@ onMounted(async () => {
         applyTemplate(selectedTemplate.value);
       }
     }
+    const pid = String(route.query.parent || "");
+    if (pid) {
+      parentJob.value = pid;
+      const pr = await fetch(`/api/tsr/job_detail?job=${encodeURIComponent(pid)}`, { cache: "no-store" });
+      if (pr.ok) {
+        const pd = await pr.json();
+        const t = templates.value.find((x) => x.id === pd.dataset);
+        if (t) {
+          selectedTemplate.value = t.id;
+          applyTemplate(t.id);
+        }
+        const shortfall = pd.quota_shortfall || {};
+        quotaRows.value.forEach((r) => {
+          r.quota = Number(shortfall[r.class] || 0);
+        });
+        mode.value = "quota";
+      }
+    }
   } catch (_) {}
 });
 
@@ -175,8 +196,12 @@ async function start() {
         submitError.value = "配额表为空，请选择模板或导入 JSON";
         return;
       }
-      if (quotaRows.value.some((r) => !Number.isInteger(Number(r.quota)) || Number(r.quota) < 1)) {
-        submitError.value = "配额必须为正整数";
+      if (quotaRows.value.some((r) => !Number.isInteger(Number(r.quota)) || Number(r.quota) < 0)) {
+        submitError.value = "配额必须为非负整数";
+        return;
+      }
+      if (quotaTotal.value <= 0) {
+        submitError.value = "至少保留一个配额大于 0 的类别";
         return;
       }
   }
@@ -193,6 +218,7 @@ async function start() {
         body: JSON.stringify({
           template_id: selectedTemplate.value,
           quotas: Object.fromEntries(quotaRows.value.map((x) => [x.class, Number(x.quota)])),
+          parent_job: parentJob.value || undefined,
         }),
       });
       jobKind.value = "quota";
@@ -263,6 +289,10 @@ onUnmounted(() => {
     <div v-else class="wb-grid">
       <section class="panel">
         <h2>数据来源</h2>
+        <div v-if="parentJob" class="parent-note">
+          补齐父任务 <b>{{ parentJob }}</b> 的缺额；配额已按父任务 quota_shortfall 预填
+          <router-link class="link-btn" :to="`/tasks`">返回任务中心</router-link>
+        </div>
         <label class="field-label">服务器挂载路径 / 网络共享路径</label>
         <div class="path-row">
           <input v-model="path" placeholder="例如 /mnt/to_label_new/.../芬兰(FI)-已仿真/day_2212" />

@@ -24,9 +24,16 @@ def main():
     review, audit, xml = work / "review", work / "audit", work / "xml"
     output = Path("/data/render/tsr_v3_10") / ("walk_" + job)
     status_path = work / "status.json"
+    parent = ""
+    try:
+        parent = json.loads(config.read_text(encoding="utf-8")).get("parent_job_id") or ""
+    except Exception:
+        pass
 
     def write(phase, **kw):
         d = {"job": job, "phase": phase, "updated": time.time(), "pid": os.getpid()}
+        if parent:
+            d["parent_job"] = parent
         d.update(kw)
         tmp = work / "status.json.tmp"
         tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
@@ -78,6 +85,16 @@ def main():
         summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
     except Exception:
         pass
+    if parent:
+        for fn in ("summary.json", "task.json", "distribution_stats.json"):
+            fp = output / fn
+            if fp.is_file():
+                try:
+                    d = json.loads(fp.read_text(encoding="utf-8"))
+                    d["parent_job_id"] = parent
+                    fp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+                except Exception:
+                    pass
     write("done", step="done", output=str(output),
           frames=summary.get("frames"), targets=summary.get("targets"))
     return 0

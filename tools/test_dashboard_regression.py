@@ -138,7 +138,7 @@ def main():
 
     # invalid quota submit must be rejected without creating a quota job
     code, body, _ = fetch(base + "/api/tsr/quota_start", method="POST",
-                          data=b'{"template_id":"FI_STRICT_950","quotas":{"speed_limit_60_v2":0}}')
+                          data=b'{"template_id":"FI_STRICT_950","quotas":{"speed_limit_60_v2":-1}}')
     d = json.loads(body.decode("utf-8")) if body else {}
     check(code == 400 and d.get("ok") is False, "invalid quota_start -> 400")
 
