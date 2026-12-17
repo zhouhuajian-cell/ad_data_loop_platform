@@ -126,6 +126,10 @@ def main():
     dd = json.loads(body.decode("utf-8")) if code == 200 else {}
     check(code == 200 and dd.get("ok") is True and isinstance(dd.get("datasets"), list),
           "delivery dataset overview API ok")
+    code, body, _ = fetch(base + "/api/delivery/precheck?job=FI_20261216_ACTUAL_950")
+    pc = json.loads(body.decode("utf-8")) if code == 200 else {}
+    check(code == 200 and pc.get("ok") is True and isinstance(pc.get("checks"), list),
+          "delivery precheck API ok")
     code, body, _ = fetch(base + "/api/tsr/library_meta?country=FI")
     md = json.loads(body.decode("utf-8")) if code == 200 else {}
     check(code == 200 and md.get("ok") is True and len(md.get("classes") or []) > 0,

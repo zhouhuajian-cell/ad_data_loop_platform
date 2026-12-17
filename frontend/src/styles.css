@@ -119,6 +119,11 @@ tr.selected td { background: #1b2c44; }
 .obj-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .ops { display: flex; gap: 8px; flex-wrap: wrap; }
 .ops .link-btn { text-decoration: none; }
+.precheck-panel { margin-top: 14px; }
+.precheck-summary { margin-bottom: 10px; font-weight: 600; }
+.precheck-summary.pass { color: var(--success); }
+.precheck-summary.fail { color: var(--danger); }
+.check-pass { color: var(--success); } .check-warn { color: var(--warn); } .check-fail { color: var(--danger); }
 @media (max-width: 1000px) { .obj-layout { grid-template-columns: 1fr; } .obj-groups { max-height: 220px; } }
 .viewer-toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .frame-ctl { display: flex; align-items: center; gap: 10px; }

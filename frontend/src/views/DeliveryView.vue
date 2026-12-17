@@ -6,6 +6,10 @@ const loading = ref(true);
 const error = ref("");
 const query = ref("");
 const filter = ref("ALL");
+const precheckJob = ref("");
+const precheckLoading = ref(false);
+const precheckResult = ref<any>(null);
+const precheckError = ref("");
 
 const counts = computed(() => {
   const c: Record<string, number> = { ALL: datasets.value.length, pending: 0, prelabel: 0, complete: 0, restricted: 0 };
@@ -38,6 +42,23 @@ function stateCn(s?: string) {
 }
 function pct(v: any) {
   return v == null ? "—" : `${(Number(v) * 100).toFixed(1)}%`;
+}
+
+async function runPrecheck(job: string) {
+  precheckJob.value = job;
+  precheckLoading.value = true;
+  precheckResult.value = null;
+  precheckError.value = "";
+  try {
+    const r = await fetch(`/api/delivery/precheck?job=${encodeURIComponent(job)}`, { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    precheckResult.value = d;
+  } catch (e) {
+    precheckError.value = String((e as Error).message || e);
+  } finally {
+    precheckLoading.value = false;
+  }
 }
 
 onMounted(async () => {
@@ -105,6 +126,7 @@ onMounted(async () => {
               <td class="ops">
                 <router-link class="link-btn" :to="`/quality/${encodeURIComponent(d.job)}`">质量报告</router-link>
                 <router-link class="link-btn" :to="`/results/${encodeURIComponent(d.job)}`">结果</router-link>
+                <button class="link-btn" @click="runPrecheck(d.job)">预检</button>
                 <a class="link-btn" href="/legacy/">旧版导出</a>
               </td>
             </tr>
@@ -115,6 +137,29 @@ onMounted(async () => {
       <p class="muted" style="margin-top: 10px">
         当前为交付前检查视图：正式导出包、导出记录、校验和清单将在 2.0.0 后续迭代接入；本页不会修改或导出任何数据。
       </p>
+      <section v-if="precheckJob" class="panel precheck-panel">
+        <div class="detail-head">
+          <strong>交付预检 · {{ precheckJob }}</strong>
+          <button class="link-btn" @click="precheckJob = ''; precheckResult = null">关闭</button>
+        </div>
+        <div v-if="precheckLoading" class="muted">检查中…</div>
+        <div v-else-if="precheckError" class="error">{{ precheckError }}</div>
+        <template v-else-if="precheckResult">
+          <div class="precheck-summary" :class="precheckResult.pass ? 'pass' : 'fail'">
+            {{ precheckResult.pass ? "✓ 预检通过" : "✗ 预检存在失败项" }}
+          </div>
+          <table class="quota-table">
+            <thead><tr><th>检查项</th><th>状态</th><th>详情</th></tr></thead>
+            <tbody>
+              <tr v-for="c in precheckResult.checks" :key="c.name">
+                <td>{{ c.name }}</td>
+                <td :class="'check-' + String(c.status).toLowerCase()">{{ c.status }}</td>
+                <td>{{ c.detail }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
+      </section>
     </template>
   </div>
 </template>
