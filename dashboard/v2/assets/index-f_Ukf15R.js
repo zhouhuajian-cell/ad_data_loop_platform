@@ -14635,8 +14635,11 @@ const _sfc_main$1 = defineComponent({
             if (route.query.country) {
                 country.value = String(route.query.country).toUpperCase();
             }
-            if (route.query.path) {
-                path.value = String(route.query.path);
+            if (route.query.path || route.query.source) {
+                path.value = String(route.query.path || route.query.source);
+            }
+            if (route.query.pool_id) {
+                ui.toast(`已从数据清洗中心载入零拷贝清洗池：${String(route.query.pool_id)}`, "success");
             }
             await Promise.all([assetsStore.ensureTsrLibrary(), assetsStore.ensureQuotaTemplates()]);
             if (assetsStore.quotaTemplates.length && !selectedTemplate.value) {
@@ -17365,43 +17368,43 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-CPD2gZdM.js'),
+            component: () => import('./DataCleaningView-HCdAW3Iu.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-DOk9bnxt.js'),
+            component: () => import('./DeliveryView-Db8eOr4e.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-B1oYKewc.js'),
+            component: () => import('./AssetLibraryView-i7PLyA9k.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-CupatXO3.js'),
+            component: () => import('./AssetStudioView-deflbn1_.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-BvMxHvvJ.js'),
+            component: () => import('./SystemSettingsView-RzZ7qPUM.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-DUAUxCcp.js'),
+            component: () => import('./ResultView-iDQMnD76.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-xzbILXc1.js'),
+            component: () => import('./QualityReportView-Ct6Qp17C.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { withModifiers as A, normalizeStyle as B, unref as C, useAssetsStore as D, onUnmounted as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, createBlock as J, withKeys as K, buildDefaultTaskName as L, nextTick as M, _sfc_main$8 as _, createBaseVNode as a, createTextVNode as b, createElementBlock as c, defineComponent as d, createVNode as e, createCommentVNode as f, createStaticVNode as g, vModelText as h, vModelCheckbox as i, ref as j, computed as k, useRouter as l, openBlock as m, normalizeClass as n, onMounted as o, useTasksStore as p, watch as q, renderList as r, withCtx as s, toDisplayString as t, useUiStore as u, vModelSelect as v, withDirectives as w, _sfc_main$7 as x, useRoute as y, resolveComponent as z };
+export { useRoute as A, resolveComponent as B, unref as C, useAssetsStore as D, onUnmounted as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, createBlock as J, withKeys as K, buildDefaultTaskName as L, nextTick as M, _sfc_main$8 as _, createBaseVNode as a, createTextVNode as b, createElementBlock as c, defineComponent as d, createVNode as e, createCommentVNode as f, createStaticVNode as g, withDirectives as h, vModelText as i, vModelCheckbox as j, withModifiers as k, ref as l, computed as m, useRouter as n, onMounted as o, openBlock as p, normalizeStyle as q, renderList as r, normalizeClass as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useTasksStore as x, withCtx as y, _sfc_main$7 as z };

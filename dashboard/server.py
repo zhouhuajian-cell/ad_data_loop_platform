@@ -2091,6 +2091,44 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _mb.list_clean_pools())
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/mining/project_stats":
+            try:
+                sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                from tools import mining_bridge as _mb
+                _q = parse_qs(u.query)
+                proj = (_q.get("project", [""])[0] or "").strip()
+                res = _mb.get_project_stats(proj)
+                return self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/mining/thumb":
+            try:
+                _q = parse_qs(u.query)
+                fp = (_q.get("path", [""])[0] or "").strip()
+                max_w = max(120, min(1600, int((_q.get("max", ["640"])[0] or "640"))))
+                rp = os.path.realpath(fp)
+                allowed = ("/mnt/", "/data/", "/opt/ad_mining/")
+                if not fp or not any(rp.startswith(a) for a in allowed) or not os.path.isfile(rp):
+                    return self._send(404, {"ok": False, "error": "image not found"})
+                from PIL import Image as _PILImage
+                import io as _io
+                with _PILImage.open(rp) as im:
+                    im = im.convert("RGB")
+                    if im.width > max_w:
+                        nh = max(1, int(round(im.height * (max_w / float(im.width)))))
+                        im = im.resize((max_w, nh), _PILImage.BILINEAR)
+                    buf = _io.BytesIO()
+                    im.save(buf, format="JPEG", quality=84)
+                    raw = buf.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "private, max-age=600")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == "/api/mining/pool":
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))

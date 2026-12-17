@@ -295,3 +295,181 @@ def run_clean_pool(params):
             "zero_copy": True,
         },
     }
+
+
+_STATS_CACHE = {}
+
+
+def _infer_time_weather(ai_tags_raw, final_tags_raw, meta_raw, img_path):
+    """Extract time-of-day and weather from tags, metadata, or video filename."""
+    text = " ".join([
+        str(final_tags_raw or ""),
+        str(ai_tags_raw or ""),
+        str(img_path or ""),
+    ]).lower()
+
+    time_tag = "未知"
+    if any(k in text for k in ("night", "夜间", "夜晚", "黑夜", "dark")):
+        time_tag = "夜间"
+    elif any(k in text for k in ("dusk", "dawn", "黄昏", "傍晚", "黎明", "sunset")):
+        time_tag = "黄昏/黎明"
+    elif any(k in text for k in ("day", "白天", "日间", "daytime")):
+        time_tag = "白天"
+    else:
+        # Infer from timestamp HHMMSS in filename/metadata (e.g. _215252_ -> 21:52 -> 夜间)
+        import re
+        m = re.search(r"202\d{5}[_-](\d{2})\d{4}", str(meta_raw or "") + " " + str(img_path or ""))
+        if m:
+            hh = int(m.group(1))
+            if 6 <= hh <= 17:
+                time_tag = "白天"
+            elif hh in (18, 19, 5):
+                time_tag = "黄昏/黎明"
+            else:
+                time_tag = "夜间"
+
+    weather_tag = "未知"
+    if any(k in text for k in ("rain", "雨", "wet", "rainy")):
+        weather_tag = "雨天"
+    elif any(k in text for k in ("snow", "雪", "fog", "雾")):
+        weather_tag = "雾/雪"
+    elif any(k in text for k in ("cloud", "overcast", "阴天", "多云")):
+        weather_tag = "阴天"
+    elif any(k in text for k in ("sun", "clear", "晴天", "晴朗")):
+        weather_tag = "晴天"
+    elif time_tag in ("白天", "夜间", "黄昏/黎明"):
+        weather_tag = "正常/晴"
+
+    return time_tag, weather_tag
+
+
+def _parse_boxes(det_raw):
+    """Parse YOLO / TSR boxes from assets.detections JSON."""
+    if not det_raw:
+        return []
+    try:
+        d = json.loads(det_raw) if isinstance(det_raw, str) else det_raw
+    except Exception:
+        return []
+    out = []
+    if isinstance(d, dict):
+        for engine, items in d.items():
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                box = it.get("box") or it.get("bbox")
+                if not isinstance(box, list) or len(box) < 4:
+                    continue
+                out.append({
+                    "engine": str(engine),
+                    "label": str(it.get("label") or it.get("class") or "obj"),
+                    "confidence": round(float(it.get("confidence") or it.get("score") or 0.0), 3),
+                    "box": [round(float(x), 1) for x in box[:4]],
+                })
+    elif isinstance(d, list):
+        for it in d:
+            if isinstance(it, dict) and isinstance(it.get("box"), list) and len(it["box"]) >= 4:
+                out.append({
+                    "engine": "det",
+                    "label": str(it.get("label") or "obj"),
+                    "confidence": round(float(it.get("confidence") or 0.0), 3),
+                    "box": [round(float(x), 1) for x in it["box"][:4]],
+                })
+    return out[:25]
+
+
+def get_project_stats(project_name, sample_limit=1200):
+    """Return bounded-sample distribution (time, weather, YOLO labels) + image/label samples."""
+    now = time.time()
+    key = "%s:%d" % (project_name or "ALL", sample_limit)
+    cached = _STATS_CACHE.get(key)
+    if cached and (now - cached["ts"]) < 120:
+        return cached["data"]
+
+    if not os.path.isfile(MINING_DB):
+        return {"ok": False, "error": "未找到 mining.db"}
+
+    con = _ro_conn(MINING_DB)
+    cur = con.cursor()
+    pid = None
+    total_count = 0
+    if project_name:
+        row = cur.execute(
+            "SELECT id, name FROM projects WHERE name = ? OR display_name = ? LIMIT 1",
+            (project_name, project_name),
+        ).fetchone()
+        if not row:
+            con.close()
+            return {"ok": False, "error": "未找到项目: " + project_name}
+        pid, project_name = row[0], row[1]
+        total_count = int(cur.execute("SELECT COUNT(*) FROM assets WHERE project_id = ?", (pid,)).fetchone()[0] or 0)
+        q = (
+            "SELECT asset_id, image_path, width, height, ai_tags, final_tags, detections, asset_metadata "
+            "FROM assets WHERE project_id = ? AND image_path IS NOT NULL LIMIT ?"
+        )
+        rows = cur.execute(q, (pid, sample_limit)).fetchall()
+    else:
+        total_count = int(cur.execute("SELECT COUNT(*) FROM assets").fetchone()[0] or 0)
+        q = (
+            "SELECT asset_id, image_path, width, height, ai_tags, final_tags, detections, asset_metadata "
+            "FROM assets WHERE image_path IS NOT NULL LIMIT ?"
+        )
+        rows = cur.execute(q, (sample_limit,)).fetchall()
+    con.close()
+
+    time_dist = {}
+    weather_dist = {}
+    label_dist = {}
+    res_dist = {}
+    sign_frames = 0
+    samples = []
+
+    for asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw in rows:
+        t_tag, w_tag = _infer_time_weather(ai_tags, final_tags, meta_raw, img_path)
+        time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
+        weather_dist[w_tag] = weather_dist.get(w_tag, 0) + 1
+        if w and h:
+            rk = "%dx%d" % (int(w), int(h))
+            res_dist[rk] = res_dist.get(rk, 0) + 1
+
+        boxes = _parse_boxes(det_raw)
+        has_sign = False
+        for b in boxes:
+            lb = b["label"]
+            label_dist[lb] = label_dist.get(lb, 0) + 1
+            if any(sk in lb.lower() for sk in ("sign", "tsr", "limit", "stop", "标牌", "标志")):
+                has_sign = True
+        if has_sign:
+            sign_frames += 1
+
+        if len(samples) < 16 and img_path and os.path.isfile(img_path):
+            samples.append({
+                "asset_id": asset_id,
+                "path": img_path,
+                "name": os.path.basename(img_path),
+                "width": int(w or 0),
+                "height": int(h or 0),
+                "time_tag": t_tag,
+                "weather_tag": w_tag,
+                "boxes": boxes,
+            })
+
+    def _top(d, n=12):
+        return [{"name": k, "count": v} for k, v in sorted(d.items(), key=lambda kv: -kv[1])[:n]]
+
+    res = {
+        "ok": True,
+        "project": project_name or "ALL",
+        "total_assets": total_count,
+        "sampled": len(rows),
+        "sign_frames": sign_frames,
+        "time_dist": _top(time_dist, 6),
+        "weather_dist": _top(weather_dist, 6),
+        "label_dist": _top(label_dist, 12),
+        "res_dist": _top(res_dist, 6),
+        "samples": samples,
+    }
+    _STATS_CACHE[key] = {"ts": now, "data": res}
+    return res
