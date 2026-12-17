@@ -201,6 +201,13 @@ watch(cur, (it) => loadReview(it));
           <button :class="{ active: mode === 'orig' }" @click="mode = 'orig'">原图</button>
         </div>
         <label class="box-toggle"><input type="checkbox" v-model="showBoxes" /> BBox 诊断</label>
+        <div class="diag-layers">
+          <span class="muted">诊断层：</span>
+          <button class="layer-btn active" @click="showBoxes = !showBoxes">2D BBox</button>
+          <button class="layer-btn" disabled title="当前任务未生成 Mask 数据">Mask</button>
+          <button class="layer-btn" disabled title="当前任务未生成深度图">深度</button>
+          <button class="layer-btn" disabled title="当前任务未生成遮挡关系">遮挡</button>
+        </div>
         <div class="zoom-ctl">
           <button @click="zoomBy(1 / 1.25)">−</button>
           <span class="mono">{{ Math.round(zoom * 100) }}%</span>

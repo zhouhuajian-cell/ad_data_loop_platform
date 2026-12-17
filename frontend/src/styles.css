@@ -119,6 +119,10 @@ tr.selected td { background: #1b2c44; }
 .bbox.sim { border-color: #a855f7; color: #a855f7; }
 .bbox span { position: absolute; left: 0; top: -18px; font-size: 10px; line-height: 16px; background: rgba(0,0,0,.75); padding: 0 4px; white-space: nowrap; }
 .box-toggle { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.diag-layers { display: flex; align-items: center; gap: 4px; }
+.layer-btn { height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--muted); font-size: 11px; cursor: pointer; }
+.layer-btn.active { color: var(--text); border-color: var(--primary); }
+.layer-btn:disabled { opacity: .35; cursor: not-allowed; }
 .anomaly-note { color: var(--warn); font-size: 12px; }
 .anomaly-tag { margin-left: 8px; color: var(--danger); font-size: 11px; }
 .review-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 12px; }
