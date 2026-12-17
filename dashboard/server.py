@@ -1427,6 +1427,22 @@ class H(BaseHTTPRequestHandler):
             kind=(q.get('module') or [''])[0].lower()
             if kind not in ('obj','gnd','tsr'):return self._send(400,{'ok':False,'error':'invalid module'})
             return self._send(200,{'ok':True,'tasks':_manual_list(kind)})
+        if u.path == '/api/tasks/summary':
+            # TASKS-SUMMARY: one request replaces the three taskclip + three
+            # render/jobs list polls used by the task center (front-end keeps
+            # the old path as fallback).
+            try:
+                manual = {k: _manual_list(k) for k in ('obj', 'gnd', 'tsr')}
+                clip = {}
+                try:
+                    import clip_task_api as _tc
+                    for k in ('obj', 'gnd', 'tsr'):
+                        clip[k] = _tc.list_gnd_tasks(k)
+                except Exception as exc:
+                    clip = {'error': str(exc)[:200]}
+                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip})
+            except Exception as exc:
+                return self._send(500, {'ok': False, 'error': str(exc)[:300]})
         if u.path == '/api/platform/versions':
             try:
                 with open('/opt/ue5_synth/dashboard/release_versions.json',encoding='utf8') as f: data=json.load(f)

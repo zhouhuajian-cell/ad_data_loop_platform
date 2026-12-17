@@ -10855,6 +10855,7 @@ pipe = SignRealismPipeline(cfg)`;
   }
 
   async function render(){
+    if (document.hidden) return;
     var revision=++tableRenderRevision;
     var v = $('view-tasks');
     if (!v) return;
@@ -11152,6 +11153,7 @@ pipe = SignRealismPipeline(cfg)`;
 
   var lastSig = '';
   function check(){
+    if (document.hidden) return;
     var v = $('view-tasks');
     if (!v || getComputedStyle(v).display === 'none') return;
     var REG = window.__JOB_REG || {};
@@ -18193,10 +18195,25 @@ window.ThumbDropdown = function(container, opts){
         }catch(e){return [];}
       }
       var modules=['gnd','obj','tsr'];
-      var feeds=await Promise.all(modules.map(function(m){return fetchTasks('/api/taskclip/list?module='+m);})
-        .concat(modules.map(function(m){return fetchTasks('/api/render/jobs?module='+m);})));
-      var tasks=feeds[0].concat(feeds[1],feeds[2]);
-      feeds.slice(3).forEach(function(records){records.forEach(function(x){tasks.push({job:x.id,module:x.kind,state:x.state,created:x.t0,frames:x.total||0,done:x.n||0,output_count:x.n||0,source:x.source||'',country:x.country||'',error:x.err||'',versions:x.versions,manual:true,manualData:x});});});
+      var tasks=[];
+      var sum=null;
+      try{
+        var sr=await fetch('/api/tasks/summary',{cache:'no-store'});
+        if(sr.ok) sum=await sr.json();
+      }catch(e){}
+      if(sum&&sum.ok&&sum.manual&&sum.clip){
+        modules.forEach(function(m){
+          var arr=Array.isArray(sum.clip[m])?sum.clip[m]:[];
+          tasks=tasks.concat(arr);
+          var recs=Array.isArray(sum.manual[m])?sum.manual[m]:[];
+          recs.forEach(function(x){tasks.push({job:x.id,module:x.kind||m,state:x.state,created:x.t0,frames:x.total||0,done:x.n||0,output_count:x.n||0,source:x.source||'',country:x.country||'',error:x.err||'',versions:x.versions,manual:true,manualData:x});});
+        });
+      } else {
+        var feeds=await Promise.all(modules.map(function(m){return fetchTasks('/api/taskclip/list?module='+m);})
+          .concat(modules.map(function(m){return fetchTasks('/api/render/jobs?module='+m);})));
+        tasks=feeds[0].concat(feeds[1],feeds[2]);
+        feeds.slice(3).forEach(function(records){records.forEach(function(x){tasks.push({job:x.id,module:x.kind,state:x.state,created:x.t0,frames:x.total||0,done:x.n||0,output_count:x.n||0,source:x.source||'',country:x.country||'',error:x.err||'',versions:x.versions,manual:true,manualData:x});});});
+      }
       window.__JOB_REG=window.__JOB_REG||{};window.__JOB_MOD=window.__JOB_MOD||{};window.__PROG_CACHE=window.__PROG_CACHE||{};
       var changed=false;
       tasks.forEach(function(t){
