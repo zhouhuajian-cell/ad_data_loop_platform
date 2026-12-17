@@ -93,6 +93,7 @@
 | 2026-12-17 12:14 | 1.22.0 | 素材生命周期 API：`GET/POST /api/assets/lifecycle` 支持 unrated/pending/corrected/verified/production/disabled 状态、verified、note，原子存储到 `/data/avsynth/state/asset_lifecycle.json`；TSR library_meta 合并生命周期；V2 素材卡片显示真实生命周期/验证状态；生产回归 35 项通过（未写入测试状态） | 已完成 |
 | 2026-12-17 12:15 | 2.0.0 | 开始数据交付中心：新增只读 `/api/delivery/datasets`（扫描 TSR 数据集 summary/XML/QC/人工复核），V2 `/v2/delivery` 展示 84 个数据集、待复核/完整匹配/训练受限筛选与搜索、质量报告/结果/旧版导出入口；明确实际导出仍走旧版，不修改数据 | 已完成 |
 | 2026-12-17 12:16 | 2.0.0 | 交付前自动预检：新增只读 `/api/delivery/precheck?job=`，检查标注 JSON、图片存在/文件头、bbox 越界、对象ID/帧重名、XML 可解析与数量、summary帧数一致；V2 交付页增加预检入口与结果面板；FI_20261216_ACTUAL_950 实测 9 项全 PASS（777帧/950目标/777XML）；回归 38 项通过 | 已完成 |
+| 2026-12-17 12:18 | 2.0.0 | 交付包导出接入：新增 `POST /api/delivery/export_package`，支持 preview/prelabel/qc/formal 四种模式、硬链接优先复制、manifest.json 文件清单+sha256、export_records.jsonl 记录、QC/formal 质量门槛；V2 交付页增加导出面板；用临时 1 帧任务验证 preview 导出（1 文件 + manifest），测试产出与记录已清理 | 已完成 |
 | 2026-12-17 11:50 | 1.19.0 | V2 任务中心增加状态筛选；新增 `/legacy/`、`/legacy/<path>` 回退重定向到旧版并保留查询参数；新增前端构建/部署说明 README；生产 predeploy PASS（24 项回归） | 已完成 |
 
 ## 6. 下一步（1.19.0 继续）

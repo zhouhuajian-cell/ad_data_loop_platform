@@ -1383,7 +1383,7 @@ _QUOTA_JOBS_DIR = "/data/avsynth/experiments/tsr_crossshape_test/quota_jobs"
 _TASK_CREATE_PATHS = {
     "/api/tsr/walk", "/api/tsr/prescreen", "/api/tsr/render_selected",
     "/api/tsr/detect", "/api/tsr/render", "/api/tsr/batch", "/api/tsr/replace",
-    "/api/tsr/quota_start",
+    "/api/tsr/quota_start", "/api/delivery/export_package",
     "/api/taskclip/batch-start", "/api/taskclip/start",
     "/api/gnd/render", "/api/gnd/run", "/api/obj/dispatch", "/api/obj/place",
     "/api/real/place", "/api/real/dispatch", "/api/hybrid/submit", "/api/run",
@@ -1397,6 +1397,8 @@ _ASSET_META_LOCK = threading.Lock()
 _ASSET_META_CACHE = {}
 _ASSET_STATE_LOCK = threading.Lock()
 _ASSET_STATE_PATH = "/data/avsynth/state/asset_lifecycle.json"
+_EXPORT_LOCK = threading.Lock()
+_EXPORT_ROOT = "/data/delivery/v2"
 
 
 def _tsr_slot_capacity(roots, ttl=120.0):
@@ -6442,6 +6444,108 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                               ensure_ascii=False, indent=1)
                     os.replace(tmp, _review_path(job))
                 return self._send(200, {"ok": True, "review": rec})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/delivery/export_package":
+            try:
+                import hashlib as _hashlib
+                import shutil as _shutil
+                body = p
+                if not isinstance(body, dict):
+                    return self._send(400, {"ok": False, "error": "参数无效"})
+                job = str(body.get("job") or "")
+                mode = str(body.get("mode") or "preview")
+                if not re.fullmatch(r"[A-Z]{2}_[A-Za-z0-9_]+", job):
+                    return self._send(400, {"ok": False, "error": "invalid job"})
+                if mode not in ("preview", "prelabel", "qc", "formal"):
+                    return self._send(400, {"ok": False, "error": "invalid mode"})
+                src = os.path.join(TSR_OUT_DIR, "walk_" + job)
+                ad = os.path.join(src, "annotations")
+                if not os.path.isdir(ad):
+                    return self._send(404, {"ok": False, "error": "任务产出目录不存在"})
+                anns = sorted(f for f in os.listdir(ad) if f.endswith(".json"))
+                if not anns:
+                    return self._send(400, {"ok": False, "error": "没有标注文件"})
+                images = []
+                for fn in anns:
+                    try:
+                        a = json.load(open(os.path.join(ad, fn), encoding="utf-8"))
+                    except Exception:
+                        return self._send(400, {"ok": False, "error": "标注 JSON 不可读: " + fn})
+                    im = a.get("image")
+                    if not im or not os.path.isfile(os.path.join(src, im)):
+                        return self._send(400, {"ok": False, "error": "图片缺失: " + str(im)})
+                    images.append(im)
+                sm = {}
+                for fn in ("summary.json", "task.json"):
+                    fp = os.path.join(src, fn)
+                    if os.path.isfile(fp):
+                        try:
+                            sm = json.load(open(fp, encoding="utf-8"))
+                            break
+                        except Exception:
+                            pass
+                if mode in ("qc", "formal"):
+                    qc = sm.get("auto_qc_rate")
+                    if qc is None or float(qc) < 0.90:
+                        return self._send(400, {"ok": False, "error": "自动质检通过率未达 0.90，禁止导出 %s" % mode})
+                if mode == "formal" and sm.get("training_eligible") is not True:
+                    return self._send(400, {"ok": False, "error": "training_eligible=false，禁止正式交付包"})
+                prelabels = os.path.join(src, "prelabels")
+                with _EXPORT_LOCK:
+                    stamp = time.strftime("%Y%m%d_%H%M%S")
+                    out = os.path.join(_EXPORT_ROOT, job, "%s_%s" % (mode, stamp))
+                    k = 1
+                    while os.path.exists(out):
+                        k += 1
+                        out = os.path.join(_EXPORT_ROOT, job, "%s_%s_%d" % (mode, stamp, k))
+                    os.makedirs(out, exist_ok=False)
+                    files = []
+
+                    def add_file(src_path, rel, compute_hash=True):
+                        dst = os.path.join(out, rel)
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        try:
+                            os.link(src_path, dst)
+                        except OSError:
+                            _shutil.copyfile(src_path, dst)
+                        rec = {"path": rel, "size": os.path.getsize(dst)}
+                        if compute_hash:
+                            h = _hashlib.sha256()
+                            with open(dst, "rb") as f:
+                                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                                    h.update(chunk)
+                            rec["sha256"] = h.hexdigest()
+                        files.append(rec)
+
+                    if mode == "preview":
+                        for im in images:
+                            add_file(os.path.join(src, im), im, compute_hash=False)
+                    else:
+                        for fn in anns:
+                            a = json.load(open(os.path.join(ad, fn), encoding="utf-8"))
+                            im = a.get("image")
+                            if im and os.path.isfile(os.path.join(src, im)):
+                                add_file(os.path.join(src, im), im, compute_hash=False)
+                        for fn in anns:
+                            add_file(os.path.join(ad, fn), os.path.join("annotations", fn), False)
+                        if mode in ("prelabel", "formal") and os.path.isdir(prelabels):
+                            for fn in sorted(os.listdir(prelabels)):
+                                if fn.endswith(".xml"):
+                                    add_file(os.path.join(prelabels, fn), os.path.join("prelabels", fn), False)
+                    manifest = {"job": job, "dataset": sm.get("dataset") or "", "mode": mode,
+                                "created": time.time(), "source_dir": src,
+                                "files": files, "file_count": len(files),
+                                "precheck_basic": "pass"}
+                    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"),
+                              ensure_ascii=False, indent=1)
+                    rec = {"job": job, "mode": mode, "out": out, "file_count": len(files),
+                           "created": time.time()}
+                    os.makedirs(_EXPORT_ROOT, exist_ok=True)
+                    with open(os.path.join(_EXPORT_ROOT, "export_records.jsonl"), "a", encoding="utf-8") as rf:
+                        rf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                return self._send(200, {"ok": True, **rec})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 

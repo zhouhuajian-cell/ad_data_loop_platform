@@ -10,6 +10,11 @@ const precheckJob = ref("");
 const precheckLoading = ref(false);
 const precheckResult = ref<any>(null);
 const precheckError = ref("");
+const exportJob = ref("");
+const exportMode = ref("preview");
+const exporting = ref(false);
+const exportError = ref("");
+const exportResult = ref<any>(null);
 
 const counts = computed(() => {
   const c: Record<string, number> = { ALL: datasets.value.length, pending: 0, prelabel: 0, complete: 0, restricted: 0 };
@@ -58,6 +63,34 @@ async function runPrecheck(job: string) {
     precheckError.value = String((e as Error).message || e);
   } finally {
     precheckLoading.value = false;
+  }
+}
+
+function openExport(job: string) {
+  exportJob.value = job;
+  exportMode.value = "preview";
+  exportError.value = "";
+  exportResult.value = null;
+}
+
+async function runExport() {
+  if (!exportJob.value || exporting.value) return;
+  exporting.value = true;
+  exportError.value = "";
+  exportResult.value = null;
+  try {
+    const r = await fetch("/api/delivery/export_package", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job: exportJob.value, mode: exportMode.value }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    exportResult.value = d;
+  } catch (e) {
+    exportError.value = String((e as Error).message || e);
+  } finally {
+    exporting.value = false;
   }
 }
 
@@ -127,6 +160,7 @@ onMounted(async () => {
                 <router-link class="link-btn" :to="`/quality/${encodeURIComponent(d.job)}`">质量报告</router-link>
                 <router-link class="link-btn" :to="`/results/${encodeURIComponent(d.job)}`">结果</router-link>
                 <button class="link-btn" @click="runPrecheck(d.job)">预检</button>
+                <button class="link-btn" @click="openExport(d.job)">导出</button>
                 <a class="link-btn" href="/legacy/">旧版导出</a>
               </td>
             </tr>
@@ -159,6 +193,31 @@ onMounted(async () => {
             </tbody>
           </table>
         </template>
+      </section>
+      <section v-if="exportJob" class="panel precheck-panel">
+        <div class="detail-head">
+          <strong>导出交付包 · {{ exportJob }}</strong>
+          <button class="link-btn" @click="exportJob = ''; exportResult = null">关闭</button>
+        </div>
+        <div class="filters" style="margin-bottom: 8px">
+          <select v-model="exportMode" class="state-filter">
+            <option value="preview">预览包（仅图片 + manifest）</option>
+            <option value="prelabel">预标注包（图片 + annotations + XML）</option>
+            <option value="qc">质检通过包（需 QC ≥ 90%）</option>
+            <option value="formal">正式交付包（需 training_eligible=true）</option>
+          </select>
+          <button class="btn" :disabled="exporting" @click="runExport">{{ exporting ? "导出中…" : "执行导出" }}</button>
+        </div>
+        <p class="muted">导出写入 /data/delivery/v2/&lt;job&gt;/&lt;mode&gt;_时间/，硬链接优先避免重复占用空间，并生成 manifest.json 与 export_records.jsonl。</p>
+        <div v-if="exportError" class="error">{{ exportError }}</div>
+        <div v-if="exportResult" class="check-card">
+          <strong>导出成功</strong>
+          <div class="kv" style="margin-top: 8px">
+            <span>输出目录</span><b class="break">{{ exportResult.out }}</b>
+            <span>文件数量</span><b>{{ exportResult.file_count }}</b>
+            <span>模式</span><b>{{ exportResult.mode }}</b>
+          </div>
+        </div>
       </section>
     </template>
   </div>
