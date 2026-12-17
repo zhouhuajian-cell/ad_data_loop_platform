@@ -196,24 +196,6 @@ export const useTasksStore = defineStore("tasks", {
 
         // Build lookup of verified completed TSR output folders so stale failed status never hides real output
         const tsrOutputMap = new Map<string, any>();
-        for (const c of summary?.cleaning || []) {
-          if (!c.job) continue;
-          upsert({
-            job: c.job,
-            module: "CLEAN",
-            state: c.state || "done",
-            created: Number(c.created) || 0,
-            frames: Number(c.frames) || 0,
-            done: Number(c.done) || 0,
-            n: Number(c.output_count) || 0,
-            source: c.source || "",
-            country: c.country || "",
-            error: c.error || "",
-            dataset: c.dataset || "",
-            customName: c.name || "",
-          });
-        }
-
         for (const j of tsr.jobs || []) {
           if (j?.job && Number(j.n) > 0) {
             tsrOutputMap.set(String(j.job), j);

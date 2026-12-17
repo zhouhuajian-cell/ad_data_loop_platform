@@ -11261,24 +11261,6 @@ const useTasksStore = defineStore("tasks", {
                 this.taskMeta = metaMap;
                 // Build lookup of verified completed TSR output folders so stale failed status never hides real output
                 const tsrOutputMap = new Map();
-                for (const c of summary?.cleaning || []) {
-                    if (!c.job)
-                        continue;
-                    upsert({
-                        job: c.job,
-                        module: "CLEAN",
-                        state: c.state || "done",
-                        created: Number(c.created) || 0,
-                        frames: Number(c.frames) || 0,
-                        done: Number(c.done) || 0,
-                        n: Number(c.output_count) || 0,
-                        source: c.source || "",
-                        country: c.country || "",
-                        error: c.error || "",
-                        dataset: c.dataset || "",
-                        customName: c.name || "",
-                    });
-                }
                 for (const j of tsr.jobs || []) {
                     if (j?.job && Number(j.n) > 0) {
                         tsrOutputMap.set(String(j.job), j);
@@ -17419,39 +17401,39 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-ko8xhV09.js'),
+            component: () => import('./DataCleaningView-BTceP1m3.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-CmugYraX.js'),
+            component: () => import('./DeliveryView-Dnj5yuL5.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-M7L6R0Uh.js'),
+            component: () => import('./AssetLibraryView-l1L1swU5.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-C88g_AQs.js'),
+            component: () => import('./AssetStudioView-JIZOQ5wu.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-T7E4Ole5.js'),
+            component: () => import('./SystemSettingsView-CrEImyR_.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BoByZ08n.js'),
+            component: () => import('./ResultView-09A4JiWm.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-ZCapnv9W.js'),
+            component: () => import('./QualityReportView-DF0OvT5J.js'),
         },
     ],
 });
