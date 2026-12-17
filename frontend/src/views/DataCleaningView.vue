@@ -88,6 +88,12 @@ const stats = ref<ProjectStats | null>(null);
 const previewFrame = ref<SampleFrame | null>(null);
 const inspectPool = ref<CleanPool | null>(null);
 const inspectSamples = ref<SampleFrame[]>([]);
+const inspectPage = ref(1);
+const inspectPageSize = 48;
+const inspectTotalPages = ref(1);
+const inspectFilteredTotal = ref(0);
+const inspectTimeFilter = ref<"" | "day" | "night">("");
+const inspectLoading = ref(false);
 const showBoxes = ref(true);
 
 // Raw directory form
@@ -251,14 +257,22 @@ async function runCleanProject(autoSend = false) {
   }
 }
 
-async function openPoolConfirm(pool: CleanPool) {
-  inspectPool.value = pool;
-  inspectSamples.value = [];
+async function fetchPoolPage(poolId: string, page = 1, tf: "" | "day" | "night" = inspectTimeFilter.value) {
+  inspectLoading.value = true;
   try {
-    const r = await fetch(`/api/mining/pool?id=${encodeURIComponent(pool.pool_id)}`);
+    const qs = new URLSearchParams({
+      id: poolId,
+      page: String(page),
+      page_size: String(inspectPageSize),
+      time_filter: tf,
+    });
+    const r = await fetch(`/api/mining/pool?${qs.toString()}`);
     const d = await r.json();
-    if (d.ok && d.pool && Array.isArray(d.pool.sample_frames)) {
-      inspectSamples.value = d.pool.sample_frames.map((f: any) => ({
+    if (d.ok && d.pool) {
+      inspectPage.value = Number(d.pool.page || 1);
+      inspectTotalPages.value = Number(d.pool.total_pages || 1);
+      inspectFilteredTotal.value = Number(d.pool.filtered_total ?? d.pool.frame_count ?? 0);
+      inspectSamples.value = (d.pool.sample_frames || []).map((f: any) => ({
         asset_id: f.asset_id || f.path,
         path: f.path,
         name: f.name || String(f.path || "").split("/").pop() || "",
@@ -271,7 +285,31 @@ async function openPoolConfirm(pool: CleanPool) {
     }
   } catch {
     // ignore
+  } finally {
+    inspectLoading.value = false;
   }
+}
+
+async function openPoolConfirm(pool: CleanPool) {
+  inspectPool.value = pool;
+  inspectTimeFilter.value = "";
+  inspectPage.value = 1;
+  inspectSamples.value = [];
+  await fetchPoolPage(pool.pool_id, 1, "");
+}
+
+function setInspectTimeFilter(tf: "" | "day" | "night") {
+  inspectTimeFilter.value = tf;
+  if (inspectPool.value) fetchPoolPage(inspectPool.value.pool_id, 1, tf);
+}
+
+function stepPreviewFrame(delta: number) {
+  if (!previewFrame.value) return;
+  const list = inspectSamples.value.length ? inspectSamples.value : (stats.value?.samples || []);
+  const idx = list.findIndex((x) => x.path === previewFrame.value?.path);
+  if (idx < 0) return;
+  const next = list[idx + delta];
+  if (next) previewFrame.value = next;
 }
 
 function sendToWorkbench(pool: CleanPool) {
@@ -575,9 +613,23 @@ onMounted(() => {
             </span>
           </div>
 
-          <div v-if="inspectSamples.length" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+            <div class="tabs">
+              <button type="button" :class="{ active: inspectTimeFilter === '' }" @click="setInspectTimeFilter('')">全部</button>
+              <button type="button" :class="{ active: inspectTimeFilter === 'day' }" @click="setInspectTimeFilter('day')">仅看白天</button>
+              <button type="button" :class="{ active: inspectTimeFilter === 'night' }" @click="setInspectTimeFilter('night')">仅看黑夜/暗光</button>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 12px">
+              <span class="muted mono">共 {{ inspectFilteredTotal }} 帧 · 第 {{ inspectPage }} / {{ inspectTotalPages }} 页</span>
+              <button type="button" class="btn sm secondary" :disabled="inspectPage <= 1 || inspectLoading" @click="fetchPoolPage(inspectPool.pool_id, inspectPage - 1)">上一页</button>
+              <button type="button" class="btn sm secondary" :disabled="inspectPage >= inspectTotalPages || inspectLoading" @click="fetchPoolPage(inspectPool.pool_id, inspectPage + 1)">下一页</button>
+            </div>
+          </div>
+
+          <div v-if="inspectLoading" class="muted" style="padding: 16px 0; font-size: 12px">正在加载本页原图与标签…</div>
+          <div v-else-if="inspectSamples.length" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px">
             <div
-              v-for="sf in inspectSamples.slice(0, 8)"
+              v-for="sf in inspectSamples"
               :key="sf.asset_id"
               style="background: #0D141D; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; cursor: pointer"
               @click="previewFrame = sf"
@@ -678,6 +730,8 @@ onMounted(() => {
             <span class="badge running">{{ previewFrame.boxes.length }} 个检测框</span>
           </div>
           <div style="display: flex; align-items: center; gap: 10px">
+            <button type="button" class="btn sm secondary" @click="stepPreviewFrame(-1)">← 上一帧</button>
+            <button type="button" class="btn sm secondary" @click="stepPreviewFrame(1)">下一帧 →</button>
             <label style="display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer">
               <input v-model="showBoxes" type="checkbox" />
               <span>显示 YOLO/Label 框</span>

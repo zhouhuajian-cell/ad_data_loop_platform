@@ -106,7 +106,7 @@ def list_clean_pools():
     return {"ok": True, "pools": pools}
 
 
-def get_clean_pool(pool_id):
+def get_clean_pool(pool_id, page=1, page_size=48, time_filter=""):
     if not pool_id or "/" in pool_id or "\\" in pool_id or ".." in pool_id:
         return {"ok": False, "error": "无效的清洗池 ID"}
     fp = os.path.join(POOLS_DIR, pool_id + ".json")
@@ -114,7 +114,19 @@ def get_clean_pool(pool_id):
         return {"ok": False, "error": "清洗池不存在"}
     with open(fp, "r", encoding="utf-8") as f:
         d = json.load(f)
-    frames = d.get("frames") or []
+    all_frames = d.get("frames") or []
+    tf = str(time_filter or "").strip()
+    if tf == "day":
+        filtered = [x for x in all_frames if x.get("time_tag") == "白天"]
+    elif tf == "night":
+        filtered = [x for x in all_frames if x.get("time_tag") in ("夜间", "黄昏/阴暗")]
+    else:
+        filtered = all_frames
+    page_size = max(12, min(120, int(page_size or 48)))
+    total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
+    page = max(1, min(total_pages, int(page or 1)))
+    start = (page - 1) * page_size
+    page_items = filtered[start:start + page_size]
     return {
         "ok": True,
         "pool": {
@@ -123,14 +135,21 @@ def get_clean_pool(pool_id):
             "project": d.get("project"),
             "module": d.get("module"),
             "country": d.get("country"),
-            "frame_count": len(frames),
+            "state": d.get("state") or "done",
+            "frame_count": len(all_frames),
+            "filtered_total": len(filtered),
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
             "scanned_count": d.get("scanned_count", 0),
             "dedup_dropped": d.get("dedup_dropped", 0),
+            "dedup_ratio": d.get("dedup_ratio", 0.0),
+            "quality_summary": d.get("quality_summary"),
             "filters": d.get("filters") or {},
             "created_at": d.get("created_at"),
             "manifest_path": fp,
             "common_dir": d.get("common_dir") or "",
-            "sample_frames": frames[:24],
+            "sample_frames": page_items,
         },
     }
 

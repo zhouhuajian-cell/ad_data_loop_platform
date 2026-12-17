@@ -2141,7 +2141,10 @@ class H(BaseHTTPRequestHandler):
                 from tools import mining_bridge as _mb
                 _q = parse_qs(u.query)
                 pid = (_q.get("id", [""])[0] or "").strip()
-                res = _mb.get_clean_pool(pid)
+                page = int((_q.get("page", ["1"])[0] or "1"))
+                page_size = int((_q.get("page_size", ["48"])[0] or "48"))
+                tf = (_q.get("time_filter", [""])[0] or "").strip()
+                res = _mb.get_clean_pool(pid, page=page, page_size=page_size, time_filter=tf)
                 return self._send(200 if res.get("ok") else 404, res)
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
