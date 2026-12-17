@@ -1499,6 +1499,42 @@ class H(BaseHTTPRequestHandler):
                                         "country": country, "dir_name": os.path.basename(rp)})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/tsr/quota_templates":
+            # WORKBENCH-QUOTA-TEMPLATES: expose existing strict quota configs
+            # (FI_STRICT_20x50 / FI_STRICT_950 etc.) to the V2 workbench.
+            try:
+                import glob as _glob
+                cfg_dir = os.path.realpath(os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), "..", "config"))
+                templates = []
+                for fp in sorted(_glob.glob(os.path.join(cfg_dir, "fi_strict*.json"))):
+                    if fp.endswith(".bak.json"):
+                        continue
+                    try:
+                        d = json.load(open(fp, encoding="utf-8"))
+                    except Exception:
+                        continue
+                    classes = d.get("classes") or []
+                    if not classes or not any("quota" in c for c in classes):
+                        continue
+                    templates.append({
+                        "id": d.get("dataset_id") or os.path.basename(fp),
+                        "name": d.get("name") or d.get("dataset_id") or os.path.basename(fp),
+                        "country": d.get("country") or "",
+                        "total": sum(int(c.get("quota") or 0) for c in classes),
+                        "shape_distribution": d.get("shape_distribution") or {},
+                        "classes": [{
+                            "class": c.get("class"),
+                            "label_zh": c.get("label_zh") or c.get("class"),
+                            "shape": c.get("shape"),
+                            "shape_family": c.get("shape_family"),
+                            "material": c.get("material"),
+                            "quota": int(c.get("quota") or 0),
+                        } for c in classes],
+                    })
+                return self._send(200, {"ok": True, "templates": templates})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == '/api/platform/versions':
             try:
                 with open('/opt/ue5_synth/dashboard/release_versions.json',encoding='utf8') as f: data=json.load(f)

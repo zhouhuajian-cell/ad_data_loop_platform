@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 const moduleName = ref("tsr");
 const path = ref("");
@@ -16,7 +16,66 @@ const submitError = ref("");
 const job = ref("");
 const progress = ref<any>({});
 const showAdvanced = ref(false);
+const libraryCountries = ref<any[]>([]);
+const templates = ref<any[]>([]);
+const selectedTemplate = ref("");
+const quotaRows = ref<any[]>([]);
+const selectedPinClass = ref("");
+const quotaImportText = ref("");
 let pollTimer: number | null = null;
+
+const classOptions = computed(() => {
+  const cc = country.value.trim().toUpperCase();
+  const row = libraryCountries.value.find((c) => c.country === cc);
+  return row ? row.classes || [] : [];
+});
+const quotaTotal = computed(() => quotaRows.value.reduce((sum, r) => sum + (Number(r.quota) || 0), 0));
+
+const QUOTA_PLACEHOLDER: Record<string, string> = {
+  circle: "圆形", triangle: "三角", rect: "矩形", square: "方形",
+  octagon: "八角", diamond: "菱形", hexagon: "六角",
+};
+
+function applyTemplate(id: string) {
+  const t = templates.value.find((x) => x.id === id);
+  quotaRows.value = t ? t.classes.map((c: any) => ({ ...c })) : [];
+}
+
+function setAllQuota(v: number) {
+  quotaRows.value.forEach((r) => { r.quota = v; });
+}
+
+function clearQuota() {
+  quotaRows.value.forEach((r) => { r.quota = 0; });
+}
+
+function exportQuota() {
+  const t = templates.value.find((x) => x.id === selectedTemplate.value);
+  const obj = {
+    dataset_id: t?.id || "FI_CUSTOM",
+    country: country.value.trim().toUpperCase(),
+    classes: quotaRows.value.map((r) => ({
+      class: r.class, label_zh: r.label_zh, material: r.material,
+      shape: r.shape, shape_family: r.shape_family, quota: Number(r.quota) || 0,
+    })),
+  };
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${obj.dataset_id}_quota.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function importQuota() {
+  try {
+    const d = JSON.parse(quotaImportText.value);
+    if (!Array.isArray(d.classes)) throw new Error("缺少 classes");
+    quotaRows.value = d.classes.map((c: any) => ({ ...c, quota: Number(c.quota) || 0 }));
+  } catch (e) {
+    submitError.value = "导入配额 JSON 失败：" + String((e as Error).message || e);
+  }
+}
 
 watch(path, () => {
   checkResult.value = null;
@@ -44,6 +103,23 @@ async function checkData() {
   }
 }
 
+onMounted(async () => {
+  try {
+    const [lr, tr] = await Promise.all([
+      fetch("/api/tsr/library", { cache: "no-store" }),
+      fetch("/api/tsr/quota_templates", { cache: "no-store" }),
+    ]);
+    if (lr.ok) libraryCountries.value = (await lr.json()).countries || [];
+    if (tr.ok) {
+      templates.value = (await tr.json()).templates || [];
+      if (templates.value.length) {
+        selectedTemplate.value = templates.value[0].id;
+        applyTemplate(selectedTemplate.value);
+      }
+    }
+  } catch (_) {}
+});
+
 async function poll() {
   if (!job.value) return;
   try {
@@ -69,8 +145,15 @@ async function start() {
     return;
   }
   if (mode.value !== "auto") {
-    submitError.value = "该策略将在 1.20.0 后续迭代接入，当前试点仅开放自动匹配";
-    return;
+    if (mode.value === "pin") {
+      if (!selectedPinClass.value) {
+        submitError.value = "请选择指定标牌";
+        return;
+      }
+    } else {
+      submitError.value = "按类配额任务创建接口将在后续迭代接入；当前可查看/编辑配额模板";
+      return;
+    }
   }
   submitting.value = true;
   submitError.value = "";
@@ -87,8 +170,8 @@ async function start() {
         conf: Number(conf.value) || 0.25,
         min_sign: Number(minSign.value) || 40,
         vary_class: true,
-        pin_class: "",
-        pin_material: "",
+        pin_class: mode.value === "pin" ? selectedPinClass.value : "",
+        pin_material: mode.value === "pin" ? `${selectedPinClass.value}.png` : "",
       }),
     });
     const d = await r.json();
@@ -155,8 +238,50 @@ onUnmounted(() => {
       <section class="panel">
         <h2>仿真策略</h2>
         <label class="radio"><input type="radio" value="auto" v-model="mode" /> 自动匹配（同形状素材）</label>
-        <label class="radio"><input type="radio" value="pin" v-model="mode" /> 指定标牌（后续迭代）</label>
-        <label class="radio"><input type="radio" value="quota" v-model="mode" /> 按类配额（后续迭代）</label>
+        <label class="radio"><input type="radio" value="pin" v-model="mode" /> 指定标牌</label>
+        <label class="radio"><input type="radio" value="quota" v-model="mode" /> 按类配额</label>
+        <div v-if="mode === 'pin'" class="mode-box">
+          <label class="field-label">指定标牌（{{ country || "—" }} 素材库）</label>
+          <select v-model="selectedPinClass" class="full-select">
+            <option value="">请选择</option>
+            <option v-for="c in classOptions" :key="c" :value="c">{{ c }}</option>
+          </select>
+          <img v-if="selectedPinClass" class="pin-preview"
+               :src="`/api/tsr/library/thumb?country=${encodeURIComponent(country)}&class=${encodeURIComponent(selectedPinClass)}`" />
+        </div>
+        <div v-if="mode === 'quota'" class="mode-box">
+          <label class="field-label">配额模板</label>
+          <select v-model="selectedTemplate" class="full-select" @change="applyTemplate(selectedTemplate)">
+            <option v-for="t in templates" :key="t.id" :value="t.id">
+              {{ t.name }} · {{ t.total }} 张
+            </option>
+          </select>
+          <div class="quota-table-wrap">
+            <table class="quota-table">
+              <thead><tr><th>素材</th><th>标牌</th><th>形状</th><th>目标数量</th></tr></thead>
+              <tbody>
+                <tr v-for="r in quotaRows" :key="r.class">
+                  <td><img :src="`/api/tsr/library/thumb?country=${encodeURIComponent(country)}&class=${encodeURIComponent(r.class)}`" loading="lazy" /></td>
+                  <td>{{ r.label_zh }}<small>{{ r.class }}</small></td>
+                  <td>{{ QUOTA_PLACEHOLDER[r.shape] || r.shape || "—" }}</td>
+                  <td><input type="number" min="0" v-model.number="r.quota" /></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="quota-summary">
+            <span>目标总量 <b>{{ quotaTotal }}</b></span>
+            <button class="link-btn" @click="setAllQuota(50)">全部设为 50</button>
+            <button class="link-btn" @click="clearQuota">清空</button>
+            <button class="link-btn" @click="exportQuota">导出 JSON</button>
+            <button class="link-btn" @click="quotaImportText = quotaImportText ? '' : ' '">导入 JSON</button>
+          </div>
+          <div v-if="quotaImportText !== ''" class="quota-import">
+            <textarea v-model="quotaImportText" placeholder='粘贴 {"classes":[{"class":"...","quota":50}]}'></textarea>
+            <button class="btn" @click="importQuota">解析导入</button>
+          </div>
+          <p class="muted">配额表可编辑/导出；严格配额任务的创建接口将在下一轮接入统一任务服务。</p>
+        </div>
         <button class="link-btn" @click="showAdvanced = !showAdvanced">{{ showAdvanced ? "收起" : "展开" }}高级参数</button>
         <div v-if="showAdvanced" class="adv-grid">
           <label>数量上限<input v-model.number="limit" type="number" /></label>

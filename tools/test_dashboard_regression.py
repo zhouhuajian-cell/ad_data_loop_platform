@@ -122,6 +122,11 @@ def main():
     info = json.loads(body.decode("utf-8")) if code == 200 else {}
     check(code == 200 and info.get("ok") is True and info.get("country") == "FI",
           "TSR path check returns country/count")
+    code, body, _ = fetch(base + "/api/tsr/quota_templates")
+    qd = json.loads(body.decode("utf-8")) if code == 200 else {}
+    tids = [t.get("id") for t in (qd.get("templates") or [])]
+    check(code == 200 and qd.get("ok") is True and "FI_STRICT_950" in tids,
+          "TSR quota templates exposed")
     code, body, _ = fetch(base + "/legacy/")
     check(code == 200 and b"PerceptionSim" in body, "legacy fallback redirect resolves to old page")
 
