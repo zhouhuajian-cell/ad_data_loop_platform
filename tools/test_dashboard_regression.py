@@ -96,6 +96,11 @@ def main():
     d = json.loads(body.decode("utf-8")) if code == 200 else {}
     check(code == 200 and d.get("auto_qc_rate") is not None, "job_detail exposes auto_qc_rate")
     check("quota_gap" in d and "targets_actual" in d, "job_detail exposes quota metadata")
+    st = d.get("statuses") or {}
+    check(all(k in st for k in ("run", "quota", "quality", "annotation", "delivery")),
+          "job_detail exposes five task states")
+    check(st.get("quota") == "satisfied" and st.get("quality") == "pending_review",
+          "actual-950 quota satisfied / quality pending_review")
 
     # distribution page
     code, _, _ = fetch(base + "/tsr_dataset?job=FI_20261216_ACTUAL_950")

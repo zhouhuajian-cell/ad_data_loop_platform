@@ -3117,8 +3117,56 @@ class H(BaseHTTPRequestHandler):
                     info["total"] = pd.get("total")
                     info["done"] = pd.get("done")
                     info["ok"] = pd.get("ok")
+                    if pd.get("phase"):
+                        info["phase"] = pd.get("phase")
                 except Exception:
                     pass
+
+            # TASK-STATES: independent run/quota/quality/annotation/delivery
+            # dimensions; missing evidence stays unknown, never guessed.
+            try:
+                _st = {}
+                _phase = str(info.get("phase") or "").lower()
+                if _phase == "stopped":
+                    _phase = "failed"
+                if not _phase and info.get("complete") is True:
+                    _phase = "done"
+                _st["run"] = _phase or "unknown"
+                if info.get("targets_planned"):
+                    if info.get("quota_gap") == 0:
+                        _st["quota"] = "satisfied"
+                    else:
+                        _st["quota"] = "unmet"
+                elif info.get("complete") is True:
+                    _st["quota"] = "satisfied"
+                else:
+                    _st["quota"] = "none" if not info.get("targets_planned") else "unknown"
+                _qc = info.get("auto_qc_rate")
+                if _qc is None:
+                    _st["quality"] = "unchecked"
+                elif info.get("training_eligible") is False:
+                    _st["quality"] = "pending_review"
+                elif float(_qc) >= 0.90:
+                    _st["quality"] = "passed"
+                else:
+                    _st["quality"] = "failed"
+                _xs = info.get("xml_status") or {}
+                _frames = int(info.get("frames") or 0)
+                if _xs:
+                    if _frames and int(_xs.get("source_matched") or 0) >= _frames:
+                        _st["annotation"] = "complete"
+                    elif int(_xs.get("partial_source") or 0) > 0:
+                        _st["annotation"] = "partial"
+                    elif int(_xs.get("synthetic_only") or 0) > 0:
+                        _st["annotation"] = "prelabel_only"
+                    else:
+                        _st["annotation"] = "unknown"
+                else:
+                    _st["annotation"] = "unknown"
+                _st["delivery"] = "not_exported"
+                info["statuses"] = _st
+            except Exception:
+                pass
 
             return self._send(200, info)
 
