@@ -18590,6 +18590,36 @@ window.__deleteServerTask=async function(job){
   };
 })();
 </script>
+<script>/* MEDIA-PAUSE: release playback resources when a view is hidden or the tab is in background. */
+(function(){
+  'use strict';
+  function pauseHiddenMedia(){
+    try{
+      Array.prototype.forEach.call(document.querySelectorAll('video,audio'), function(m){
+        var view = m.closest ? m.closest('.view-pane') : null;
+        var hidden = document.hidden || !m.offsetParent ||
+          (view && (view.classList.contains('hidden') ||
+                    getComputedStyle(view).display === 'none'));
+        if (hidden) { try { m.pause(); } catch(e) {} }
+      });
+    }catch(e){}
+  }
+  document.addEventListener('visibilitychange', pauseHiddenMedia);
+  document.addEventListener('click', function(e){
+    var t = e.target;
+    while (t && t !== document.body){
+      if (t.classList && (t.classList.contains('nav-item') ||
+                          t.classList.contains('task-pill'))){
+        setTimeout(pauseHiddenMedia, 80);
+        break;
+      }
+      t = t.parentElement;
+    }
+  }, true);
+  window.__pauseHiddenMedia = pauseHiddenMedia;
+  setTimeout(pauseHiddenMedia, 1500);
+})();
+</script>
 <script type="module" src="/static/obj_bev3d.js?v=asset-motion-capability"></script>
 <script src="/static/obj_workspace_controls.js?v=1"></script>
 <script src="/static/obj_scene_editor.js?v=asset-motion-capability"></script>
