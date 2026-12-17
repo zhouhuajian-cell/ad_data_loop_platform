@@ -222,6 +222,7 @@ onUnmounted(() => {
         <div v-if="selectedDetail.dir" class="wide">
           <span>结果查看</span>
           <router-link class="link-btn" :to="`/results/${encodeURIComponent(selectedJob)}`">在 V2 对比查看器中打开</router-link>
+          <router-link class="link-btn" style="margin-left: 12px" :to="`/quality/${encodeURIComponent(selectedJob)}`">查看质量报告</router-link>
         </div>
       </div>
     </section>

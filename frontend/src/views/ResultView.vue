@@ -158,6 +158,11 @@ async function load() {
     const g = await gr.json();
     items.value = (g.items || []).filter((x: any) => !!x.composed);
     if (!items.value.length) throw new Error("该任务没有可显示的仿真图");
+    const wantStem = String(route.query.stem || "");
+    if (wantStem) {
+      const idx = items.value.findIndex((x: any) => x.stem === wantStem);
+      if (idx >= 0) index.value = idx;
+    }
   } catch (e) {
     error.value = String((e as Error).message || e);
   } finally {
@@ -182,6 +187,7 @@ watch(cur, (it) => loadReview(it));
       </div>
       <div class="head-actions">
         <router-link class="btn ghost" to="/tasks">返回任务中心</router-link>
+        <router-link class="btn ghost" :to="`/quality/${encodeURIComponent(job)}`">质量报告</router-link>
         <a class="btn ghost" :href="`/?tsr_job=${encodeURIComponent(job)}`">旧版查看器</a>
       </div>
     </div>
