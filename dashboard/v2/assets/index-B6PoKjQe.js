@@ -11261,6 +11261,24 @@ const useTasksStore = defineStore("tasks", {
                 this.taskMeta = metaMap;
                 // Build lookup of verified completed TSR output folders so stale failed status never hides real output
                 const tsrOutputMap = new Map();
+                for (const c of summary?.cleaning || []) {
+                    if (!c.job)
+                        continue;
+                    upsert({
+                        job: c.job,
+                        module: "CLEAN",
+                        state: c.state || "done",
+                        created: Number(c.created) || 0,
+                        frames: Number(c.frames) || 0,
+                        done: Number(c.done) || 0,
+                        n: Number(c.output_count) || 0,
+                        source: c.source || "",
+                        country: c.country || "",
+                        error: c.error || "",
+                        dataset: c.dataset || "",
+                        customName: c.name || "",
+                    });
+                }
                 for (const j of tsr.jobs || []) {
                     if (j?.job && Number(j.n) > 0) {
                         tsrOutputMap.set(String(j.job), j);
@@ -11378,6 +11396,24 @@ const useTasksStore = defineStore("tasks", {
                         parent_job: q.parent_job || "",
                         phase: q.phase,
                         step: q.step,
+                    });
+                }
+                for (const c of summary?.cleaning || []) {
+                    if (!c.job)
+                        continue;
+                    upsert({
+                        job: c.job,
+                        module: "CLEAN",
+                        state: c.state || "done",
+                        created: Number(c.created) || 0,
+                        frames: Number(c.frames) || 0,
+                        done: Number(c.done) || 0,
+                        n: Number(c.output_count) || 0,
+                        source: c.source || "",
+                        country: c.country || "",
+                        error: c.error || "",
+                        dataset: c.dataset || "",
+                        customName: c.name || "",
                     });
                 }
                 for (const j of tsr.jobs || []) {
@@ -16801,10 +16837,7 @@ const _sfc_main = defineComponent({
                             "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((activeModule).value = $event)),
                             title: "按感知模块筛选"
                         }, [...(_cache[43] || (_cache[43] = [
-                                createBaseVNode("option", { value: "ALL" }, "模块：全部", -1),
-                                createBaseVNode("option", { value: "TSR" }, "交通标牌 TSR", -1),
-                                createBaseVNode("option", { value: "OBJ" }, "目标障碍物 OBJ", -1),
-                                createBaseVNode("option", { value: "GND" }, "道路标线 GND", -1)
+                                createStaticVNode("<option value=\"ALL\">模块：全部</option><option value=\"CLEAN\">数据清洗 CLEAN</option><option value=\"TSR\">交通标牌 TSR</option><option value=\"OBJ\">目标障碍物 OBJ</option><option value=\"GND\">道路标线 GND</option>", 5)
                             ]))], 512), [
                             [vModelSelect, activeModule.value]
                         ]),
@@ -16849,7 +16882,7 @@ const _sfc_main = defineComponent({
                 createCommentVNode(" 固定列宽无溢出数据表 (§6.2 ~ §6.4) "),
                 createBaseVNode("div", _hoisted_15, [
                     createBaseVNode("table", _hoisted_16, [
-                        _cache[57] || (_cache[57] = createBaseVNode("colgroup", null, [
+                        _cache[58] || (_cache[58] = createBaseVNode("colgroup", null, [
                             createBaseVNode("col", { style: { "width": "36px" } }),
                             createBaseVNode("col", { style: { "width": "26%" } }),
                             createBaseVNode("col", { style: { "width": "68px" } }),
@@ -16860,7 +16893,7 @@ const _sfc_main = defineComponent({
                             createBaseVNode("col", { style: { "width": "98px" } }),
                             createBaseVNode("col", { style: { "width": "142px" } })
                         ], -1)),
-                        _cache[58] || (_cache[58] = createBaseVNode("thead", null, [
+                        _cache[59] || (_cache[59] = createBaseVNode("thead", null, [
                             createBaseVNode("tr", null, [
                                 createBaseVNode("th"),
                                 createBaseVNode("th", null, "任务名称 / ID"),
@@ -16960,35 +16993,46 @@ const _sfc_main = defineComponent({
                                         onClick: _cache[21] || (_cache[21] = withModifiers(() => { }, ["stop"]))
                                     }, [
                                         createBaseVNode("div", _hoisted_32, [
-                                            (isShortfall(t))
+                                            (t.module === 'CLEAN')
                                                 ? (openBlock(), createBlock(_component_router_link, {
                                                     key: 0,
                                                     class: "btn sm secondary",
-                                                    to: `/workbench?parent=${encodeURIComponent(t.job)}`
+                                                    to: "/cleaning"
                                                 }, {
                                                     default: withCtx(() => [...(_cache[46] || (_cache[46] = [
-                                                            createTextVNode(" 补齐 ", -1)
-                                                        ]))]),
-                                                    _: 1
-                                                }, 8, ["to"]))
-                                                : (openBlock(), createBlock(_component_router_link, {
-                                                    key: 1,
-                                                    class: "btn sm secondary",
-                                                    to: `/results/${encodeURIComponent(t.job)}`
-                                                }, {
-                                                    default: withCtx(() => [...(_cache[47] || (_cache[47] = [
                                                             createTextVNode(" 查看 ", -1)
                                                         ]))]),
                                                     _: 1
-                                                }, 8, ["to"])),
+                                                }))
+                                                : (isShortfall(t))
+                                                    ? (openBlock(), createBlock(_component_router_link, {
+                                                        key: 1,
+                                                        class: "btn sm secondary",
+                                                        to: `/workbench?parent=${encodeURIComponent(t.job)}`
+                                                    }, {
+                                                        default: withCtx(() => [...(_cache[47] || (_cache[47] = [
+                                                                createTextVNode(" 补齐 ", -1)
+                                                            ]))]),
+                                                        _: 1
+                                                    }, 8, ["to"]))
+                                                    : (openBlock(), createBlock(_component_router_link, {
+                                                        key: 2,
+                                                        class: "btn sm secondary",
+                                                        to: `/results/${encodeURIComponent(t.job)}`
+                                                    }, {
+                                                        default: withCtx(() => [...(_cache[48] || (_cache[48] = [
+                                                                createTextVNode(" 查看 ", -1)
+                                                            ]))]),
+                                                        _: 1
+                                                    }, 8, ["to"])),
                                             (!isShortfall(t))
                                                 ? (openBlock(), createBlock(_component_router_link, {
-                                                    key: 2,
+                                                    key: 3,
                                                     class: "btn sm ghost",
                                                     to: `/results/${encodeURIComponent(t.job)}?play=1`,
                                                     title: "打开并连续播放仿真帧"
                                                 }, {
-                                                    default: withCtx(() => [...(_cache[48] || (_cache[48] = [
+                                                    default: withCtx(() => [...(_cache[49] || (_cache[49] = [
                                                             createTextVNode(" 播放 ", -1)
                                                         ]))]),
                                                     _: 1
@@ -17016,7 +17060,7 @@ const _sfc_main = defineComponent({
                                                         createVNode(_component_router_link, {
                                                             to: `/results/${encodeURIComponent(t.job)}`
                                                         }, {
-                                                            default: withCtx(() => [...(_cache[49] || (_cache[49] = [
+                                                            default: withCtx(() => [...(_cache[50] || (_cache[50] = [
                                                                     createTextVNode("查看结果与诊断", -1)
                                                                 ]))]),
                                                             _: 1
@@ -17024,7 +17068,7 @@ const _sfc_main = defineComponent({
                                                         createVNode(_component_router_link, {
                                                             to: `/results/${encodeURIComponent(t.job)}?play=1`
                                                         }, {
-                                                            default: withCtx(() => [...(_cache[50] || (_cache[50] = [
+                                                            default: withCtx(() => [...(_cache[51] || (_cache[51] = [
                                                                     createTextVNode("连续播放仿真帧", -1)
                                                                 ]))]),
                                                             _: 1
@@ -17032,7 +17076,7 @@ const _sfc_main = defineComponent({
                                                         createVNode(_component_router_link, {
                                                             to: `/quality/${encodeURIComponent(t.job)}`
                                                         }, {
-                                                            default: withCtx(() => [...(_cache[51] || (_cache[51] = [
+                                                            default: withCtx(() => [...(_cache[52] || (_cache[52] = [
                                                                     createTextVNode("查看数据质量报告", -1)
                                                                 ]))]),
                                                             _: 1
@@ -17041,11 +17085,11 @@ const _sfc_main = defineComponent({
                                                             type: "button",
                                                             onClick: ($event) => (openTaskDetail(t))
                                                         }, "五维状态与路径详情", 8, _hoisted_34),
-                                                        _cache[55] || (_cache[55] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
+                                                        _cache[56] || (_cache[56] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
                                                         createVNode(_component_router_link, {
                                                             to: `/workbench?copy_job=${encodeURIComponent(t.job)}&module=${t.module.toLowerCase()}`
                                                         }, {
-                                                            default: withCtx(() => [...(_cache[52] || (_cache[52] = [
+                                                            default: withCtx(() => [...(_cache[53] || (_cache[53] = [
                                                                     createTextVNode(" 复制配置新建任务 ", -1)
                                                                 ]))]),
                                                             _: 1
@@ -17055,7 +17099,7 @@ const _sfc_main = defineComponent({
                                                                 key: 0,
                                                                 to: `/workbench?parent=${encodeURIComponent(t.job)}`
                                                             }, {
-                                                                default: withCtx(() => [...(_cache[53] || (_cache[53] = [
+                                                                default: withCtx(() => [...(_cache[54] || (_cache[54] = [
                                                                         createTextVNode(" 按父任务补齐缺额 ", -1)
                                                                     ]))]),
                                                                 _: 1
@@ -17066,7 +17110,7 @@ const _sfc_main = defineComponent({
                                                                 key: 1,
                                                                 to: `/delivery?job=${encodeURIComponent(t.job)}`
                                                             }, {
-                                                                default: withCtx(() => [...(_cache[54] || (_cache[54] = [
+                                                                default: withCtx(() => [...(_cache[55] || (_cache[55] = [
                                                                         createTextVNode(" 数据交付与导出 ", -1)
                                                                     ]))]),
                                                                 _: 1
@@ -17086,7 +17130,7 @@ const _sfc_main = defineComponent({
                                                                 onClick: ($event) => (stopBatchTask(t))
                                                             }, " 停止批量渲染 ", 8, _hoisted_36))
                                                             : createCommentVNode("v-if", true),
-                                                        _cache[56] || (_cache[56] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
+                                                        _cache[57] || (_cache[57] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
                                                         createBaseVNode("button", {
                                                             type: "button",
                                                             onClick: ($event) => (toggleArchive(t))
@@ -17116,7 +17160,7 @@ const _sfc_main = defineComponent({
                 ]),
                 createBaseVNode("div", _hoisted_41, [
                     createBaseVNode("span", null, [
-                        _cache[59] || (_cache[59] = createTextVNode(" 共 ", -1)),
+                        _cache[60] || (_cache[60] = createTextVNode(" 共 ", -1)),
                         createBaseVNode("b", null, toDisplayString(filtered.value.length), 1),
                         createTextVNode(" 条任务 · 当前第 " + toDisplayString(page.value) + " / " + toDisplayString(pageCount.value) + " 页（每页 " + toDisplayString(pageSize) + " 条） ", 1)
                     ]),
@@ -17155,7 +17199,7 @@ const _sfc_main = defineComponent({
                             class: "btn ghost",
                             to: `/workbench?copy_job=${encodeURIComponent(selectedJob.value)}&module=${(selectedTaskRow.value?.module || 'tsr').toLowerCase()}`
                         }, {
-                            default: withCtx(() => [...(_cache[79] || (_cache[79] = [
+                            default: withCtx(() => [...(_cache[80] || (_cache[80] = [
                                     createTextVNode(" 复制配置重跑 ", -1)
                                 ]))]),
                             _: 1
@@ -17164,7 +17208,7 @@ const _sfc_main = defineComponent({
                             class: "btn secondary",
                             to: `/quality/${encodeURIComponent(selectedJob.value)}`
                         }, {
-                            default: withCtx(() => [...(_cache[80] || (_cache[80] = [
+                            default: withCtx(() => [...(_cache[81] || (_cache[81] = [
                                     createTextVNode(" 数据质量报告 ", -1)
                                 ]))]),
                             _: 1
@@ -17173,7 +17217,7 @@ const _sfc_main = defineComponent({
                             class: "btn",
                             to: `/results/${encodeURIComponent(selectedJob.value)}`
                         }, {
-                            default: withCtx(() => [...(_cache[81] || (_cache[81] = [
+                            default: withCtx(() => [...(_cache[82] || (_cache[82] = [
                                     createTextVNode(" 打开结果与诊断查看器 ", -1)
                                 ]))]),
                             _: 1
@@ -17182,7 +17226,7 @@ const _sfc_main = defineComponent({
                             class: "btn secondary",
                             to: `/results/${encodeURIComponent(selectedJob.value)}?play=1`
                         }, {
-                            default: withCtx(() => [...(_cache[82] || (_cache[82] = [
+                            default: withCtx(() => [...(_cache[83] || (_cache[83] = [
                                     createTextVNode(" 连续播放 ", -1)
                                 ]))]),
                             _: 1
@@ -17190,7 +17234,7 @@ const _sfc_main = defineComponent({
                     ]),
                     default: withCtx(() => [
                         createBaseVNode("section", _hoisted_45, [
-                            _cache[60] || (_cache[60] = createBaseVNode("label", { class: "field-label" }, "可读任务名称（原始 ID 永久保留用于溯源）", -1)),
+                            _cache[61] || (_cache[61] = createBaseVNode("label", { class: "field-label" }, "可读任务名称（原始 ID 永久保留用于溯源）", -1)),
                             createBaseVNode("div", _hoisted_46, [
                                 withDirectives(createBaseVNode("input", {
                                     "onUpdate:modelValue": _cache[25] || (_cache[25] = ($event) => ((editingName).value = $event)),
@@ -17207,12 +17251,12 @@ const _sfc_main = defineComponent({
                             ])
                         ]),
                         createBaseVNode("section", _hoisted_48, [
-                            _cache[67] || (_cache[67] = createBaseVNode("h2", null, "五个独立生产与交付状态", -1)),
+                            _cache[68] || (_cache[68] = createBaseVNode("h2", null, "五个独立生产与交付状态", -1)),
                             (unref(store).detailLoading && !selectedDetail.value)
                                 ? (openBlock(), createElementBlock("div", _hoisted_49, "正在读取任务详情…"))
                                 : (openBlock(), createElementBlock("div", _hoisted_50, [
                                     createBaseVNode("div", _hoisted_51, [
-                                        _cache[61] || (_cache[61] = createBaseVNode("span", null, "1. 运行状态", -1)),
+                                        _cache[62] || (_cache[62] = createBaseVNode("span", null, "1. 运行状态", -1)),
                                         createBaseVNode("div", null, [
                                             createBaseVNode("span", {
                                                 class: normalizeClass(["badge", selectedDetail.value?.statuses?.run || selectedTaskRow.value?.state || 'neutral'])
@@ -17220,7 +17264,7 @@ const _sfc_main = defineComponent({
                                         ])
                                     ]),
                                     createBaseVNode("div", _hoisted_52, [
-                                        _cache[62] || (_cache[62] = createBaseVNode("span", null, "2. 配额状态", -1)),
+                                        _cache[63] || (_cache[63] = createBaseVNode("span", null, "2. 配额状态", -1)),
                                         createBaseVNode("div", null, [
                                             createBaseVNode("span", {
                                                 class: normalizeClass(["badge", selectedDetail.value?.statuses?.quota || 'neutral'])
@@ -17228,7 +17272,7 @@ const _sfc_main = defineComponent({
                                         ])
                                     ]),
                                     createBaseVNode("div", _hoisted_53, [
-                                        _cache[63] || (_cache[63] = createBaseVNode("span", null, "3. 质量状态", -1)),
+                                        _cache[64] || (_cache[64] = createBaseVNode("span", null, "3. 质量状态", -1)),
                                         createBaseVNode("div", null, [
                                             createBaseVNode("span", {
                                                 class: normalizeClass(["badge", selectedDetail.value?.statuses?.quality || 'neutral'])
@@ -17236,7 +17280,7 @@ const _sfc_main = defineComponent({
                                         ])
                                     ]),
                                     createBaseVNode("div", _hoisted_54, [
-                                        _cache[64] || (_cache[64] = createBaseVNode("span", null, "4. 标注状态", -1)),
+                                        _cache[65] || (_cache[65] = createBaseVNode("span", null, "4. 标注状态", -1)),
                                         createBaseVNode("div", null, [
                                             createBaseVNode("span", {
                                                 class: normalizeClass(["badge", selectedDetail.value?.statuses?.annotation || 'neutral'])
@@ -17244,13 +17288,13 @@ const _sfc_main = defineComponent({
                                         ])
                                     ]),
                                     createBaseVNode("div", _hoisted_55, [
-                                        _cache[65] || (_cache[65] = createBaseVNode("span", null, "5. 交付状态", -1)),
+                                        _cache[66] || (_cache[66] = createBaseVNode("span", null, "5. 交付状态", -1)),
                                         createBaseVNode("div", null, [
                                             createBaseVNode("span", _hoisted_56, toDisplayString(stateCn(selectedDetail.value?.statuses?.delivery || "not_exported")), 1)
                                         ])
                                     ]),
                                     createBaseVNode("div", _hoisted_57, [
-                                        _cache[66] || (_cache[66] = createBaseVNode("span", null, "正式训练资格", -1)),
+                                        _cache[67] || (_cache[67] = createBaseVNode("span", null, "正式训练资格", -1)),
                                         createBaseVNode("div", null, [
                                             createBaseVNode("span", {
                                                 class: normalizeClass(["badge", selectedDetail.value?.training_eligible ? 'success' : 'warn'])
@@ -17260,33 +17304,33 @@ const _sfc_main = defineComponent({
                                 ]))
                         ]),
                         createBaseVNode("section", _hoisted_58, [
-                            _cache[78] || (_cache[78] = createBaseVNode("h2", null, "版本快照与数据追溯", -1)),
+                            _cache[79] || (_cache[79] = createBaseVNode("h2", null, "版本快照与数据追溯", -1)),
                             createBaseVNode("div", _hoisted_59, [
                                 createBaseVNode("div", _hoisted_60, [
-                                    _cache[68] || (_cache[68] = createBaseVNode("span", null, "算法 / 渲染器版本", -1)),
+                                    _cache[69] || (_cache[69] = createBaseVNode("span", null, "算法 / 渲染器版本", -1)),
                                     createBaseVNode("b", _hoisted_61, toDisplayString(selectedDetail.value?.version || selectedDetail.value?.renderer || "平台默认版本"), 1)
                                 ]),
                                 createBaseVNode("div", _hoisted_62, [
-                                    _cache[69] || (_cache[69] = createBaseVNode("span", null, "国家 / 数据集模板", -1)),
+                                    _cache[70] || (_cache[70] = createBaseVNode("span", null, "国家 / 数据集模板", -1)),
                                     createBaseVNode("b", null, toDisplayString(unref(countryLabel)(selectedDetail.value?.country || selectedTaskRow.value?.country)) + " · " + toDisplayString(selectedDetail.value?.dataset || "常规任务"), 1)
                                 ]),
                                 createBaseVNode("div", _hoisted_63, [
-                                    _cache[70] || (_cache[70] = createBaseVNode("span", null, "有效图片 / 帧数", -1)),
+                                    _cache[71] || (_cache[71] = createBaseVNode("span", null, "有效图片 / 帧数", -1)),
                                     createBaseVNode("b", _hoisted_64, toDisplayString(selectedDetail.value?.n ?? selectedTaskRow.value?.frames ?? "—"), 1)
                                 ]),
                                 createBaseVNode("div", _hoisted_65, [
-                                    _cache[71] || (_cache[71] = createBaseVNode("span", null, "自动质检通过率", -1)),
+                                    _cache[72] || (_cache[72] = createBaseVNode("span", null, "自动质检通过率", -1)),
                                     createBaseVNode("b", _hoisted_66, toDisplayString(pct(selectedDetail.value?.auto_qc_rate)), 1)
                                 ]),
                                 (selectedDetail.value?.targets_planned != null)
                                     ? (openBlock(), createElementBlock("div", _hoisted_67, [
-                                        _cache[72] || (_cache[72] = createBaseVNode("span", null, "目标配额 (实际 / 计划)", -1)),
+                                        _cache[73] || (_cache[73] = createBaseVNode("span", null, "目标配额 (实际 / 计划)", -1)),
                                         createBaseVNode("b", _hoisted_68, toDisplayString(selectedDetail.value.targets_actual ?? 0) + " / " + toDisplayString(selectedDetail.value.targets_planned), 1)
                                     ]))
                                     : createCommentVNode("v-if", true),
                                 (selectedDetail.value?.quota_gap != null)
                                     ? (openBlock(), createElementBlock("div", _hoisted_69, [
-                                        _cache[73] || (_cache[73] = createBaseVNode("span", null, "配额缺口", -1)),
+                                        _cache[74] || (_cache[74] = createBaseVNode("span", null, "配额缺口", -1)),
                                         createBaseVNode("b", {
                                             class: "mono",
                                             style: normalizeStyle({ color: selectedDetail.value.quota_gap > 0 ? 'var(--warn)' : 'var(--success)' })
@@ -17295,12 +17339,12 @@ const _sfc_main = defineComponent({
                                     : createCommentVNode("v-if", true),
                                 (selectedDetail.value?.parent_job_id || selectedTaskRow.value?.parent_job)
                                     ? (openBlock(), createElementBlock("div", _hoisted_70, [
-                                        _cache[74] || (_cache[74] = createBaseVNode("span", null, "关联父任务", -1)),
+                                        _cache[75] || (_cache[75] = createBaseVNode("span", null, "关联父任务", -1)),
                                         createBaseVNode("b", _hoisted_71, toDisplayString(selectedDetail.value?.parent_job_id || selectedTaskRow.value?.parent_job), 1)
                                     ]))
                                     : createCommentVNode("v-if", true),
                                 createBaseVNode("div", _hoisted_72, [
-                                    _cache[75] || (_cache[75] = createBaseVNode("span", null, "源数据路径", -1)),
+                                    _cache[76] || (_cache[76] = createBaseVNode("span", null, "源数据路径", -1)),
                                     createBaseVNode("div", _hoisted_73, [
                                         createBaseVNode("b", _hoisted_74, toDisplayString(selectedDetail.value?.source_root || selectedDetail.value?.source_path || selectedTaskRow.value?.source || "—"), 1),
                                         (selectedDetail.value?.source_root || selectedTaskRow.value?.source)
@@ -17338,12 +17382,12 @@ const _sfc_main = defineComponent({
                             (selectedDetail.value?.quota_shortfall && Object.keys(selectedDetail.value.quota_shortfall).length)
                                 ? (openBlock(), createElementBlock("div", _hoisted_77, [
                                     createBaseVNode("div", _hoisted_78, [
-                                        _cache[77] || (_cache[77] = createBaseVNode("span", { class: "muted" }, "缺额类别明细：", -1)),
+                                        _cache[78] || (_cache[78] = createBaseVNode("span", { class: "muted" }, "缺额类别明细：", -1)),
                                         createVNode(_component_router_link, {
                                             class: "btn sm secondary",
                                             to: `/workbench?parent=${encodeURIComponent(selectedJob.value)}`
                                         }, {
-                                            default: withCtx(() => [...(_cache[76] || (_cache[76] = [
+                                            default: withCtx(() => [...(_cache[77] || (_cache[77] = [
                                                     createTextVNode(" 前往工作台补齐缺额 ", -1)
                                                 ]))]),
                                             _: 1
@@ -17375,39 +17419,39 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-MNfH5lRd.js'),
+            component: () => import('./DataCleaningView-ko8xhV09.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-CRc9atzZ.js'),
+            component: () => import('./DeliveryView-CmugYraX.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-Cp_NRlm4.js'),
+            component: () => import('./AssetLibraryView-M7L6R0Uh.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-meF4dn3a.js'),
+            component: () => import('./AssetStudioView-C88g_AQs.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-C8BwW003.js'),
+            component: () => import('./SystemSettingsView-T7E4Ole5.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-COTdy8nk.js'),
+            component: () => import('./ResultView-BoByZ08n.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-Dy7y_QCv.js'),
+            component: () => import('./QualityReportView-ZCapnv9W.js'),
         },
     ],
 });

@@ -86,6 +86,9 @@ def list_clean_pools():
                 "project": d.get("project") or "",
                 "module": d.get("module") or "TSR",
                 "country": d.get("country") or "",
+                "state": d.get("state") or "done",
+                "target_frames": int(d.get("target_frames") or d.get("frame_count") or 0),
+                "error": d.get("error") or "",
                 "frame_count": int(d.get("frame_count") or len(d.get("frames") or [])),
                 "scanned_count": int(d.get("scanned_count") or 0),
                 "dedup_dropped": int(d.get("dedup_dropped") or 0),
@@ -721,3 +724,123 @@ def analyze_raw_dir(params):
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
     return {"ok": True, "pool": {k: v for k, v in payload.items() if k != "frames"}, "samples": frames[:16]}
+
+
+import threading as _threading
+
+
+def _write_pool_atomic(manifest_path, payload):
+    os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
+    tmp = manifest_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    os.replace(tmp, manifest_path)
+
+
+def start_clean_async(params, mode="mining"):
+    """Start a zero-copy cleaning job in a background thread and track live progress in POOLS_DIR."""
+    module = str(params.get("module") or "TSR").strip().upper()
+    if module not in ("TSR", "OBJ", "GND"):
+        module = "TSR"
+    country = str(params.get("country") or "FI").strip().upper()
+    project = str(params.get("project") or os.path.basename(_win_to_linux_path(params.get("source_dir") or "").rstrip("/")) or "全库").strip()
+    day_q = max(0, int(params.get("day_quota") or 0))
+    night_q = max(0, int(params.get("night_quota") or 0))
+    target_total = (day_q + night_q) if (mode == "mining" and (day_q > 0 or night_q > 0)) else max(10, int(params.get("max_frames") or 500))
+    pool_id = "CLEAN_%s_%s_%s" % (module, time.strftime("%Y%m%d_%H%M%S"), uuid.uuid4().hex[:4].upper())
+    name = str(params.get("name") or "").strip() or ("%s · %s 清洗 (%d帧)" % (project, module, target_total))
+
+    os.makedirs(POOLS_DIR, exist_ok=True)
+    manifest_path = os.path.join(POOLS_DIR, pool_id + ".json")
+    now_ts = time.time()
+    init_payload = {
+        "pool_id": pool_id,
+        "name": name,
+        "project": project,
+        "module": module,
+        "country": country,
+        "state": "running",
+        "zero_copy": True,
+        "frame_count": 0,
+        "target_frames": target_total,
+        "scanned_count": 0,
+        "dedup_dropped": 0,
+        "dedup_ratio": 0.0,
+        "quality_dropped": 0,
+        "error": "",
+        "common_dir": _win_to_linux_path(params.get("source_dir") or ""),
+        "filters": params,
+        "created_at": now_ts,
+        "frames": [],
+    }
+    _write_pool_atomic(manifest_path, init_payload)
+
+    def _worker():
+        try:
+            p2 = dict(params)
+            p2["name"] = name
+            res = analyze_raw_dir(p2) if mode == "raw_dir" else run_clean_pool(p2)
+            if not res.get("ok"):
+                init_payload["state"] = "failed"
+                init_payload["error"] = str(res.get("error") or "清洗失败")
+                _write_pool_atomic(manifest_path, init_payload)
+                return
+            # Merge the completed manifest written by run_clean_pool/analyze_raw_dir into our pool_id file
+            done_pool = res.get("pool") or {}
+            src_fp = done_pool.get("manifest_path")
+            if src_fp and os.path.isfile(src_fp) and src_fp != manifest_path:
+                with open(src_fp, "r", encoding="utf-8") as f:
+                    full = json.load(f)
+                full["pool_id"] = pool_id
+                full["state"] = "done"
+                full["target_frames"] = target_total
+                full["created_at"] = now_ts
+                _write_pool_atomic(manifest_path, full)
+                try:
+                    os.remove(src_fp)
+                except Exception:
+                    pass
+            else:
+                init_payload.update(done_pool)
+                init_payload["pool_id"] = pool_id
+                init_payload["state"] = "done"
+                _write_pool_atomic(manifest_path, init_payload)
+        except Exception as exc:
+            init_payload["state"] = "failed"
+            init_payload["error"] = str(exc)[:300]
+            _write_pool_atomic(manifest_path, init_payload)
+
+    t = _threading.Thread(target=_worker, daemon=True)
+    t.start()
+    return {"ok": True, "pool_id": pool_id, "pool": {k: v for k, v in init_payload.items() if k != "frames"}}
+
+
+def list_clean_tasks_for_summary():
+    """Expose cleaning jobs in /api/tasks/summary format for Task Center."""
+    os.makedirs(POOLS_DIR, exist_ok=True)
+    out = []
+    for fp in sorted(glob.glob(os.path.join(POOLS_DIR, "*.json")), key=os.path.getmtime, reverse=True)[:100]:
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            st = d.get("state") or "done"
+            fc = int(d.get("frame_count") or len(d.get("frames") or []))
+            tf = int(d.get("target_frames") or fc or 1)
+            out.append({
+                "job": d.get("pool_id") or os.path.splitext(os.path.basename(fp))[0],
+                "name": d.get("name") or "",
+                "module": "CLEAN",
+                "target_module": d.get("module") or "TSR",
+                "state": st,
+                "created": float(d.get("created_at") or os.path.getmtime(fp)),
+                "frames": tf,
+                "done": fc if st != "done" else max(fc, tf),
+                "output_count": fc,
+                "source": d.get("common_dir") or fp,
+                "country": d.get("country") or "",
+                "error": d.get("error") or "",
+                "dataset": "去重 %.1f%% · %s" % (float(d.get("dedup_ratio") or 0.0), d.get("project") or ""),
+            })
+        except Exception:
+            continue
+    return out

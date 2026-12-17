@@ -199,14 +199,11 @@ async function runAnalyzeRawDir(autoSend = false) {
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "分析失败");
     const pool = d.pool as CleanPool;
-    ui.toast(
-      `清洗完成：扫描 ${pool.scanned_count} 帧，去重 ${pool.dedup_dropped} 帧 (${pool.dedup_ratio}%)，产出 ${pool.frame_count} 帧`,
-      "success"
-    );
+    ui.toast(`已提交后台清洗任务 ${d.pool_id || pool.pool_id}，可在任务中心实时查看进度`, "success");
     poolName.value = "";
     await fetchAll(false);
-    inspectPool.value = pool;
-    inspectSamples.value = Array.isArray(d.samples) ? d.samples : [];
+    setTimeout(() => fetchAll(false), 2500);
+    setTimeout(() => fetchAll(false), 6000);
     if (autoSend) sendToWorkbench(pool);
   } catch (e) {
     ui.toast(String((e as Error).message || e), "error");
@@ -241,9 +238,11 @@ async function runCleanProject(autoSend = false) {
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "清洗失败");
     const pool = d.pool as CleanPool;
-    ui.toast(`零拷贝清洗完成：产出 ${pool.frame_count} 帧索引池`, "success");
+    ui.toast(`已提交后台清洗任务 ${d.pool_id || pool.pool_id}，可在任务中心实时查看进度`, "success");
     poolName.value = "";
     await fetchAll(false);
+    setTimeout(() => fetchAll(false), 2500);
+    setTimeout(() => fetchAll(false), 6000);
     if (autoSend) sendToWorkbench(pool);
   } catch (e) {
     ui.toast(String((e as Error).message || e), "error");

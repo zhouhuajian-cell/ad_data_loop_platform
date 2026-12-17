@@ -419,6 +419,7 @@ onUnmounted(() => {
       <div class="filter-right">
         <select v-model="activeModule" title="按感知模块筛选">
           <option value="ALL">模块：全部</option>
+          <option value="CLEAN">数据清洗 CLEAN</option>
           <option value="TSR">交通标牌 TSR</option>
           <option value="OBJ">目标障碍物 OBJ</option>
           <option value="GND">道路标线 GND</option>
@@ -543,7 +544,14 @@ onUnmounted(() => {
             <td class="col-sticky-right allow-overflow" @click.stop>
               <div class="row-actions">
                 <router-link
-                  v-if="isShortfall(t)"
+                  v-if="t.module === 'CLEAN'"
+                  class="btn sm secondary"
+                  to="/cleaning"
+                >
+                  查看
+                </router-link>
+                <router-link
+                  v-else-if="isShortfall(t)"
                   class="btn sm secondary"
                   :to="`/workbench?parent=${encodeURIComponent(t.job)}`"
                 >

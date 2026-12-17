@@ -1683,8 +1683,14 @@ class H(BaseHTTPRequestHandler):
                         })
                 except Exception:
                     quota = []
+                try:
+                    sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+                    from tools import mining_bridge as _mb
+                    cleaning = _mb.list_clean_tasks_for_summary()
+                except Exception:
+                    cleaning = []
                 return self._send(200, {'ok': True, 'manual': manual, 'clip': clip,
-                                        'quota': quota, 'task_meta': _task_meta_load()})
+                                        'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load()})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
         if u.path == "/api/v2/task_meta":
@@ -7015,7 +7021,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
                 from tools import mining_bridge as _mb
                 body = self._body() if not isinstance(p, dict) else p
-                res = _mb.analyze_raw_dir(body or {})
+                if (body or {}).get("async", True):
+                    res = _mb.start_clean_async(body or {}, mode="raw_dir")
+                else:
+                    res = _mb.analyze_raw_dir(body or {})
                 return self._send(200 if res.get("ok") else 400, res)
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
@@ -7025,7 +7034,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
                 from tools import mining_bridge as _mb
                 body = self._body() if not isinstance(p, dict) else p
-                res = _mb.run_clean_pool(body or {})
+                if (body or {}).get("async", True):
+                    res = _mb.start_clean_async(body or {}, mode="mining")
+                else:
+                    res = _mb.run_clean_pool(body or {})
                 return self._send(200 if res.get("ok") else 400, res)
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})

@@ -1,4 +1,4 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, c as createElementBlock, a as createBaseVNode, b as createTextVNode, e as createVNode, t as toDisplayString, f as createCommentVNode, g as createStaticVNode, n as normalizeClass, F as Fragment, h as withDirectives, v as vModelText, i as vModelSelect, r as renderList, j as vModelCheckbox, k as withModifiers, l as ref, m as useRouter, p as openBlock, _ as _sfc_main$1, q as normalizeStyle } from './index-BmnVqpqU.js';
+import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, c as createElementBlock, a as createBaseVNode, b as createTextVNode, e as createVNode, t as toDisplayString, f as createCommentVNode, g as createStaticVNode, n as normalizeClass, F as Fragment, h as withDirectives, v as vModelText, i as vModelSelect, r as renderList, j as vModelCheckbox, k as withModifiers, l as ref, m as useRouter, p as openBlock, _ as _sfc_main$1, q as normalizeStyle } from './index-B6PoKjQe.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -294,11 +294,11 @@ const _sfc_main = defineComponent({
                 if (!r.ok || !d.ok)
                     throw new Error(d.error || "分析失败");
                 const pool = d.pool;
-                ui.toast(`清洗完成：扫描 ${pool.scanned_count} 帧，去重 ${pool.dedup_dropped} 帧 (${pool.dedup_ratio}%)，产出 ${pool.frame_count} 帧`, "success");
+                ui.toast(`已提交后台清洗任务 ${d.pool_id || pool.pool_id}，可在任务中心实时查看进度`, "success");
                 poolName.value = "";
                 await fetchAll(false);
-                inspectPool.value = pool;
-                inspectSamples.value = Array.isArray(d.samples) ? d.samples : [];
+                setTimeout(() => fetchAll(false), 2500);
+                setTimeout(() => fetchAll(false), 6000);
                 if (autoSend)
                     sendToWorkbench(pool);
             }
@@ -337,9 +337,11 @@ const _sfc_main = defineComponent({
                 if (!r.ok || !d.ok)
                     throw new Error(d.error || "清洗失败");
                 const pool = d.pool;
-                ui.toast(`零拷贝清洗完成：产出 ${pool.frame_count} 帧索引池`, "success");
+                ui.toast(`已提交后台清洗任务 ${d.pool_id || pool.pool_id}，可在任务中心实时查看进度`, "success");
                 poolName.value = "";
                 await fetchAll(false);
+                setTimeout(() => fetchAll(false), 2500);
+                setTimeout(() => fetchAll(false), 6000);
                 if (autoSend)
                     sendToWorkbench(pool);
             }
