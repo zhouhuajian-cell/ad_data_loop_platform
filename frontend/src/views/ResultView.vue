@@ -10,11 +10,19 @@ const detail = ref<any>({});
 const index = ref(0);
 const mode = ref<"compare" | "sim" | "orig">("compare");
 const showBoxes = ref(true);
+const zoom = ref(1);
+const panX = ref(0);
+const panY = ref(0);
+const dragging = ref(false);
+let dragLast = { x: 0, y: 0 };
 const loading = ref(true);
 const error = ref("");
 
 const cur = computed(() => items.value[index.value] || null);
 const total = computed(() => items.value.length);
+const zoomStyle = computed(() => ({
+  transform: `translate(${panX.value}px, ${panY.value}px) scale(${zoom.value})`,
+}));
 
 function origUrl(it: any) {
   return `/api/tsr/src?dir=${encodeURIComponent(dir.value)}&stem=${encodeURIComponent(it.stem)}&max=1920`;
@@ -37,6 +45,34 @@ function bboxStyle(b: any, it: any) {
 function go(delta: number) {
   index.value = Math.max(0, Math.min(items.value.length - 1, index.value + delta));
 }
+function resetView() {
+  zoom.value = 1;
+  panX.value = 0;
+  panY.value = 0;
+}
+function zoomBy(factor: number) {
+  zoom.value = Math.max(1, Math.min(5, Number((zoom.value * factor).toFixed(2))));
+  if (zoom.value === 1) {
+    panX.value = 0;
+    panY.value = 0;
+  }
+}
+function onWheel(e: WheelEvent) {
+  zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+}
+function onPointerDown(e: PointerEvent) {
+  if (zoom.value <= 1) return;
+  dragging.value = true;
+  dragLast = { x: e.clientX, y: e.clientY };
+  try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch (_) {}
+}
+function onPointerMove(e: PointerEvent) {
+  if (!dragging.value) return;
+  panX.value += e.clientX - dragLast.x;
+  panY.value += e.clientY - dragLast.y;
+  dragLast = { x: e.clientX, y: e.clientY };
+}
+function onPointerUp() { dragging.value = false; }
 function onKey(e: KeyboardEvent) {
   if (e.key === "ArrowLeft") go(-1);
   if (e.key === "ArrowRight") go(1);
@@ -92,6 +128,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <button :class="{ active: mode === 'orig' }" @click="mode = 'orig'">原图</button>
         </div>
         <label class="box-toggle"><input type="checkbox" v-model="showBoxes" /> BBox 诊断</label>
+        <div class="zoom-ctl">
+          <button @click="zoomBy(1 / 1.25)">−</button>
+          <span class="mono">{{ Math.round(zoom * 100) }}%</span>
+          <button @click="zoomBy(1.25)">+</button>
+          <button @click="resetView">重置</button>
+        </div>
         <div class="frame-ctl">
           <button @click="go(-1)" :disabled="index <= 0">上一帧</button>
           <span class="mono">{{ index + 1 }} / {{ total }}</span>
@@ -106,26 +148,32 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <div class="viewer-grid" :class="{ single: mode !== 'compare' }">
         <figure v-if="mode !== 'sim'" class="frame-card">
           <figcaption>原图 · {{ cur.stem }}</figcaption>
-          <div class="img-stage">
-            <img :src="origUrl(cur)" alt="原图" />
-            <template v-if="showBoxes">
-              <div v-for="(o, i) in (cur.objects || [])" :key="'o' + i" class="bbox real"
-                   :style="bboxStyle(o.source_bbox, cur)">
-                <span>原 {{ o.orig_class || o.detected_as || o.source_class || 'sign' }}</span>
-              </div>
-            </template>
+          <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel">
+            <div class="img-zoom" :style="zoomStyle" @pointerdown="onPointerDown"
+                 @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
+              <img :src="origUrl(cur)" alt="原图" draggable="false" />
+              <template v-if="showBoxes">
+                <div v-for="(o, i) in (cur.objects || [])" :key="'o' + i" class="bbox real"
+                     :style="bboxStyle(o.source_bbox, cur)">
+                  <span>原 {{ o.orig_class || o.detected_as || o.source_class || 'sign' }}</span>
+                </div>
+              </template>
+            </div>
           </div>
         </figure>
         <figure v-if="mode !== 'orig'" class="frame-card">
           <figcaption>仿真图</figcaption>
-          <div class="img-stage">
-            <img :src="simUrl(cur)" alt="仿真图" />
-            <template v-if="showBoxes">
-              <div v-for="(o, i) in (cur.objects || [])" :key="'s' + i" class="bbox sim"
-                   :style="bboxStyle(o.bbox || o.bbox2d, cur)">
-                <span>{{ o.class || o.cls || 'sign' }}</span>
-              </div>
-            </template>
+          <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel">
+            <div class="img-zoom" :style="zoomStyle" @pointerdown="onPointerDown"
+                 @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
+              <img :src="simUrl(cur)" alt="仿真图" draggable="false" />
+              <template v-if="showBoxes">
+                <div v-for="(o, i) in (cur.objects || [])" :key="'s' + i" class="bbox sim"
+                     :style="bboxStyle(o.bbox || o.bbox2d, cur)">
+                  <span>{{ o.class || o.cls || 'sign' }}</span>
+                </div>
+              </template>
+            </div>
           </div>
         </figure>
       </div>
@@ -136,7 +184,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           class="thumb"
           :class="{ active: i === index }"
           :title="it.stem"
-          @click="index = i"
+          @click="index = i; resetView()"
         >
           <img :src="simUrl(it)" loading="lazy" alt="" />
         </button>

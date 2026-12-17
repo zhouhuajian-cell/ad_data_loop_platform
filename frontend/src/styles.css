@@ -86,7 +86,14 @@ tr.selected td { background: #1b2c44; }
 .viewer-grid.single { grid-template-columns: 1fr; }
 .frame-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 .frame-card figcaption { padding: 8px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); }
-.img-stage { position: relative; background: #05090f; line-height: 0; }
+.img-stage { position: relative; background: #05090f; line-height: 0; overflow: hidden; }
+.img-stage.zoomed { cursor: grab; }
+.img-stage.zoomed.dragging { cursor: grabbing; }
+.img-zoom { position: relative; transform-origin: center center; will-change: transform; }
+.img-zoom img { user-select: none; -webkit-user-drag: none; }
+.zoom-ctl { display: flex; align-items: center; gap: 6px; }
+.zoom-ctl button { height: 28px; min-width: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+.zoom-ctl span { min-width: 44px; text-align: center; color: var(--muted); font-size: 12px; }
 .frame-card img { display: block; width: 100%; height: auto; max-height: 72vh; object-fit: contain; background: #05090f; }
 .bbox { position: absolute; border: 2px solid; box-sizing: border-box; pointer-events: none; }
 .bbox.real { border-color: #f59e0b; color: #f59e0b; }
