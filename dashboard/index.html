@@ -18620,6 +18620,59 @@ window.__deleteServerTask=async function(job){
   setTimeout(pauseHiddenMedia, 1500);
 })();
 </script>
+<script>/* OBJECT-URL-GC: track blob URLs and revoke unreferenced ones after 30s. */
+(function(){
+  'use strict';
+  if (!window.URL || !URL.createObjectURL || !URL.revokeObjectURL) return;
+  var origCreate = URL.createObjectURL.bind(URL);
+  var origRevoke = URL.revokeObjectURL.bind(URL);
+  var live = [];
+  URL.createObjectURL = function(obj){
+    var url = origCreate(obj);
+    live.push({url: url, t: Date.now()});
+    return url;
+  };
+  URL.revokeObjectURL = function(url){
+    for (var i = live.length - 1; i >= 0; i--) {
+      if (live[i].url === url) live.splice(i, 1);
+    }
+    try { origRevoke(url); } catch(e) {}
+  };
+  function cleanup(){
+    try {
+      var used = {};
+      Array.prototype.forEach.call(document.querySelectorAll(
+        'img[src^="blob:"],video[src^="blob:"],audio[src^="blob:"],' +
+        'source[src^="blob:"],a[href^="blob:"]'), function(el){
+          var ref = el.getAttribute('src') || el.getAttribute('href');
+          if (ref) used[ref] = true;
+        });
+      var now = Date.now();
+      for (var i = live.length - 1; i >= 0; i--) {
+        var item = live[i];
+        if (used[item.url]) continue;
+        if (now - item.t < 30000) continue;
+        live.splice(i, 1);
+        try { origRevoke(item.url); } catch(e) {}
+      }
+    } catch(e) {}
+  }
+  window.__cleanupObjectUrls = cleanup;
+  document.addEventListener('visibilitychange', cleanup);
+  document.addEventListener('click', function(e){
+    var t = e.target;
+    while (t && t !== document.body) {
+      if (t.classList && (t.classList.contains('nav-item') ||
+                          t.classList.contains('task-pill'))) {
+        setTimeout(cleanup, 120);
+        break;
+      }
+      t = t.parentElement;
+    }
+  }, true);
+  setInterval(cleanup, 60000);
+})();
+</script>
 <script type="module" src="/static/obj_bev3d.js?v=asset-motion-capability"></script>
 <script src="/static/obj_workspace_controls.js?v=1"></script>
 <script src="/static/obj_scene_editor.js?v=asset-motion-capability"></script>
