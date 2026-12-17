@@ -134,6 +134,10 @@ def main():
                           data=b'{"job":"FI_20261216_ACTUAL_950","mode":"bad"}')
     ed = json.loads(body.decode("utf-8")) if body else {}
     check(code == 400 and ed.get("ok") is False, "invalid export mode -> 400")
+    code, body, _ = fetch(base + "/api/delivery/export_records")
+    er = json.loads(body.decode("utf-8")) if code == 200 else {}
+    check(code == 200 and er.get("ok") is True and isinstance(er.get("records"), list),
+          "delivery export records API ok")
     code, body, _ = fetch(base + "/api/tsr/library_meta?country=FI")
     md = json.loads(body.decode("utf-8")) if code == 200 else {}
     check(code == 200 and md.get("ok") is True and len(md.get("classes") or []) > 0,

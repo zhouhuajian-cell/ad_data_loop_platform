@@ -1642,6 +1642,24 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "datasets": items})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/delivery/export_records":
+            recs = []
+            try:
+                p = os.path.join(_EXPORT_ROOT, "export_records.jsonl")
+                if os.path.isfile(p):
+                    for line in open(p, encoding="utf-8"):
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            recs.append(json.loads(line))
+                        except Exception:
+                            pass
+                recs.sort(key=lambda x: x.get("created") or 0, reverse=True)
+                return self._send(200, {"ok": True, "records": recs[:200]})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/delivery/precheck":
             # DELIVERY-PRECHECK: read-only checks before export.
             try:

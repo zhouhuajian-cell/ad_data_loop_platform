@@ -15,6 +15,8 @@ const exportMode = ref("preview");
 const exporting = ref(false);
 const exportError = ref("");
 const exportResult = ref<any>(null);
+const records = ref<any[]>([]);
+const showRecords = ref(false);
 
 const counts = computed(() => {
   const c: Record<string, number> = { ALL: datasets.value.length, pending: 0, prelabel: 0, complete: 0, restricted: 0 };
@@ -106,6 +108,14 @@ onMounted(async () => {
     loading.value = false;
   }
 });
+
+async function loadRecords() {
+  showRecords.value = true;
+  try {
+    const r = await fetch("/api/delivery/export_records", { cache: "no-store" });
+    if (r.ok) records.value = (await r.json()).records || [];
+  } catch (_) {}
+}
 </script>
 
 <template>
@@ -134,7 +144,10 @@ onMounted(async () => {
           <button :class="{ active: filter === 'complete' }" @click="filter = 'complete'">完整匹配</button>
           <button :class="{ active: filter === 'restricted' }" @click="filter = 'restricted'">训练受限</button>
         </div>
-        <input v-model="query" placeholder="搜索任务 / 数据集 / 路径…" />
+        <div class="filter-right">
+          <input v-model="query" placeholder="搜索任务 / 数据集 / 路径…" />
+          <button class="btn ghost" @click="loadRecords">导出记录</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -169,8 +182,27 @@ onMounted(async () => {
         </table>
       </div>
       <p class="muted" style="margin-top: 10px">
-        当前为交付前检查视图：正式导出包、导出记录、校验和清单将在 2.0.0 后续迭代接入；本页不会修改或导出任何数据。
+        导出包支持 preview / prelabel / qc / formal，生成 manifest 校验和与导出记录；正式包仍受 training_eligible 限制。
       </p>
+      <section v-if="showRecords" class="panel" style="margin-top: 14px">
+        <div class="detail-head">
+          <strong>导出记录（最近 200 条）</strong>
+          <button class="link-btn" @click="showRecords = false">关闭</button>
+        </div>
+        <div v-if="!records.length" class="muted">暂无导出记录。</div>
+        <table v-else class="quota-table">
+          <thead><tr><th>时间</th><th>任务</th><th>模式</th><th>文件数</th><th>输出目录</th></tr></thead>
+          <tbody>
+            <tr v-for="(r, i) in records" :key="i">
+              <td>{{ new Date((r.created || 0) * 1000).toLocaleString() }}</td>
+              <td class="mono">{{ r.job }}</td>
+              <td>{{ r.mode }}</td>
+              <td>{{ r.file_count }}</td>
+              <td class="break">{{ r.out }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
       <section v-if="precheckJob" class="panel precheck-panel">
         <div class="detail-head">
           <strong>交付预检 · {{ precheckJob }}</strong>
