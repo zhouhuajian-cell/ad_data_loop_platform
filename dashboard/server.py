@@ -1832,19 +1832,6 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)[:200]})
 
-        if u.path == "/api/render/jobs":
-            try:
-                with _RJ_LOCK:
-                    items = []
-                    for _jid, _rec in _RJ.items():
-                        _r = dict(_rec)
-                        _r["id"] = _jid
-                        items.append(_r)
-                items.sort(key=lambda x: x.get("t0") or 0, reverse=True)
-                return self._send(200, {"ok": True, "jobs": items[:500]})
-            except Exception as e:
-                return self._send(500, {"ok": False, "error": str(e)[:200]})
-
         # -------- DELIVERY-EXPORT-API: 数据交付导出 --------
         if u.path == "/api/delivery/presets":
             # 常用交付路径预设

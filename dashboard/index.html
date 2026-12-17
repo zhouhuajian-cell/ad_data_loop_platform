@@ -1949,6 +1949,9 @@ msg;
 
       // TASKS-JS: 任务中心列表逻辑
       (function(){
+        // LEGACY-TASKS-JS-DISABLED: view-tasks is rebuilt by TASK-CENTER/TASK-CENTER-2;
+        // #tkBody no longer exists in the active DOM. Avoid the dead /api/render/jobs poll.
+        return;
         var body = document.getElementById('tkBody');
         if (!body) return;
         var empty = document.getElementById('tkEmpty');
