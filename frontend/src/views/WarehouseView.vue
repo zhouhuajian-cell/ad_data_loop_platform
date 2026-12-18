@@ -336,23 +336,20 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 规整的项目筛选条 -->
+      <!-- 简洁下拉筛选条 -->
       <div class="wh-proj-strip">
         <span class="wh-strip-lbl">项目 / 区域</span>
-        <div class="wh-pill-group">
-          <button
-            v-for="p in realClipProjects"
-            :key="p.project"
-            type="button"
-            class="wh-pill-btn"
-            :class="{ active: clipProject === p.project }"
-            @click="clipProject = p.project; loadClipDims()"
-          >
+        <select
+          v-model="clipProject"
+          class="wh-select"
+          @change="loadClipDims"
+        >
+          <option v-for="p in realClipProjects" :key="p.project" :value="p.project">
             {{ p.project }}
-          </button>
-        </div>
+          </option>
+        </select>
         <span class="muted mono" style="margin-left:auto;font-size:12px">
-          {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段` }}
+          {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段 Clip` }}
         </span>
       </div>
 
@@ -410,26 +407,21 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 按国家筛选条 -->
+      <!-- 按国家下拉筛选条 -->
       <div class="wh-proj-strip">
-        <span class="wh-strip-lbl">国家筛选</span>
-        <div class="wh-pill-group">
-          <button type="button" class="wh-pill-btn" :class="{ active: simCountry === '' }" @click="simCountry = ''; loadSimStats()">
-            全部国家
-          </button>
-          <button
-            v-for="c in (simStats?.countries || []).slice(0, 12)"
-            :key="c.name"
-            type="button"
-            class="wh-pill-btn"
-            :class="{ active: simCountry === c.name }"
-            @click="simCountry = c.name; loadSimStats()"
-          >
-            {{ c.name }} <small>{{ c.jobs }}</small>
-          </button>
-        </div>
+        <span class="wh-strip-lbl">国家 / 区域</span>
+        <select
+          v-model="simCountry"
+          class="wh-select"
+          @change="loadSimStats"
+        >
+          <option value="">全部国家 ({{ (simStats?.countries || []).length }})</option>
+          <option v-for="c in (simStats?.countries || [])" :key="c.name" :value="c.name">
+            {{ c.name }}（{{ c.jobs }} 个数据集 · {{ c.targets }} 目标）
+          </option>
+        </select>
         <span class="muted mono" style="margin-left:auto;font-size:12px">
-          {{ simLoading ? "汇总中…" : `${(simStats?.countries || []).length} 国` }}
+          {{ simLoading ? "汇总中…" : `${(simStats?.total_jobs || 0)} 个仿真数据集` }}
         </span>
       </div>
 
@@ -673,39 +665,15 @@ onMounted(() => {
   color: var(--text-muted);
   white-space: nowrap;
 }
-.wh-pill-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.wh-pill-btn {
-  height: 28px;
-  padding: 0 12px;
+.wh-select {
+  height: 30px;
+  min-width: 200px;
+  padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition: all 0.15s ease;
-}
-.wh-pill-btn:hover {
-  border-color: rgba(59, 130, 246, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.7);
   color: var(--text);
-}
-.wh-pill-btn.active {
-  background: rgba(59, 130, 246, 0.18);
-  border-color: #3b82f6;
-  color: #fff;
-  font-weight: 600;
-}
-.wh-pill-btn small {
-  opacity: 0.75;
-  font-size: 11px;
+  font-size: 12.5px;
 }
 .wh-sec-head {
   display: flex;
