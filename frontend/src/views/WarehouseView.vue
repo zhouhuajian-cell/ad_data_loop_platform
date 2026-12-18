@@ -22,14 +22,23 @@ const miningProjectCount = ref(0);
 const cleanPoolsCount = ref(0);
 const cleanPoolsFrames = ref(0);
 
-// Real Clip aggregated tag distributions (time / weather / scene / traffic_sign)
+// Real Clip 9-dimension aggregated tag distributions by project/country
+const CLIP_DIMS = [
+  { key: "time", label: "时段 / 光照", color: "linear-gradient(90deg,#f59e0b,#fbbf24)" },
+  { key: "weather", label: "天气", color: "linear-gradient(90deg,#3b82f6,#60a5fa)" },
+  { key: "scene", label: "道路场景", color: "linear-gradient(90deg,#06b6d4,#38bdf8)" },
+  { key: "traffic_sign", label: "交通标志", color: "linear-gradient(90deg,#10b981,#34d399)" },
+  { key: "objects", label: "交通参与者", color: "linear-gradient(90deg,#a855f7,#c084fc)" },
+  { key: "road_shape", label: "道路形态", color: "linear-gradient(90deg,#6366f1,#818cf8)" },
+  { key: "road_surface", label: "路面状况", color: "linear-gradient(90deg,#ec4899,#f472b6)" },
+  { key: "junction", label: "路口形态", color: "linear-gradient(90deg,#14b8a6,#2dd4bf)" },
+  { key: "events", label: "交通事件", color: "linear-gradient(90deg,#f97316,#fb923c)" },
+] as const;
+
 const clipProjects = ref<any[]>([]);
 const clipProject = ref("");
 const clipTotal = ref(0);
-const clipTime = ref<{ val: string; n: number }[]>([]);
-const clipWeather = ref<{ val: string; n: number }[]>([]);
-const clipScene = ref<{ val: string; n: number }[]>([]);
-const clipSigns = ref<{ val: string; n: number }[]>([]);
+const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
 const clipLoading = ref(false);
 
 // Dataset table filters & export (aligned with TaskCenterView)
@@ -62,40 +71,25 @@ function makeConicDonut(items: { name: string; count: number }[]) {
   };
 }
 
-// 1. Clip Time / Lighting Donut (real aggregated)
-const clipTimeDonut = computed(() => {
-  const map: Record<string, number> = { 白天: 0, 夜晚: 0, "逆光/低照度": 0 };
-  for (const x of clipTime.value) {
-    if (x.val === "白天") map["白天"] += x.n;
-    else if (x.val === "夜晚" || x.val === "黄昏") map["夜晚"] += x.n;
-    else if (x.val === "逆光" || x.val === "低照度") map["逆光/低照度"] += x.n;
-  }
-  const items = Object.entries(map)
-    .filter(([, c]) => c > 0)
-    .map(([name, count]) => ({ name, count }));
-  return makeConicDonut(items);
-});
+function cleanFacets(list: { val: string; n: number }[], limit = 6) {
+  const arr = (list || [])
+    .filter((x) => x.val && !/^[a-z_]+$/i.test(x.val) && x.val !== "无标识")
+    .slice(0, limit);
+  const max = Math.max(1, ...arr.map((x) => x.n));
+  return arr.map((x) => ({ name: x.val, count: x.n, pct: Math.round((x.n / max) * 100) }));
+}
 
-// 2. Clip Weather Donut (real aggregated)
-const clipWeatherDonut = computed(() =>
-  makeConicDonut(clipWeather.value.map((x) => ({ name: x.val, count: x.n }))),
+const clip9Cards = computed(() =>
+  CLIP_DIMS.map((d) => {
+    const raw = clipDimMap.value[d.key] || [];
+    const bars = cleanFacets(raw, 6);
+    const donut = makeConicDonut(bars.map((x) => ({ name: x.name, count: x.count })));
+    return { ...d, bars, donut };
+  }),
 );
 
-// 3. Clip Scene Top-6 Bars (real aggregated, filter out raw English schema keys)
-const clipSceneBars = computed(() => {
-  const list = clipScene.value
-    .filter((x) => !/^[a-z_]+$/i.test(x.val))
-    .slice(0, 6);
-  const max = Math.max(1, ...list.map((x) => x.n));
-  return list.map((x) => ({ name: x.val, count: x.n, pct: Math.round((x.n / max) * 100) }));
-});
-
-// 4. Clip Traffic Sign Types Top-8 Bars (real aggregated)
-const clipSignBars = computed(() => {
-  const list = clipSigns.value.filter((x) => x.val !== "无标识").slice(0, 8);
-  const max = Math.max(1, ...list.map((x) => x.n));
-  return list.map((x) => ({ name: x.val, count: x.n, pct: Math.round((x.n / max) * 100) }));
-});
+const tsrCountryDonut = computed(() => makeConicDonut(tsrTopCountries.value.slice(0, 6)));
+const objClassDonut = computed(() => makeConicDonut(objTopClasses.value.slice(0, 6)));
 
 // 5. TSR Shape Donut (real aggregated from assets.tsr.shapes)
 const tsrShapeDonut = computed(() => {
@@ -245,20 +239,18 @@ async function loadClipDims() {
   clipLoading.value = true;
   try {
     const p = clipProject.value ? `&project=${encodeURIComponent(clipProject.value)}` : "";
-    const [rT, rW, rS, rTS] = await Promise.all([
-      fetch(`/api/clip-flow?dim=time${p}`),
-      fetch(`/api/clip-flow?dim=weather${p}`),
-      fetch(`/api/clip-flow?dim=scene${p}`),
-      fetch(`/api/clip-flow?dim=traffic_sign${p}`),
-    ]);
-    const [dT, dW, dS, dTS] = await Promise.all([rT.json(), rW.json(), rS.json(), rTS.json()]);
-    clipProjects.value = dT.projects || clipProjects.value;
-    if (!clipProject.value) clipProject.value = dT.project || clipProjects.value[0]?.project || "";
-    clipTotal.value = Number(dT.total || 0);
-    clipTime.value = dT.facets || [];
-    clipWeather.value = dW.facets || [];
-    clipScene.value = dS.facets || [];
-    clipSigns.value = dTS.facets || [];
+    const responses = await Promise.all(
+      CLIP_DIMS.map((d) => fetch(`/api/clip-flow?dim=${d.key}${p}`).then((r) => r.json())),
+    );
+    const first = responses[0] || {};
+    clipProjects.value = first.projects || clipProjects.value;
+    if (!clipProject.value) clipProject.value = first.project || clipProjects.value[0]?.project || "";
+    clipTotal.value = Number(first.total || 0);
+    const next: Record<string, { val: string; n: number }[]> = {};
+    CLIP_DIMS.forEach((d, idx) => {
+      next[d.key] = responses[idx]?.facets || [];
+    });
+    clipDimMap.value = next;
   } finally {
     clipLoading.value = false;
   }
@@ -380,55 +372,56 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Row 1: 3 个核心环形仪表盘（Clip 昼夜 / Clip 天气 / TSR 标牌形状） -->
+      <!-- 按项目 / 国家切换 9 维真实分布 -->
+      <div class="wh-proj-strip">
+        <span class="muted" style="font-size:12px;font-weight:600">Clip 9 维真实分布 · 项目 / 国家：</span>
+        <div class="seg-tabs">
+          <button
+            v-for="p in clipProjects"
+            :key="p.project"
+            type="button"
+            :class="{ active: clipProject === p.project }"
+            @click="clipProject = p.project; loadClipDims()"
+          >
+            {{ p.project }}
+          </button>
+        </div>
+        <span class="muted mono" style="margin-left:auto;font-size:12px">
+          {{ clipLoading ? "汇总中…" : `${clipTotal.toLocaleString()} 段 Clip` }}
+        </span>
+      </div>
+
+      <!-- 3x3 Clip 9 维环形饼图矩阵 -->
+      <div class="wh-charts-grid">
+        <section v-for="card in clip9Cards" :key="card.key" class="panel wh-card">
+          <div class="wh-sec-head">
+            <strong>{{ card.label }}</strong>
+            <span class="muted mono">{{ card.bars.length ? card.bars.reduce((s, x) => s + x.count, 0).toLocaleString() : "0" }}</span>
+          </div>
+          <div v-if="card.bars.length" class="wh-donut-body">
+            <div class="wh-conic-lg" :style="{ background: card.donut.bg }">
+              <div class="wh-conic-hole">
+                <b>{{ card.donut.legend[0]?.pct ?? 0 }}%</b>
+                <span>{{ card.donut.legend[0]?.name || "—" }}</span>
+              </div>
+            </div>
+            <div class="wh-leg-col">
+              <div v-for="x in card.donut.legend" :key="x.name" class="wh-leg-row">
+                <i :style="{ background: x.color }"></i>
+                <span :title="x.name">{{ x.name }}</span>
+                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
+              </div>
+            </div>
+          </div>
+          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无标签</div>
+        </section>
+      </div>
+
+      <!-- 资产库全量饼图：TSR 形状 / TSR 国家 / OBJ 类别 -->
       <div class="wh-charts-grid">
         <section class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>Clip 昼夜光照分布</strong>
-            <span class="muted mono">{{ clipLoading ? "…" : clipTotal.toLocaleString() }}</span>
-          </div>
-          <div class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: clipTimeDonut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ clipTimeDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ clipTimeDonut.legend[0]?.name || "—" }}</span>
-              </div>
-            </div>
-            <div class="wh-leg-col">
-              <div v-for="x in clipTimeDonut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>({{ x.pct }}%)</small></b>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>Clip 天气分布</strong>
-            <span class="muted mono">{{ clipWeatherDonut.total.toLocaleString() }}</span>
-          </div>
-          <div class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: clipWeatherDonut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ clipWeatherDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ clipWeatherDonut.legend[0]?.name || "—" }}</span>
-              </div>
-            </div>
-            <div class="wh-leg-col">
-              <div v-for="x in clipWeatherDonut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>({{ x.pct }}%)</small></b>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>TSR 标牌形状分布</strong>
+            <strong>TSR 标牌形状饼图</strong>
             <span class="muted mono">{{ Number(assets?.tsr?.total || 0).toLocaleString() }}</span>
           </div>
           <div class="wh-donut-body">
@@ -442,68 +435,56 @@ onMounted(() => {
               <div v-for="x in tsrShapeDonut.legend" :key="x.name" class="wh-leg-row">
                 <i :style="{ background: x.color }"></i>
                 <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>({{ x.pct }}%)</small></b>
+                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel wh-card">
+          <div class="wh-sec-head">
+            <strong>TSR 国家分布饼图</strong>
+            <span class="muted">{{ tsrCountryCount }} 国</span>
+          </div>
+          <div class="wh-donut-body">
+            <div class="wh-conic-lg" :style="{ background: tsrCountryDonut.bg }">
+              <div class="wh-conic-hole">
+                <b>{{ tsrCountryDonut.legend[0]?.pct ?? 0 }}%</b>
+                <span>{{ tsrCountryDonut.legend[0]?.name || "—" }}</span>
+              </div>
+            </div>
+            <div class="wh-leg-col">
+              <div v-for="x in tsrCountryDonut.legend" :key="x.name" class="wh-leg-row">
+                <i :style="{ background: x.color }"></i>
+                <span>{{ x.name }}</span>
+                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel wh-card">
+          <div class="wh-sec-head">
+            <strong>OBJ 障碍物类别饼图</strong>
+            <span class="muted mono">{{ assets?.obj?.total || 0 }} 个</span>
+          </div>
+          <div class="wh-donut-body">
+            <div class="wh-conic-lg" :style="{ background: objClassDonut.bg }">
+              <div class="wh-conic-hole">
+                <b>{{ objClassDonut.legend[0]?.pct ?? 0 }}%</b>
+                <span>{{ objClassDonut.legend[0]?.name || "—" }}</span>
+              </div>
+            </div>
+            <div class="wh-leg-col">
+              <div v-for="x in objClassDonut.legend" :key="x.name" class="wh-leg-row">
+                <i :style="{ background: x.color }"></i>
+                <span>{{ x.name }}</span>
+                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
               </div>
             </div>
           </div>
         </section>
       </div>
-
-      <!-- Row 2: 3 个排行柱状分布图（Clip 交通标志 / Clip 场景 / TSR 国家 Top-8） -->
-      <div class="wh-charts-grid">
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>Clip 交通标志类型汇总</strong>
-            <span class="muted">全量标签</span>
-          </div>
-          <div v-for="x in clipSignBars" :key="x.name" class="wh-hbar">
-            <label :title="x.name">{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: x.pct + '%' }" /></div>
-            <b>{{ x.count.toLocaleString() }}</b>
-          </div>
-          <div v-if="!clipSignBars.length" class="muted" style="padding:24px;text-align:center">暂无数据</div>
-        </section>
-
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>Clip 道路场景汇总</strong>
-            <span class="muted">全量标签</span>
-          </div>
-          <div v-for="x in clipSceneBars" :key="x.name" class="wh-hbar">
-            <label :title="x.name">{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: x.pct + '%', background: 'linear-gradient(90deg,#06b6d4,#38bdf8)' }" /></div>
-            <b>{{ x.count.toLocaleString() }}</b>
-          </div>
-          <div v-if="!clipSceneBars.length" class="muted" style="padding:24px;text-align:center">暂无数据</div>
-        </section>
-
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>TSR 国家 Top-8 & OBJ 类别</strong>
-            <span class="muted">{{ tsrCountryCount }} 国</span>
-          </div>
-          <div v-for="x in tsrTopCountries" :key="x.name" class="wh-hbar">
-            <label>{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: x.pct + '%', background: 'linear-gradient(90deg,#10b981,#34d399)' }" /></div>
-            <b>{{ x.count.toLocaleString() }}</b>
-          </div>
-        </section>
-      </div>
-
-      <!-- Row 3: OBJ 障碍物类别全量汇总 -->
-      <section v-if="objTopClasses.length" class="panel wh-card">
-        <div class="wh-sec-head">
-          <strong>OBJ 3D 障碍物资产类别分布</strong>
-          <span class="muted mono">共 {{ assets?.obj?.total || 0 }} 个</span>
-        </div>
-        <div class="wh-obj-grid">
-          <div v-for="x in objTopClasses" :key="x.name" class="wh-hbar" style="margin:3px 0">
-            <label>{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: x.pct + '%', background: 'linear-gradient(90deg,#a855f7,#c084fc)' }" /></div>
-            <b>{{ x.count }}</b>
-          </div>
-        </div>
-      </section>
     </template>
 
     <!-- ==================== TAB 2: 数据集管理（与任务中心 100% 统一） ==================== -->
@@ -713,6 +694,16 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.wh-proj-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
 .wh-sec-head {
   display: flex;
   justify-content: space-between;

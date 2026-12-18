@@ -2794,6 +2794,16 @@ textarea {
 }
 
 
+.wh-proj-strip[data-v-11e34867] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
 .wh-sec-head[data-v-11e34867] {
   display: flex;
   justify-content: space-between;
