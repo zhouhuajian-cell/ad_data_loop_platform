@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.3.1",
+    "platform": "2.3.2",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1160,6 +1160,12 @@
       "component": "platform",
       "version": "2.3.1",
       "summary": "数据仓库模块大整合：将数据仓库仪表盘、原始项目矩阵、Clip 分布与判定（ClipFlow）、按国家/模块数据集分布与 Tar 分布全部收拢至独立「数据仓库」模块（/warehouse），并新增按数据集单条与批量导出；数据清洗页回归纯清洗工作台"
+    },
+    {
+      "date": "2026-12-19T00:25:00+08:00",
+      "component": "platform",
+      "version": "2.3.2",
+      "summary": "数据仓库 UI 全面升级并与任务中心排版统一：采用统一 .page / .filter-bar / .table-wrap / .data-table 紧凑行距表格、模块胶囊与状态灯徽章，收拢为 4 个清晰标签（总览仪表盘 / 数据集管理 / Clip 分布与判定 / Tar 交付包），同步升级单条与批量导出体验"
     }
   ]
 }

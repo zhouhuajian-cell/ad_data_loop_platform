@@ -383,6 +383,10 @@ onUnmounted(() => {
   <div class="page">
     <div class="page-head">
       <h1>任务中心</h1>
+      <router-link v-for="j in store.clipJobs" :key="j.project+j.state" class="btn secondary"
+        :to="{path:'/warehouse',query:{tab:'clips',project:j.project,job:j.state}}">
+        {{j.project}} · Clip {{j.state==='running'?'判定中':j.state==='failed'?'判定失败':'待判定'}} {{j.n}}
+      </router-link>
       <div class="head-actions">
         <button
           v-if="pickedDeleteIds.length"
@@ -664,7 +668,7 @@ onUnmounted(() => {
                 <router-link
                   v-if="t.module === 'CLEAN'"
                   class="btn sm secondary"
-                  to="/cleaning"
+                  :to="{path:'/cleaning',query:{pool_id:t.job}}"
                 >
                   查看
                 </router-link>

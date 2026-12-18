@@ -16758,7 +16758,7 @@ const _sfc_main = defineComponent({
                         return (openBlock(), createBlock(_component_router_link, {
                             key: j.project + j.state,
                             class: "btn secondary",
-                            to: { path: '/cleaning', query: { tab: 'clips', project: j.project, job: j.state } }
+                            to: { path: '/warehouse', query: { tab: 'clips', project: j.project, job: j.state } }
                         }, {
                             default: withCtx(() => [
                                 createTextVNode(toDisplayString(j.project) + " · Clip " + toDisplayString(j.state === 'running' ? '判定中' : j.state === 'failed' ? '判定失败' : '待判定') + " " + toDisplayString(j.n), 1)
@@ -17568,44 +17568,44 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-BYueJ7XL.js'),
+            component: () => import('./DataCleaningView-o6u0cT1G.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-DQv9Q7F0.js'),
+            component: () => import('./DeliveryView-BSlwhKg4.js'),
         },
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-BHCDv_5u.js'),
+            component: () => import('./WarehouseView-BsWZkxdK.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-DT-NjmQE.js'),
+            component: () => import('./AssetLibraryView-jZkdfykN.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-7skaI7i2.js'),
+            component: () => import('./AssetStudioView-D0ZS8cN7.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-DDgXphxw.js'),
+            component: () => import('./SystemSettingsView-DCRVAyPr.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-CI_YtglJ.js'),
+            component: () => import('./ResultView-KvjjRAEa.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-yFfqTJ-X.js'),
+            component: () => import('./QualityReportView-nSEH8KmG.js'),
         },
     ],
 });
