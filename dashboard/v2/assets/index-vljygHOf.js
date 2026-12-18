@@ -17568,7 +17568,7 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-DcKuigOh.js'),
+            component: () => import('./DataCleaningView-CLcLhdvf.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
@@ -17580,32 +17580,32 @@ var router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-DeDsiouc.js'),
+            component: () => import('./WarehouseView-DLRkTgS0.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-DBpjNhF3.js'),
+            component: () => import('./AssetLibraryView-xdxPHLw3.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-D5cr6a8f.js'),
+            component: () => import('./AssetStudioView-BtX-JYPG.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-Cbf3gkrm.js'),
+            component: () => import('./SystemSettingsView-BcE9RpiI.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-D5R6-iyK.js'),
+            component: () => import('./ResultView-KUftx1TF.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-rUwbFx0U.js'),
+            component: () => import('./QualityReportView-B2OKbj05.js'),
         },
     ],
 });

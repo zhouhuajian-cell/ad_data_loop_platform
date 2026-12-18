@@ -1,5 +1,5 @@
-import { d as defineComponent, u as useUiStore, o as onMounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, h as createTextVNode, t as toDisplayString, g as createVNode, F as Fragment, j as renderList, D as normalizeStyle, i as withDirectives, v as vModelSelect, k as createStaticVNode, l as vModelText, r as ref, y as computed, x as useRoute, s as useRouter, A as openBlock, B as _sfc_main$1, m as vModelCheckbox, f as unref } from './index-UjhSRDHN.js';
-import { _ as _sfc_main$2 } from './ClipFlow-BKApeXtg.js';
+import { d as defineComponent, u as useUiStore, o as onMounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, h as createTextVNode, t as toDisplayString, g as createVNode, F as Fragment, j as renderList, D as normalizeStyle, i as withDirectives, v as vModelSelect, k as createStaticVNode, l as vModelText, r as ref, y as computed, x as useRoute, s as useRouter, A as openBlock, B as _sfc_main$1, m as vModelCheckbox, f as unref } from './index-vljygHOf.js';
+import { _ as _sfc_main$2 } from './ClipFlow-BINg1kBC.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -27,7 +27,7 @@ const _hoisted_17 = { class: "wh-kpi-sub" };
 const _hoisted_18 = { class: "wh-kpi purple" };
 const _hoisted_19 = { class: "wh-kpi-val" };
 const _hoisted_20 = { class: "wh-proj-strip" };
-const _hoisted_21 = { class: "seg-tabs" };
+const _hoisted_21 = { class: "wh-pill-group" };
 const _hoisted_22 = ["onClick"];
 const _hoisted_23 = {
     class: "muted mono",
@@ -64,7 +64,7 @@ const _hoisted_41 = { class: "wh-kpi amber" };
 const _hoisted_42 = { class: "wh-kpi-val" };
 const _hoisted_43 = { class: "wh-kpi-sub" };
 const _hoisted_44 = { class: "wh-proj-strip" };
-const _hoisted_45 = { class: "seg-tabs" };
+const _hoisted_45 = { class: "wh-pill-group" };
 const _hoisted_46 = ["onClick"];
 const _hoisted_47 = {
     class: "muted mono",
@@ -222,6 +222,11 @@ const _sfc_main = defineComponent({
             const max = Math.max(1, ...arr.map((x) => x.n));
             return arr.map((x) => ({ name: x.val, count: x.n, pct: Math.round((x.n / max) * 100) }));
         }
+        const realClipProjects = computed(() => {
+            const list = clipProjects.value || [];
+            const filtered = list.filter((p) => !/^E2E_SI_/i.test(String(p.project || "")));
+            return filtered.length ? filtered : list;
+        });
         const clip9Cards = computed(() => CLIP_DIMS.map((d) => {
             const bars = cleanFacets(clipDimMap.value[d.key] || [], 6);
             const donut = makeConicDonut(bars.map((x) => ({ name: x.name, count: x.count })));
@@ -486,11 +491,11 @@ const _sfc_main = defineComponent({
                         createBaseVNode("div", _hoisted_20, [
                             _cache[22] || (_cache[22] = createBaseVNode("span", { class: "wh-strip-lbl" }, "项目 / 区域", -1)),
                             createBaseVNode("div", _hoisted_21, [
-                                (openBlock(true), createElementBlock(Fragment, null, renderList(clipProjects.value, (p) => {
+                                (openBlock(true), createElementBlock(Fragment, null, renderList(realClipProjects.value, (p) => {
                                     return (openBlock(), createElementBlock("button", {
                                         key: p.project,
                                         type: "button",
-                                        class: normalizeClass({ active: clipProject.value === p.project }),
+                                        class: normalizeClass(["wh-pill-btn", { active: clipProject.value === p.project }]),
                                         onClick: ($event) => { clipProject.value = p.project; loadClipDims(); }
                                     }, toDisplayString(p.project), 11, _hoisted_22));
                                 }), 128))
@@ -575,14 +580,14 @@ const _sfc_main = defineComponent({
                                 createBaseVNode("div", _hoisted_45, [
                                     createBaseVNode("button", {
                                         type: "button",
-                                        class: normalizeClass({ active: simCountry.value === '' }),
+                                        class: normalizeClass(["wh-pill-btn", { active: simCountry.value === '' }]),
                                         onClick: _cache[4] || (_cache[4] = ($event) => { simCountry.value = ''; loadSimStats(); })
                                     }, " 全部国家 ", 2),
                                     (openBlock(true), createElementBlock(Fragment, null, renderList((simStats.value?.countries || []).slice(0, 12), (c) => {
                                         return (openBlock(), createElementBlock("button", {
                                             key: c.name,
                                             type: "button",
-                                            class: normalizeClass({ active: simCountry.value === c.name }),
+                                            class: normalizeClass(["wh-pill-btn", { active: simCountry.value === c.name }]),
                                             onClick: ($event) => { simCountry.value = c.name; loadSimStats(); }
                                         }, [
                                             createTextVNode(toDisplayString(c.name) + " ", 1),

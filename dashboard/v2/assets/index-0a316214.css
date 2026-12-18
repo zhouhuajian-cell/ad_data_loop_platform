@@ -2810,6 +2810,40 @@ textarea {
   color: var(--text-muted);
   white-space: nowrap;
 }
+.wh-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.wh-pill-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+.wh-pill-btn:hover {
+  border-color: rgba(59, 130, 246, 0.5);
+  color: var(--text);
+}
+.wh-pill-btn.active {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: #3b82f6;
+  color: #fff;
+  font-weight: 600;
+}
+.wh-pill-btn small {
+  opacity: 0.75;
+  font-size: 11px;
+}
 .wh-sec-head {
   display: flex;
   justify-content: space-between;

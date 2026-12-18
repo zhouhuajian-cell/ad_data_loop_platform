@@ -82,6 +82,12 @@ function cleanFacets(list: { val: string; n: number }[], limit = 6) {
   return arr.map((x) => ({ name: x.val, count: x.n, pct: Math.round((x.n / max) * 100) }));
 }
 
+const realClipProjects = computed(() => {
+  const list = clipProjects.value || [];
+  const filtered = list.filter((p: any) => !/^E2E_SI_/i.test(String(p.project || "")));
+  return filtered.length ? filtered : list;
+});
+
 const clip9Cards = computed(() =>
   CLIP_DIMS.map((d) => {
     const bars = cleanFacets(clipDimMap.value[d.key] || [], 6);
@@ -333,11 +339,12 @@ onMounted(() => {
       <!-- 规整的项目筛选条 -->
       <div class="wh-proj-strip">
         <span class="wh-strip-lbl">项目 / 区域</span>
-        <div class="seg-tabs">
+        <div class="wh-pill-group">
           <button
-            v-for="p in clipProjects"
+            v-for="p in realClipProjects"
             :key="p.project"
             type="button"
+            class="wh-pill-btn"
             :class="{ active: clipProject === p.project }"
             @click="clipProject = p.project; loadClipDims()"
           >
@@ -406,14 +413,15 @@ onMounted(() => {
       <!-- 按国家筛选条 -->
       <div class="wh-proj-strip">
         <span class="wh-strip-lbl">国家筛选</span>
-        <div class="seg-tabs">
-          <button type="button" :class="{ active: simCountry === '' }" @click="simCountry = ''; loadSimStats()">
+        <div class="wh-pill-group">
+          <button type="button" class="wh-pill-btn" :class="{ active: simCountry === '' }" @click="simCountry = ''; loadSimStats()">
             全部国家
           </button>
           <button
             v-for="c in (simStats?.countries || []).slice(0, 12)"
             :key="c.name"
             type="button"
+            class="wh-pill-btn"
             :class="{ active: simCountry === c.name }"
             @click="simCountry = c.name; loadSimStats()"
           >
@@ -664,6 +672,40 @@ onMounted(() => {
   font-weight: 600;
   color: var(--text-muted);
   white-space: nowrap;
+}
+.wh-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.wh-pill-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+.wh-pill-btn:hover {
+  border-color: rgba(59, 130, 246, 0.5);
+  color: var(--text);
+}
+.wh-pill-btn.active {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: #3b82f6;
+  color: #fff;
+  font-weight: 600;
+}
+.wh-pill-btn small {
+  opacity: 0.75;
+  font-size: 11px;
 }
 .wh-sec-head {
   display: flex;
