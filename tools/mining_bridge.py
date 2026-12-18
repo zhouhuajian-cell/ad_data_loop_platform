@@ -798,6 +798,13 @@ def start_clean_async(params, mode="mining"):
         try:
             p2 = dict(params)
             p2["name"] = name
+            # Auto-oversample 1.35x when TSR detector will filter empty frames, so final quota hits 100%
+            will_filter_tsr = (module == "TSR" and params.get("auto_tsr_detect", True) and params.get("require_tsr", False))
+            if will_filter_tsr and mode == "mining":
+                if day_q > 0:
+                    p2["day_quota"] = int(day_q * 1.35) + 20
+                if night_q > 0:
+                    p2["night_quota"] = int(night_q * 1.35) + 20
             res = analyze_raw_dir(p2) if mode == "raw_dir" else run_clean_pool(p2)
             if not res.get("ok"):
                 init_payload["state"] = "failed"
@@ -811,8 +818,10 @@ def start_clean_async(params, mode="mining"):
                 with open(src_fp, "r", encoding="utf-8") as f:
                     full = json.load(f)
                 full["pool_id"] = pool_id
-                full["state"] = "done"
+                full["state"] = "running" if (module == "TSR" and params.get("auto_tsr_detect", True)) else "done"
                 full["target_frames"] = target_total
+                full["req_day_quota"] = day_q
+                full["req_night_quota"] = night_q
                 full["created_at"] = now_ts
                 _write_pool_atomic(manifest_path, full)
                 try:
@@ -822,7 +831,9 @@ def start_clean_async(params, mode="mining"):
             else:
                 init_payload.update(done_pool)
                 init_payload["pool_id"] = pool_id
-                init_payload["state"] = "done"
+                init_payload["state"] = "running" if (module == "TSR" and params.get("auto_tsr_detect", True)) else "done"
+                init_payload["req_day_quota"] = day_q
+                init_payload["req_night_quota"] = night_q
                 _write_pool_atomic(manifest_path, init_payload)
 
             # Default pipeline for TSR cleaning: automatically run dedicated tsr_sign.pt detector

@@ -60,9 +60,16 @@ def main():
         tsr_frames = 0
         total_signs = 0
         kept = []
+        req_day = int(data.get("req_day_quota") or 0)
+        req_night = int(data.get("req_night_quota") or 0)
+        use_quota_cap = args.filter_empty and (req_day > 0 or req_night > 0)
+        day_kept = 0
+        night_kept = 0
         t0 = time.time()
 
         for i in range(0, total, args.batch):
+            if use_quota_cap and day_kept >= req_day and night_kept >= req_night:
+                break
             chunk = frames[i:i + args.batch]
             valid_idx = []
             valid_paths = []
@@ -98,13 +105,24 @@ def main():
                                 "box": [round(float(x), 1) for x in bb[:4]],
                             })
                     fr["boxes"] = boxes_out
-                    if boxes_out:
-                        tsr_frames += 1
-                        total_signs += len(boxes_out)
 
             for fr in chunk:
-                if args.filter_empty and not (fr.get("boxes") or []):
+                bx = fr.get("boxes") or []
+                if args.filter_empty and not bx:
                     continue
+                if use_quota_cap:
+                    tt = fr.get("time_tag") or ""
+                    if tt == "白天":
+                        if day_kept >= req_day:
+                            continue
+                        day_kept += 1
+                    else:
+                        if night_kept >= req_night:
+                            continue
+                        night_kept += 1
+                if bx:
+                    tsr_frames += 1
+                    total_signs += len(bx)
                 kept.append(fr)
 
             # Live progress update for Task Center
@@ -112,6 +130,10 @@ def main():
             data["frame_count"] = len(kept) if args.filter_empty else min(total, i + len(chunk))
             _write_atomic(mp, data)
 
+        time_dist = {}
+        for fr in kept:
+            tt = fr.get("time_tag") or "未知"
+            time_dist[tt] = time_dist.get(tt, 0) + 1
         data["frames"] = kept
         data["frame_count"] = len(kept)
         data["state"] = "done"
@@ -125,6 +147,7 @@ def main():
         qs["tsr_sign_total"] = total_signs
         qs["tsr_frame_count"] = tsr_frames
         qs["valid_count"] = len(kept)
+        qs["time_dist"] = [{"name": k, "count": v} for k, v in sorted(time_dist.items(), key=lambda kv: -kv[1])]
         data["quality_summary"] = qs
         _write_atomic(mp, data)
         print(f"OK pool={data.get('pool_id')} frames={len(kept)} tsr_frames={tsr_frames} signs={total_signs}")
