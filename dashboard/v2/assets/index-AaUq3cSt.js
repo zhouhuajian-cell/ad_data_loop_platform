@@ -17568,48 +17568,48 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-Cif_jmEz.js'),
+            component: () => import('./DataCleaningView-BYueJ7XL.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-XhfpBwJD.js'),
+            component: () => import('./DeliveryView-DQv9Q7F0.js'),
         },
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-BUOmS4LE.js'),
+            component: () => import('./WarehouseView-BHCDv_5u.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-_Dt7fOjt.js'),
+            component: () => import('./AssetLibraryView-DT-NjmQE.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-CIZKpk8J.js'),
+            component: () => import('./AssetStudioView-7skaI7i2.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-0us8Ztq3.js'),
+            component: () => import('./SystemSettingsView-DDgXphxw.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-DxWQPNSj.js'),
+            component: () => import('./ResultView-CI_YtglJ.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-CjWFS2Vo.js'),
+            component: () => import('./QualityReportView-yFfqTJ-X.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { useRouter as A, _sfc_main$8 as B, unref as C, normalizeStyle as D, useTasksStore as E, Fragment as F, useAssetsStore as G, _sfc_main$2 as H, readableTsrCategory as I, readableObjGroup as J, vShow as K, withKeys as L, buildDefaultTaskName as M, nextTick as N, _sfc_main$7 as _, onUnmounted as a, openBlock as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, renderList as f, vModelText as g, createCommentVNode as h, createTextVNode as i, withModifiers as j, computed as k, useUiStore as l, watch as m, normalizeClass as n, onMounted as o, createVNode as p, createStaticVNode as q, ref as r, vModelCheckbox as s, toDisplayString as t, useRoute as u, vModelSelect as v, withDirectives as w, createBlock as x, withCtx as y, resolveComponent as z };
+export { openBlock as A, _sfc_main$8 as B, normalizeClass as C, normalizeStyle as D, useTasksStore as E, Fragment as F, useAssetsStore as G, _sfc_main$2 as H, readableTsrCategory as I, readableObjGroup as J, vShow as K, withKeys as L, buildDefaultTaskName as M, nextTick as N, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, createTextVNode as h, withDirectives as i, renderList as j, createStaticVNode as k, vModelText as l, vModelCheckbox as m, createBlock as n, onMounted as o, withCtx as p, withModifiers as q, ref as r, useRouter as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useRoute as x, computed as y, resolveComponent as z };

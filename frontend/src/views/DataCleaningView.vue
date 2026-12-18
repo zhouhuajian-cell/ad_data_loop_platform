@@ -522,6 +522,13 @@ onMounted(async () => {
     if (pool) await openPoolConfirm(pool);
     else ui.toast("未找到该清洗池，可能已被删除", "warn");
   }
+  const qProj = String(route.query.project || "");
+  if (qProj) {
+    form.value.project = qProj;
+    if (String(route.query.create || "") === "1") {
+      createDrawerOpen.value = true;
+    }
+  }
   window.addEventListener("keydown", onKeyDown);
   pollTimer = window.setInterval(() => {
     if (!document.hidden && hasRunningPool.value) {
@@ -543,21 +550,13 @@ onUnmounted(() => {
     <div class="page-head">
       <div style="display: flex; align-items: center; gap: 14px">
         <h1>数据清洗</h1>
-        <div class="tabs">
-          <button type="button" :class="{ active: activeTab === 'workspace' }" @click="activeTab = 'workspace'">
-            清洗工作台 <small>{{ pools.length }}</small>
-          </button>
-          <button type="button" :class="{ active: activeTab === 'analytics' }" @click="activeTab = 'analytics'; createDrawerOpen = false">
-            数据仓库仪表盘 <small>{{ formatNum(totalAssets) }}</small>
-          </button>
-          <button type="button" :class="{ active: activeTab === 'clips' }" @click="activeTab = 'clips'; createDrawerOpen = false">
-            Clip 分布与判定
-          </button>
-        </div>
+        <span class="tag-pill">清洗工作台 · {{ pools.length }} 个清洗池</span>
       </div>
       <div class="head-actions">
-        <button v-if="activeTab!=='workspace'" class="btn secondary" @click="activeTab=activeTab==='analytics'?'clips':'analytics'">{{activeTab==='clips'?'查看帧抽样':'返回 Clip 分布'}}</button>
-        <button type="button" v-if="activeTab==='workspace'" class="btn secondary" :disabled="loading" @click="fetchAll(true)">
+        <button type="button" class="btn secondary" @click="router.push('/warehouse')">
+          <span>数据仓库 →</span>
+        </button>
+        <button type="button" class="btn secondary" :disabled="loading" @click="fetchAll(true)">
           <SvgIcon name="refresh" :size="14" />
           <span>{{ loading ? "同步中…" : "刷新" }}</span>
         </button>

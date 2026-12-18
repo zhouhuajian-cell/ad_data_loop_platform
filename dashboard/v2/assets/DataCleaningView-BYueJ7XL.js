@@ -1,538 +1,10 @@
-import { d as defineComponent, r as ref, o as onMounted, a as onUnmounted, b as openBlock, c as createElementBlock, e as createBaseVNode, w as withDirectives, v as vModelSelect, F as Fragment, f as renderList, t as toDisplayString, g as vModelText, h as createCommentVNode, n as normalizeClass, i as createTextVNode, j as withModifiers, u as useRoute, k as computed, l as useUiStore, m as watch, p as createVNode, q as createStaticVNode, s as vModelCheckbox, x as createBlock, y as withCtx, _ as _sfc_main$2, z as resolveComponent, A as useRouter, B as _sfc_main$3, C as unref, D as normalizeStyle } from './index-W3LkN1_E.js';
-
-const _hoisted_1$1 = { class: "flow" };
-const _hoisted_2$1 = { class: "panel" };
-const _hoisted_3$1 = { class: "bar" };
-const _hoisted_4$1 = ["value"];
-const _hoisted_5$1 = ["value"];
-const _hoisted_6$1 = ["value"];
-const _hoisted_7$1 = ["disabled"];
-const _hoisted_8$1 = ["value"];
-const _hoisted_9$1 = {
-    key: 0,
-    class: "facets"
-};
-const _hoisted_10$1 = ["onClick"];
-const _hoisted_11$1 = { key: 0 };
-const _hoisted_12$1 = {
-    key: 0,
-    role: "alert"
-};
-const _hoisted_13$1 = { class: "bar" };
-const _hoisted_14$1 = ["disabled"];
-const _hoisted_15$1 = ["disabled"];
-const _hoisted_16$1 = ["disabled"];
-const _hoisted_17$1 = {
-    key: 3,
-    class: "muted"
-};
-const _hoisted_18$1 = ["disabled"];
-const _hoisted_19$1 = ["disabled"];
-const _hoisted_20$1 = {
-    key: 1,
-    class: "panel"
-};
-const _hoisted_21$1 = { class: "cards" };
-const _hoisted_22$1 = { class: "bar" };
-const _hoisted_23$1 = ["aria-label", "checked", "onChange"];
-const _hoisted_24$1 = { class: "muted" };
-const _hoisted_25$1 = ["onClick"];
-const _hoisted_26$1 = ["src", "onClick"];
-const _hoisted_27$1 = ["title"];
-const _hoisted_28$1 = { class: "muted" };
-const _hoisted_29$1 = {
-    key: 0,
-    class: "muted"
-};
-const _hoisted_30$1 = {
-    class: "panel review",
-    role: "dialog",
-    "aria-label": "片段复核"
-};
-const _hoisted_31$1 = { class: "bar" };
-const _hoisted_32$1 = ["src"];
-const _hoisted_33$1 = { class: "bar" };
-const _hoisted_34$1 = ["disabled"];
-const _hoisted_35$1 = ["max"];
-const _hoisted_36$1 = { key: 0 };
-const _hoisted_37$1 = { class: "bar" };
-const _hoisted_38$1 = ["disabled", "onClick"];
-const _hoisted_39$1 = { class: "facets" };
-const _sfc_main$1 = defineComponent({
-    __name: 'ClipFlow',
-    emits: ["pool", "project"],
-    setup(__props, { emit: __emit }) {
-        const emit = __emit;
-        const labels = { PENDING: "待判定", REVIEW: "待复核", APPROVED: "人工通过", AUTO_PASS: "自动通过", REJECTED: "已驳回", failed: "判定失败", running: "判定中", queued: "排队中" };
-        const dims = { time: "时段", weather: "天气", scene: "场景", objects: "交通参与者", events: "事件", traffic_sign: "交通标志", road_shape: "道路形态", road_surface: "路面", junction: "路口" };
-        const route = useRoute();
-        const job = ref(String(route.query.job || ""));
-        const project = ref(String(route.query.project || "")), dim = ref("time"), val = ref(""), status = ref(""), q = ref("");
-        const page = ref(1), data = ref(null), selected = ref({});
-        const detail = ref(null), frame = ref(0), note = ref(""), error = ref(""), busy = ref(false), loading = ref(false);
-        const playing = ref(false), playSpeed = ref(6), buffering = ref(false), bufferDone = ref(0), playMode = ref(false);
-        let playTimer = 0;
-        let playToken = 0;
-        const ids = computed(() => Object.keys(selected.value));
-        const ready = computed(() => ids.value.length > 0 && Object.values(selected.value).every(x => ["AUTO_PASS", "APPROVED"].includes(x.status)));
-        let controller, record;
-        let timer = 0, debounce = 0;
-        function image(id, i = -1, play = false) { return "/api/clip-flow/frame?id=" + id + "&frame=" + i + (play ? "&play=1" : ""); }
-        async function load(n = 1) {
-            controller?.abort();
-            const current = controller = new AbortController();
-            loading.value = true;
-            window.clearTimeout(timer);
-            try {
-                const query = new URLSearchParams({ job: job.value, project: project.value, dim: dim.value, val: val.value, status: status.value, q: q.value.trim(), page: String(n) });
-                const r = await fetch("/api/clip-flow?" + query, { signal: current.signal });
-                const x = await r.json();
-                if (current.signal.aborted)
-                    return;
-                if (!x.ok)
-                    throw new Error(x.error);
-                data.value = x;
-                project.value = x.project;
-                emit("project", x.project);
-                page.value = x.page;
-                error.value = "";
-                if (x.syncing || x.jobs.running || x.jobs.queued)
-                    timer = window.setTimeout(() => load(page.value), 3500);
-            }
-            catch (e) {
-                if (!current.signal.aborted)
-                    error.value = e.message;
-            }
-            finally {
-                if (!current.signal.aborted)
-                    loading.value = false;
-            }
-        }
-        function search() { window.clearTimeout(debounce); debounce = window.setTimeout(() => load(), 300); }
-        function reset() { job.value = ""; selected.value = {}; val.value = ""; status.value = ""; q.value = ""; data.value = null; load(); }
-        function pick(x) {
-            if (selected.value[x.id])
-                delete selected.value[x.id];
-            else if (ids.value.length < 100)
-                selected.value[x.id] = x;
-            else
-                error.value = "每批最多 100 段";
-        }
-        async function inspect(x, initial = 0) {
-            stopPlay();
-            playMode.value = false;
-            record?.abort();
-            const current = record = new AbortController();
-            note.value = "";
-            frame.value = initial;
-            detail.value = { ...x };
-            try {
-                const d = await (await fetch("/api/clip-flow?id=" + x.id, { signal: current.signal })).json();
-                if (!d.ok)
-                    throw new Error(d.error);
-                if (!current.signal.aborted)
-                    detail.value = { ...x, ...d };
-            }
-            catch (e) {
-                if (!current.signal.aborted) {
-                    error.value = e.message;
-                    detail.value = null;
-                }
-            }
-        }
-        function stopPlay() {
-            playToken++;
-            playing.value = false;
-            buffering.value = false;
-            if (playTimer) {
-                window.clearInterval(playTimer);
-                playTimer = 0;
-            }
-        }
-        async function togglePlay() {
-            if (!detail.value)
-                return;
-            if (playing.value) {
-                stopPlay();
-                return;
-            }
-            const n = Math.max(1, Number(detail.value.n) || 1);
-            if (n <= 1)
-                return;
-            if (frame.value >= n - 1)
-                frame.value = 0;
-            const token = ++playToken, id = detail.value.id;
-            playMode.value = true;
-            buffering.value = true;
-            bufferDone.value = 0;
-            for (let i = 0; i < n; i++) {
-                if (token !== playToken)
-                    return;
-                try {
-                    const im = new Image();
-                    im.decoding = "async";
-                    im.src = image(id, i, true);
-                    await im.decode();
-                }
-                catch { }
-                bufferDone.value = i + 1;
-            }
-            if (token !== playToken)
-                return;
-            buffering.value = false;
-            playing.value = true;
-            playTimer = window.setInterval(() => {
-                if (!detail.value) {
-                    stopPlay();
-                    return;
-                }
-                const total = Math.max(1, Number(detail.value.n) || 1);
-                frame.value = frame.value + 1 >= total ? 0 : frame.value + 1;
-            }, Math.max(60, Math.round(1000 / playSpeed.value)));
-        }
-        function close() { stopPlay(); playMode.value = false; record?.abort(); detail.value = null; }
-        async function act(action, keys) {
-            if (busy.value)
-                return;
-            busy.value = true;
-            try {
-                const d = await (await fetch("/api/clip-flow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ids: keys, note: note.value }) })).json();
-                if (!d.ok)
-                    throw new Error(d.error);
-                close();
-                selected.value = {};
-                await load(page.value);
-            }
-            catch (e) {
-                error.value = e.message;
-                close();
-            }
-            finally {
-                busy.value = false;
-            }
-        }
-        function escape(e) { if (e.key === "Escape")
-            close(); }
-        onMounted(async () => {
-            window.addEventListener("keydown", escape);
-            await load();
-            if (route.query.id) {
-                const uid = String(route.query.id);
-                const index = Math.max(0, Number(route.query.frame) || 0);
-                await inspect({ id: uid, n: index + 1, name: "来源片段", tags: {} }, index);
-            }
-        });
-        onUnmounted(() => { stopPlay(); window.removeEventListener("keydown", escape); controller?.abort(); record?.abort(); window.clearTimeout(timer); window.clearTimeout(debounce); });
-        return (_ctx, _cache) => {
-            return (openBlock(), createElementBlock("div", _hoisted_1$1, [
-                createBaseVNode("div", _hoisted_2$1, [
-                    createBaseVNode("div", _hoisted_3$1, [
-                        withDirectives(createBaseVNode("select", {
-                            "onUpdate:modelValue": _cache[0] || (_cache[0] = ($event) => ((project).value = $event)),
-                            "aria-label": "项目",
-                            onChange: reset
-                        }, [
-                            (openBlock(true), createElementBlock(Fragment, null, renderList(data.value?.projects, (p) => {
-                                return (openBlock(), createElementBlock("option", {
-                                    key: p.project,
-                                    value: p.project
-                                }, toDisplayString(p.project), 9, _hoisted_4$1));
-                            }), 128))
-                        ], 544), [
-                            [vModelSelect, project.value]
-                        ]),
-                        withDirectives(createBaseVNode("select", {
-                            "onUpdate:modelValue": _cache[1] || (_cache[1] = ($event) => ((dim).value = $event)),
-                            "aria-label": "分布维度",
-                            onChange: _cache[2] || (_cache[2] = ($event) => { val.value = ''; load(); })
-                        }, [
-                            (openBlock(), createElementBlock(Fragment, null, renderList(dims, (label, k) => {
-                                return createBaseVNode("option", {
-                                    key: k,
-                                    value: k
-                                }, toDisplayString(label), 9, _hoisted_5$1);
-                            }), 64))
-                        ], 544), [
-                            [vModelSelect, dim.value]
-                        ]),
-                        withDirectives(createBaseVNode("select", {
-                            "onUpdate:modelValue": _cache[3] || (_cache[3] = ($event) => ((status).value = $event)),
-                            "aria-label": "判定状态",
-                            onChange: _cache[4] || (_cache[4] = ($event) => (load()))
-                        }, [
-                            _cache[20] || (_cache[20] = createBaseVNode("option", { value: "" }, "全部状态", -1)),
-                            (openBlock(true), createElementBlock(Fragment, null, renderList(data.value?.statuses, (count, key) => {
-                                return (openBlock(), createElementBlock("option", {
-                                    key: key,
-                                    value: key
-                                }, toDisplayString(labels[key] || key) + " · " + toDisplayString(count), 9, _hoisted_6$1));
-                            }), 128))
-                        ], 544), [
-                            [vModelSelect, status.value]
-                        ]),
-                        withDirectives(createBaseVNode("input", {
-                            "onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => ((q).value = $event)),
-                            placeholder: "搜索视频路径或 Clip ID",
-                            onInput: search
-                        }, null, 544), [
-                            [vModelText, q.value]
-                        ]),
-                        createBaseVNode("button", {
-                            class: "btn secondary",
-                            disabled: busy.value || data.value?.syncing,
-                            title: "每 15 分钟自动同步一次",
-                            onClick: _cache[6] || (_cache[6] = ($event) => (act('sync', [])))
-                        }, toDisplayString(data.value?.syncing ? '同步中…' : '同步索引'), 9, _hoisted_7$1),
-                        (job.value || Object.keys(data.value?.jobs || {}).length)
-                            ? withDirectives((openBlock(), createElementBlock("select", {
-                                key: 0,
-                                "onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => ((job).value = $event)),
-                                onChange: _cache[8] || (_cache[8] = ($event) => (load())),
-                                "aria-label": "模型任务"
-                            }, [
-                                _cache[21] || (_cache[21] = createBaseVNode("option", { value: "" }, "全部判定任务", -1)),
-                                (openBlock(), createElementBlock(Fragment, null, renderList(['queued', 'running', 'failed', 'done'], (state) => {
-                                    return createBaseVNode("option", {
-                                        key: state,
-                                        value: state
-                                    }, toDisplayString(labels[state] || '已判定') + " " + toDisplayString(data.value?.jobs?.[state] || 0), 9, _hoisted_8$1);
-                                }), 64))
-                            ], 544)), [
-                                [vModelSelect, job.value]
-                            ])
-                            : createCommentVNode("v-if", true)
-                    ]),
-                    (data.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_9$1, [
-                            createBaseVNode("button", {
-                                class: normalizeClass({ chosen: !val.value }),
-                                onClick: _cache[9] || (_cache[9] = ($event) => { val.value = ''; load(); })
-                            }, "全项目分布", 2),
-                            (openBlock(true), createElementBlock(Fragment, null, renderList(data.value.facets, (f) => {
-                                return (openBlock(), createElementBlock("button", {
-                                    key: f.val,
-                                    class: normalizeClass({ chosen: val.value === f.val }),
-                                    onClick: ($event) => { val.value = val.value === f.val ? '' : f.val; load(); }
-                                }, [
-                                    createTextVNode(toDisplayString(f.val) + " ", 1),
-                                    createBaseVNode("b", null, toDisplayString(f.n.toLocaleString()), 1)
-                                ], 10, _hoisted_10$1));
-                            }), 128)),
-                            (!data.value.facets.length)
-                                ? (openBlock(), createElementBlock("small", _hoisted_11$1, "当前维度尚无标签"))
-                                : createCommentVNode("v-if", true)
-                        ]))
-                        : createCommentVNode("v-if", true),
-                    _cache[22] || (_cache[22] = createBaseVNode("small", { class: "muted" }, "全项目标签分布 · 同一片段可有多个标签，未标注片段不计入标签数", -1))
-                ]),
-                (error.value || data.value?.sync_error)
-                    ? (openBlock(), createElementBlock("div", _hoisted_12$1, [
-                        createTextVNode(toDisplayString(error.value || '索引更新失败，仍使用上次快照') + " ", 1),
-                        createBaseVNode("button", {
-                            class: "btn secondary",
-                            onClick: _cache[10] || (_cache[10] = ($event) => (load(page.value)))
-                        }, "刷新")
-                    ]))
-                    : createCommentVNode("v-if", true),
-                createBaseVNode("div", _hoisted_13$1, [
-                    createBaseVNode("strong", null, toDisplayString(loading.value ? '加载中…' : (data.value?.total || 0).toLocaleString() + ' 段'), 1),
-                    createBaseVNode("button", {
-                        class: "btn secondary",
-                        onClick: _cache[11] || (_cache[11] = ($event) => (data.value.items.forEach((x) => { if (!selected.value[x.id])
-                            pick(x); }))),
-                        disabled: !data.value || loading.value
-                    }, "选本页", 8, _hoisted_14$1),
-                    (ids.value.length)
-                        ? (openBlock(), createElementBlock("button", {
-                            key: 0,
-                            class: "btn secondary",
-                            onClick: _cache[12] || (_cache[12] = ($event) => (selected.value = {}))
-                        }, "清空已选 " + toDisplayString(ids.value.length), 1))
-                        : createCommentVNode("v-if", true),
-                    (ids.value.length)
-                        ? (openBlock(), createElementBlock("button", {
-                            key: 1,
-                            class: "btn secondary",
-                            disabled: busy.value || !ids.value.length,
-                            onClick: _cache[13] || (_cache[13] = ($event) => (act('judge', ids.value)))
-                        }, "7B 判定", 8, _hoisted_15$1))
-                        : createCommentVNode("v-if", true),
-                    (ids.value.length)
-                        ? (openBlock(), createElementBlock("button", {
-                            key: 2,
-                            class: "btn",
-                            disabled: !ready.value,
-                            title: "仅通过的片段可建池",
-                            onClick: _cache[14] || (_cache[14] = ($event) => (emit('pool', project.value, ids.value)))
-                        }, "按选段建池", 8, _hoisted_16$1))
-                        : createCommentVNode("v-if", true),
-                    (ids.value.length && !ready.value)
-                        ? (openBlock(), createElementBlock("span", _hoisted_17$1, "仅自动或人工通过可建池"))
-                        : createCommentVNode("v-if", true),
-                    createBaseVNode("button", {
-                        class: "btn secondary prev",
-                        disabled: page.value <= 1 || loading.value,
-                        onClick: _cache[15] || (_cache[15] = ($event) => (load(page.value - 1)))
-                    }, "上一页", 8, _hoisted_18$1),
-                    createBaseVNode("span", null, toDisplayString(page.value) + " / " + toDisplayString(Math.max(1, Math.ceil((data.value?.total || 0) / 12))), 1),
-                    createBaseVNode("button", {
-                        class: "btn secondary",
-                        disabled: !data.value || page.value * 12 >= data.value.total || loading.value,
-                        onClick: _cache[16] || (_cache[16] = ($event) => (load(page.value + 1)))
-                    }, "下一页", 8, _hoisted_19$1)
-                ]),
-                (data.value && !data.value.total && !loading.value)
-                    ? (openBlock(), createElementBlock("div", _hoisted_20$1, [
-                        _cache[23] || (_cache[23] = createTextVNode("当前条件没有匹配片段 ", -1)),
-                        createBaseVNode("button", {
-                            class: "btn secondary",
-                            onClick: reset
-                        }, "清除筛选")
-                    ]))
-                    : createCommentVNode("v-if", true),
-                createBaseVNode("div", _hoisted_21$1, [
-                    (openBlock(true), createElementBlock(Fragment, null, renderList(data.value?.items, (x) => {
-                        return (openBlock(), createElementBlock("article", {
-                            key: x.id,
-                            class: normalizeClass(["panel", { chosen: selected.value[x.id] }])
-                        }, [
-                            createBaseVNode("div", _hoisted_22$1, [
-                                createBaseVNode("input", {
-                                    type: "checkbox",
-                                    "aria-label": x.name,
-                                    checked: !!selected.value[x.id],
-                                    onChange: ($event) => (pick(x))
-                                }, null, 40, _hoisted_23$1),
-                                createBaseVNode("span", null, toDisplayString(labels[x.state] || labels[x.status] || x.status), 1),
-                                createBaseVNode("small", _hoisted_24$1, toDisplayString(x.n) + " 帧", 1),
-                                createBaseVNode("button", {
-                                    class: "btn secondary prev",
-                                    onClick: ($event) => (inspect(x))
-                                }, "查看 / 复核", 8, _hoisted_25$1)
-                            ]),
-                            createBaseVNode("img", {
-                                loading: "lazy",
-                                decoding: "async",
-                                src: image(x.id),
-                                alt: "预览不可用",
-                                onClick: ($event) => (inspect(x))
-                            }, null, 8, _hoisted_26$1),
-                            createBaseVNode("div", {
-                                title: x.video
-                            }, toDisplayString(x.name), 9, _hoisted_27$1),
-                            createBaseVNode("small", _hoisted_28$1, toDisplayString([...(x.tags.time || []), ...(x.tags.weather || []), ...(x.tags[dim.value] || [])].filter((v, i, a) => a.indexOf(v) === i).join(' · ') || '暂无标签'), 1),
-                            (x.sim?.length)
-                                ? (openBlock(), createElementBlock("small", _hoisted_29$1, "仿真：" + toDisplayString(x.sim[0].job) + " · " + toDisplayString(x.sim[0].status), 1))
-                                : createCommentVNode("v-if", true)
-                        ], 2));
-                    }), 128))
-                ]),
-                (detail.value)
-                    ? (openBlock(), createElementBlock("div", {
-                        key: 2,
-                        class: "shade",
-                        onClick: withModifiers(close, ["self"])
-                    }, [
-                        createBaseVNode("section", _hoisted_30$1, [
-                            createBaseVNode("div", _hoisted_31$1, [
-                                createBaseVNode("strong", null, toDisplayString(detail.value.name), 1),
-                                createBaseVNode("button", {
-                                    class: "btn secondary prev",
-                                    onClick: close
-                                }, "关闭")
-                            ]),
-                            createBaseVNode("small", null, toDisplayString(detail.value.video) + " · " + toDisplayString(detail.value.start) + " – " + toDisplayString(detail.value.end) + " 秒", 1),
-                            createBaseVNode("img", {
-                                src: image(detail.value.id, frame.value, playMode.value),
-                                alt: "源帧不可用"
-                            }, null, 8, _hoisted_32$1),
-                            createBaseVNode("div", _hoisted_33$1, [
-                                createBaseVNode("button", {
-                                    class: "btn",
-                                    disabled: (detail.value.n || 1) <= 1,
-                                    onClick: togglePlay
-                                }, toDisplayString(buffering.value ? `缓冲中 ${bufferDone.value}/${detail.value.n}` : playing.value ? "暂停" : "播放"), 9, _hoisted_34$1),
-                                withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((playSpeed).value = $event)),
-                                    "aria-label": "播放帧率"
-                                }, [...(_cache[24] || (_cache[24] = [
-                                        createBaseVNode("option", { value: 2 }, "2 fps", -1),
-                                        createBaseVNode("option", { value: 6 }, "6 fps", -1),
-                                        createBaseVNode("option", { value: 10 }, "10 fps", -1)
-                                    ]))], 512), [
-                                    [
-                                        vModelSelect,
-                                        playSpeed.value,
-                                        void 0,
-                                        { number: true }
-                                    ]
-                                ]),
-                                withDirectives(createBaseVNode("input", {
-                                    type: "range",
-                                    min: "0",
-                                    max: Math.max(0, detail.value.n - 1),
-                                    "onUpdate:modelValue": _cache[18] || (_cache[18] = ($event) => ((frame).value = $event)),
-                                    style: { "flex": "1" },
-                                    onInput: stopPlay
-                                }, null, 40, _hoisted_35$1), [
-                                    [
-                                        vModelText,
-                                        frame.value,
-                                        void 0,
-                                        {
-                                            lazy: true,
-                                            number: true
-                                        }
-                                    ]
-                                ]),
-                                createTextVNode(" " + toDisplayString(frame.value + 1) + " / " + toDisplayString(detail.value.n), 1)
-                            ]),
-                            (detail.value.error)
-                                ? (openBlock(), createElementBlock("p", _hoisted_36$1, toDisplayString(detail.value.error), 1))
-                                : createCommentVNode("v-if", true),
-                            createBaseVNode("div", _hoisted_37$1, [
-                                withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[19] || (_cache[19] = ($event) => ((note).value = $event)),
-                                    placeholder: "复核意见（可选）",
-                                    maxlength: "500"
-                                }, null, 512), [
-                                    [vModelText, note.value]
-                                ]),
-                                (openBlock(), createElementBlock(Fragment, null, renderList(['APPROVED', 'REJECTED', 'REVIEW', 'judge'], (a) => {
-                                    return createBaseVNode("button", {
-                                        key: a,
-                                        disabled: busy.value,
-                                        class: "btn secondary",
-                                        onClick: ($event) => (act(a, [detail.value.id]))
-                                    }, toDisplayString(labels[a] || '7B 判定'), 9, _hoisted_38$1);
-                                }), 64))
-                            ]),
-                            createBaseVNode("div", _hoisted_39$1, [
-                                (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.tags, (vs, k) => {
-                                    return (openBlock(), createElementBlock("span", { key: k }, toDisplayString(dims[k] || k) + "　" + toDisplayString(vs.join(' · ')), 1));
-                                }), 128))
-                            ]),
-                            (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.history, (h) => {
-                                return (openBlock(), createElementBlock("p", {
-                                    key: h.at
-                                }, toDisplayString(new Date(h.at * 1000).toLocaleString()) + " · " + toDisplayString(labels[h.action]) + " · " + toDisplayString(h.note), 1));
-                            }), 128)),
-                            createBaseVNode("details", null, [
-                                createBaseVNode("summary", null, toDisplayString(detail.value.model) + " · 判定证据与历史标签", 1),
-                                createBaseVNode("pre", null, toDisplayString(JSON.stringify({ result: detail.value.result, human: detail.value.human, final: detail.value.final }, null, 2)), 1)
-                            ])
-                        ])
-                    ]))
-                    : createCommentVNode("v-if", true)
-            ]));
-        };
-    }
-});
+import { d as defineComponent, u as useUiStore, r as ref, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, t as toDisplayString, f as unref, g as createVNode, h as createTextVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, k as createStaticVNode, l as vModelText, m as vModelCheckbox, n as createBlock, p as withCtx, _ as _sfc_main$2, q as withModifiers, s as useRouter, x as useRoute, y as computed, z as resolveComponent, A as openBlock, B as _sfc_main$3, C as normalizeClass, D as normalizeStyle } from './index-AaUq3cSt.js';
+import { _ as _sfc_main$1 } from './ClipFlow-CRXd7niy.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
 const _hoisted_3 = { style: { "display": "flex", "align-items": "center", "gap": "14px" } };
-const _hoisted_4 = { class: "tabs" };
+const _hoisted_4 = { class: "tag-pill" };
 const _hoisted_5 = { class: "head-actions" };
 const _hoisted_6 = ["disabled"];
 const _hoisted_7 = {
@@ -1212,6 +684,13 @@ const _sfc_main = defineComponent({
                 else
                     ui.toast("未找到该清洗池，可能已被删除", "warn");
             }
+            const qProj = String(route.query.project || "");
+            if (qProj) {
+                form.value.project = qProj;
+                if (String(route.query.create || "") === "1") {
+                    createDrawerOpen.value = true;
+                }
+            }
             window.addEventListener("keydown", onKeyDown);
             pollTimer = window.setInterval(() => {
                 if (!document.hidden && hasRunningPool.value) {
@@ -1231,54 +710,29 @@ const _sfc_main = defineComponent({
                 createCommentVNode(" 简洁高级顶栏 "),
                 createBaseVNode("div", _hoisted_2, [
                     createBaseVNode("div", _hoisted_3, [
-                        _cache[39] || (_cache[39] = createBaseVNode("h1", null, "数据清洗", -1)),
-                        createBaseVNode("div", _hoisted_4, [
-                            createBaseVNode("button", {
-                                type: "button",
-                                class: normalizeClass({ active: activeTab.value === 'workspace' }),
-                                onClick: _cache[0] || (_cache[0] = ($event) => (activeTab.value = 'workspace'))
-                            }, [
-                                _cache[37] || (_cache[37] = createTextVNode(" 清洗工作台 ", -1)),
-                                createBaseVNode("small", null, toDisplayString(pools.value.length), 1)
-                            ], 2),
-                            createBaseVNode("button", {
-                                type: "button",
-                                class: normalizeClass({ active: activeTab.value === 'analytics' }),
-                                onClick: _cache[1] || (_cache[1] = ($event) => { activeTab.value = 'analytics'; createDrawerOpen.value = false; })
-                            }, [
-                                _cache[38] || (_cache[38] = createTextVNode(" 数据仓库仪表盘 ", -1)),
-                                createBaseVNode("small", null, toDisplayString(formatNum(totalAssets.value)), 1)
-                            ], 2),
-                            createBaseVNode("button", {
-                                type: "button",
-                                class: normalizeClass({ active: activeTab.value === 'clips' }),
-                                onClick: _cache[2] || (_cache[2] = ($event) => { activeTab.value = 'clips'; createDrawerOpen.value = false; })
-                            }, " Clip 分布与判定 ", 2)
-                        ])
+                        _cache[34] || (_cache[34] = createBaseVNode("h1", null, "数据清洗", -1)),
+                        createBaseVNode("span", _hoisted_4, "清洗工作台 · " + toDisplayString(pools.value.length) + " 个清洗池", 1)
                     ]),
                     createBaseVNode("div", _hoisted_5, [
-                        (activeTab.value !== 'workspace')
-                            ? (openBlock(), createElementBlock("button", {
-                                key: 0,
-                                class: "btn secondary",
-                                onClick: _cache[3] || (_cache[3] = ($event) => (activeTab.value = activeTab.value === 'analytics' ? 'clips' : 'analytics'))
-                            }, toDisplayString(activeTab.value === 'clips' ? '查看帧抽样' : '返回 Clip 分布'), 1))
-                            : createCommentVNode("v-if", true),
-                        (activeTab.value === 'workspace')
-                            ? (openBlock(), createElementBlock("button", {
-                                key: 1,
-                                type: "button",
-                                class: "btn secondary",
-                                disabled: loading.value,
-                                onClick: _cache[4] || (_cache[4] = ($event) => (fetchAll(true)))
-                            }, [
-                                createVNode(_sfc_main$3, {
-                                    name: "refresh",
-                                    size: 14
-                                }),
-                                createBaseVNode("span", null, toDisplayString(loading.value ? "同步中…" : "刷新"), 1)
-                            ], 8, _hoisted_6))
-                            : createCommentVNode("v-if", true),
+                        createBaseVNode("button", {
+                            type: "button",
+                            class: "btn secondary",
+                            onClick: _cache[0] || (_cache[0] = ($event) => (unref(router).push('/warehouse')))
+                        }, [...(_cache[35] || (_cache[35] = [
+                                createBaseVNode("span", null, "数据仓库 →", -1)
+                            ]))]),
+                        createBaseVNode("button", {
+                            type: "button",
+                            class: "btn secondary",
+                            disabled: loading.value,
+                            onClick: _cache[1] || (_cache[1] = ($event) => (fetchAll(true)))
+                        }, [
+                            createVNode(_sfc_main$3, {
+                                name: "refresh",
+                                size: 14
+                            }),
+                            createBaseVNode("span", null, toDisplayString(loading.value ? "同步中…" : "刷新"), 1)
+                        ], 8, _hoisted_6),
                         createBaseVNode("button", {
                             type: "button",
                             class: "btn",
@@ -1288,7 +742,7 @@ const _sfc_main = defineComponent({
                                 name: "plus",
                                 size: 15
                             }),
-                            _cache[40] || (_cache[40] = createBaseVNode("span", null, "导入原始数据", -1))
+                            _cache[36] || (_cache[36] = createBaseVNode("span", null, "导入原始数据", -1))
                         ])
                     ])
                 ]),
@@ -1296,7 +750,7 @@ const _sfc_main = defineComponent({
                 (createDrawerOpen.value)
                     ? (openBlock(), createElementBlock("div", _hoisted_7, [
                         createBaseVNode("div", _hoisted_8, [
-                            _cache[41] || (_cache[41] = createBaseVNode("div", null, [
+                            _cache[37] || (_cache[37] = createBaseVNode("div", null, [
                                 createBaseVNode("strong", { style: { "font-size": "15px" } }, "新建零拷贝清洗任务"),
                                 createBaseVNode("span", {
                                     class: "muted",
@@ -1306,16 +760,16 @@ const _sfc_main = defineComponent({
                             createBaseVNode("button", {
                                 type: "button",
                                 class: "btn sm secondary",
-                                onClick: _cache[5] || (_cache[5] = ($event) => (createDrawerOpen.value = false))
+                                onClick: _cache[2] || (_cache[2] = ($event) => (createDrawerOpen.value = false))
                             }, "收起")
                         ]),
-                        _cache[57] || (_cache[57] = createBaseVNode("p", {
+                        _cache[53] || (_cache[53] = createBaseVNode("p", {
                             class: "muted",
                             style: { "margin": "0", "font-size": "11.5px", "line-height": "1.5" }
                         }, " 零拷贝入口：选择「+ 指定自定义目录路径」并填写原始图片目录（/mnt/... 或 W:\\...）。当前清洗直接读取原始 JPG/JPEG/PNG，不复制抽帧；视频 AVI/MP4/MKV/MOV 需先在 ad_mining 抽帧成图片目录后导入。LiDAR .bin / 标定等随源片段保留，不参与图片清洗复制。 ", -1)),
                         createBaseVNode("div", _hoisted_9, [
                             createBaseVNode("div", _hoisted_10, [
-                                _cache[43] || (_cache[43] = createBaseVNode("span", {
+                                _cache[39] || (_cache[39] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "数据仓来源（已有项目或自定义目录）", -1)),
@@ -1324,12 +778,12 @@ const _sfc_main = defineComponent({
                                         createTextVNode(toDisplayString(clipSelection.value.project) + " · 已锁定 " + toDisplayString(clipSelection.value.ids.length) + " 段 ", 1),
                                         createBaseVNode("button", {
                                             class: "btn secondary",
-                                            onClick: _cache[6] || (_cache[6] = ($event) => (clipSelection.value = null))
+                                            onClick: _cache[3] || (_cache[3] = ($event) => (clipSelection.value = null))
                                         }, "解除选段")
                                     ]))
                                     : withDirectives((openBlock(), createElementBlock("select", {
                                         key: 1,
-                                        "onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => ((selectedProject).value = $event)),
+                                        "onUpdate:modelValue": _cache[4] || (_cache[4] = ($event) => ((selectedProject).value = $event)),
                                         style: { "width": "100%", "height": "36px" }
                                     }, [
                                         createBaseVNode("option", _hoisted_12, "全部项目（跨库 " + toDisplayString(formatNum(totalAssets.value)) + " 帧）", 1),
@@ -1339,21 +793,21 @@ const _sfc_main = defineComponent({
                                                 value: p.name
                                             }, toDisplayString(p.display_name) + " (" + toDisplayString(formatNum(p.asset_count)) + " 帧) ", 9, _hoisted_13));
                                         }), 128)),
-                                        _cache[42] || (_cache[42] = createBaseVNode("option", { value: "__CUSTOM_DIR__" }, "+ 指定自定义目录路径…", -1))
+                                        _cache[38] || (_cache[38] = createBaseVNode("option", { value: "__CUSTOM_DIR__" }, "+ 指定自定义目录路径…", -1))
                                     ], 512)), [
                                         [vModelSelect, selectedProject.value]
                                     ])
                             ]),
                             createBaseVNode("div", _hoisted_14, [
-                                _cache[45] || (_cache[45] = createBaseVNode("span", {
+                                _cache[41] || (_cache[41] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "下游仿真模块", -1)),
                                 withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[8] || (_cache[8] = ($event) => ((targetModule).value = $event)),
+                                    "onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => ((targetModule).value = $event)),
                                     disabled: !!clipSelection.value,
                                     style: { "width": "100%", "height": "36px" }
-                                }, [...(_cache[44] || (_cache[44] = [
+                                }, [...(_cache[40] || (_cache[40] = [
                                         createBaseVNode("option", { value: "TSR" }, "TSR 标牌", -1),
                                         createBaseVNode("option", { value: "OBJ" }, "OBJ 目标", -1),
                                         createBaseVNode("option", { value: "GND" }, "GND 标线", -1)
@@ -1362,12 +816,12 @@ const _sfc_main = defineComponent({
                                 ])
                             ]),
                             createBaseVNode("div", _hoisted_16, [
-                                _cache[47] || (_cache[47] = createBaseVNode("span", {
+                                _cache[43] || (_cache[43] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "国家 / 区域", -1)),
                                 withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[9] || (_cache[9] = ($event) => ((country).value = $event)),
+                                    "onUpdate:modelValue": _cache[6] || (_cache[6] = ($event) => ((country).value = $event)),
                                     style: { "width": "100%", "height": "36px" }
                                 }, [
                                     (targetModule.value === 'TSR')
@@ -1378,7 +832,7 @@ const _sfc_main = defineComponent({
                                             }, toDisplayString(unref(regionNames).of(cc)) + " " + toDisplayString(cc), 9, _hoisted_17));
                                         }), 128))
                                         : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
-                                            _cache[46] || (_cache[46] = createStaticVNode("<option value=\"FI\">芬兰 FI</option><option value=\"DE\">德国 DE</option><option value=\"EU\">欧洲 EU</option><option value=\"CN\">中国 CN</option><option value=\"BR\">巴西 BR</option><option value=\"TH\">泰国 TH</option>", 6))
+                                            _cache[42] || (_cache[42] = createStaticVNode("<option value=\"FI\">芬兰 FI</option><option value=\"DE\">德国 DE</option><option value=\"EU\">欧洲 EU</option><option value=\"CN\">中国 CN</option><option value=\"BR\">巴西 BR</option><option value=\"TH\">泰国 TH</option>", 6))
                                         ], 64))
                                 ], 512), [
                                     [vModelSelect, country.value]
@@ -1386,12 +840,12 @@ const _sfc_main = defineComponent({
                             ]),
                             (!clipSelection.value && selectedProject.value === '__CUSTOM_DIR__')
                                 ? (openBlock(), createElementBlock("div", _hoisted_18, [
-                                    _cache[48] || (_cache[48] = createBaseVNode("span", {
+                                    _cache[44] || (_cache[44] = createBaseVNode("span", {
                                         class: "muted",
                                         style: { "font-size": "12px" }
                                     }, "自定义原始目录路径（支持 Linux / W:\\ 网盘路径）", -1)),
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[10] || (_cache[10] = ($event) => ((rawDir).value = $event)),
+                                        "onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => ((rawDir).value = $event)),
                                         style: { "width": "100%", "height": "36px" },
                                         placeholder: "/mnt/Data_Platform/... 或 W:\\..."
                                     }, null, 512), [
@@ -1400,12 +854,12 @@ const _sfc_main = defineComponent({
                                 ]))
                                 : createCommentVNode("v-if", true),
                             createBaseVNode("div", _hoisted_19, [
-                                _cache[49] || (_cache[49] = createBaseVNode("span", {
+                                _cache[45] || (_cache[45] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "白天配额 (帧)", -1)),
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[11] || (_cache[11] = ($event) => ((dayQuota).value = $event)),
+                                    "onUpdate:modelValue": _cache[8] || (_cache[8] = ($event) => ((dayQuota).value = $event)),
                                     type: "number",
                                     min: "0",
                                     max: "10000",
@@ -1421,12 +875,12 @@ const _sfc_main = defineComponent({
                                 ])
                             ]),
                             createBaseVNode("div", _hoisted_20, [
-                                _cache[50] || (_cache[50] = createBaseVNode("span", {
+                                _cache[46] || (_cache[46] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "夜晚配额 (帧)", -1)),
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[12] || (_cache[12] = ($event) => ((nightQuota).value = $event)),
+                                    "onUpdate:modelValue": _cache[9] || (_cache[9] = ($event) => ((nightQuota).value = $event)),
                                     type: "number",
                                     min: "0",
                                     max: "10000",
@@ -1442,12 +896,12 @@ const _sfc_main = defineComponent({
                                 ])
                             ]),
                             createBaseVNode("div", _hoisted_21, [
-                                _cache[51] || (_cache[51] = createBaseVNode("span", {
+                                _cache[47] || (_cache[47] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "抽帧步长 (Stride)", -1)),
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[13] || (_cache[13] = ($event) => ((stride).value = $event)),
+                                    "onUpdate:modelValue": _cache[10] || (_cache[10] = ($event) => ((stride).value = $event)),
                                     type: "number",
                                     min: "1",
                                     max: "100",
@@ -1462,12 +916,12 @@ const _sfc_main = defineComponent({
                                 ])
                             ]),
                             createBaseVNode("div", _hoisted_22, [
-                                _cache[52] || (_cache[52] = createBaseVNode("span", {
+                                _cache[48] || (_cache[48] = createBaseVNode("span", {
                                     class: "muted",
                                     style: { "font-size": "12px" }
                                 }, "去重阈值 (dHash 0-20)", -1)),
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[14] || (_cache[14] = ($event) => ((dedupThreshold).value = $event)),
+                                    "onUpdate:modelValue": _cache[11] || (_cache[11] = ($event) => ((dedupThreshold).value = $event)),
                                     type: "number",
                                     min: "0",
                                     max: "20",
@@ -1485,17 +939,17 @@ const _sfc_main = defineComponent({
                         createBaseVNode("div", _hoisted_23, [
                             createBaseVNode("div", _hoisted_24, [
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((poolName).value = $event)),
+                                    "onUpdate:modelValue": _cache[12] || (_cache[12] = ($event) => ((poolName).value = $event)),
                                     style: { "width": "220px", "height": "34px" },
                                     placeholder: "清洗池名称（可选，留空自动命名）"
                                 }, null, 512), [
                                     [vModelText, poolName.value]
                                 ]),
                                 withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[16] || (_cache[16] = ($event) => ((qualityPreset).value = $event)),
+                                    "onUpdate:modelValue": _cache[13] || (_cache[13] = ($event) => ((qualityPreset).value = $event)),
                                     style: { "height": "34px" },
                                     title: "准入质量与产量平衡档位"
-                                }, [...(_cache[53] || (_cache[53] = [
+                                }, [...(_cache[49] || (_cache[49] = [
                                         createBaseVNode("option", { value: "balanced" }, "准入档位：生产均衡 (≥28px · 日/夜 0.45/0.35)", -1),
                                         createBaseVNode("option", { value: "high_yield" }, "准入档位：高产召回 (≥20px · 日/夜 0.30/0.25)", -1),
                                         createBaseVNode("option", { value: "strict" }, "准入档位：严苛特写 (≥40px · 日/夜 0.60/0.50)", -1)
@@ -1504,30 +958,30 @@ const _sfc_main = defineComponent({
                                 ]),
                                 createBaseVNode("label", _hoisted_25, [
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((incremental).value = $event)),
+                                        "onUpdate:modelValue": _cache[14] || (_cache[14] = ($event) => ((incremental).value = $event)),
                                         type: "checkbox"
                                     }, null, 512), [
                                         [vModelCheckbox, incremental.value]
                                     ]),
-                                    _cache[54] || (_cache[54] = createBaseVNode("span", null, "增量遍历", -1))
+                                    _cache[50] || (_cache[50] = createBaseVNode("span", null, "增量遍历", -1))
                                 ]),
                                 createBaseVNode("label", _hoisted_26, [
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[18] || (_cache[18] = ($event) => ((requireTsr).value = $event)),
+                                        "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((requireTsr).value = $event)),
                                         type: "checkbox"
                                     }, null, 512), [
                                         [vModelCheckbox, requireTsr.value]
                                     ]),
-                                    _cache[55] || (_cache[55] = createBaseVNode("span", null, "必含 TSR 标牌", -1))
+                                    _cache[51] || (_cache[51] = createBaseVNode("span", null, "必含 TSR 标牌", -1))
                                 ]),
                                 createBaseVNode("label", _hoisted_27, [
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[19] || (_cache[19] = ($event) => ((dedup).value = $event)),
+                                        "onUpdate:modelValue": _cache[16] || (_cache[16] = ($event) => ((dedup).value = $event)),
                                         type: "checkbox"
                                     }, null, 512), [
                                         [vModelCheckbox, dedup.value]
                                     ]),
-                                    _cache[56] || (_cache[56] = createBaseVNode("span", null, "感知去重", -1))
+                                    _cache[52] || (_cache[52] = createBaseVNode("span", null, "感知去重", -1))
                                 ])
                             ]),
                             createBaseVNode("button", {
@@ -1546,19 +1000,19 @@ const _sfc_main = defineComponent({
                 (activeTab.value === 'workspace')
                     ? (openBlock(), createElementBlock("div", _hoisted_29, [
                         createBaseVNode("div", _hoisted_30, [
-                            _cache[58] || (_cache[58] = createBaseVNode("span", null, "Mining 索引总帧数", -1)),
+                            _cache[54] || (_cache[54] = createBaseVNode("span", null, "Mining 索引总帧数", -1)),
                             createBaseVNode("b", null, toDisplayString(formatNum(totalAssets.value)), 1)
                         ]),
                         createBaseVNode("div", _hoisted_31, [
-                            _cache[59] || (_cache[59] = createBaseVNode("span", null, "已建清洗池", -1)),
+                            _cache[55] || (_cache[55] = createBaseVNode("span", null, "已建清洗池", -1)),
                             createBaseVNode("b", null, toDisplayString(pools.value.length), 1)
                         ]),
                         createBaseVNode("div", _hoisted_32, [
-                            _cache[60] || (_cache[60] = createBaseVNode("span", null, "运行中清洗任务", -1)),
+                            _cache[56] || (_cache[56] = createBaseVNode("span", null, "运行中清洗任务", -1)),
                             createBaseVNode("b", null, toDisplayString(runningPoolCount.value), 1)
                         ]),
                         createBaseVNode("div", _hoisted_33, [
-                            _cache[61] || (_cache[61] = createBaseVNode("span", null, "已验证可交付帧", -1)),
+                            _cache[57] || (_cache[57] = createBaseVNode("span", null, "已验证可交付帧", -1)),
                             createBaseVNode("b", null, toDisplayString(formatNum(totalDeliveredFrames.value)), 1)
                         ])
                     ]))
@@ -1567,7 +1021,7 @@ const _sfc_main = defineComponent({
                 (activeTab.value === 'workspace')
                     ? (openBlock(), createElementBlock(Fragment, { key: 2 }, [
                         createBaseVNode("div", _hoisted_34, [
-                            _cache[62] || (_cache[62] = createBaseVNode("div", {
+                            _cache[58] || (_cache[58] = createBaseVNode("div", {
                                 class: "muted",
                                 style: { "font-size": "12.5px" }
                             }, " 点击任意行或「质检」可侧滑分页查看全部帧与 TSR 标牌框 ", -1)),
@@ -1578,7 +1032,7 @@ const _sfc_main = defineComponent({
                                         size: 14
                                     }),
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[20] || (_cache[20] = ($event) => ((poolQuery).value = $event)),
+                                        "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((poolQuery).value = $event)),
                                         placeholder: "搜索清洗池名称 / ID / 项目…"
                                     }, null, 512), [
                                         [vModelText, poolQuery.value]
@@ -1588,7 +1042,7 @@ const _sfc_main = defineComponent({
                         ]),
                         createBaseVNode("div", _hoisted_37, [
                             createBaseVNode("table", _hoisted_38, [
-                                _cache[67] || (_cache[67] = createBaseVNode("colgroup", null, [
+                                _cache[63] || (_cache[63] = createBaseVNode("colgroup", null, [
                                     createBaseVNode("col", { style: { "width": "18%" } }),
                                     createBaseVNode("col", { style: { "width": "8.5%" } }),
                                     createBaseVNode("col", { style: { "width": "11%" } }),
@@ -1598,7 +1052,7 @@ const _sfc_main = defineComponent({
                                     createBaseVNode("col", { style: { "width": "10.5%" } }),
                                     createBaseVNode("col", { style: { "width": "13.5%" } })
                                 ], -1)),
-                                _cache[68] || (_cache[68] = createBaseVNode("thead", null, [
+                                _cache[64] || (_cache[64] = createBaseVNode("thead", null, [
                                     createBaseVNode("tr", null, [
                                         createBaseVNode("th", null, "清洗池名称 / ID"),
                                         createBaseVNode("th", null, "模块"),
@@ -1612,7 +1066,7 @@ const _sfc_main = defineComponent({
                                 ], -1)),
                                 createBaseVNode("tbody", null, [
                                     (!filteredPools.value.length)
-                                        ? (openBlock(), createElementBlock("tr", _hoisted_39, [...(_cache[63] || (_cache[63] = [
+                                        ? (openBlock(), createElementBlock("tr", _hoisted_39, [...(_cache[59] || (_cache[59] = [
                                                 createBaseVNode("td", {
                                                     colspan: "8",
                                                     class: "muted",
@@ -1657,7 +1111,7 @@ const _sfc_main = defineComponent({
                                                     createBaseVNode("div", _hoisted_46, [
                                                         createBaseVNode("div", _hoisted_47, [
                                                             createBaseVNode("span", _hoisted_48, [
-                                                                _cache[64] || (_cache[64] = createTextVNode("有效 ", -1)),
+                                                                _cache[60] || (_cache[60] = createTextVNode("有效 ", -1)),
                                                                 createBaseVNode("b", null, [
                                                                     createTextVNode(toDisplayString(p.frame_count), 1),
                                                                     (p.target_frames)
@@ -1669,9 +1123,9 @@ const _sfc_main = defineComponent({
                                                             ]),
                                                             (p.scanned_count)
                                                                 ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
-                                                                    _cache[66] || (_cache[66] = createBaseVNode("span", { class: "pm-sep" }, "·", -1)),
+                                                                    _cache[62] || (_cache[62] = createBaseVNode("span", { class: "pm-sep" }, "·", -1)),
                                                                     createBaseVNode("span", _hoisted_49, [
-                                                                        _cache[65] || (_cache[65] = createTextVNode("已扫 ", -1)),
+                                                                        _cache[61] || (_cache[61] = createTextVNode("已扫 ", -1)),
                                                                         createBaseVNode("b", null, toDisplayString(formatNum(p.scanned_count)), 1)
                                                                     ])
                                                                 ], 64))
@@ -1695,7 +1149,7 @@ const _sfc_main = defineComponent({
                                             createBaseVNode("td", _hoisted_51, toDisplayString(formatTime(p.created_at)), 1),
                                             createBaseVNode("td", {
                                                 class: "col-sticky-right",
-                                                onClick: _cache[21] || (_cache[21] = withModifiers(() => { }, ["stop"]))
+                                                onClick: _cache[18] || (_cache[18] = withModifiers(() => { }, ["stop"]))
                                             }, [
                                                 createBaseVNode("div", _hoisted_52, [
                                                     createBaseVNode("button", {
@@ -1733,7 +1187,7 @@ const _sfc_main = defineComponent({
                         ? (openBlock(), createBlock(_sfc_main$1, {
                             key: 3,
                             onPool: useClips,
-                            onProject: _cache[22] || (_cache[22] = ($event) => (selectedProject.value = $event))
+                            onProject: _cache[19] || (_cache[19] = ($event) => (selectedProject.value = $event))
                         }))
                         : (openBlock(), createElementBlock(Fragment, { key: 4 }, [
                             createCommentVNode(" TAB 2: 数据仓库仪表盘（Executive Data Warehouse Dashboard） "),
@@ -1741,31 +1195,31 @@ const _sfc_main = defineComponent({
                                 createCommentVNode(" 顶部 5 格数据仓核心指标 "),
                                 createBaseVNode("div", _hoisted_57, [
                                     createBaseVNode("div", _hoisted_58, [
-                                        _cache[69] || (_cache[69] = createBaseVNode("span", { class: "wh-kpi-label" }, "数据仓索引总量", -1)),
+                                        _cache[65] || (_cache[65] = createBaseVNode("span", { class: "wh-kpi-label" }, "数据仓索引总量", -1)),
                                         createBaseVNode("b", _hoisted_59, toDisplayString(formatNum(totalAssets.value)), 1),
                                         createBaseVNode("span", _hoisted_60, "覆盖 " + toDisplayString(projects.value.length) + " 个区域项目 · 零拷贝直读", 1)
                                     ]),
                                     createBaseVNode("div", _hoisted_61, [
-                                        _cache[70] || (_cache[70] = createBaseVNode("span", { class: "wh-kpi-label" }, "本地检测缓存库", -1)),
+                                        _cache[66] || (_cache[66] = createBaseVNode("span", { class: "wh-kpi-label" }, "本地检测缓存库", -1)),
                                         createBaseVNode("b", _hoisted_62, toDisplayString(formatNum(cacheFrames.value)), 1),
-                                        _cache[71] || (_cache[71] = createBaseVNode("span", { class: "wh-kpi-sub" }, "SQLite 预热命中 · 0ms 免重扫", -1))
+                                        _cache[67] || (_cache[67] = createBaseVNode("span", { class: "wh-kpi-sub" }, "SQLite 预热命中 · 0ms 免重扫", -1))
                                     ]),
                                     createBaseVNode("div", _hoisted_63, [
-                                        _cache[72] || (_cache[72] = createBaseVNode("span", { class: "wh-kpi-label" }, "已沉淀清洗池", -1)),
+                                        _cache[68] || (_cache[68] = createBaseVNode("span", { class: "wh-kpi-label" }, "已沉淀清洗池", -1)),
                                         createBaseVNode("b", _hoisted_64, toDisplayString(pools.value.length), 1),
                                         createBaseVNode("span", _hoisted_65, "累计验证 " + toDisplayString(formatNum(totalDeliveredFrames.value)) + " 可交付帧", 1)
                                     ]),
                                     createBaseVNode("div", _hoisted_66, [
-                                        _cache[73] || (_cache[73] = createBaseVNode("span", { class: "wh-kpi-label" }, "增量游标断点", -1)),
+                                        _cache[69] || (_cache[69] = createBaseVNode("span", { class: "wh-kpi-label" }, "增量游标断点", -1)),
                                         createBaseVNode("b", _hoisted_67, toDisplayString(cursorCount.value), 1),
-                                        _cache[74] || (_cache[74] = createBaseVNode("span", { class: "wh-kpi-sub" }, "自动续扫历史进度 · 跨池去重", -1))
+                                        _cache[70] || (_cache[70] = createBaseVNode("span", { class: "wh-kpi-sub" }, "自动续扫历史进度 · 跨池去重", -1))
                                     ]),
-                                    _cache[75] || (_cache[75] = createStaticVNode("<div class=\"wh-kpi accent-purple\"><span class=\"wh-kpi-label\">高并发清洗引擎</span><b class=\"wh-kpi-val mono\" style=\"font-size:17px;display:flex;align-items:center;gap:6px;\"><i class=\"status-lamp done\"></i> 32T · FP16 </b><span class=\"wh-kpi-sub\">RTX 4070 Ti batch=48 · ~540 Mbps</span></div>", 1))
+                                    _cache[71] || (_cache[71] = createStaticVNode("<div class=\"wh-kpi accent-purple\"><span class=\"wh-kpi-label\">高并发清洗引擎</span><b class=\"wh-kpi-val mono\" style=\"font-size:17px;display:flex;align-items:center;gap:6px;\"><i class=\"status-lamp done\"></i> 32T · FP16 </b><span class=\"wh-kpi-sub\">RTX 4070 Ti batch=48 · ~540 Mbps</span></div>", 1))
                                 ]),
                                 createCommentVNode(" 区域项目数据仓矩阵卡片 "),
                                 createBaseVNode("div", _hoisted_68, [
                                     createBaseVNode("div", _hoisted_69, [
-                                        _cache[76] || (_cache[76] = createBaseVNode("div", null, [
+                                        _cache[72] || (_cache[72] = createBaseVNode("div", null, [
                                             createBaseVNode("strong", null, "区域数据仓项目矩阵"),
                                             createBaseVNode("span", {
                                                 class: "muted",
@@ -1775,7 +1229,7 @@ const _sfc_main = defineComponent({
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: "btn sm",
-                                            onClick: _cache[23] || (_cache[23] = ($event) => (quickCleanProject(selectedProject.value)))
+                                            onClick: _cache[20] || (_cache[20] = ($event) => (quickCleanProject(selectedProject.value)))
                                         }, " 基于当前项目新建清洗 → ")
                                     ]),
                                     createBaseVNode("div", _hoisted_70, [
@@ -1793,7 +1247,7 @@ const _sfc_main = defineComponent({
                                                 ]),
                                                 createBaseVNode("div", _hoisted_75, [
                                                     createTextVNode(toDisplayString(formatNum(p.asset_count)) + " ", 1),
-                                                    _cache[77] || (_cache[77] = createBaseVNode("small", { class: "muted" }, "帧", -1))
+                                                    _cache[73] || (_cache[73] = createBaseVNode("small", { class: "muted" }, "帧", -1))
                                                 ]),
                                                 createBaseVNode("div", _hoisted_76, [
                                                     createBaseVNode("span", {
@@ -1814,12 +1268,12 @@ const _sfc_main = defineComponent({
                                                 createCommentVNode(" 卡片 1：昼夜光照 SVG 环形图 "),
                                                 createBaseVNode("div", _hoisted_79, [
                                                     createBaseVNode("div", _hoisted_80, [
-                                                        _cache[78] || (_cache[78] = createBaseVNode("strong", null, "昼夜光照占比", -1)),
+                                                        _cache[74] || (_cache[74] = createBaseVNode("strong", null, "昼夜光照占比", -1)),
                                                         createBaseVNode("span", _hoisted_81, "抽样 " + toDisplayString(stats.value.sampled) + " 帧", 1)
                                                     ]),
                                                     createBaseVNode("div", _hoisted_82, [
                                                         (openBlock(), createElementBlock("svg", _hoisted_83, [
-                                                            _cache[79] || (_cache[79] = createBaseVNode("circle", {
+                                                            _cache[75] || (_cache[75] = createBaseVNode("circle", {
                                                                 cx: "60",
                                                                 cy: "60",
                                                                 r: "46",
@@ -1854,7 +1308,7 @@ const _sfc_main = defineComponent({
                                                                 }, null, 8, _hoisted_85))
                                                                 : createCommentVNode("v-if", true),
                                                             createBaseVNode("text", _hoisted_86, toDisplayString(dayNightDonut.value.dayPct) + "% ", 1),
-                                                            _cache[80] || (_cache[80] = createBaseVNode("text", {
+                                                            _cache[76] || (_cache[76] = createBaseVNode("text", {
                                                                 x: "60",
                                                                 y: "73",
                                                                 "text-anchor": "middle",
@@ -1864,22 +1318,22 @@ const _sfc_main = defineComponent({
                                                         ])),
                                                         createBaseVNode("div", _hoisted_87, [
                                                             createBaseVNode("div", _hoisted_88, [
-                                                                _cache[81] || (_cache[81] = createBaseVNode("span", {
+                                                                _cache[77] || (_cache[77] = createBaseVNode("span", {
                                                                     class: "wh-dot",
                                                                     style: { "background": "#38BDF8" }
                                                                 }, null, -1)),
-                                                                _cache[82] || (_cache[82] = createBaseVNode("span", null, "白天场景", -1)),
+                                                                _cache[78] || (_cache[78] = createBaseVNode("span", null, "白天场景", -1)),
                                                                 createBaseVNode("b", _hoisted_89, toDisplayString(dayNightDonut.value.day) + " (" + toDisplayString(dayNightDonut.value.dayPct) + "%)", 1)
                                                             ]),
                                                             createBaseVNode("div", _hoisted_90, [
-                                                                _cache[83] || (_cache[83] = createBaseVNode("span", {
+                                                                _cache[79] || (_cache[79] = createBaseVNode("span", {
                                                                     class: "wh-dot",
                                                                     style: { "background": "#818CF8" }
                                                                 }, null, -1)),
-                                                                _cache[84] || (_cache[84] = createBaseVNode("span", null, "夜晚 / 暗光", -1)),
+                                                                _cache[80] || (_cache[80] = createBaseVNode("span", null, "夜晚 / 暗光", -1)),
                                                                 createBaseVNode("b", _hoisted_91, toDisplayString(dayNightDonut.value.night) + " (" + toDisplayString(dayNightDonut.value.nightPct) + "%)", 1)
                                                             ]),
-                                                            _cache[85] || (_cache[85] = createBaseVNode("div", {
+                                                            _cache[81] || (_cache[81] = createBaseVNode("div", {
                                                                 class: "wh-leg-row muted",
                                                                 style: { "font-size": "11px", "margin-top": "6px" }
                                                             }, " 基于图像真实像素亮度统计 ", -1))
@@ -1889,7 +1343,7 @@ const _sfc_main = defineComponent({
                                                 createCommentVNode(" 卡片 2：图像分辨率分布 "),
                                                 createBaseVNode("div", _hoisted_92, [
                                                     createBaseVNode("div", _hoisted_93, [
-                                                        _cache[86] || (_cache[86] = createBaseVNode("strong", null, "图像分辨率分布", -1)),
+                                                        _cache[82] || (_cache[82] = createBaseVNode("strong", null, "图像分辨率分布", -1)),
                                                         createBaseVNode("span", _hoisted_94, toDisplayString(stats.value.res_dist.length) + " 种规格", 1)
                                                     ]),
                                                     createBaseVNode("div", _hoisted_95, [
@@ -1917,7 +1371,7 @@ const _sfc_main = defineComponent({
                                                 ]),
                                                 createCommentVNode(" 卡片 3：YOLO / 目标检测热门标签排行 "),
                                                 createBaseVNode("div", _hoisted_100, [
-                                                    _cache[87] || (_cache[87] = createBaseVNode("div", { class: "wh-chart-head" }, [
+                                                    _cache[83] || (_cache[83] = createBaseVNode("div", { class: "wh-chart-head" }, [
                                                         createBaseVNode("strong", null, "检测目标 Top 排行"),
                                                         createBaseVNode("span", {
                                                             class: "muted",
@@ -1953,7 +1407,7 @@ const _sfc_main = defineComponent({
                                                 ? (openBlock(), createElementBlock("div", _hoisted_107, [
                                                     createBaseVNode("div", _hoisted_108, [
                                                         createBaseVNode("strong", null, "抽样原图与标牌预览（" + toDisplayString(selectedProject.value || "全仓") + "）", 1),
-                                                        _cache[88] || (_cache[88] = createBaseVNode("span", {
+                                                        _cache[84] || (_cache[84] = createBaseVNode("span", {
                                                             class: "muted mono",
                                                             style: { "font-size": "11.5px" }
                                                         }, "点击任意缩略图查看高清大图与叠框", -1))
@@ -1991,7 +1445,7 @@ const _sfc_main = defineComponent({
                     title: inspectPool.value?.name || '清洗池质检',
                     subtitle: inspectPool.value ? `${inspectPool.value.pool_id} · 共 ${inspectPool.value.frame_count} 帧 · 去重 ${inspectPool.value.dedup_ratio || 0}%` : '',
                     width: "860px",
-                    onClose: _cache[30] || (_cache[30] = ($event) => (inspectPool.value = null))
+                    onClose: _cache[27] || (_cache[27] = ($event) => (inspectPool.value = null))
                 }, {
                     default: withCtx(() => [
                         (inspectPool.value)
@@ -2028,7 +1482,7 @@ const _sfc_main = defineComponent({
                                         type: "button",
                                         class: "btn sm",
                                         disabled: inspectPool.value.state !== 'done',
-                                        onClick: _cache[24] || (_cache[24] = ($event) => (sendToWorkbench(inspectPool.value)))
+                                        onClick: _cache[21] || (_cache[21] = ($event) => (sendToWorkbench(inspectPool.value)))
                                     }, " 确认合格 · 送入仿真 → ", 8, _hoisted_121)
                                 ]),
                                 createCommentVNode(" 昼夜筛选 + 分页 "),
@@ -2037,17 +1491,17 @@ const _sfc_main = defineComponent({
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: normalizeClass({ active: inspectTimeFilter.value === '' }),
-                                            onClick: _cache[25] || (_cache[25] = ($event) => (setInspectTimeFilter('')))
+                                            onClick: _cache[22] || (_cache[22] = ($event) => (setInspectTimeFilter('')))
                                         }, "全部", 2),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: normalizeClass({ active: inspectTimeFilter.value === 'day' }),
-                                            onClick: _cache[26] || (_cache[26] = ($event) => (setInspectTimeFilter('day')))
+                                            onClick: _cache[23] || (_cache[23] = ($event) => (setInspectTimeFilter('day')))
                                         }, "白天", 2),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: normalizeClass({ active: inspectTimeFilter.value === 'night' }),
-                                            onClick: _cache[27] || (_cache[27] = ($event) => (setInspectTimeFilter('night')))
+                                            onClick: _cache[24] || (_cache[24] = ($event) => (setInspectTimeFilter('night')))
                                         }, "夜晚", 2)
                                     ]),
                                     createBaseVNode("div", _hoisted_124, [
@@ -2056,13 +1510,13 @@ const _sfc_main = defineComponent({
                                             type: "button",
                                             class: "btn sm secondary",
                                             disabled: inspectPage.value <= 1 || inspectLoading.value,
-                                            onClick: _cache[28] || (_cache[28] = ($event) => (fetchPoolPage(inspectPool.value.pool_id, inspectPage.value - 1)))
+                                            onClick: _cache[25] || (_cache[25] = ($event) => (fetchPoolPage(inspectPool.value.pool_id, inspectPage.value - 1)))
                                         }, "上一页", 8, _hoisted_126),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: "btn sm secondary",
                                             disabled: inspectPage.value >= inspectTotalPages.value || inspectLoading.value,
-                                            onClick: _cache[29] || (_cache[29] = ($event) => (fetchPoolPage(inspectPool.value.pool_id, inspectPage.value + 1)))
+                                            onClick: _cache[26] || (_cache[26] = ($event) => (fetchPoolPage(inspectPool.value.pool_id, inspectPage.value + 1)))
                                         }, "下一页", 8, _hoisted_127)
                                     ])
                                 ]),
@@ -2100,7 +1554,7 @@ const _sfc_main = defineComponent({
                     ? (openBlock(), createElementBlock("div", {
                         key: 5,
                         style: { "position": "fixed", "inset": "0", "background": "rgba(0,0,0,0.82)", "backdrop-filter": "blur(4px)", "z-index": "1400", "display": "flex", "align-items": "center", "justify-content": "center", "padding": "24px" },
-                        onClick: _cache[36] || (_cache[36] = withModifiers(($event) => (previewFrame.value = null), ["self"]))
+                        onClick: _cache[33] || (_cache[33] = withModifiers(($event) => (previewFrame.value = null), ["self"]))
                     }, [
                         createBaseVNode("div", _hoisted_136, [
                             createBaseVNode("div", _hoisted_137, [
@@ -2127,35 +1581,35 @@ const _sfc_main = defineComponent({
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm secondary",
-                                        onClick: _cache[31] || (_cache[31] = ($event) => (stepPreviewFrame(-1)))
+                                        onClick: _cache[28] || (_cache[28] = ($event) => (stepPreviewFrame(-1)))
                                     }, "← 上一帧"),
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm secondary",
-                                        onClick: _cache[32] || (_cache[32] = ($event) => (stepPreviewFrame(1)))
+                                        onClick: _cache[29] || (_cache[29] = ($event) => (stepPreviewFrame(1)))
                                     }, "下一帧 →"),
                                     createBaseVNode("label", _hoisted_142, [
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[33] || (_cache[33] = ($event) => ((tsrOnlyBoxes).value = $event)),
+                                            "onUpdate:modelValue": _cache[30] || (_cache[30] = ($event) => ((tsrOnlyBoxes).value = $event)),
                                             type: "checkbox"
                                         }, null, 512), [
                                             [vModelCheckbox, tsrOnlyBoxes.value]
                                         ]),
-                                        _cache[89] || (_cache[89] = createBaseVNode("span", null, "仅 TSR", -1))
+                                        _cache[85] || (_cache[85] = createBaseVNode("span", null, "仅 TSR", -1))
                                     ]),
                                     createBaseVNode("label", _hoisted_143, [
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[34] || (_cache[34] = ($event) => ((showBoxes).value = $event)),
+                                            "onUpdate:modelValue": _cache[31] || (_cache[31] = ($event) => ((showBoxes).value = $event)),
                                             type: "checkbox"
                                         }, null, 512), [
                                             [vModelCheckbox, showBoxes.value]
                                         ]),
-                                        _cache[90] || (_cache[90] = createBaseVNode("span", null, "显示框", -1))
+                                        _cache[86] || (_cache[86] = createBaseVNode("span", null, "显示框", -1))
                                     ]),
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm secondary",
-                                        onClick: _cache[35] || (_cache[35] = ($event) => (previewFrame.value = null))
+                                        onClick: _cache[32] || (_cache[32] = ($event) => (previewFrame.value = null))
                                     }, "关闭")
                                 ])
                             ]),
