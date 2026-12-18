@@ -1,4 +1,4 @@
-import { d as defineComponent, q as ref, w as watch, o as onMounted, a as onUnmounted, z as openBlock, c as createElementBlock, t as toDisplayString, b as createCommentVNode, e as createBaseVNode, p as withModifiers, f as createTextVNode, J as createBlock, K as resolveDynamicComponent, h as withDirectives, v as vModelSelect, F as Fragment, r as renderList, j as vModelText, k as vModelCheckbox, L as withKeys, E as useAssetsStore, u as useUiStore, g as createVNode, n as normalizeClass, M as vShow, D as unref, G as _sfc_main$2, x as useRouter, N as nextTick, s as computed, y as useRoute, _ as _sfc_main$3, I as readableObjGroup } from './index-Bleydxp4.js';
+import { d as defineComponent, q as ref, w as watch, o as onMounted, a as onUnmounted, z as openBlock, c as createElementBlock, t as toDisplayString, b as createCommentVNode, e as createBaseVNode, p as withModifiers, f as createTextVNode, J as createBlock, K as resolveDynamicComponent, h as withDirectives, v as vModelSelect, F as Fragment, r as renderList, j as vModelText, k as vModelCheckbox, L as withKeys, E as useAssetsStore, u as useUiStore, g as createVNode, n as normalizeClass, M as vShow, D as unref, G as _sfc_main$2, x as useRouter, N as nextTick, s as computed, y as useRoute, _ as _sfc_main$3, I as readableObjGroup } from './index-DHbsnXcY.js';
 
 const _hoisted_1$1 = { class: "studio-ingest" };
 const _hoisted_2$1 = {
@@ -23,88 +23,90 @@ const _hoisted_7$1 = {
     style: { "margin-left": "10px" }
 };
 const _hoisted_8$1 = {
-    class: "muted",
-    style: { "margin-bottom": "6px" }
+    key: 0,
+    class: "studio-viewer-pane"
 };
 const _hoisted_9$1 = {
+    class: "muted",
+    style: { "margin-bottom": "6px", "display": "flex", "align-items": "center", "justify-content": "space-between", "gap": "8px" }
+};
+const _hoisted_10$1 = {
     key: 0,
     class: "alert-box danger"
 };
-const _hoisted_10$1 = {
+const _hoisted_11$1 = {
     key: 1,
-    class: "studio-fields"
+    class: "studio-params-pane"
 };
-const _hoisted_11$1 = ["value"];
-const _hoisted_12$1 = ["onUpdate:modelValue"];
-const _hoisted_13$1 = {
-    key: 2,
-    style: { "margin-top": "12px", "display": "flex", "gap": "10px", "align-items": "center", "flex-wrap": "wrap" }
-};
-const _hoisted_14$1 = { key: 0 };
-const _hoisted_15$1 = ["disabled"];
-const _hoisted_16$1 = ["disabled"];
-const _hoisted_17$1 = {
-    key: 3,
+const _hoisted_12$1 = { class: "studio-fields" };
+const _hoisted_13$1 = ["value"];
+const _hoisted_14$1 = ["onUpdate:modelValue"];
+const _hoisted_15$1 = { style: { "margin-top": "12px", "display": "flex", "gap": "10px", "align-items": "center", "flex-wrap": "wrap" } };
+const _hoisted_16$1 = { key: 0 };
+const _hoisted_17$1 = ["disabled"];
+const _hoisted_18$1 = ["disabled"];
+const _hoisted_19$1 = {
+    key: 1,
     class: "studio-preview"
 };
-const _hoisted_18$1 = ["src"];
-const _hoisted_19$1 = { class: "muted" };
-const _hoisted_20$1 = {
+const _hoisted_20$1 = ["src"];
+const _hoisted_21$1 = { class: "muted" };
+const _hoisted_22$1 = {
     key: 0,
     class: "muted"
 };
-const _hoisted_21$1 = ["href"];
-const _hoisted_22$1 = { class: "panel" };
-const _hoisted_23$1 = { style: { "margin-left": "12px" } };
-const _hoisted_24$1 = { style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "margin-top": "12px" } };
-const _hoisted_25$1 = ["disabled"];
-const _hoisted_26$1 = ["disabled"];
-const _hoisted_27$1 = {
+const _hoisted_23$1 = ["href"];
+const _hoisted_24$1 = { class: "panel" };
+const _hoisted_25$1 = { style: { "margin-left": "12px" } };
+const _hoisted_26$1 = { style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "margin-top": "12px" } };
+const _hoisted_27$1 = ["disabled"];
+const _hoisted_28$1 = ["disabled"];
+const _hoisted_29$1 = {
     key: 0,
     class: "studio-preview"
 };
-const _hoisted_28$1 = ["src"];
-const _hoisted_29$1 = {
+const _hoisted_30$1 = ["src"];
+const _hoisted_31$1 = {
     key: 1,
     class: "studio-task"
 };
-const _hoisted_30$1 = { class: "mono" };
-const _hoisted_31$1 = ["disabled"];
-const _hoisted_32$1 = { class: "panel" };
-const _hoisted_33$1 = { class: "studio-fields" };
-const _hoisted_34$1 = ["disabled"];
-const _hoisted_35$1 = {
+const _hoisted_32$1 = { class: "mono" };
+const _hoisted_33$1 = ["disabled"];
+const _hoisted_34$1 = { class: "panel" };
+const _hoisted_35$1 = { class: "studio-fields" };
+const _hoisted_36$1 = ["disabled"];
+const _hoisted_37 = {
     key: 0,
     class: "studio-preview"
 };
-const _hoisted_36$1 = ["src"];
-const _hoisted_37 = { class: "muted" };
-const _hoisted_38 = ["disabled"];
-const _hoisted_39 = { class: "panel" };
-const _hoisted_40 = { style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "align-items": "center" } };
-const _hoisted_41 = ["disabled"];
-const _hoisted_42 = { class: "muted" };
-const _hoisted_43 = {
+const _hoisted_38 = ["src"];
+const _hoisted_39 = { class: "muted" };
+const _hoisted_40 = ["disabled"];
+const _hoisted_41 = { class: "panel" };
+const _hoisted_42 = { style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "align-items": "center" } };
+const _hoisted_43 = ["disabled"];
+const _hoisted_44 = { class: "muted" };
+const _hoisted_45 = {
     key: 0,
     class: "studio-results"
 };
-const _hoisted_44 = ["src", "alt"];
-const _hoisted_45 = { class: "muted" };
-const _hoisted_46 = ["disabled", "onClick"];
-const _hoisted_47 = ["href"];
-const _hoisted_48 = {
+const _hoisted_46 = ["src", "alt"];
+const _hoisted_47 = { class: "muted" };
+const _hoisted_48 = ["disabled", "onClick"];
+const _hoisted_49 = ["href"];
+const _hoisted_50 = {
     key: 1,
     style: { "display": "flex", "gap": "8px", "margin-top": "10px" }
 };
-const _hoisted_49 = ["disabled"];
-const _hoisted_50 = ["disabled"];
-const _hoisted_51 = {
+const _hoisted_51 = ["disabled"];
+const _hoisted_52 = ["disabled"];
+const _hoisted_53 = {
     key: 2,
     style: { "margin-top": "16px" }
 };
-const _hoisted_52 = { class: "muted" };
-const _hoisted_53 = ["onClick"];
-const _hoisted_54 = ["href"];
+const _hoisted_54 = { class: "muted" };
+const _hoisted_55 = ["onClick"];
+const _hoisted_56 = ["href"];
 const _sfc_main$1 = defineComponent({
     __name: 'StudioIngest',
     emits: ["published"],
@@ -336,6 +338,14 @@ const _sfc_main$1 = defineComponent({
             license.value = t.license || license.value;
             message.value = "已载入下载模型，请设置类别与尺寸并生成预览。";
         }
+        function toggleFullscreen() {
+            if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => { });
+            }
+            else {
+                viewerContainer.value?.requestFullscreen().catch(() => { });
+            }
+        }
         let timer;
         onMounted(() => {
             const viewerModule = "/static/model-viewer.min.js";
@@ -360,15 +370,15 @@ const _sfc_main$1 = defineComponent({
                     ? (openBlock(), createElementBlock("div", _hoisted_3$1, toDisplayString(message.value), 1))
                     : createCommentVNode("v-if", true),
                 createBaseVNode("section", _hoisted_4$1, [
-                    _cache[41] || (_cache[41] = createBaseVNode("h2", null, "三维模型制作与入库", -1)),
-                    _cache[42] || (_cache[42] = createBaseVNode("p", { class: "muted" }, "上传 GLB，或从下方选择图生 3D / BlendKit 结果。设置参数、生成预览后再入库。", -1)),
+                    _cache[40] || (_cache[40] = createBaseVNode("h2", null, "三维模型制作与入库", -1)),
+                    _cache[41] || (_cache[41] = createBaseVNode("p", { class: "muted" }, "上传 GLB，或从下方选择图生 3D / BlendKit 结果。设置参数、生成预览后再入库。", -1)),
                     createBaseVNode("div", {
                         class: "studio-drop",
                         onDragover: _cache[0] || (_cache[0] = withModifiers(() => { }, ["prevent"])),
                         onDrop: withModifiers(dropModel, ["prevent"])
                     }, [
                         createBaseVNode("label", _hoisted_5$1, [
-                            _cache[27] || (_cache[27] = createTextVNode("选择 GLB 文件", -1)),
+                            _cache[26] || (_cache[26] = createTextVNode("选择 GLB 文件", -1)),
                             createBaseVNode("input", {
                                 type: "file",
                                 accept: ".glb,model/gltf-binary",
@@ -377,7 +387,7 @@ const _sfc_main$1 = defineComponent({
                                 onChange: selectModel
                             }, null, 40, _hoisted_6$1)
                         ]),
-                        _cache[28] || (_cache[28] = createBaseVNode("span", {
+                        _cache[27] || (_cache[27] = createBaseVNode("span", {
                             class: "muted",
                             style: { "margin-left": "10px" }
                         }, "也可拖入 GLB 文件", -1)),
@@ -385,243 +395,247 @@ const _sfc_main$1 = defineComponent({
                             ? (openBlock(), createElementBlock("span", _hoisted_7$1, "任务 " + toDisplayString(task.value), 1))
                             : createCommentVNode("v-if", true)
                     ], 32),
-                    (modelUrl.value)
+                    (modelUrl.value || task.value)
                         ? (openBlock(), createElementBlock("div", {
                             key: 0,
                             ref_key: "viewerContainer",
                             ref: viewerContainer,
-                            class: "studio-viewer",
+                            class: "studio-workspace",
                             style: { "margin-top": "14px" }
                         }, [
-                            createBaseVNode("div", _hoisted_8$1, [
-                                createTextVNode(toDisplayString(version.value ? '校正后模型' : '原始模型') + " · 左键旋转、滚轮缩放、右键平移。改变朝向参数后请重新生成校正预览。 ", 1),
-                                createBaseVNode("button", {
-                                    type: "button",
-                                    class: "link-btn",
-                                    onClick: _cache[1] || (_cache[1] = ($event) => (viewerContainer.value?.requestFullscreen()))
-                                }, "全屏查看")
-                            ]),
-                            (openBlock(), createBlock(resolveDynamicComponent('model-viewer'), {
-                                src: modelUrl.value,
-                                "camera-controls": "",
-                                "touch-action": "pan-y",
-                                "shadow-intensity": "1",
-                                exposure: "1",
-                                "camera-orbit": "45deg 70deg auto",
-                                style: { "width": "100%", "height": "360px", "background": "#26313c", "border-radius": "6px" },
-                                onError: _cache[2] || (_cache[2] = ($event) => (modelError.value = '无法加载模型预览，可尝试生成校正预览后查看。')),
-                                onLoad: _cache[3] || (_cache[3] = ($event) => (modelError.value = ''))
-                            }, null, 40, ["src"])),
-                            (viewerModuleError.value || modelError.value)
-                                ? (openBlock(), createElementBlock("div", _hoisted_9$1, toDisplayString(viewerModuleError.value || modelError.value), 1))
+                            (modelUrl.value)
+                                ? (openBlock(), createElementBlock("div", _hoisted_8$1, [
+                                    createBaseVNode("div", _hoisted_9$1, [
+                                        createBaseVNode("span", null, toDisplayString(version.value ? '校正后模型' : '原始模型') + " · 左键旋转、滚轮缩放、右键平移。改变朝向参数后请重新生成校正预览。", 1),
+                                        createBaseVNode("button", {
+                                            type: "button",
+                                            class: "btn sm secondary",
+                                            onClick: toggleFullscreen
+                                        }, "全屏 / 退出全屏")
+                                    ]),
+                                    (openBlock(), createBlock(resolveDynamicComponent('model-viewer'), {
+                                        src: modelUrl.value,
+                                        class: "studio-model-canvas",
+                                        "camera-controls": "",
+                                        "touch-action": "pan-y",
+                                        "shadow-intensity": "1",
+                                        exposure: "1",
+                                        "camera-orbit": "45deg 70deg auto",
+                                        onError: _cache[1] || (_cache[1] = ($event) => (modelError.value = '无法加载模型预览，可尝试生成校正预览后查看。')),
+                                        onLoad: _cache[2] || (_cache[2] = ($event) => (modelError.value = ''))
+                                    }, null, 40, ["src"])),
+                                    (viewerModuleError.value || modelError.value)
+                                        ? (openBlock(), createElementBlock("div", _hoisted_10$1, toDisplayString(viewerModuleError.value || modelError.value), 1))
+                                        : createCommentVNode("v-if", true)
+                                ]))
+                                : createCommentVNode("v-if", true),
+                            (task.value)
+                                ? (openBlock(), createElementBlock("div", _hoisted_11$1, [
+                                    createBaseVNode("div", _hoisted_12$1, [
+                                        createBaseVNode("label", null, [
+                                            _cache[28] || (_cache[28] = createTextVNode("素材类别", -1)),
+                                            withDirectives(createBaseVNode("select", {
+                                                "onUpdate:modelValue": _cache[3] || (_cache[3] = ($event) => ((modelClass).value = $event))
+                                            }, [
+                                                (openBlock(), createElementBlock(Fragment, null, renderList(classes, (c) => {
+                                                    return createBaseVNode("option", {
+                                                        key: c,
+                                                        value: c
+                                                    }, toDisplayString(c), 9, _hoisted_13$1);
+                                                }), 64))
+                                            ], 512), [
+                                                [vModelSelect, modelClass.value]
+                                            ])
+                                        ]),
+                                        createBaseVNode("label", null, [
+                                            _cache[30] || (_cache[30] = createTextVNode("尺寸方式", -1)),
+                                            withDirectives(createBaseVNode("select", {
+                                                "onUpdate:modelValue": _cache[4] || (_cache[4] = ($event) => ((dimensionMode).value = $event))
+                                            }, [...(_cache[29] || (_cache[29] = [
+                                                    createBaseVNode("option", { value: "proportional" }, "等比例", -1),
+                                                    createBaseVNode("option", { value: "independent" }, "分别设置长宽高", -1)
+                                                ]))], 512), [
+                                                [vModelSelect, dimensionMode.value]
+                                            ])
+                                        ]),
+                                        createBaseVNode("label", null, [
+                                            _cache[31] || (_cache[31] = createTextVNode("朝向角度（度）", -1)),
+                                            withDirectives(createBaseVNode("input", {
+                                                "onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => ((yaw).value = $event)),
+                                                type: "number"
+                                            }, null, 512), [
+                                                [
+                                                    vModelText,
+                                                    yaw.value,
+                                                    void 0,
+                                                    { number: true }
+                                                ]
+                                            ])
+                                        ]),
+                                        (dimensionMode.value === 'proportional')
+                                            ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
+                                                createBaseVNode("label", null, [
+                                                    _cache[33] || (_cache[33] = createTextVNode("基准轴", -1)),
+                                                    withDirectives(createBaseVNode("select", {
+                                                        "onUpdate:modelValue": _cache[6] || (_cache[6] = ($event) => ((axis).value = $event))
+                                                    }, [...(_cache[32] || (_cache[32] = [
+                                                            createBaseVNode("option", { value: "x" }, "长度 X", -1),
+                                                            createBaseVNode("option", { value: "y" }, "宽度 Y", -1),
+                                                            createBaseVNode("option", { value: "z" }, "高度 Z", -1)
+                                                        ]))], 512), [
+                                                        [vModelSelect, axis.value]
+                                                    ])
+                                                ]),
+                                                createBaseVNode("label", null, [
+                                                    _cache[34] || (_cache[34] = createTextVNode("基准尺寸（米）", -1)),
+                                                    withDirectives(createBaseVNode("input", {
+                                                        "onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => ((size).value = $event)),
+                                                        type: "number",
+                                                        min: "0.05",
+                                                        max: "100",
+                                                        step: "0.1"
+                                                    }, null, 512), [
+                                                        [
+                                                            vModelText,
+                                                            size.value,
+                                                            void 0,
+                                                            { number: true }
+                                                        ]
+                                                    ])
+                                                ])
+                                            ], 64))
+                                            : (openBlock(), createElementBlock(Fragment, { key: 1 }, renderList(['长度 X（米）', '宽度 Y（米）', '高度 Z（米）'], (label, i) => {
+                                                return createBaseVNode("label", { key: label }, [
+                                                    createTextVNode(toDisplayString(label), 1),
+                                                    withDirectives(createBaseVNode("input", {
+                                                        "onUpdate:modelValue": ($event) => ((dimensions.value[i]) = $event),
+                                                        type: "number",
+                                                        min: "0.05",
+                                                        max: "100",
+                                                        step: "0.1"
+                                                    }, null, 8, _hoisted_14$1), [
+                                                        [
+                                                            vModelText,
+                                                            dimensions.value[i],
+                                                            void 0,
+                                                            { number: true }
+                                                        ]
+                                                    ])
+                                                ]);
+                                            }), 64)),
+                                        createBaseVNode("label", null, [
+                                            _cache[35] || (_cache[35] = createTextVNode("显示名称（可选）", -1)),
+                                            withDirectives(createBaseVNode("input", {
+                                                "onUpdate:modelValue": _cache[8] || (_cache[8] = ($event) => ((displayName).value = $event))
+                                            }, null, 512), [
+                                                [vModelText, displayName.value]
+                                            ])
+                                        ]),
+                                        createBaseVNode("label", null, [
+                                            _cache[36] || (_cache[36] = createTextVNode("素材来源（可选）", -1)),
+                                            withDirectives(createBaseVNode("input", {
+                                                "onUpdate:modelValue": _cache[9] || (_cache[9] = ($event) => ((source).value = $event))
+                                            }, null, 512), [
+                                                [vModelText, source.value]
+                                            ])
+                                        ]),
+                                        createBaseVNode("label", null, [
+                                            _cache[37] || (_cache[37] = createTextVNode("授权信息（可选）", -1)),
+                                            withDirectives(createBaseVNode("input", {
+                                                "onUpdate:modelValue": _cache[10] || (_cache[10] = ($event) => ((license).value = $event))
+                                            }, null, 512), [
+                                                [vModelText, license.value]
+                                            ])
+                                        ])
+                                    ]),
+                                    createBaseVNode("div", _hoisted_15$1, [
+                                        (['pedestrian', 'child', 'rider'].includes(modelClass.value))
+                                            ? (openBlock(), createElementBlock("label", _hoisted_16$1, [
+                                                withDirectives(createBaseVNode("input", {
+                                                    "onUpdate:modelValue": _cache[11] || (_cache[11] = ($event) => ((fixedPose).value = $event)),
+                                                    type: "checkbox"
+                                                }, null, 512), [
+                                                    [vModelCheckbox, fixedPose.value]
+                                                ]),
+                                                _cache[38] || (_cache[38] = createTextVNode(" 固定人体姿态", -1))
+                                            ]))
+                                            : createCommentVNode("v-if", true),
+                                        createBaseVNode("button", {
+                                            class: "btn secondary",
+                                            disabled: Boolean(busy.value),
+                                            onClick: previewModel
+                                        }, toDisplayString(busy.value === 'preview' ? '生成预览中…' : '生成校正预览'), 9, _hoisted_17$1),
+                                        createBaseVNode("button", {
+                                            class: "btn",
+                                            disabled: Boolean(busy.value) || !version.value,
+                                            onClick: publishModel
+                                        }, "确认入库", 8, _hoisted_18$1)
+                                    ])
+                                ]))
                                 : createCommentVNode("v-if", true)
                         ], 512))
                         : createCommentVNode("v-if", true),
-                    (task.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_10$1, [
-                            createBaseVNode("label", null, [
-                                _cache[29] || (_cache[29] = createTextVNode("素材类别", -1)),
-                                withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[4] || (_cache[4] = ($event) => ((modelClass).value = $event))
-                                }, [
-                                    (openBlock(), createElementBlock(Fragment, null, renderList(classes, (c) => {
-                                        return createBaseVNode("option", {
-                                            key: c,
-                                            value: c
-                                        }, toDisplayString(c), 9, _hoisted_11$1);
-                                    }), 64))
-                                ], 512), [
-                                    [vModelSelect, modelClass.value]
-                                ])
-                            ]),
-                            createBaseVNode("label", null, [
-                                _cache[31] || (_cache[31] = createTextVNode("尺寸方式", -1)),
-                                withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => ((dimensionMode).value = $event))
-                                }, [...(_cache[30] || (_cache[30] = [
-                                        createBaseVNode("option", { value: "proportional" }, "等比例", -1),
-                                        createBaseVNode("option", { value: "independent" }, "分别设置长宽高", -1)
-                                    ]))], 512), [
-                                    [vModelSelect, dimensionMode.value]
-                                ])
-                            ]),
-                            createBaseVNode("label", null, [
-                                _cache[32] || (_cache[32] = createTextVNode("朝向角度（度）", -1)),
-                                withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[6] || (_cache[6] = ($event) => ((yaw).value = $event)),
-                                    type: "number"
-                                }, null, 512), [
-                                    [
-                                        vModelText,
-                                        yaw.value,
-                                        void 0,
-                                        { number: true }
-                                    ]
-                                ])
-                            ]),
-                            (dimensionMode.value === 'proportional')
-                                ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
-                                    createBaseVNode("label", null, [
-                                        _cache[34] || (_cache[34] = createTextVNode("基准轴", -1)),
-                                        withDirectives(createBaseVNode("select", {
-                                            "onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => ((axis).value = $event))
-                                        }, [...(_cache[33] || (_cache[33] = [
-                                                createBaseVNode("option", { value: "x" }, "长度 X", -1),
-                                                createBaseVNode("option", { value: "y" }, "宽度 Y", -1),
-                                                createBaseVNode("option", { value: "z" }, "高度 Z", -1)
-                                            ]))], 512), [
-                                            [vModelSelect, axis.value]
-                                        ])
-                                    ]),
-                                    createBaseVNode("label", null, [
-                                        _cache[35] || (_cache[35] = createTextVNode("基准尺寸（米）", -1)),
-                                        withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[8] || (_cache[8] = ($event) => ((size).value = $event)),
-                                            type: "number",
-                                            min: "0.05",
-                                            max: "100",
-                                            step: "0.1"
-                                        }, null, 512), [
-                                            [
-                                                vModelText,
-                                                size.value,
-                                                void 0,
-                                                { number: true }
-                                            ]
-                                        ])
-                                    ])
-                                ], 64))
-                                : (openBlock(), createElementBlock(Fragment, { key: 1 }, renderList(['长度 X（米）', '宽度 Y（米）', '高度 Z（米）'], (label, i) => {
-                                    return createBaseVNode("label", { key: label }, [
-                                        createTextVNode(toDisplayString(label), 1),
-                                        withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": ($event) => ((dimensions.value[i]) = $event),
-                                            type: "number",
-                                            min: "0.05",
-                                            max: "100",
-                                            step: "0.1"
-                                        }, null, 8, _hoisted_12$1), [
-                                            [
-                                                vModelText,
-                                                dimensions.value[i],
-                                                void 0,
-                                                { number: true }
-                                            ]
-                                        ])
-                                    ]);
-                                }), 64)),
-                            createBaseVNode("label", null, [
-                                _cache[36] || (_cache[36] = createTextVNode("显示名称（可选）", -1)),
-                                withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[9] || (_cache[9] = ($event) => ((displayName).value = $event))
-                                }, null, 512), [
-                                    [vModelText, displayName.value]
-                                ])
-                            ]),
-                            createBaseVNode("label", null, [
-                                _cache[37] || (_cache[37] = createTextVNode("素材来源（可选）", -1)),
-                                withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[10] || (_cache[10] = ($event) => ((source).value = $event))
-                                }, null, 512), [
-                                    [vModelText, source.value]
-                                ])
-                            ]),
-                            createBaseVNode("label", null, [
-                                _cache[38] || (_cache[38] = createTextVNode("授权信息（可选）", -1)),
-                                withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[11] || (_cache[11] = ($event) => ((license).value = $event))
-                                }, null, 512), [
-                                    [vModelText, license.value]
-                                ])
-                            ])
-                        ]))
-                        : createCommentVNode("v-if", true),
-                    (task.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_13$1, [
-                            (['pedestrian', 'child', 'rider'].includes(modelClass.value))
-                                ? (openBlock(), createElementBlock("label", _hoisted_14$1, [
-                                    withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[12] || (_cache[12] = ($event) => ((fixedPose).value = $event)),
-                                        type: "checkbox"
-                                    }, null, 512), [
-                                        [vModelCheckbox, fixedPose.value]
-                                    ]),
-                                    _cache[39] || (_cache[39] = createTextVNode(" 固定人体姿态", -1))
-                                ]))
-                                : createCommentVNode("v-if", true),
-                            createBaseVNode("button", {
-                                class: "btn secondary",
-                                disabled: Boolean(busy.value),
-                                onClick: previewModel
-                            }, toDisplayString(busy.value === 'preview' ? '生成预览中…' : '生成校正预览'), 9, _hoisted_15$1),
-                            createBaseVNode("button", {
-                                class: "btn",
-                                disabled: Boolean(busy.value) || !version.value,
-                                onClick: publishModel
-                            }, "确认入库", 8, _hoisted_16$1)
-                        ]))
-                        : createCommentVNode("v-if", true),
                     (preview.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_17$1, [
+                        ? (openBlock(), createElementBlock("div", _hoisted_19$1, [
                             createBaseVNode("img", {
                                 src: preview.value.thumb_url,
                                 alt: "模型校正预览"
-                            }, null, 8, _hoisted_18$1),
+                            }, null, 8, _hoisted_20$1),
                             createBaseVNode("div", null, [
-                                _cache[40] || (_cache[40] = createBaseVNode("strong", null, "校正预览", -1)),
-                                createBaseVNode("p", _hoisted_19$1, "长宽高 " + toDisplayString(preview.value.meta?.lwh?.map((n) => Number(n).toFixed(2)).join(' × ') || '见预览') + " 米", 1),
+                                _cache[39] || (_cache[39] = createBaseVNode("strong", null, "校正预览", -1)),
+                                createBaseVNode("p", _hoisted_21$1, "长宽高 " + toDisplayString(preview.value.meta?.lwh?.map((n) => Number(n).toFixed(2)).join(' × ') || '见预览') + " 米", 1),
                                 (preview.value.meta?.source_lwh)
-                                    ? (openBlock(), createElementBlock("p", _hoisted_20$1, "原模型包围盒 " + toDisplayString(preview.value.meta.source_lwh.map((n) => Number(n).toFixed(2)).join(' × ')) + "（源文件单位）", 1))
+                                    ? (openBlock(), createElementBlock("p", _hoisted_22$1, "原模型包围盒 " + toDisplayString(preview.value.meta.source_lwh.map((n) => Number(n).toFixed(2)).join(' × ')) + "（源文件单位）", 1))
                                     : createCommentVNode("v-if", true),
                                 createBaseVNode("a", {
                                     href: `/api/studio/v2/model?task=${encodeURIComponent(task.value)}&version=${encodeURIComponent(version.value)}`,
                                     target: "_blank",
                                     rel: "noopener"
-                                }, "下载预览模型", 8, _hoisted_21$1)
+                                }, "下载预览模型", 8, _hoisted_23$1)
                             ])
                         ]))
                         : createCommentVNode("v-if", true)
                 ]),
-                createBaseVNode("section", _hoisted_22$1, [
-                    _cache[44] || (_cache[44] = createBaseVNode("h2", null, "图片生成 3D", -1)),
-                    _cache[45] || (_cache[45] = createBaseVNode("p", { class: "muted" }, "支持 PNG、JPG、WebP，短边至少 256 像素。生成后需检查模型并手动入库。", -1)),
+                createBaseVNode("section", _hoisted_24$1, [
+                    _cache[43] || (_cache[43] = createBaseVNode("h2", null, "图片生成 3D", -1)),
+                    _cache[44] || (_cache[44] = createBaseVNode("p", { class: "muted" }, "支持 PNG、JPG、WebP，短边至少 256 像素。生成后需检查模型并手动入库。", -1)),
                     createBaseVNode("input", {
                         type: "file",
                         accept: "image/png,image/jpeg,image/webp",
                         onChange: setImage
                     }, null, 32),
-                    createBaseVNode("label", _hoisted_23$1, [
+                    createBaseVNode("label", _hoisted_25$1, [
                         withDirectives(createBaseVNode("input", {
-                            "onUpdate:modelValue": _cache[13] || (_cache[13] = ($event) => ((usePreprocess).value = $event)),
+                            "onUpdate:modelValue": _cache[12] || (_cache[12] = ($event) => ((usePreprocess).value = $event)),
                             type: "checkbox"
                         }, null, 512), [
                             [vModelCheckbox, usePreprocess.value]
                         ]),
-                        _cache[43] || (_cache[43] = createTextVNode(" 自动预处理", -1))
+                        _cache[42] || (_cache[42] = createTextVNode(" 自动预处理", -1))
                     ]),
-                    createBaseVNode("div", _hoisted_24$1, [
+                    createBaseVNode("div", _hoisted_26$1, [
                         createBaseVNode("button", {
                             class: "btn secondary",
                             disabled: !imageFile.value || Boolean(busy.value),
                             onClick: preprocessImage
-                        }, "预览预处理", 8, _hoisted_25$1),
+                        }, "预览预处理", 8, _hoisted_27$1),
                         createBaseVNode("button", {
                             class: "btn",
                             disabled: !imageFile.value || Boolean(busy.value),
                             onClick: generateImage
-                        }, toDisplayString(busy.value === 'generate' ? '提交中…' : '开始生成'), 9, _hoisted_26$1)
+                        }, toDisplayString(busy.value === 'generate' ? '提交中…' : '开始生成'), 9, _hoisted_28$1)
                     ]),
                     (imagePreview.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_27$1, [
+                        ? (openBlock(), createElementBlock("div", _hoisted_29$1, [
                             createBaseVNode("img", {
                                 src: imagePreview.value,
                                 alt: "预处理结果"
-                            }, null, 8, _hoisted_28$1)
+                            }, null, 8, _hoisted_30$1)
                         ]))
                         : createCommentVNode("v-if", true),
                     (imageTask.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_29$1, [
-                            createBaseVNode("span", _hoisted_30$1, toDisplayString(imageTask.value), 1),
+                        ? (openBlock(), createElementBlock("div", _hoisted_31$1, [
+                            createBaseVNode("span", _hoisted_32$1, toDisplayString(imageTask.value), 1),
                             createBaseVNode("span", null, toDisplayString(imageStatus.value?.state || '查询中') + " " + toDisplayString(imageStatus.value?.stage || '') + " " + toDisplayString(imageStatus.value?.error || imageStatus.value?.message || ''), 1),
                             (imageStatus.value?.state === 'completed')
                                 ? (openBlock(), createElementBlock("button", {
@@ -629,7 +643,7 @@ const _sfc_main$1 = defineComponent({
                                     class: "btn sm",
                                     disabled: Boolean(busy.value),
                                     onClick: useGeneratedModel
-                                }, "载入模型并校正", 8, _hoisted_31$1))
+                                }, "载入模型并校正", 8, _hoisted_33$1))
                                 : createCommentVNode("v-if", true),
                             createBaseVNode("button", {
                                 class: "btn sm ghost",
@@ -638,15 +652,15 @@ const _sfc_main$1 = defineComponent({
                         ]))
                         : createCommentVNode("v-if", true)
                 ]),
-                createBaseVNode("section", _hoisted_32$1, [
-                    _cache[53] || (_cache[53] = createBaseVNode("h2", null, "二维标牌与标线导入", -1)),
-                    createBaseVNode("div", _hoisted_33$1, [
+                createBaseVNode("section", _hoisted_34$1, [
+                    _cache[52] || (_cache[52] = createBaseVNode("h2", null, "二维标牌与标线导入", -1)),
+                    createBaseVNode("div", _hoisted_35$1, [
                         createBaseVNode("label", null, [
-                            _cache[47] || (_cache[47] = createTextVNode("素材类型", -1)),
+                            _cache[46] || (_cache[46] = createTextVNode("素材类型", -1)),
                             withDirectives(createBaseVNode("select", {
-                                "onUpdate:modelValue": _cache[14] || (_cache[14] = ($event) => ((module2d).value = $event)),
-                                onChange: _cache[15] || (_cache[15] = ($event) => { task2d.value = ''; inspect2d.value = null; })
-                            }, [...(_cache[46] || (_cache[46] = [
+                                "onUpdate:modelValue": _cache[13] || (_cache[13] = ($event) => ((module2d).value = $event)),
+                                onChange: _cache[14] || (_cache[14] = ($event) => { task2d.value = ''; inspect2d.value = null; })
+                            }, [...(_cache[45] || (_cache[45] = [
                                     createBaseVNode("option", { value: "tsr" }, "TSR 标牌", -1),
                                     createBaseVNode("option", { value: "gnd" }, "GND 标线", -1)
                                 ]))], 544), [
@@ -654,27 +668,27 @@ const _sfc_main$1 = defineComponent({
                             ])
                         ]),
                         createBaseVNode("label", null, [
-                            _cache[48] || (_cache[48] = createTextVNode("选择图片", -1)),
+                            _cache[47] || (_cache[47] = createTextVNode("选择图片", -1)),
                             createBaseVNode("input", {
                                 type: "file",
                                 accept: ".png,.jpg,.jpeg,.webp,.svg",
                                 disabled: Boolean(busy.value),
                                 onChange: upload2d
-                            }, null, 40, _hoisted_34$1)
+                            }, null, 40, _hoisted_36$1)
                         ]),
                         createBaseVNode("label", null, [
-                            _cache[49] || (_cache[49] = createTextVNode("国家代码", -1)),
+                            _cache[48] || (_cache[48] = createTextVNode("国家代码", -1)),
                             withDirectives(createBaseVNode("input", {
-                                "onUpdate:modelValue": _cache[16] || (_cache[16] = ($event) => ((country).value = $event)),
+                                "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((country).value = $event)),
                                 placeholder: "FI"
                             }, null, 512), [
                                 [vModelText, country.value]
                             ])
                         ]),
                         createBaseVNode("label", null, [
-                            _cache[50] || (_cache[50] = createTextVNode("类别英文名", -1)),
+                            _cache[49] || (_cache[49] = createTextVNode("类别英文名", -1)),
                             withDirectives(createBaseVNode("input", {
-                                "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((name2d).value = $event)),
+                                "onUpdate:modelValue": _cache[16] || (_cache[16] = ($event) => ((name2d).value = $event)),
                                 placeholder: "speed_limit_50"
                             }, null, 512), [
                                 [vModelText, name2d.value]
@@ -683,9 +697,9 @@ const _sfc_main$1 = defineComponent({
                         (module2d.value === 'gnd')
                             ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
                                 createBaseVNode("label", null, [
-                                    _cache[51] || (_cache[51] = createTextVNode("实际长度（米）", -1)),
+                                    _cache[50] || (_cache[50] = createTextVNode("实际长度（米）", -1)),
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[18] || (_cache[18] = ($event) => ((length2d).value = $event)),
+                                        "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((length2d).value = $event)),
                                         type: "number",
                                         step: "0.1"
                                     }, null, 512), [
@@ -698,9 +712,9 @@ const _sfc_main$1 = defineComponent({
                                     ])
                                 ]),
                                 createBaseVNode("label", null, [
-                                    _cache[52] || (_cache[52] = createTextVNode("实际宽度（米）", -1)),
+                                    _cache[51] || (_cache[51] = createTextVNode("实际宽度（米）", -1)),
                                     withDirectives(createBaseVNode("input", {
-                                        "onUpdate:modelValue": _cache[19] || (_cache[19] = ($event) => ((width2d).value = $event)),
+                                        "onUpdate:modelValue": _cache[18] || (_cache[18] = ($event) => ((width2d).value = $event)),
                                         type: "number",
                                         step: "0.01"
                                     }, null, 512), [
@@ -716,12 +730,12 @@ const _sfc_main$1 = defineComponent({
                             : createCommentVNode("v-if", true)
                     ]),
                     (inspect2d.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_35$1, [
+                        ? (openBlock(), createElementBlock("div", _hoisted_37, [
                             createBaseVNode("img", {
                                 src: inspect2d.value.thumb_url,
                                 alt: "二维素材预览"
-                            }, null, 8, _hoisted_36$1),
-                            createBaseVNode("span", _hoisted_37, toDisplayString(inspect2d.value.inspection?.width) + " × " + toDisplayString(inspect2d.value.inspection?.height), 1)
+                            }, null, 8, _hoisted_38),
+                            createBaseVNode("span", _hoisted_39, toDisplayString(inspect2d.value.inspection?.width) + " × " + toDisplayString(inspect2d.value.inspection?.height), 1)
                         ]))
                         : createCommentVNode("v-if", true),
                     createBaseVNode("button", {
@@ -729,15 +743,15 @@ const _sfc_main$1 = defineComponent({
                         style: { "margin-top": "12px" },
                         disabled: !task2d.value || !name2d.value || Boolean(busy.value),
                         onClick: publish2d
-                    }, "确认入库", 8, _hoisted_38)
+                    }, "确认入库", 8, _hoisted_40)
                 ]),
-                createBaseVNode("section", _hoisted_39, [
-                    _cache[57] || (_cache[57] = createBaseVNode("h2", null, "BlendKit 素材检索", -1)),
-                    createBaseVNode("div", _hoisted_40, [
+                createBaseVNode("section", _hoisted_41, [
+                    _cache[56] || (_cache[56] = createBaseVNode("h2", null, "BlendKit 素材检索", -1)),
+                    createBaseVNode("div", _hoisted_42, [
                         withDirectives(createBaseVNode("select", {
-                            "onUpdate:modelValue": _cache[20] || (_cache[20] = ($event) => ((blendType).value = $event)),
+                            "onUpdate:modelValue": _cache[19] || (_cache[19] = ($event) => ((blendType).value = $event)),
                             "aria-label": "素材类型"
-                        }, [...(_cache[54] || (_cache[54] = [
+                        }, [...(_cache[53] || (_cache[53] = [
                                 createBaseVNode("option", { value: "model" }, "三维模型", -1),
                                 createBaseVNode("option", { value: "material" }, "PBR 材质", -1),
                                 createBaseVNode("option", { value: "hdr" }, "HDRI 环境", -1)
@@ -745,30 +759,30 @@ const _sfc_main$1 = defineComponent({
                             [vModelSelect, blendType.value]
                         ]),
                         withDirectives(createBaseVNode("input", {
-                            "onUpdate:modelValue": _cache[21] || (_cache[21] = ($event) => ((searchText).value = $event)),
+                            "onUpdate:modelValue": _cache[20] || (_cache[20] = ($event) => ((searchText).value = $event)),
                             placeholder: "搜索素材",
-                            onKeyup: _cache[22] || (_cache[22] = withKeys(($event) => (searchBlend(true)), ["enter"]))
+                            onKeyup: _cache[21] || (_cache[21] = withKeys(($event) => (searchBlend(true)), ["enter"]))
                         }, null, 544), [
                             [vModelText, searchText.value]
                         ]),
                         createBaseVNode("label", null, [
                             withDirectives(createBaseVNode("input", {
-                                "onUpdate:modelValue": _cache[23] || (_cache[23] = ($event) => ((freeOnly).value = $event)),
+                                "onUpdate:modelValue": _cache[22] || (_cache[22] = ($event) => ((freeOnly).value = $event)),
                                 type: "checkbox"
                             }, null, 512), [
                                 [vModelCheckbox, freeOnly.value]
                             ]),
-                            _cache[55] || (_cache[55] = createTextVNode(" 仅免费", -1))
+                            _cache[54] || (_cache[54] = createTextVNode(" 仅免费", -1))
                         ]),
                         createBaseVNode("button", {
                             class: "btn secondary",
                             disabled: Boolean(busy.value),
-                            onClick: _cache[24] || (_cache[24] = ($event) => (searchBlend(true)))
-                        }, "搜索", 8, _hoisted_41),
-                        createBaseVNode("span", _hoisted_42, toDisplayString(blendConfigured.value === null ? '' : blendConfigured.value ? '账户凭据已配置' : '未配置账户凭据'), 1)
+                            onClick: _cache[23] || (_cache[23] = ($event) => (searchBlend(true)))
+                        }, "搜索", 8, _hoisted_43),
+                        createBaseVNode("span", _hoisted_44, toDisplayString(blendConfigured.value === null ? '' : blendConfigured.value ? '账户凭据已配置' : '未配置账户凭据'), 1)
                     ]),
                     (searchItems.value.length)
-                        ? (openBlock(), createElementBlock("div", _hoisted_43, [
+                        ? (openBlock(), createElementBlock("div", _hoisted_45, [
                             (openBlock(true), createElementBlock(Fragment, null, renderList(searchItems.value, (item) => {
                                 return (openBlock(), createElementBlock("article", {
                                     key: item.id,
@@ -780,60 +794,60 @@ const _sfc_main$1 = defineComponent({
                                             src: item.thumbnail,
                                             alt: item.name,
                                             loading: "lazy"
-                                        }, null, 8, _hoisted_44))
+                                        }, null, 8, _hoisted_46))
                                         : createCommentVNode("v-if", true),
                                     createBaseVNode("strong", null, toDisplayString(item.name), 1),
-                                    createBaseVNode("small", _hoisted_45, toDisplayString(item.author) + " · " + toDisplayString(item.license || '授权未提供'), 1),
+                                    createBaseVNode("small", _hoisted_47, toDisplayString(item.author) + " · " + toDisplayString(item.license || '授权未提供'), 1),
                                     createBaseVNode("button", {
                                         class: "btn sm secondary",
                                         disabled: Boolean(busy.value),
                                         onClick: ($event) => (importBlend(item.id))
-                                    }, "下载到工坊", 8, _hoisted_46),
+                                    }, "下载到工坊", 8, _hoisted_48),
                                     createBaseVNode("a", {
                                         href: item.url,
                                         target: "_blank",
                                         rel: "noopener"
-                                    }, "查看来源", 8, _hoisted_47)
+                                    }, "查看来源", 8, _hoisted_49)
                                 ]));
                             }), 128))
                         ]))
                         : createCommentVNode("v-if", true),
                     (searchItems.value.length)
-                        ? (openBlock(), createElementBlock("div", _hoisted_48, [
+                        ? (openBlock(), createElementBlock("div", _hoisted_50, [
                             createBaseVNode("button", {
                                 class: "btn sm ghost",
                                 disabled: searchPage.value <= 1 || Boolean(busy.value),
-                                onClick: _cache[25] || (_cache[25] = ($event) => { searchPage.value--; searchBlend(); })
-                            }, "上一页", 8, _hoisted_49),
+                                onClick: _cache[24] || (_cache[24] = ($event) => { searchPage.value--; searchBlend(); })
+                            }, "上一页", 8, _hoisted_51),
                             createBaseVNode("button", {
                                 class: "btn sm ghost",
                                 disabled: !searchNext.value || Boolean(busy.value),
-                                onClick: _cache[26] || (_cache[26] = ($event) => { searchPage.value++; searchBlend(); })
-                            }, "下一页", 8, _hoisted_50)
+                                onClick: _cache[25] || (_cache[25] = ($event) => { searchPage.value++; searchBlend(); })
+                            }, "下一页", 8, _hoisted_52)
                         ]))
                         : createCommentVNode("v-if", true),
                     (blendTasks.value.length)
-                        ? (openBlock(), createElementBlock("div", _hoisted_51, [
-                            _cache[56] || (_cache[56] = createBaseVNode("strong", null, "下载任务", -1)),
+                        ? (openBlock(), createElementBlock("div", _hoisted_53, [
+                            _cache[55] || (_cache[55] = createBaseVNode("strong", null, "下载任务", -1)),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(blendTasks.value, (t) => {
                                 return (openBlock(), createElementBlock("div", {
                                     key: t.task,
                                     class: "studio-task"
                                 }, [
                                     createBaseVNode("span", null, toDisplayString(t.name || t.asset_id), 1),
-                                    createBaseVNode("span", _hoisted_52, toDisplayString(t.state) + " " + toDisplayString(t.progress || 0) + "% " + toDisplayString(t.error || t.message || ''), 1),
+                                    createBaseVNode("span", _hoisted_54, toDisplayString(t.state) + " " + toDisplayString(t.progress || 0) + "% " + toDisplayString(t.error || t.message || ''), 1),
                                     (t.state === 'completed' && t.studio_task)
                                         ? (openBlock(), createElementBlock("button", {
                                             key: 0,
                                             class: "btn sm secondary",
                                             onClick: ($event) => (useBlend(t))
-                                        }, "载入模型并校正", 8, _hoisted_53))
+                                        }, "载入模型并校正", 8, _hoisted_55))
                                         : createCommentVNode("v-if", true),
                                     (t.state === 'completed')
                                         ? (openBlock(), createElementBlock("a", {
                                             key: 1,
                                             href: `/api/blendkit/source?task=${encodeURIComponent(t.task)}`
-                                        }, "下载原始文件", 8, _hoisted_54))
+                                        }, "下载原始文件", 8, _hoisted_56))
                                         : createCommentVNode("v-if", true)
                                 ]));
                             }), 128))

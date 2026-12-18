@@ -2327,6 +2327,53 @@ textarea {
 }
 
 
+/* ==================== STUDIO 3D FULLSCREEN WORKSPACE (LEFT 100VH + RIGHT PARAMS) ==================== */
+.studio-model-canvas {
+  width: 100%;
+  height: 400px;
+  background: #26313c;
+  border-radius: 8px;
+  display: block;
+}
+.studio-workspace:fullscreen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  width: 100vw;
+  height: 100vh;
+  padding: 16px;
+  background: #0D1117;
+  box-sizing: border-box;
+  margin-top: 0 !important;
+}
+.studio-workspace:fullscreen .studio-viewer-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.studio-workspace:fullscreen .studio-model-canvas {
+  flex: 1;
+  height: 100% !important;
+  min-height: 0;
+}
+.studio-workspace:fullscreen .studio-params-pane {
+  background: #161E29;
+  border: 1px solid #283442;
+  border-radius: 10px;
+  padding: 16px;
+  overflow-y: auto;
+  height: 100%;
+  box-sizing: border-box;
+}
+.studio-workspace:fullscreen .studio-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 0;
+}
+
+
 .studio-ingest[data-v-578e51f9] { display:flex; flex-direction:column; gap:14px; max-width:1200px;
 }
 .studio-fields[data-v-578e51f9] { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-top:14px;
