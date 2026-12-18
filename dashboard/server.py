@@ -1570,6 +1570,9 @@ def _resize_image_bytes(path, max_w):
     return raw, ctype
 
 
+_gnd_diag_lock = threading.Lock()
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1737,20 +1740,67 @@ class H(BaseHTTPRequestHandler):
                     cleaning = _mb.list_clean_tasks_for_summary()
                 except Exception:
                     cleaning = []
-                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip,
+                try:
+                    import clip_flow
+                    clip_jobs=clip_flow.queue_summary()
+                except Exception:
+                    clip_jobs=[]
+                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs,
                                         'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load()})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
         if u.path == "/api/v2/task_meta":
             return self._send(200, {"ok": True, "meta": _task_meta_load()})
+        if u.path == "/api/assets/distribution":
+            try:
+                from collections import Counter as _Counter
+                tsr = {"total": 0, "countries": {}, "shapes": {}, "lifecycle": {}}
+                try:
+                    for a in json.load(open(os.path.join(TOOLS_DIR, "asset_index.json"), encoding="utf-8")).get("assets", []):
+                        rel = str(a.get("path") or "")
+                        if not rel:
+                            continue
+                        tsr["total"] += 1
+                        cc = rel.split("/")[0] if "/" in rel else "unknown"
+                        tsr["countries"][cc] = tsr["countries"].get(cc, 0) + 1
+                        sh = str(a.get("shape") or "unknown")
+                        tsr["shapes"][sh] = tsr["shapes"].get(sh, 0) + 1
+                except Exception:
+                    pass
+                obj = {"total": 0, "motion": {}, "classes": {}, "wheel": 0, "gait": 0}
+                try:
+                    oi = json.load(open("/data/assets_global/OBJ_3D/asset_index_obj3d.json", encoding="utf-8"))
+                    for a in oi.get("assets", []):
+                        cls = a.get("true_class") or "unknown"
+                        obj["total"] += 1
+                        obj["classes"][cls] = obj["classes"].get(cls, 0) + 1
+                        mg = "static" if cls in ("drum", "fence", "gate", "pallet", "tire", "trashcan", "water_barrier", "cone") else "dynamic"
+                        obj["motion"][mg] = obj["motion"].get(mg, 0) + 1
+                        if a.get("wheel_count"):
+                            obj["wheel"] += 1
+                        if a.get("pose_cycle"):
+                            obj["gait"] += 1
+                except Exception:
+                    pass
+                gnd_total = len([x for x in os.listdir("/data/gnd_assets") if os.path.isdir(os.path.join("/data/gnd_assets", x))]) if os.path.isdir("/data/gnd_assets") else 0
+                lc = _Counter()
+                for rec in _asset_state_load().values():
+                    lc[rec.get("lifecycle") or "unrated"] += 1
+                return self._send(200, {"ok": True, "tsr": tsr, "obj": obj,
+                                        "gnd": {"total": gnd_total},
+                                        "lifecycle": dict(lc)})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/gnd/diagnostics":
             try:
                 job = (q.get("job") or [""])[0]
                 stem = (q.get("stem") or [""])[0]
                 layer = (q.get("layer") or ["real_depth"])[0]
-                if layer not in ("real_depth", "sim_depth"):
+                if layer not in ("real_depth", "sim_depth", "alpha", "foreground", "occlusion",
+                                  "lidar_bev", "lidar_image", "occupancy", "drivable"):
                     return self._send(400, {"ok": False, "error": "invalid layer"})
-                if not re.fullmatch(r"[A-Za-z0-9_.-]+", job or "") or not re.fullmatch(r"[A-Za-z0-9_.-]+", stem or ""):
+                if job in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", job or "") or not re.fullmatch(r"[A-Za-z0-9_.-]+", stem or ""):
                     return self._send(400, {"ok": False, "error": "invalid job/stem"})
                 jd = ""
                 for root in ("/data/render_hybrid", "/data/render", "/data/render/tsr_v3_10"):
@@ -1763,15 +1813,20 @@ class H(BaseHTTPRequestHandler):
                         break
                 if not jd:
                     return self._send(404, {"ok": False, "error": "GND 任务目录不存在"})
+                if layer == "alpha" and os.path.isfile(os.path.join(jd, "synthetic_masks", stem + ".png")):
+                    with open(os.path.join(jd, "synthetic_masks", stem + ".png"), "rb") as f:
+                        return self._send(200, f.read(), "image/png")
                 out_real = os.path.join(jd, "gnd_diagnostics", stem + "_real_depth.png")
                 out = os.path.join(jd, "gnd_diagnostics", stem + "_" + layer + ".png")
-                if not os.path.isfile(out_real) or not os.path.isfile(out):
-                    proc = subprocess.run([ALGO_PYTHON, os.path.join(TOOLS_DIR, "gnd_diagnostic.py"),
-                                           jd, stem, out_real], capture_output=True, text=True, timeout=120,
-                                          env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
-                    if not os.path.isfile(out):
-                        msg = (proc.stdout or proc.stderr or "生成失败")[-500:]
-                        return self._send(500, {"ok": False, "error": msg})
+                if not os.path.isfile(out):
+                    with _gnd_diag_lock:
+                        if not os.path.isfile(out):
+                            proc = subprocess.run([ALGO_PYTHON, os.path.join(TOOLS_DIR, "gnd_diagnostic.py"),
+                                                   jd, stem, out_real], capture_output=True, text=True, timeout=120,
+                                                  env=dict(os.environ, PYTHONPATH=TOOLS_DIR, OPENBLAS_NUM_THREADS="1"))
+                            if not os.path.isfile(out):
+                                msg = (proc.stdout or proc.stderr or "生成失败")[-500:]
+                                return self._send(500, {"ok": False, "error": msg})
                 with open(out, "rb") as f:
                     data = f.read()
                 return self._send(200, data, "image/png")
@@ -1903,10 +1958,122 @@ class H(BaseHTTPRequestHandler):
                     "occlusion": False,
                     "xml": has_xml,
                 }
+                if mod == "GND":
+                    diag = os.path.join(dp, "gnd_diagnostics")
+                    names = set(os.listdir(diag)) if os.path.isdir(diag) else set()
+                    layers.update(
+                        mask=has_mask or os.path.isdir(os.path.join(dp, "synthetic_masks")),
+                        depth=any(n.endswith("_depth.png") for n in names),
+                        bev=any(n.endswith("_lidar_bev.png") for n in names),
+                        lidar=any(n.endswith(("_lidar_image.png", "_real_depth.png")) for n in names),
+                        occlusion=any(n.endswith("_occlusion.png") for n in names),
+                    )
                 return self._send(200, {
                     "ok": True, "job": job, "module": mod, "dir": dp,
                     "total": total_all, "count": len(items), "offset": offset,
                     "layers": layers, "review_counts": rc, "meta": sm, "items": items,
+                })
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/warehouse/sim_stats":
+            try:
+                qs = parse_qs(u.query)
+                want_country = (qs.get("country", [""])[0] or "").strip().upper()
+                total_jobs = 0
+                total_frames = 0
+                total_targets = 0
+                targets_planned = 0
+                targets_actual = 0
+                quota_gap = 0
+                country_map = {}
+                module_map = {}
+                class_map = {}
+                cat_map = {}
+
+                def _tsr_cat(cls_name):
+                    low = str(cls_name or "").lower()
+                    if "speed_limit" in low or "speed" in low:
+                        return "限速类"
+                    if "warning" in low or "warn" in low:
+                        return "警告类"
+                    if "prohibition" in low or "no_" in low or "forbid" in low:
+                        return "禁令类"
+                    if "mandatory" in low or "indication" in low or "guide" in low or "info" in low:
+                        return "指示类"
+                    return "其他标牌"
+
+                if os.path.isdir(TSR_OUT_DIR):
+                    for name in os.listdir(TSR_OUT_DIR):
+                        dp = os.path.join(TSR_OUT_DIR, name)
+                        if not os.path.isdir(dp):
+                            continue
+                        ds_path = os.path.join(dp, "distribution_stats.json")
+                        sm_path = os.path.join(dp, "summary.json")
+                        meta = {}
+                        for pth in (ds_path, sm_path):
+                            if os.path.isfile(pth):
+                                try:
+                                    meta = json.load(open(pth, "r", encoding="utf-8"))
+                                    break
+                                except Exception:
+                                    pass
+                        if not meta:
+                            continue
+                        cc = str(meta.get("country") or "").strip().upper() or "未知"
+                        mod = str(meta.get("module") or "TSR").strip().upper()
+                        fr = int(meta.get("frames") or 0)
+                        tg = int(meta.get("targets_actual") or meta.get("targets") or 0)
+                        pl = int(meta.get("targets_planned") or 0)
+                        gp = int(meta.get("quota_gap") or 0)
+
+                        # Always collect available countries for filter pills
+                        c_entry = country_map.setdefault(cc, {"name": cc, "jobs": 0, "frames": 0, "targets": 0})
+                        c_entry["jobs"] += 1
+                        c_entry["frames"] += fr
+                        c_entry["targets"] += tg
+
+                        if want_country and cc != want_country:
+                            continue
+
+                        total_jobs += 1
+                        total_frames += fr
+                        total_targets += tg
+                        targets_planned += pl
+                        targets_actual += tg if pl else 0
+                        quota_gap += gp
+
+                        m_entry = module_map.setdefault(mod, {"name": mod, "jobs": 0, "frames": 0, "targets": 0})
+                        m_entry["jobs"] += 1
+                        m_entry["frames"] += fr
+                        m_entry["targets"] += tg
+
+                        by_cls = meta.get("by_class") or {}
+                        if isinstance(by_cls, dict):
+                            for cname, cnt in by_cls.items():
+                                cval = int(cnt or 0)
+                                if cval <= 0:
+                                    continue
+                                class_map[cname] = class_map.get(cname, 0) + cval
+                                cat = _tsr_cat(cname)
+                                cat_map[cat] = cat_map.get(cat, 0) + cval
+
+                countries_list = sorted(country_map.values(), key=lambda x: (-x["targets"], -x["frames"]))
+                modules_list = sorted(module_map.values(), key=lambda x: (-x["jobs"], -x["frames"]))
+                tsr_classes = [{"name": k, "count": v} for k, v in sorted(class_map.items(), key=lambda kv: -kv[1])]
+                tsr_categories = [{"name": k, "count": v} for k, v in sorted(cat_map.items(), key=lambda kv: -kv[1])]
+                return self._send(200, {
+                    "ok": True,
+                    "country": want_country,
+                    "total_jobs": total_jobs,
+                    "total_frames": total_frames,
+                    "total_targets": total_targets,
+                    "targets_planned": targets_planned,
+                    "targets_actual": targets_actual,
+                    "quota_gap": quota_gap,
+                    "countries": countries_list,
+                    "modules": modules_list,
+                    "tsr_classes": tsr_classes,
+                    "tsr_categories": tsr_categories,
                 })
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
@@ -2164,6 +2331,24 @@ class H(BaseHTTPRequestHandler):
                                         "country": country, "dir_name": os.path.basename(rp)})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path in ("/api/clip-flow", "/api/clip-flow/frame"):
+            try:
+                import clip_flow
+                params = {k: v[0] for k,v in q.items()}
+                if u.path.endswith("/frame"):
+                    _sz = (720, 405) if params.get("play") == "1" else None
+                    data = clip_flow.thumbnail(params["id"],int(params.get("frame",-1)), _sz)
+                    self.send_response(200)
+                    self.send_header("Content-Type","image/jpeg")
+                    self.send_header("Cache-Control","private, max-age=300")
+                    self.send_header("Content-Length",str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                return self._send(200,clip_flow.browse(params))
+            except (ConnectionResetError, BrokenPipeError):
+                return
+            except Exception as exc:
+                return self._send(400,{"ok":False,"error":str(exc)[:200]})
         if u.path == "/api/mining/projects":
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
@@ -7137,6 +7322,12 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
+        if u.path == "/api/clip-flow":
+            try:
+                import clip_flow
+                return self._send(200,clip_flow.act(p))
+            except Exception as exc:
+                return self._send(400,{"ok":False,"error":str(exc)[:200]})
         if u.path == "/api/mining/clean":
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
@@ -7349,6 +7540,61 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:400]})
 
+        if u.path == "/api/raw/register_project":
+            try:
+                import re as _re
+                body = p or {}
+                raw = normalize_net_path(str(body.get("path") or "").strip())
+                real = os.path.realpath(raw) if raw else ""
+                if not (real == "/mnt" or real.startswith("/mnt/") or real == "/data" or real.startswith("/data/")):
+                    return self._send(400, {"ok": False, "error": "仅支持 /mnt 或 /data 下的原始数据目录"})
+                if not os.path.isdir(real):
+                    return self._send(400, {"ok": False, "error": "原始数据目录不存在"})
+                project = str(body.get("project") or os.path.basename(real.rstrip("/")) or "RAW").strip()
+                safe = _re.sub(r"[^A-Za-z0-9_\-\u4e00-\u9fff]", "_", project)[:80] or "RAW"
+                store = os.path.join("/opt/ad_mining/index_store", safe)
+                os.makedirs(store, exist_ok=True)
+                status_dir = "/data/avsynth/state/raw_registry"
+                os.makedirs(status_dir, exist_ok=True)
+                status_path = os.path.join(status_dir, safe + ".json")
+                json.dump({"project": safe, "state": "syncing", "root": real, "updated": time.time()},
+                          open(status_path, "w", encoding="utf-8"), ensure_ascii=False)
+
+                def _register_bg():
+                    try:
+                        # Reuse the mature ad_mining import pipeline directly:
+                        # raw scan -> 入库/切片 -> 连续帧 Clip 构建 -> 自动判定/标签.
+                        code = ("import os,sys; sys.path.insert(0,'/opt/ad_mining'); "
+                                "os.chdir('/opt/ad_mining'); "
+                                "from app import background_full_pipeline_worker; "
+                                "background_full_pipeline_worker(sys.argv[1], sys.argv[2])")
+                        reg = subprocess.run([ALGO_PYTHON, "-c", code, safe, real],
+                                             capture_output=True, text=True, timeout=7200,
+                                             env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
+                        if reg.returncode != 0:
+                            raise RuntimeError((reg.stderr or reg.stdout or "ad_mining 导入失败")[-500:])
+                        import clip_flow
+                        clip_flow.sync()
+                        with clip_flow.db() as _cc:
+                            _n = _cc.execute("SELECT count(*) FROM clips WHERE project=? AND active=1", (safe,)).fetchone()[0]
+                        json.dump({"project": safe, "state": "pending", "root": real,
+                                   "clips": int(_n), "windowing": "ad_mining.full_pipeline", "zero_copy": True,
+                                   "updated": time.time()}, open(status_path, "w", encoding="utf-8"), ensure_ascii=False)
+                    except Exception as exc:
+                        try:
+                            json.dump({"project": safe, "state": "failed", "root": real,
+                                       "error": str(exc)[:400], "updated": time.time()},
+                                      open(status_path, "w", encoding="utf-8"), ensure_ascii=False)
+                        except Exception:
+                            pass
+
+                import threading
+                threading.Thread(target=_register_bg, daemon=True).start()
+                return self._send(200, {"ok": True, "project": safe, "state": "syncing",
+                                        "zero_copy": True, "message": "后台登记与同步中，完成后在 Clip 分布中确认并批量判定"})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/tsr/walk":
             try:
                 import clip_task_api as _tc
@@ -7440,6 +7686,10 @@ def main():
         threading.Thread(target=auto_loop, daemon=True).start()
         log_auto("后台自动化已启用：显卡记录=%s，渲染结束自动处理=%s（轮询 %ds）"
                  % (AUTO_GPU_WATCH, AUTO_POST, int(AUTO_POLL_SEC)))
+    if TOOLS_DIR not in sys.path:
+        sys.path.append(TOOLS_DIR)
+    import clip_flow
+    clip_flow.startup()
     srv = ThreadingHTTPServer(("0.0.0.0", port), H)
     print("[panel] http://0.0.0.0:%d  (Ctrl-C 停)" % port)
     srv.serve_forever()

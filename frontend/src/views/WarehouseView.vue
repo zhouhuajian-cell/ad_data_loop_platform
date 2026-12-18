@@ -4,36 +4,31 @@ import { useRoute, useRouter } from "vue-router";
 import { useUiStore } from "../stores/ui";
 import SvgIcon from "../components/SvgIcon.vue";
 import ClipFlow from "./ClipFlow.vue";
-import PieChart from "../components/PieChart.vue";
 
 const route = useRoute();
 const router = useRouter();
 const ui = useUiStore();
 
-const tab = ref<"dashboard" | "datasets" | "clips" | "tar">("dashboard");
+const tab = ref<"real" | "sim" | "datasets" | "clips">("real");
 const loading = ref(false);
 const error = ref("");
 
-// Core warehouse data (100% real aggregated sources, zero sampling)
-const datasets = ref<any[]>([]);
-const records = ref<any[]>([]);
-const assets = ref<any>(null);
+// Real data state (Mining + Clip 9-dim)
 const miningTotalFrames = ref(0);
 const miningProjectCount = ref(0);
 const cleanPoolsCount = ref(0);
 const cleanPoolsFrames = ref(0);
 
-// Real Clip 9-dimension aggregated tag distributions by project/country
 const CLIP_DIMS = [
-  { key: "time", label: "时段 / 光照", color: "linear-gradient(90deg,#f59e0b,#fbbf24)" },
-  { key: "weather", label: "天气", color: "linear-gradient(90deg,#3b82f6,#60a5fa)" },
-  { key: "scene", label: "道路场景", color: "linear-gradient(90deg,#06b6d4,#38bdf8)" },
-  { key: "traffic_sign", label: "交通标志", color: "linear-gradient(90deg,#10b981,#34d399)" },
-  { key: "objects", label: "交通参与者", color: "linear-gradient(90deg,#a855f7,#c084fc)" },
-  { key: "road_shape", label: "道路形态", color: "linear-gradient(90deg,#6366f1,#818cf8)" },
-  { key: "road_surface", label: "路面状况", color: "linear-gradient(90deg,#ec4899,#f472b6)" },
-  { key: "junction", label: "路口形态", color: "linear-gradient(90deg,#14b8a6,#2dd4bf)" },
-  { key: "events", label: "交通事件", color: "linear-gradient(90deg,#f97316,#fb923c)" },
+  { key: "time", label: "时段 / 光照" },
+  { key: "weather", label: "天气" },
+  { key: "scene", label: "道路场景" },
+  { key: "traffic_sign", label: "交通标志" },
+  { key: "objects", label: "交通参与者" },
+  { key: "road_shape", label: "道路形态" },
+  { key: "road_surface", label: "路面状况" },
+  { key: "junction", label: "路口形态" },
+  { key: "events", label: "交通事件" },
 ] as const;
 
 const clipProjects = ref<any[]>([]);
@@ -41,6 +36,13 @@ const clipProject = ref("");
 const clipTotal = ref(0);
 const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
 const clipLoading = ref(false);
+
+// Simulation data state (TSR classes, quota, country, OBJ classes)
+const simCountry = ref("");
+const simStats = ref<any>(null);
+const simLoading = ref(false);
+const assets = ref<any>(null);
+const datasets = ref<any[]>([]);
 
 // Dataset table filters & export (aligned with TaskCenterView)
 const query = ref("");
@@ -82,50 +84,48 @@ function cleanFacets(list: { val: string; n: number }[], limit = 6) {
 
 const clip9Cards = computed(() =>
   CLIP_DIMS.map((d) => {
-    const raw = clipDimMap.value[d.key] || [];
-    const bars = cleanFacets(raw, 6);
+    const bars = cleanFacets(clipDimMap.value[d.key] || [], 6);
     const donut = makeConicDonut(bars.map((x) => ({ name: x.name, count: x.count })));
     return { ...d, bars, donut };
   }),
 );
 
-const tsrCountryDonut = computed(() => makeConicDonut(tsrTopCountries.value.slice(0, 6)));
-const objClassDonut = computed(() => makeConicDonut(objTopClasses.value.slice(0, 6)));
-
-// 5. TSR Shape Donut (real aggregated from assets.tsr.shapes)
-const tsrShapeDonut = computed(() => {
-  const shapes = assets.value?.tsr?.shapes || {};
-  const items = Object.entries(shapes)
-    .map(([name, count]) => ({ name, count: Number(count || 0) }))
-    .filter((x) => x.count > 0)
-    .sort((a, b) => b.count - a.count);
-  return makeConicDonut(items);
+// Simulation computed charts
+const simQuotaRate = computed(() => {
+  const p = Number(simStats.value?.targets_planned || 0);
+  const a = Number(simStats.value?.targets_actual || 0);
+  if (!p) return "—";
+  return `${Math.min(100, (a / p) * 100).toFixed(1)}%`;
 });
 
-// 6. TSR Country Top-8 Bars (real aggregated from assets.tsr.countries)
-const tsrCountryCount = computed(() => Object.keys(assets.value?.tsr?.countries || {}).length);
-const tsrTopCountries = computed(() => {
-  const c = assets.value?.tsr?.countries || {};
-  const list = Object.entries(c)
-    .map(([name, count]) => ({ name, count: Number(count || 0) }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 8);
-  const max = Math.max(1, ...list.map((x) => x.count));
-  return list.map((x) => ({ ...x, pct: Math.round((x.count / max) * 100) }));
-});
+const simTsrCatDonut = computed(() =>
+  makeConicDonut((simStats.value?.tsr_categories || []).map((x: any) => ({ name: x.name, count: Number(x.count || 0) }))),
+);
 
-// 7. OBJ Class Top-8 Bars (real aggregated from assets.obj.classes)
-const objTopClasses = computed(() => {
+const simCountryDonut = computed(() =>
+  makeConicDonut(
+    (simStats.value?.countries || [])
+      .slice(0, 6)
+      .map((x: any) => ({ name: x.name, count: Number(x.targets || x.frames || 0) })),
+  ),
+);
+
+const objClassDonut = computed(() => {
   const c = assets.value?.obj?.classes || {};
   const list = Object.entries(c)
     .map(([name, count]) => ({ name, count: Number(count || 0) }))
     .sort((a, b) => b.count - a.count)
-    .slice(0, 8);
+    .slice(0, 6);
+  return makeConicDonut(list);
+});
+
+const simTsrClasses = computed(() => {
+  const list: { name: string; count: number }[] = (simStats.value?.tsr_classes || []).slice(0, 24);
   const max = Math.max(1, ...list.map((x) => x.count));
   return list.map((x) => ({ ...x, pct: Math.round((x.count / max) * 100) }));
 });
 
-// Dataset aggregations
+// Dataset table filters
 const datasetsFiltered = computed(() =>
   datasets.value.filter((d: any) => {
     const mod = String(d.module || "TSR").toUpperCase();
@@ -142,31 +142,11 @@ const allFilteredSelected = computed(
   () => datasetsFiltered.value.length > 0 && datasetsFiltered.value.every((d: any) => selectedJobs.value[d.job]),
 );
 const countries = computed(() => [...new Set(datasets.value.map((d: any) => d.country).filter(Boolean))]);
-const totalDatasetFrames = computed(() => datasets.value.reduce((s: number, d: any) => s + Number(d.frames || 0), 0));
-const totalDatasetTargets = computed(() => datasets.value.reduce((s: number, d: any) => s + Number(d.targets || 0), 0));
-const distTarType = computed(() => countBy(records.value, (r: any) => r.mode || r.type || r.module || "其他"));
-const distTarCountry = computed(() => countBy(records.value, (r: any) => r.country || countryOf(r.job) || "未知"));
-const distTarState = computed(() => countBy(records.value, (r: any) => r.status || "done"));
 
 function fmtCompact(n: number) {
   if (!n) return "0";
   if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
   return n.toLocaleString();
-}
-
-function countBy(list: any[], fn: (x: any) => string) {
-  const m: Record<string, number> = {};
-  for (const x of list) {
-    const k = String(fn(x) || "未知");
-    m[k] = (m[k] || 0) + 1;
-  }
-  return Object.entries(m)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => ({ name, count }));
-}
-
-function countryOf(job: string) {
-  return datasets.value.find((d: any) => d.job === job)?.country || "";
 }
 
 function fmtTime(v: any) {
@@ -177,14 +157,6 @@ function fmtTime(v: any) {
     return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
   return String(v);
-}
-
-function fmtSize(n: any) {
-  const v = Number(n || 0);
-  if (!v) return "—";
-  if (v < 1024) return `${v} B`;
-  if (v < 1048576) return `${(v / 1024).toFixed(1)} KB`;
-  return `${(v / 1048576).toFixed(1)} MB`;
 }
 
 function qualityLabel(s?: string) {
@@ -227,8 +199,6 @@ async function exportDatasets(list: any[]) {
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "导出失败");
     ui.toast(`导出完成：${d.succeeded ?? jobs.length}/${d.total ?? jobs.length} → ${d.win || d.path || target}`, "success");
-    const er = await fetch("/api/delivery/export_records");
-    if (er.ok) records.value = (await er.json()).records || [];
   } catch (e: any) {
     ui.toast(String(e?.message || e || "导出失败"), "error");
   } finally {
@@ -257,33 +227,36 @@ async function loadClipDims() {
   }
 }
 
+async function loadSimStats() {
+  simLoading.value = true;
+  try {
+    const q = simCountry.value ? `?country=${encodeURIComponent(simCountry.value)}` : "";
+    const r = await fetch(`/api/warehouse/sim_stats${q}`);
+    if (r.ok) simStats.value = await r.json();
+  } finally {
+    simLoading.value = false;
+  }
+}
+
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [dr, er, ar, mr, pr] = await Promise.all([
+    const [dr, ar, mr, pr] = await Promise.all([
       fetch("/api/delivery/datasets"),
-      fetch("/api/delivery/export_records"),
       fetch("/api/assets/distribution"),
       fetch("/api/mining/projects"),
       fetch("/api/mining/pools"),
     ]);
-    const [dd, ed, ad, md, pd] = await Promise.all([
-      dr.json(),
-      er.json(),
-      ar.json(),
-      mr.json(),
-      pr.json(),
-    ]);
+    const [dd, ad, md, pd] = await Promise.all([dr.json(), ar.json(), mr.json(), pr.json()]);
     datasets.value = dd.datasets || [];
-    records.value = ed.records || [];
     assets.value = ad;
     miningTotalFrames.value = Number(md.total_assets || 0);
     miningProjectCount.value = (md.projects || []).length;
     const pools = pd.pools || [];
     cleanPoolsCount.value = pools.length;
     cleanPoolsFrames.value = pools.reduce((s: number, p: any) => s + Number(p.frame_count || 0), 0);
-    await loadClipDims();
+    await Promise.all([loadClipDims(), loadSimStats()]);
   } catch (e: any) {
     error.value = e?.message || String(e);
   } finally {
@@ -293,20 +266,23 @@ async function load() {
 
 onMounted(() => {
   const qt = String(route.query.tab || "");
-  if (qt === "datasets" || qt === "clips" || qt === "tar" || qt === "dashboard") tab.value = qt;
+  if (qt === "sim" || qt === "datasets" || qt === "clips" || qt === "real") tab.value = qt;
   load();
 });
 </script>
 
 <template>
   <div class="page">
-    <!-- 统一高级顶栏 -->
+    <!-- 统一顶栏：真实与仿真彻底分开，已移除 Tar 交付包 -->
     <div class="page-head">
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
         <h1>数据仓库</h1>
         <div class="tabs">
-          <button type="button" :class="{ active: tab === 'dashboard' }" @click="tab = 'dashboard'">
-            总览仪表盘
+          <button type="button" :class="{ active: tab === 'real' }" @click="tab = 'real'">
+            真实数据分布
+          </button>
+          <button type="button" :class="{ active: tab === 'sim' }" @click="tab = 'sim'">
+            仿真数据分布
           </button>
           <button type="button" :class="{ active: tab === 'datasets' }" @click="tab = 'datasets'">
             数据集管理 <small>{{ datasets.length }}</small>
@@ -314,22 +290,9 @@ onMounted(() => {
           <button type="button" :class="{ active: tab === 'clips' }" @click="tab = 'clips'">
             Clip 分布与判定
           </button>
-          <button type="button" :class="{ active: tab === 'tar' }" @click="tab = 'tar'">
-            Tar 交付包 <small>{{ records.length }}</small>
-          </button>
         </div>
       </div>
       <div class="head-actions">
-        <select
-          v-if="tab === 'dashboard' && clipProjects.length"
-          v-model="clipProject"
-          style="height:32px;font-size:12px"
-          @change="loadClipDims"
-        >
-          <option v-for="p in clipProjects" :key="p.project" :value="p.project">
-            Clip 项目：{{ p.project }}
-          </option>
-        </select>
         <button type="button" class="btn secondary" :disabled="loading" @click="load">
           <SvgIcon name="refresh" :size="14" />
           <span>{{ loading ? "同步中…" : "刷新" }}</span>
@@ -342,40 +305,34 @@ onMounted(() => {
       <span>{{ error }}</span>
     </div>
 
-    <!-- ==================== TAB 1: 总览仪表盘（全量真实数据可视化） ==================== -->
-    <template v-if="tab === 'dashboard'">
-      <!-- 5-KPI 核心指标 -->
-      <div class="wh-kpi-grid">
+    <!-- ==================== TAB 1: 真实数据分布（Clip 9 维环形饼图） ==================== -->
+    <template v-if="tab === 'real'">
+      <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="wh-kpi blue">
-          <span class="wh-kpi-lbl">原始采集库</span>
+          <span class="wh-kpi-lbl">原始采集总量</span>
           <strong class="wh-kpi-val">{{ fmtCompact(miningTotalFrames) }}</strong>
-          <span class="wh-kpi-sub">{{ miningProjectCount }} 项目</span>
+          <span class="wh-kpi-sub">{{ miningProjectCount }} 个区域项目</span>
         </div>
         <div class="wh-kpi cyan">
-          <span class="wh-kpi-lbl">Clip 全量库</span>
+          <span class="wh-kpi-lbl">当前项目 Clip</span>
           <strong class="wh-kpi-val">{{ clipTotal.toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ clipProject || "—" }} · {{ clipProjects.length }} 项目</span>
+          <span class="wh-kpi-sub">{{ clipProject || "—" }}</span>
         </div>
         <div class="wh-kpi emerald">
-          <span class="wh-kpi-lbl">TSR 标牌库</span>
-          <strong class="wh-kpi-val">{{ Number(assets?.tsr?.total || 0).toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ tsrCountryCount }} 国家 · OBJ {{ assets?.obj?.total || 0 }} · GND {{ assets?.gnd?.total || 0 }}</span>
+          <span class="wh-kpi-lbl">清洗池交付</span>
+          <strong class="wh-kpi-val">{{ cleanPoolsFrames.toLocaleString() }}</strong>
+          <span class="wh-kpi-sub">{{ cleanPoolsCount }} 个清洗池</span>
         </div>
         <div class="wh-kpi purple">
-          <span class="wh-kpi-lbl">仿真数据集</span>
-          <strong class="wh-kpi-val">{{ datasets.length }}</strong>
-          <span class="wh-kpi-sub">{{ totalDatasetFrames.toLocaleString() }} 帧 · {{ totalDatasetTargets.toLocaleString() }} 目标</span>
-        </div>
-        <div class="wh-kpi amber">
-          <span class="wh-kpi-lbl">清洗池 & Tar</span>
-          <strong class="wh-kpi-val">{{ cleanPoolsFrames.toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ cleanPoolsCount }} 池 · {{ records.length }} Tar 包</span>
+          <span class="wh-kpi-lbl">已接入 Clip 项目</span>
+          <strong class="wh-kpi-val">{{ clipProjects.length }}</strong>
+          <span class="wh-kpi-sub">9 维全量标签汇总</span>
         </div>
       </div>
 
-      <!-- 按项目 / 国家切换 9 维真实分布 -->
+      <!-- 规整的项目筛选条 -->
       <div class="wh-proj-strip">
-        <span class="muted" style="font-size:12px;font-weight:600">Clip 9 维真实分布 · 项目 / 国家：</span>
+        <span class="wh-strip-lbl">项目 / 区域</span>
         <div class="seg-tabs">
           <button
             v-for="p in clipProjects"
@@ -388,11 +345,11 @@ onMounted(() => {
           </button>
         </div>
         <span class="muted mono" style="margin-left:auto;font-size:12px">
-          {{ clipLoading ? "汇总中…" : `${clipTotal.toLocaleString()} 段 Clip` }}
+          {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段` }}
         </span>
       </div>
 
-      <!-- 3x3 Clip 9 维环形饼图矩阵 -->
+      <!-- 3x3 Clip 9 维环形饼图 -->
       <div class="wh-charts-grid">
         <section v-for="card in clip9Cards" :key="card.key" class="panel wh-card">
           <div class="wh-sec-head">
@@ -417,23 +374,96 @@ onMounted(() => {
           <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无标签</div>
         </section>
       </div>
+    </template>
 
-      <!-- 资产库全量饼图：TSR 形状 / TSR 国家 / OBJ 类别 -->
+    <!-- ==================== TAB 2: 仿真数据分布（TSR 具体标牌种类 + 配额 + 国家） ==================== -->
+    <template v-else-if="tab === 'sim'">
+      <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="wh-kpi blue">
+          <span class="wh-kpi-lbl">仿真数据集</span>
+          <strong class="wh-kpi-val">{{ (simStats?.total_jobs || 0).toLocaleString() }}</strong>
+          <span class="wh-kpi-sub">{{ simCountry || "全部国家" }}</span>
+        </div>
+        <div class="wh-kpi cyan">
+          <span class="wh-kpi-lbl">仿真总帧数</span>
+          <strong class="wh-kpi-val">{{ (simStats?.total_frames || 0).toLocaleString() }}</strong>
+          <span class="wh-kpi-sub">TSR / OBJ / GND</span>
+        </div>
+        <div class="wh-kpi emerald">
+          <span class="wh-kpi-lbl">仿真目标总数</span>
+          <strong class="wh-kpi-val">{{ (simStats?.total_targets || 0).toLocaleString() }}</strong>
+          <span class="wh-kpi-sub">{{ (simStats?.tsr_classes || []).length }} 种 TSR 标牌</span>
+        </div>
+        <div class="wh-kpi amber">
+          <span class="wh-kpi-lbl">配额达成率</span>
+          <strong class="wh-kpi-val">{{ simQuotaRate }}</strong>
+          <span class="wh-kpi-sub">
+            实产 {{ (simStats?.targets_actual || 0).toLocaleString() }} / 计划 {{ (simStats?.targets_planned || 0).toLocaleString() }}
+          </span>
+        </div>
+      </div>
+
+      <!-- 按国家筛选条 -->
+      <div class="wh-proj-strip">
+        <span class="wh-strip-lbl">国家筛选</span>
+        <div class="seg-tabs">
+          <button type="button" :class="{ active: simCountry === '' }" @click="simCountry = ''; loadSimStats()">
+            全部国家
+          </button>
+          <button
+            v-for="c in (simStats?.countries || []).slice(0, 12)"
+            :key="c.name"
+            type="button"
+            :class="{ active: simCountry === c.name }"
+            @click="simCountry = c.name; loadSimStats()"
+          >
+            {{ c.name }} <small>{{ c.jobs }}</small>
+          </button>
+        </div>
+        <span class="muted mono" style="margin-left:auto;font-size:12px">
+          {{ simLoading ? "汇总中…" : `${(simStats?.countries || []).length} 国` }}
+        </span>
+      </div>
+
+      <!-- 3 张仿真核心环形饼图 -->
       <div class="wh-charts-grid">
         <section class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>TSR 标牌形状饼图</strong>
-            <span class="muted mono">{{ Number(assets?.tsr?.total || 0).toLocaleString() }}</span>
+            <strong>TSR 标牌大类分布</strong>
+            <span class="muted mono">{{ simTsrCatDonut.total.toLocaleString() }}</span>
           </div>
-          <div class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: tsrShapeDonut.bg }">
+          <div v-if="simTsrCatDonut.legend.length" class="wh-donut-body">
+            <div class="wh-conic-lg" :style="{ background: simTsrCatDonut.bg }">
               <div class="wh-conic-hole">
-                <b>{{ tsrShapeDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ tsrShapeDonut.legend[0]?.name || "—" }}</span>
+                <b>{{ simTsrCatDonut.legend[0]?.pct ?? 0 }}%</b>
+                <span>{{ simTsrCatDonut.legend[0]?.name || "—" }}</span>
               </div>
             </div>
             <div class="wh-leg-col">
-              <div v-for="x in tsrShapeDonut.legend" :key="x.name" class="wh-leg-row">
+              <div v-for="x in simTsrCatDonut.legend" :key="x.name" class="wh-leg-row">
+                <i :style="{ background: x.color }"></i>
+                <span>{{ x.name }}</span>
+                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
+              </div>
+            </div>
+          </div>
+          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无配额记录</div>
+        </section>
+
+        <section class="panel wh-card">
+          <div class="wh-sec-head">
+            <strong>仿真国家产出分布</strong>
+            <span class="muted mono">{{ (simStats?.countries || []).length }} 国</span>
+          </div>
+          <div v-if="simCountryDonut.legend.length" class="wh-donut-body">
+            <div class="wh-conic-lg" :style="{ background: simCountryDonut.bg }">
+              <div class="wh-conic-hole">
+                <b>{{ simCountryDonut.legend[0]?.pct ?? 0 }}%</b>
+                <span>{{ simCountryDonut.legend[0]?.name || "—" }}</span>
+              </div>
+            </div>
+            <div class="wh-leg-col">
+              <div v-for="x in simCountryDonut.legend" :key="x.name" class="wh-leg-row">
                 <i :style="{ background: x.color }"></i>
                 <span>{{ x.name }}</span>
                 <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
@@ -444,32 +474,10 @@ onMounted(() => {
 
         <section class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>TSR 国家分布饼图</strong>
-            <span class="muted">{{ tsrCountryCount }} 国</span>
-          </div>
-          <div class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: tsrCountryDonut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ tsrCountryDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ tsrCountryDonut.legend[0]?.name || "—" }}</span>
-              </div>
-            </div>
-            <div class="wh-leg-col">
-              <div v-for="x in tsrCountryDonut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>OBJ 障碍物类别饼图</strong>
+            <strong>OBJ 障碍物资产类别</strong>
             <span class="muted mono">{{ assets?.obj?.total || 0 }} 个</span>
           </div>
-          <div class="wh-donut-body">
+          <div v-if="objClassDonut.legend.length" class="wh-donut-body">
             <div class="wh-conic-lg" :style="{ background: objClassDonut.bg }">
               <div class="wh-conic-hole">
                 <b>{{ objClassDonut.legend[0]?.pct ?? 0 }}%</b>
@@ -486,9 +494,27 @@ onMounted(() => {
           </div>
         </section>
       </div>
+
+      <!-- TSR 具体标牌种类与配额产出明细 -->
+      <section class="panel wh-card">
+        <div class="wh-sec-head">
+          <strong>TSR 具体标牌种类配额产出（Top 24）</strong>
+          <span class="muted mono">共 {{ (simStats?.tsr_classes || []).length }} 种标牌</span>
+        </div>
+        <div v-if="simTsrClasses.length" class="wh-cls-grid">
+          <div v-for="c in simTsrClasses" :key="c.name" class="wh-cls-item">
+            <div class="wh-cls-top">
+              <span class="mono" :title="c.name">{{ c.name }}</span>
+              <b>{{ c.count.toLocaleString() }}</b>
+            </div>
+            <div class="wh-hbar-track"><i :style="{ width: c.pct + '%' }" /></div>
+          </div>
+        </div>
+        <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">当前筛选下暂无 TSR 种类配额记录</div>
+      </section>
     </template>
 
-    <!-- ==================== TAB 2: 数据集管理（与任务中心 100% 统一） ==================== -->
+    <!-- ==================== TAB 3: 数据集管理（与任务中心 100% 统一） ==================== -->
     <template v-else-if="tab === 'datasets'">
       <div class="filter-bar">
         <div class="seg-tabs">
@@ -615,69 +641,9 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- ==================== TAB 3: Clip 分布与判定 ==================== -->
-    <template v-else-if="tab === 'clips'">
-      <ClipFlow />
-    </template>
-
-    <!-- ==================== TAB 4: Tar 交付包 ==================== -->
+    <!-- ==================== TAB 4: Clip 分布与判定 ==================== -->
     <template v-else>
-      <div class="wh-charts-grid">
-        <section class="panel wh-card">
-          <div class="wh-sec-head"><strong>按导出类型</strong><span class="muted">{{ records.length }} 包</span></div>
-          <PieChart :items="distTarType" />
-        </section>
-        <section class="panel wh-card">
-          <div class="wh-sec-head"><strong>按国家 / 区域</strong></div>
-          <PieChart :items="distTarCountry" />
-        </section>
-        <section class="panel wh-card">
-          <div class="wh-sec-head"><strong>按交付状态</strong></div>
-          <PieChart :items="distTarState" />
-        </section>
-      </div>
-
-      <div class="table-wrap">
-        <table class="data-table">
-          <colgroup>
-            <col style="width: 22%" />
-            <col style="width: 8%" />
-            <col style="width: 10%" />
-            <col style="width: 38%" />
-            <col style="width: 10%" />
-            <col style="width: 12%" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>任务 ID</th>
-              <th>模块</th>
-              <th>导出模式</th>
-              <th>交付文件路径</th>
-              <th>大小</th>
-              <th>导出时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(r, i) in records" :key="i">
-              <td class="mono">{{ r.job || "—" }}</td>
-              <td>
-                <span class="mod-badge" :class="String(r.module || r.type || 'tsr').toLowerCase()">
-                  {{ String(r.module || r.type || "TSR").toUpperCase() }}
-                </span>
-              </td>
-              <td>{{ r.mode || "—" }}</td>
-              <td class="mono muted" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="r.tar || r.path || r.out">
-                {{ r.tar || r.path || r.out || "—" }}
-              </td>
-              <td class="mono">{{ fmtSize(r.size || r.bytes) }}</td>
-              <td class="mono muted" style="font-size:12px">{{ fmtTime(r.created || r.at) }}</td>
-            </tr>
-            <tr v-if="!records.length">
-              <td colspan="6" class="muted" style="text-align:center;padding:36px">暂无导出记录</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <ClipFlow />
     </template>
   </div>
 </template>
@@ -692,6 +658,12 @@ onMounted(() => {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.wh-strip-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 .wh-sec-head {
   display: flex;
@@ -784,22 +756,35 @@ onMounted(() => {
   color: var(--text-muted);
   font-weight: 400;
 }
-.wh-hbar {
+.wh-cls-grid {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) 52px;
-  gap: 10px;
-  align-items: center;
-  margin: 6px 0;
-  font-size: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 16px;
 }
-.wh-hbar label {
+.wh-cls-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.wh-cls-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.wh-cls-top span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
 }
+.wh-cls-top b {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
 .wh-hbar-track {
-  height: 7px;
+  height: 6px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.06);
   overflow: hidden;
@@ -809,15 +794,6 @@ onMounted(() => {
   height: 100%;
   border-radius: 99px;
   background: linear-gradient(90deg, #2563eb, #60a5fa);
-}
-.wh-hbar b {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.wh-obj-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px 20px;
 }
 .wh-export-bar {
   display: flex;
@@ -831,7 +807,7 @@ onMounted(() => {
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 @media (max-width: 1200px) {
-  .wh-obj-grid {
+  .wh-cls-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

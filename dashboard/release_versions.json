@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.3.7",
+    "platform": "2.4.0",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1196,6 +1196,12 @@
       "component": "platform",
       "version": "2.3.7",
       "summary": "修复 WarehouseView.vue 中 <style scoped> 在纯 Node Rollup 打包下未注入 data-v 属性导致环形饼图样式失效的问题，恢复 108×108 完整圆形环形图与卡片排版"
+    },
+    {
+      "date": "2026-12-19T01:22:00+08:00",
+      "component": "platform",
+      "version": "2.4.0",
+      "summary": "数据仓库架构升级：彻底拆分「真实数据分布」（Clip 9 维环形饼图 + 按项目/区域切换）与「仿真数据分布」（新增 /api/warehouse/sim_stats，按国家筛选展示 TSR 标牌大类饼图、具体标牌种类 Top-24 配额产出与达成率），并移除「Tar 交付包」标签页"
     }
   ]
 }
