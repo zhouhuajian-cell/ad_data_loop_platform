@@ -99,7 +99,7 @@ const inspectPage = ref(1);
 const inspectPageSize = 48;
 const inspectTotalPages = ref(1);
 const inspectFilteredTotal = ref(0);
-const inspectTimeFilter = ref<"" | "day" | "dusk" | "night">("");
+const inspectTimeFilter = ref<"" | "day" | "night">("");
 const inspectLoading = ref(false);
 
 const previewFrame = ref<SampleFrame | null>(null);
@@ -118,7 +118,6 @@ const dedupThreshold = ref(3);
 const qualityPreset = ref<"balanced" | "high_yield" | "strict">("balanced");
 const maxFrames = ref(500);
 const dayQuota = ref(500);
-const duskQuota = ref(0);
 const nightQuota = ref(500);
 const requireTsr = ref(true);
 const dedup = ref(true);
@@ -272,7 +271,6 @@ async function submitClean() {
           stride: stride.value,
           dedup_threshold: dedup.value ? dedupThreshold.value : 0,
           day_quota: dayQuota.value,
-          dusk_quota: duskQuota.value,
           night_quota: nightQuota.value,
           max_frames: maxFrames.value,
           require_tsr: requireTsr.value,
@@ -288,7 +286,6 @@ async function submitClean() {
           stride: stride.value,
           max_frames: maxFrames.value,
           day_quota: dayQuota.value,
-          dusk_quota: duskQuota.value,
           night_quota: nightQuota.value,
           require_tsr: requireTsr.value,
           dedup: dedup.value,
@@ -314,7 +311,7 @@ async function submitClean() {
   }
 }
 
-async function fetchPoolPage(poolId: string, page = 1, tf: "" | "day" | "dusk" | "night" = inspectTimeFilter.value) {
+async function fetchPoolPage(poolId: string, page = 1, tf: "" | "day" | "night" = inspectTimeFilter.value) {
   inspectLoading.value = true;
   try {
     const qs = new URLSearchParams({
@@ -353,7 +350,7 @@ async function openPoolConfirm(pool: CleanPool) {
   await fetchPoolPage(pool.pool_id, 1, "");
 }
 
-function setInspectTimeFilter(tf: "" | "day" | "dusk" | "night") {
+function setInspectTimeFilter(tf: "" | "day" | "night") {
   inspectTimeFilter.value = tf;
   if (inspectPool.value) fetchPoolPage(inspectPool.value.pool_id, 1, tf);
 }
@@ -513,24 +510,18 @@ onUnmounted(() => {
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 6px">
-          <span class="muted" style="font-size: 12px">黄昏配额 (帧)</span>
-          <input v-model.number="duskQuota" type="number" min="0" max="10000" step="100" style="width: 100%; height: 36px" />
-        </div>
-
-        <div style="display: flex; flex-direction: column; gap: 6px">
           <span class="muted" style="font-size: 12px">夜晚配额 (帧)</span>
           <input v-model.number="nightQuota" type="number" min="0" max="10000" step="100" style="width: 100%; height: 36px" />
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-          <div style="display: flex; flex-direction: column; gap: 6px">
-            <span class="muted" style="font-size: 12px">步长</span>
-            <input v-model.number="stride" type="number" min="1" max="100" style="width: 100%; height: 36px" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 6px">
-            <span class="muted" style="font-size: 12px">去重阈值</span>
-            <input v-model.number="dedupThreshold" type="number" min="0" max="20" style="width: 100%; height: 36px" />
-          </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">抽帧步长 (Stride)</span>
+          <input v-model.number="stride" type="number" min="1" max="100" style="width: 100%; height: 36px" />
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">去重阈值 (dHash 0-20)</span>
+          <input v-model.number="dedupThreshold" type="number" min="0" max="20" style="width: 100%; height: 36px" />
         </div>
       </div>
 
@@ -782,7 +773,6 @@ onUnmounted(() => {
           <div class="tabs">
             <button type="button" :class="{ active: inspectTimeFilter === '' }" @click="setInspectTimeFilter('')">全部</button>
             <button type="button" :class="{ active: inspectTimeFilter === 'day' }" @click="setInspectTimeFilter('day')">白天</button>
-            <button type="button" :class="{ active: inspectTimeFilter === 'dusk' }" @click="setInspectTimeFilter('dusk')">黄昏</button>
             <button type="button" :class="{ active: inspectTimeFilter === 'night' }" @click="setInspectTimeFilter('night')">夜晚</button>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; font-size: 12px">

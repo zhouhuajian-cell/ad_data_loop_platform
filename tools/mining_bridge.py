@@ -131,10 +131,8 @@ def get_clean_pool(pool_id, page=1, page_size=48, time_filter=""):
     tf = str(time_filter or "").strip()
     if tf == "day":
         filtered = [x for x in all_frames if x.get("time_tag") == "白天"]
-    elif tf == "dusk":
-        filtered = [x for x in all_frames if x.get("time_tag") == "黄昏"]
     elif tf == "night":
-        filtered = [x for x in all_frames if x.get("time_tag") == "夜晚"]
+        filtered = [x for x in all_frames if x.get("time_tag") in ("夜晚", "夜间", "黄昏", "黄昏/阴暗")]
     else:
         filtered = all_frames
     page_size = max(12, min(120, int(page_size or 48)))
@@ -450,21 +448,14 @@ def _infer_time_weather(ai_tags_raw, final_tags_raw, meta_raw, img_path):
     ]).lower()
 
     time_tag = "未知"
-    if any(k in text for k in ("night", "夜间", "夜晚", "黑夜")):
+    if any(k in text for k in ("night", "夜间", "夜晚", "黑夜", "dusk", "dawn", "黄昏", "傍晚", "黎明")):
         time_tag = "夜晚"
-    elif any(k in text for k in ("dusk", "dawn", "黄昏", "傍晚", "黎明")):
-        time_tag = "黄昏"
     elif any(k in text for k in ("day", "白天", "日间", "daytime")):
         time_tag = "白天"
     else:
         luma = _pixel_luma(img_path)
         if luma is not None:
-            if luma >= 85.0:
-                time_tag = "白天"
-            elif luma >= 48.0:
-                time_tag = "黄昏"
-            else:
-                time_tag = "夜晚"
+            time_tag = "白天" if luma >= 85.0 else "夜晚"
 
     weather_tag = "未知"
     if any(k in text for k in ("rain", "雨", "wet", "rainy")):

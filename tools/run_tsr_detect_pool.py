@@ -117,19 +117,16 @@ QUALITY_PRESETS = {
 
 
 def _classify_time_sky_aware(gray_48x27):
-    """Sky-aware day/dusk/night classification so urban night scenes with bright headlights
-    on the road (bottom 60%) + dark night sky (top 38%) are accurately classified as 夜晚."""
+    """Binary day/night classification: merges dusk/twilight into 夜晚."""
     px = list(gray_48x27.getdata())
     if not px:
         return 0.0, "夜晚"
     luma = sum(px) / float(len(px))
     top_n = 48 * 10  # top ~37% rows (sky region)
     sky_luma = sum(px[:top_n]) / float(top_n)
-    if luma < 56.0 or (sky_luma < 45.0 and luma < 78.0):
-        return luma, "夜晚"
     if luma >= 85.0 and sky_luma >= 68.0:
         return luma, "白天"
-    return luma, "黄昏"
+    return luma, "夜晚"
 
 
 def _dhash64_pil(gray_im):
@@ -281,10 +278,10 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     stride = max(1, int(params.get("stride") or 2))
 
     day_q = max(0, int(params.get("day_quota") or 0))
-    dusk_q = max(0, int(params.get("dusk_quota") or 0))
-    night_q = max(0, int(params.get("night_quota") or 0))
-    quota_mode = (day_q > 0 or dusk_q > 0 or night_q > 0)
-    max_frames = (day_q + dusk_q + night_q) if quota_mode else max(10, int(params.get("max_frames") or 500))
+    dusk_q = 0
+    night_q = max(0, int(params.get("night_quota") or 0)) + max(0, int(params.get("dusk_quota") or 0))
+    quota_mode = (day_q > 0 or night_q > 0)
+    max_frames = (day_q + night_q) if quota_mode else max(10, int(params.get("max_frames") or 500))
 
     raw_dir = str(data.get("common_dir") or params.get("source_dir") or "").strip()
     is_raw = bool(params.get("source_dir"))
@@ -314,8 +311,8 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     # Resume seamlessly from any frames already collected in this manifest
     kept = list(data.get("frames") or [])
     day_kept = sum(1 for f in kept if f.get("time_tag") == "白天")
-    dusk_kept = sum(1 for f in kept if f.get("time_tag") == "黄昏")
-    night_kept = sum(1 for f in kept if f.get("time_tag") == "夜晚")
+    dusk_kept = 0
+    night_kept = sum(1 for f in kept if f.get("time_tag") != "白天")
     scanned = int(data.get("scanned_count") or 0)
     dedup_dropped = int(data.get("dedup_dropped") or 0)
     total_signs = sum(len(f.get("boxes") or []) for f in kept)
