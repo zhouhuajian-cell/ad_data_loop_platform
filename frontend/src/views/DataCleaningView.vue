@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useUiStore } from "../stores/ui";
 import SlideDrawer from "../components/SlideDrawer.vue";
 import SvgIcon from "../components/SvgIcon.vue";
@@ -76,6 +76,7 @@ interface ProjectStats {
 }
 
 const router = useRouter();
+const route = useRoute();
 const ui = useUiStore();
 
 const activeTab = ref<"workspace" | "analytics">("workspace");
@@ -388,8 +389,14 @@ function onKeyDown(e: KeyboardEvent) {
   else if (e.key === "ArrowRight") stepPreviewFrame(1);
 }
 
-onMounted(() => {
-  fetchAll(false);
+onMounted(async () => {
+  await fetchAll(false);
+  const poolId = String(route.query.pool_id || "");
+  if (poolId) {
+    const pool = pools.value.find((item) => item.pool_id === poolId);
+    if (pool) await openPoolConfirm(pool);
+    else ui.toast("未找到该清洗池，可能已被删除", "warn");
+  }
   window.addEventListener("keydown", onKeyDown);
   pollTimer = window.setInterval(() => {
     if (!document.hidden && hasRunningPool.value) {
@@ -424,9 +431,100 @@ onUnmounted(() => {
           <SvgIcon name="refresh" :size="14" />
           <span>{{ loading ? "同步中…" : "刷新" }}</span>
         </button>
-        <button type="button" class="btn" @click="createDrawerOpen = true">
-          <SvgIcon name="plus" :size="15" />
-          <span>新建清洗任务</span>
+        <button type="button" class="btn" @click="createDrawerOpen = !createDrawerOpen">
+          <SvgIcon :name="createDrawerOpen ? 'close' : 'plus'" :size="15" />
+          <span>{{ createDrawerOpen ? "收起新建面板" : "新建清洗任务" }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 点击全展开：全宽新建零拷贝清洗任务面板 -->
+    <div
+      v-if="createDrawerOpen"
+      class="panel"
+      style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; border-color: rgba(50, 125, 245, 0.4)"
+    >
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+        <div>
+          <strong style="font-size: 15px">新建零拷贝清洗任务</strong>
+          <span class="muted" style="font-size: 12px; margin-left: 10px">自动执行昼夜亮度判定、感知去重与 tsr_sign.pt 标牌检测</span>
+        </div>
+        <button type="button" class="btn sm secondary" @click="createDrawerOpen = false">收起</button>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 6px; grid-column: span 2">
+          <span class="muted" style="font-size: 12px">数据仓来源（已有项目或自定义目录）</span>
+          <select v-model="selectedProject" style="width: 100%; height: 36px">
+            <option value="">全部项目（跨库 {{ formatNum(totalAssets) }} 帧）</option>
+            <option v-for="p in projects" :key="p.id" :value="p.name">
+              {{ p.display_name }} ({{ formatNum(p.asset_count) }} 帧)
+            </option>
+            <option value="__CUSTOM_DIR__">+ 指定自定义目录路径…</option>
+          </select>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">下游仿真模块</span>
+          <select v-model="targetModule" style="width: 100%; height: 36px">
+            <option value="TSR">TSR 标牌</option>
+            <option value="OBJ">OBJ 目标</option>
+            <option value="GND">GND 标线</option>
+          </select>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">国家 / 区域</span>
+          <select v-model="country" style="width: 100%; height: 36px">
+            <option value="FI">芬兰 FI</option>
+            <option value="DE">德国 DE</option>
+            <option value="EU">欧洲 EU</option>
+            <option value="CN">中国 CN</option>
+            <option value="BR">巴西 BR</option>
+            <option value="TH">泰国 TH</option>
+          </select>
+        </div>
+
+        <div v-if="selectedProject === '__CUSTOM_DIR__'" style="display: flex; flex-direction: column; gap: 6px; grid-column: span 4">
+          <span class="muted" style="font-size: 12px">自定义原始目录路径（支持 Linux / W:\ 网盘路径）</span>
+          <input v-model="rawDir" style="width: 100%; height: 36px" placeholder="/mnt/Data_Platform/... 或 W:\..." />
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">白天配额 (帧)</span>
+          <input v-model.number="dayQuota" type="number" min="0" max="10000" step="100" style="width: 100%; height: 36px" />
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">黑夜 / 暗光配额 (帧)</span>
+          <input v-model.number="nightQuota" type="number" min="0" max="10000" step="100" style="width: 100%; height: 36px" />
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">抽帧步长 (Stride)</span>
+          <input v-model.number="stride" type="number" min="1" max="100" style="width: 100%; height: 36px" />
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="muted" style="font-size: 12px">去重阈值 (dHash 0-20)</span>
+          <input v-model.number="dedupThreshold" type="number" min="0" max="20" style="width: 100%; height: 36px" />
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--border-subtle)">
+        <div style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap">
+          <input v-model="poolName" style="width: 260px; height: 34px" placeholder="清洗池名称（可选，留空自动命名）" />
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer">
+            <input v-model="requireTsr" type="checkbox" />
+            <span>必含 TSR 标牌（自动超采满额）</span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer">
+            <input v-model="dedup" type="checkbox" />
+            <span>感知去重</span>
+          </label>
+        </div>
+        <button type="button" class="btn" style="min-width: 180px; height: 36px" :disabled="submitting" @click="submitClean">
+          <span>{{ submitting ? "提交中…" : "启动零拷贝清洗任务" }}</span>
         </button>
       </div>
     </div>
@@ -525,7 +623,7 @@ onUnmounted(() => {
               <td class="col-sticky-right" @click.stop>
                 <div class="row-actions">
                   <button type="button" class="btn sm secondary" @click="openPoolConfirm(p)">质检</button>
-                  <button type="button" class="btn sm" :disabled="p.state === 'running'" @click="sendToWorkbench(p)">送入仿真</button>
+                  <button type="button" class="btn sm" :disabled="p.state !== 'done'" @click="sendToWorkbench(p)">送入仿真</button>
                   <button type="button" class="icon-btn" title="删除" @click="deletePool(p)">
                     <SvgIcon name="trash" :size="13" />
                   </button>
@@ -610,97 +708,6 @@ onUnmounted(() => {
       </template>
     </div>
 
-    <!-- 右侧滑出：新建清洗任务抽屉 -->
-    <SlideDrawer
-      :open="createDrawerOpen"
-      title="新建零拷贝清洗任务"
-      subtitle="自动执行昼夜亮度判定、感知去重与 tsr_sign.pt 标牌检测"
-      width="440px"
-      @close="createDrawerOpen = false"
-    >
-      <div style="display: flex; flex-direction: column; gap: 14px">
-        <label class="field">
-          <span>数据仓来源（已有项目或自定义目录）</span>
-          <select v-model="selectedProject">
-            <option value="">全部项目（跨库 {{ formatNum(totalAssets) }} 帧）</option>
-            <option v-for="p in projects" :key="p.id" :value="p.name">
-              {{ p.display_name }} ({{ formatNum(p.asset_count) }} 帧)
-            </option>
-            <option value="__CUSTOM_DIR__">+ 指定自定义目录路径…</option>
-          </select>
-        </label>
-
-        <label v-if="selectedProject === '__CUSTOM_DIR__'" class="field">
-          <span>原始目录路径（支持 Linux / W:\ 网盘路径）</span>
-          <input v-model="rawDir" placeholder="/mnt/... 或 W:\..." />
-        </label>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <label class="field">
-            <span>白天配额 (帧)</span>
-            <input v-model.number="dayQuota" type="number" min="0" max="10000" step="100" />
-          </label>
-          <label class="field">
-            <span>黑夜/暗光配额 (帧)</span>
-            <input v-model.number="nightQuota" type="number" min="0" max="10000" step="100" />
-          </label>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <label class="field">
-            <span>抽帧步长 (Stride)</span>
-            <input v-model.number="stride" type="number" min="1" max="100" />
-          </label>
-          <label class="field">
-            <span>去重阈值 (dHash 0-20)</span>
-            <input v-model.number="dedupThreshold" type="number" min="0" max="20" />
-          </label>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <label class="field">
-            <span>下游仿真模块</span>
-            <select v-model="targetModule">
-              <option value="TSR">TSR 标牌</option>
-              <option value="OBJ">OBJ 目标</option>
-              <option value="GND">GND 标线</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>国家 / 区域</span>
-            <select v-model="country">
-              <option value="FI">芬兰 FI</option>
-              <option value="DE">德国 DE</option>
-              <option value="EU">欧洲 EU</option>
-              <option value="CN">中国 CN</option>
-              <option value="BR">巴西 BR</option>
-              <option value="TH">泰国 TH</option>
-            </select>
-          </label>
-        </div>
-
-        <label class="field">
-          <span>清洗池名称（可选）</span>
-          <input v-model="poolName" placeholder="留空自动命名" />
-        </label>
-
-        <div style="display: flex; align-items: center; gap: 18px; font-size: 13px; padding: 4px 0">
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer">
-            <input v-model="requireTsr" type="checkbox" />
-            <span>必含 TSR 标牌（自动超采满额）</span>
-          </label>
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer">
-            <input v-model="dedup" type="checkbox" />
-            <span>感知去重</span>
-          </label>
-        </div>
-
-        <button type="button" class="btn" style="width: 100%; height: 40px; margin-top: 6px" :disabled="submitting" @click="submitClean">
-          <span>{{ submitting ? "提交中…" : "启动零拷贝清洗任务" }}</span>
-        </button>
-      </div>
-    </SlideDrawer>
-
     <!-- 右侧滑出：全量分页质量确认抽屉（不挤占主表格） -->
     <SlideDrawer
       :open="Boolean(inspectPool)"
@@ -720,7 +727,7 @@ onUnmounted(() => {
               {{ r.name }}
             </span>
           </div>
-          <button type="button" class="btn sm" :disabled="inspectPool.state === 'running'" @click="sendToWorkbench(inspectPool)">
+          <button type="button" class="btn sm" :disabled="inspectPool.state !== 'done'" @click="sendToWorkbench(inspectPool)">
             确认合格 · 送入仿真 →
           </button>
         </div>
