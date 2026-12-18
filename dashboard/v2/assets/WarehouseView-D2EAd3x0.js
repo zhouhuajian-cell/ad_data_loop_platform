@@ -1,5 +1,5 @@
-import { d as defineComponent, u as useUiStore, o as onMounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, h as createTextVNode, t as toDisplayString, g as createVNode, F as Fragment, j as renderList, D as normalizeStyle, i as withDirectives, v as vModelSelect, k as createStaticVNode, l as vModelText, r as ref, y as computed, s as useRouter, x as useRoute, A as openBlock, B as _sfc_main$1, m as vModelCheckbox, f as unref } from './index-BW25RcwP.js';
-import { _ as _sfc_main$2 } from './ClipFlow-UNnxIN9O.js';
+import { d as defineComponent, u as useUiStore, o as onMounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, h as createTextVNode, t as toDisplayString, g as createVNode, F as Fragment, j as renderList, i as withDirectives, v as vModelSelect, k as createStaticVNode, l as vModelText, r as ref, y as computed, s as useRouter, x as useRoute, A as openBlock, B as _sfc_main$1, D as normalizeStyle, m as vModelCheckbox, f as unref } from './index-Ddv8d8dM.js';
+import { _ as _sfc_main$2 } from './ClipFlow-DA5U5KZl.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -15,16 +15,16 @@ const _hoisted_8 = { class: "wh-kpi-grid" };
 const _hoisted_9 = { class: "wh-kpi blue" };
 const _hoisted_10 = { class: "wh-kpi-val" };
 const _hoisted_11 = { class: "wh-kpi-sub" };
-const _hoisted_12 = { class: "wh-kpi emerald" };
+const _hoisted_12 = { class: "wh-kpi cyan" };
 const _hoisted_13 = { class: "wh-kpi-val" };
 const _hoisted_14 = { class: "wh-kpi-sub" };
-const _hoisted_15 = { class: "wh-kpi purple" };
+const _hoisted_15 = { class: "wh-kpi emerald" };
 const _hoisted_16 = { class: "wh-kpi-val" };
 const _hoisted_17 = { class: "wh-kpi-sub" };
-const _hoisted_18 = { class: "wh-kpi amber" };
+const _hoisted_18 = { class: "wh-kpi purple" };
 const _hoisted_19 = { class: "wh-kpi-val" };
 const _hoisted_20 = { class: "wh-kpi-sub" };
-const _hoisted_21 = { class: "wh-kpi cyan" };
+const _hoisted_21 = { class: "wh-kpi amber" };
 const _hoisted_22 = { class: "wh-kpi-val" };
 const _hoisted_23 = { class: "wh-kpi-sub" };
 const _hoisted_24 = {
@@ -68,105 +68,100 @@ const _hoisted_45 = { class: "wh-leg-row" };
 const _hoisted_46 = { class: "panel wh-card" };
 const _hoisted_47 = { class: "wh-sec-head" };
 const _hoisted_48 = { class: "muted" };
-const _hoisted_49 = {
-    key: 0,
-    class: "wh-mini-donut-row"
-};
-const _hoisted_50 = { style: { "display": "flex", "flex-direction": "column", "gap": "5px" } };
-const _hoisted_51 = { class: "wh-hbar-track" };
-const _hoisted_52 = {
-    key: 1,
-    class: "muted",
-    style: { "padding": "24px", "text-align": "center" }
-};
-const _hoisted_53 = { class: "panel wh-card" };
-const _hoisted_54 = { class: "wh-sec-head" };
-const _hoisted_55 = { class: "muted" };
-const _hoisted_56 = ["onClick"];
-const _hoisted_57 = { class: "wh-rank-name" };
-const _hoisted_58 = { class: "wh-rank-track" };
-const _hoisted_59 = { class: "wh-rank-num" };
-const _hoisted_60 = {
+const _hoisted_49 = { class: "wh-hbar-track" };
+const _hoisted_50 = {
     key: 0,
     class: "muted",
     style: { "padding": "24px", "text-align": "center" }
 };
-const _hoisted_61 = {
+const _hoisted_51 = { class: "panel wh-card" };
+const _hoisted_52 = { class: "wh-sec-head" };
+const _hoisted_53 = { class: "muted" };
+const _hoisted_54 = ["onClick"];
+const _hoisted_55 = { class: "wh-rank-name" };
+const _hoisted_56 = { class: "wh-rank-track" };
+const _hoisted_57 = { class: "wh-rank-num" };
+const _hoisted_58 = {
+    key: 0,
+    class: "muted",
+    style: { "padding": "24px", "text-align": "center" }
+};
+const _hoisted_59 = {
     class: "panel",
     style: { "padding": "16px 18px" }
 };
-const _hoisted_62 = { class: "wh-sec-head" };
-const _hoisted_63 = {
+const _hoisted_60 = { class: "wh-sec-head" };
+const _hoisted_61 = {
     key: 0,
     class: "mod-badge tsr",
     style: { "margin-left": "8px" }
 };
-const _hoisted_64 = { style: { "display": "flex", "gap": "8px" } };
-const _hoisted_65 = ["disabled"];
-const _hoisted_66 = { class: "wh-thumb-grid" };
-const _hoisted_67 = ["src"];
-const _hoisted_68 = { class: "wh-thumb-meta" };
-const _hoisted_69 = {
+const _hoisted_62 = { style: { "display": "flex", "gap": "8px" } };
+const _hoisted_63 = ["disabled"];
+const _hoisted_64 = { class: "wh-thumb-grid" };
+const _hoisted_65 = ["src"];
+const _hoisted_66 = { class: "wh-thumb-meta" };
+const _hoisted_67 = {
     key: 0,
     class: "muted",
     style: { "grid-column": "1/-1", "text-align": "center", "padding": "24px" }
 };
-const _hoisted_70 = { class: "filter-bar" };
-const _hoisted_71 = { class: "seg-tabs" };
-const _hoisted_72 = { class: "filter-right" };
-const _hoisted_73 = ["value"];
-const _hoisted_74 = { class: "search-box" };
-const _hoisted_75 = { class: "wh-export-bar" };
-const _hoisted_76 = {
+const _hoisted_68 = { class: "filter-bar" };
+const _hoisted_69 = { class: "seg-tabs" };
+const _hoisted_70 = { class: "filter-right" };
+const _hoisted_71 = ["value"];
+const _hoisted_72 = { class: "search-box" };
+const _hoisted_73 = { class: "wh-export-bar" };
+const _hoisted_74 = {
     class: "muted",
     style: { "font-size": "12px" }
 };
-const _hoisted_77 = { style: { "color": "var(--text)" } };
-const _hoisted_78 = { style: { "color": "#60a5fa" } };
-const _hoisted_79 = { style: { "display": "flex", "gap": "8px", "align-items": "center" } };
-const _hoisted_80 = ["disabled"];
-const _hoisted_81 = { class: "table-wrap" };
-const _hoisted_82 = { class: "data-table" };
-const _hoisted_83 = ["checked"];
-const _hoisted_84 = ["onUpdate:modelValue"];
-const _hoisted_85 = { class: "task-title-cell" };
+const _hoisted_75 = { style: { "color": "var(--text)" } };
+const _hoisted_76 = { style: { "color": "#60a5fa" } };
+const _hoisted_77 = { style: { "display": "flex", "gap": "8px", "align-items": "center" } };
+const _hoisted_78 = ["disabled"];
+const _hoisted_79 = { class: "table-wrap" };
+const _hoisted_80 = { class: "data-table" };
+const _hoisted_81 = ["checked"];
+const _hoisted_82 = ["onUpdate:modelValue"];
+const _hoisted_83 = { class: "task-title-cell" };
+const _hoisted_84 = ["title"];
+const _hoisted_85 = { class: "task-id-sub mono" };
 const _hoisted_86 = ["title"];
-const _hoisted_87 = { class: "task-id-sub mono" };
-const _hoisted_88 = ["title"];
-const _hoisted_89 = { class: "mono muted" };
-const _hoisted_90 = { class: "mono" };
-const _hoisted_91 = {
+const _hoisted_87 = { class: "mono muted" };
+const _hoisted_88 = { class: "mono" };
+const _hoisted_89 = {
     class: "muted",
     style: { "font-size": "12px" }
 };
-const _hoisted_92 = {
+const _hoisted_90 = {
     class: "mono muted",
     style: { "font-size": "12px" }
 };
-const _hoisted_93 = { class: "col-sticky-right" };
-const _hoisted_94 = { style: { "display": "flex", "gap": "6px", "align-items": "center" } };
-const _hoisted_95 = ["onClick"];
-const _hoisted_96 = ["disabled", "onClick"];
-const _hoisted_97 = { key: 0 };
-const _hoisted_98 = { class: "wh-charts-grid" };
-const _hoisted_99 = { class: "panel wh-card" };
-const _hoisted_100 = { class: "wh-sec-head" };
-const _hoisted_101 = { class: "muted" };
+const _hoisted_91 = { class: "col-sticky-right" };
+const _hoisted_92 = { style: { "display": "flex", "gap": "6px", "align-items": "center" } };
+const _hoisted_93 = ["onClick"];
+const _hoisted_94 = ["disabled", "onClick"];
+const _hoisted_95 = { key: 0 };
+const _hoisted_96 = { class: "wh-charts-grid" };
+const _hoisted_97 = { class: "panel wh-card" };
+const _hoisted_98 = { class: "wh-sec-head" };
+const _hoisted_99 = { class: "muted" };
+const _hoisted_100 = { class: "wh-hbar-track" };
+const _hoisted_101 = { class: "panel wh-card" };
 const _hoisted_102 = { class: "wh-hbar-track" };
 const _hoisted_103 = { class: "panel wh-card" };
 const _hoisted_104 = { class: "wh-hbar-track" };
-const _hoisted_105 = { class: "panel wh-card" };
-const _hoisted_106 = { class: "wh-hbar-track" };
-const _hoisted_107 = { class: "table-wrap" };
-const _hoisted_108 = { class: "data-table" };
+const _hoisted_105 = { class: "table-wrap" };
+const _hoisted_106 = { class: "data-table" };
+const _hoisted_107 = { class: "mono" };
+const _hoisted_108 = ["title"];
 const _hoisted_109 = { class: "mono" };
-const _hoisted_110 = ["title"];
-const _hoisted_111 = { class: "mono" };
-const _hoisted_112 = {
+const _hoisted_110 = {
     class: "mono muted",
     style: { "font-size": "12px" }
 };
-const _hoisted_113 = { key: 0 };
+const _hoisted_111 = { key: 0 };
 const _sfc_main = defineComponent({
     __name: 'WarehouseView',
     setup(__props) {
@@ -220,31 +215,34 @@ const _sfc_main = defineComponent({
         const countries = computed(() => [
             ...new Set(datasets.value.map((d) => d.country).filter(Boolean)),
         ]);
-        const distCountry = computed(() => countBy(datasets.value, (d) => d.country || "未知"));
-        const distModule = computed(() => countBy(datasets.value, (d) => String(d.module || "TSR").toUpperCase()));
         const distTarType = computed(() => countBy(records.value, (r) => r.mode || r.type || r.module || "其他"));
         const distTarCountry = computed(() => countBy(records.value, (r) => r.country || countryOf(r.job) || "未知"));
         const distTarState = computed(() => countBy(records.value, (r) => r.status || "done"));
-        const totalAssets = computed(() => Number(assets.value?.tsr?.total || 0) +
-            Number(assets.value?.obj?.total || 0) +
-            Number(assets.value?.gnd?.total || 0));
-        const datasetCountryMax = computed(() => Math.max(1, ...distCountry.value.map((x) => x.count)));
-        const palette = ["#3b82f6", "#10b981", "#f59e0b", "#a855f7", "#ec4899"];
-        const donutBg = computed(() => {
-            const total = distModule.value.reduce((s, x) => s + x.count, 0) || 1;
-            let acc = 0;
-            const parts = distModule.value.map((x, i) => {
-                const from = acc;
-                acc += (x.count / total) * 100;
-                return `${palette[i % palette.length]} ${from}% ${acc}%`;
-            });
-            return `conic-gradient(${parts.join(",")})`;
+        const sortedMiningProjects = computed(() => [...miningProjects.value].sort((a, b) => Number(b.asset_count || 0) - Number(a.asset_count || 0)));
+        const totalDatasetFrames = computed(() => datasets.value.reduce((s, d) => s + Number(d.frames || 0), 0));
+        const totalDatasetTargets = computed(() => datasets.value.reduce((s, d) => s + Number(d.targets || 0), 0));
+        const tsrTopCountries = computed(() => {
+            const c = assets.value?.tsr?.countries || {};
+            const list = Object.entries(c)
+                .map(([name, count]) => ({ name, count: Number(count || 0) }))
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 8);
+            const max = Math.max(1, ...list.map((x) => x.count));
+            return list.map((x) => ({ ...x, pct: Math.round((x.count / max) * 100) }));
         });
-        const sortedMiningProjects = computed(() => [...miningProjects.value].sort((a, b) => (b.frames || 0) - (a.frames || 0)));
+        const tsrCountryCount = computed(() => Object.keys(assets.value?.tsr?.countries || {}).length);
         const dayNightDonut = computed(() => {
-            const t = analytics.value?.time_of_day || {};
-            const day = Number(t["白天"] || t["day"] || 0);
-            const night = Number(t["夜晚"] || t["night"] || 0) + Number(t["黄昏"] || t["dusk"] || 0);
+            const dist = analytics.value?.time_dist || [];
+            let day = 0;
+            let night = 0;
+            for (const item of dist) {
+                const n = String(item.name || "");
+                const c = Number(item.count || 0);
+                if (n.includes("白") || n.toLowerCase().includes("day"))
+                    day += c;
+                else
+                    night += c;
+            }
             const total = Math.max(1, day + night);
             const dayPct = Math.round((day / total) * 100);
             const nightPct = 100 - dayPct;
@@ -263,19 +261,22 @@ const _sfc_main = defineComponent({
             };
         });
         const topLabelsList = computed(() => {
-            const raw = analytics.value?.top_labels || analytics.value?.labels || [];
-            let entries = [];
-            if (Array.isArray(raw)) {
-                entries = raw.map((x) => Array.isArray(x)
-                    ? { name: String(x[0]), count: Number(x[1] || 0) }
-                    : { name: String(x.label || x.name || ""), count: Number(x.count || x.n || 0) });
-            }
-            else if (raw && typeof raw === "object") {
-                entries = Object.entries(raw).map(([name, count]) => ({ name, count: Number(count || 0) }));
-            }
-            entries = entries.filter((e) => e.name).sort((a, b) => b.count - a.count).slice(0, 8);
+            const raw = analytics.value?.label_dist || [];
+            const entries = raw
+                .map((x) => ({ name: String(x.name || ""), count: Number(x.count || 0) }))
+                .filter((e) => e.name)
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 8);
             const max = Math.max(1, ...entries.map((e) => e.count));
             return entries.map((e) => ({ ...e, pct: Math.round((e.count / max) * 100) }));
+        });
+        const filteredSamples = computed(() => {
+            const list = samples.value || [];
+            if (!sampleLabel.value)
+                return list.slice(0, 12);
+            return list
+                .filter((s) => (s.boxes || []).some((b) => b.label === sampleLabel.value))
+                .slice(0, 12);
         });
         function projectSharePct(frames) {
             return Math.max(1, Math.round((frames / Math.max(1, miningTotalFrames.value)) * 100));
@@ -399,40 +400,26 @@ const _sfc_main = defineComponent({
         async function selectMiningProject(proj) {
             selectedMiningProject.value = proj;
             sampleLabel.value = "";
-            await Promise.all([loadMiningAnalytics(), loadMiningSamples()]);
+            await loadMiningAnalytics();
         }
-        async function toggleSampleLabel(lbl) {
+        function toggleSampleLabel(lbl) {
             sampleLabel.value = sampleLabel.value === lbl ? "" : lbl;
-            await loadMiningSamples();
         }
         async function loadMiningAnalytics() {
             if (!selectedMiningProject.value)
                 return;
             analyticsLoading.value = true;
-            try {
-                const r = await fetch(`/api/mining/analytics?project=${encodeURIComponent(selectedMiningProject.value)}`);
-                if (r.ok)
-                    analytics.value = await r.json();
-            }
-            finally {
-                analyticsLoading.value = false;
-            }
-        }
-        async function loadMiningSamples() {
-            if (!selectedMiningProject.value)
-                return;
             samplesLoading.value = true;
             try {
-                const q = new URLSearchParams({ project: selectedMiningProject.value, limit: "12" });
-                if (sampleLabel.value)
-                    q.set("label", sampleLabel.value);
-                const r = await fetch(`/api/mining/samples?${q.toString()}`);
+                const r = await fetch(`/api/mining/project_stats?project=${encodeURIComponent(selectedMiningProject.value)}&sample_limit=24`);
                 if (r.ok) {
                     const d = await r.json();
-                    samples.value = d.samples || d.items || [];
+                    analytics.value = d;
+                    samples.value = d.samples || [];
                 }
             }
             finally {
+                analyticsLoading.value = false;
                 samplesLoading.value = false;
             }
         }
@@ -446,7 +433,7 @@ const _sfc_main = defineComponent({
                     fetch("/api/assets/distribution"),
                     fetch("/api/clip-flow"),
                     fetch("/api/mining/projects"),
-                    fetch("/api/mining/clean_pools"),
+                    fetch("/api/mining/pools"),
                 ]);
                 const [dd, ed, ad, cd, md, pd] = await Promise.all([
                     dr.json(),
@@ -465,17 +452,17 @@ const _sfc_main = defineComponent({
                     clipProject.value = cd.project || clipProjects.value[0]?.project || "";
                 miningProjects.value = md.projects || [];
                 miningTotalFrames.value =
-                    Number(md.total_frames || 0) ||
-                        miningProjects.value.reduce((s, p) => s + Number(p.frames || 0), 0);
+                    Number(md.total_assets || md.total_frames || 0) ||
+                        miningProjects.value.reduce((s, p) => s + Number(p.asset_count || 0), 0);
                 cacheFrames.value = Number(md.cache_frames || 0);
                 cursorCount.value = Number(md.cursor_count || 0);
                 const pools = pd.pools || [];
                 cleanPoolsCount.value = pools.length;
-                cleanPoolsFrames.value = pools.reduce((s, p) => s + Number(p.selected_frames || p.frames || 0), 0);
+                cleanPoolsFrames.value = pools.reduce((s, p) => s + Number(p.frame_count || p.selected_frames || 0), 0);
                 if (!selectedMiningProject.value && sortedMiningProjects.value.length) {
-                    selectedMiningProject.value = sortedMiningProjects.value[0].project || sortedMiningProjects.value[0].name;
+                    selectedMiningProject.value = sortedMiningProjects.value[0].name || sortedMiningProjects.value[0].project;
                 }
-                await Promise.all([loadMiningAnalytics(), loadMiningSamples()]);
+                await loadMiningAnalytics();
             }
             catch (e) {
                 error.value = e?.message || String(e);
@@ -569,29 +556,29 @@ const _sfc_main = defineComponent({
                     ? (openBlock(), createElementBlock(Fragment, { key: 1 }, [
                         createBaseVNode("div", _hoisted_8, [
                             createBaseVNode("div", _hoisted_9, [
-                                _cache[19] || (_cache[19] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "原始索引总量", -1)),
+                                _cache[19] || (_cache[19] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "原始采集索引", -1)),
                                 createBaseVNode("strong", _hoisted_10, toDisplayString(fmtCompact(miningTotalFrames.value)), 1),
-                                createBaseVNode("span", _hoisted_11, toDisplayString(miningProjects.value.length) + " 个区域项目 · 零拷贝接入", 1)
+                                createBaseVNode("span", _hoisted_11, toDisplayString(miningProjects.value.length) + " 个项目 · 零拷贝接入", 1)
                             ]),
                             createBaseVNode("div", _hoisted_12, [
-                                _cache[20] || (_cache[20] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "TSR 缓存库", -1)),
-                                createBaseVNode("strong", _hoisted_13, toDisplayString(cacheFrames.value.toLocaleString()), 1),
-                                createBaseVNode("span", _hoisted_14, "增量游标 " + toDisplayString(cursorCount.value) + " 个断点", 1)
+                                _cache[20] || (_cache[20] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "Clip 片段库", -1)),
+                                createBaseVNode("strong", _hoisted_13, toDisplayString((clipData.value?.total || 0).toLocaleString()), 1),
+                                createBaseVNode("span", _hoisted_14, toDisplayString(clipProjects.value.length) + " 个项目 · " + toDisplayString(clipProject.value || "当前项目"), 1)
                             ]),
                             createBaseVNode("div", _hoisted_15, [
-                                _cache[21] || (_cache[21] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "仿真数据集", -1)),
-                                createBaseVNode("strong", _hoisted_16, toDisplayString(datasets.value.length), 1),
-                                createBaseVNode("span", _hoisted_17, "覆盖 " + toDisplayString(countries.value.length) + " 个国家 / 区域", 1)
+                                _cache[21] || (_cache[21] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "TSR 标牌资产", -1)),
+                                createBaseVNode("strong", _hoisted_16, toDisplayString(Number(assets.value?.tsr?.total || 0).toLocaleString()), 1),
+                                createBaseVNode("span", _hoisted_17, "覆盖 " + toDisplayString(tsrCountryCount.value) + " 国 · OBJ " + toDisplayString(assets.value?.obj?.total || 0) + " / GND " + toDisplayString(assets.value?.gnd?.total || 0), 1)
                             ]),
                             createBaseVNode("div", _hoisted_18, [
-                                _cache[22] || (_cache[22] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "清洗池交付", -1)),
-                                createBaseVNode("strong", _hoisted_19, toDisplayString(cleanPoolsFrames.value.toLocaleString()), 1),
-                                createBaseVNode("span", _hoisted_20, toDisplayString(cleanPoolsCount.value) + " 个清洗池 · Clip " + toDisplayString((clipData.value?.total || 0).toLocaleString()), 1)
+                                _cache[22] || (_cache[22] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "仿真数据集", -1)),
+                                createBaseVNode("strong", _hoisted_19, toDisplayString(datasets.value.length), 1),
+                                createBaseVNode("span", _hoisted_20, toDisplayString(totalDatasetFrames.value.toLocaleString()) + " 帧 · " + toDisplayString(totalDatasetTargets.value.toLocaleString()) + " 标牌", 1)
                             ]),
                             createBaseVNode("div", _hoisted_21, [
-                                _cache[23] || (_cache[23] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "素材与 Tar 包", -1)),
-                                createBaseVNode("strong", _hoisted_22, toDisplayString(totalAssets.value.toLocaleString()), 1),
-                                createBaseVNode("span", _hoisted_23, "TSR/OBJ/GND · 导出 " + toDisplayString(records.value.length) + " 包", 1)
+                                _cache[23] || (_cache[23] = createBaseVNode("span", { class: "wh-kpi-lbl" }, "清洗池 & 缓存", -1)),
+                                createBaseVNode("strong", _hoisted_22, toDisplayString(cleanPoolsFrames.value.toLocaleString()), 1),
+                                createBaseVNode("span", _hoisted_23, toDisplayString(cleanPoolsCount.value) + " 池 · 缓存 " + toDisplayString(cacheFrames.value.toLocaleString()) + " · Tar " + toDisplayString(records.value.length), 1)
                             ])
                         ]),
                         createCommentVNode(" 区域原始项目矩阵 "),
@@ -606,22 +593,22 @@ const _sfc_main = defineComponent({
                             createBaseVNode("div", _hoisted_27, [
                                 (openBlock(true), createElementBlock(Fragment, null, renderList(sortedMiningProjects.value, (p) => {
                                     return (openBlock(), createElementBlock("button", {
-                                        key: p.project || p.name,
+                                        key: p.name,
                                         type: "button",
-                                        class: normalizeClass(["wh-proj-card", { active: selectedMiningProject.value === (p.project || p.name) }]),
-                                        onClick: ($event) => (selectMiningProject(p.project || p.name))
+                                        class: normalizeClass(["wh-proj-card", { active: selectedMiningProject.value === p.name }]),
+                                        onClick: ($event) => (selectMiningProject(p.name))
                                     }, [
                                         createBaseVNode("div", _hoisted_29, [
-                                            createBaseVNode("strong", _hoisted_30, toDisplayString(p.project || p.name), 1),
-                                            createBaseVNode("span", _hoisted_31, toDisplayString(projectSharePct(p.frames || 0)) + "%", 1)
+                                            createBaseVNode("strong", _hoisted_30, toDisplayString(p.display_name || p.name), 1),
+                                            createBaseVNode("span", _hoisted_31, toDisplayString(projectSharePct(Number(p.asset_count || 0))) + "%", 1)
                                         ]),
                                         createBaseVNode("div", _hoisted_32, [
-                                            createTextVNode(toDisplayString(fmtCompact(p.frames || 0)) + " ", 1),
+                                            createTextVNode(toDisplayString(fmtCompact(Number(p.asset_count || 0))) + " ", 1),
                                             _cache[25] || (_cache[25] = createBaseVNode("small", null, "帧", -1))
                                         ]),
                                         createBaseVNode("div", _hoisted_33, [
                                             createBaseVNode("span", {
-                                                style: normalizeStyle({ width: projectSharePct(p.frames || 0) + '%' })
+                                                style: normalizeStyle({ width: projectSharePct(Number(p.asset_count || 0)) + '%' })
                                             }, null, 4)
                                         ])
                                     ], 10, _hoisted_28));
@@ -690,57 +677,35 @@ const _sfc_main = defineComponent({
                                     ])
                                 ])
                             ]),
-                            createCommentVNode(" 2. 数据集模块 & 国家分布 "),
+                            createCommentVNode(" 2. TSR 标牌按国家 Top-8 + 仿真数据集模块分布 "),
                             createBaseVNode("section", _hoisted_46, [
                                 createBaseVNode("div", _hoisted_47, [
-                                    _cache[33] || (_cache[33] = createBaseVNode("strong", null, "数据集模块 & 国家分布", -1)),
-                                    createBaseVNode("span", _hoisted_48, toDisplayString(datasets.value.length) + " 个数据集", 1)
+                                    _cache[33] || (_cache[33] = createBaseVNode("strong", null, "TSR 标牌按国家 Top-8", -1)),
+                                    createBaseVNode("span", _hoisted_48, "共 " + toDisplayString(Number(assets.value?.tsr?.total || 0).toLocaleString()) + " 张 · " + toDisplayString(tsrCountryCount.value) + " 国", 1)
                                 ]),
-                                (distModule.value.length)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_49, [
-                                        createBaseVNode("div", {
-                                            class: "wh-conic-donut",
-                                            style: normalizeStyle({ background: donutBg.value })
-                                        }, null, 4),
-                                        createBaseVNode("div", _hoisted_50, [
-                                            (openBlock(true), createElementBlock(Fragment, null, renderList(distModule.value, (x, i) => {
-                                                return (openBlock(), createElementBlock("div", {
-                                                    key: x.name,
-                                                    class: "wh-leg-row"
-                                                }, [
-                                                    createBaseVNode("i", {
-                                                        style: normalizeStyle({ background: palette[i % palette.length] })
-                                                    }, null, 4),
-                                                    createBaseVNode("span", null, toDisplayString(x.name), 1),
-                                                    createBaseVNode("b", null, toDisplayString(x.count), 1)
-                                                ]));
-                                            }), 128))
-                                        ])
-                                    ]))
-                                    : createCommentVNode("v-if", true),
-                                (openBlock(true), createElementBlock(Fragment, null, renderList(distCountry.value.slice(0, 5), (x) => {
+                                (openBlock(true), createElementBlock(Fragment, null, renderList(tsrTopCountries.value, (x) => {
                                     return (openBlock(), createElementBlock("div", {
                                         key: x.name,
                                         class: "wh-hbar"
                                     }, [
                                         createBaseVNode("label", null, toDisplayString(x.name), 1),
-                                        createBaseVNode("div", _hoisted_51, [
+                                        createBaseVNode("div", _hoisted_49, [
                                             createBaseVNode("i", {
-                                                style: normalizeStyle({ width: (x.count / datasetCountryMax.value) * 100 + '%' })
+                                                style: normalizeStyle({ width: x.pct + '%' })
                                             }, null, 4)
                                         ]),
                                         createBaseVNode("b", null, toDisplayString(x.count), 1)
                                     ]));
                                 }), 128)),
-                                (!distCountry.value.length)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_52, "暂无数据集"))
+                                (!tsrTopCountries.value.length)
+                                    ? (openBlock(), createElementBlock("div", _hoisted_50, "暂无 TSR 统计"))
                                     : createCommentVNode("v-if", true)
                             ]),
                             createCommentVNode(" 3. YOLO / 场景标签 Top-8 "),
-                            createBaseVNode("section", _hoisted_53, [
-                                createBaseVNode("div", _hoisted_54, [
+                            createBaseVNode("section", _hoisted_51, [
+                                createBaseVNode("div", _hoisted_52, [
                                     _cache[34] || (_cache[34] = createBaseVNode("strong", null, "YOLO / 场景标签 Top-8", -1)),
-                                    createBaseVNode("span", _hoisted_55, toDisplayString(sampleLabel.value ? `已选: ${sampleLabel.value}` : "点击筛选抽样"), 1)
+                                    createBaseVNode("span", _hoisted_53, toDisplayString(sampleLabel.value ? `已选: ${sampleLabel.value}` : "点击筛选抽样"), 1)
                                 ]),
                                 (openBlock(true), createElementBlock(Fragment, null, renderList(topLabelsList.value, (lb) => {
                                     return (openBlock(), createElementBlock("button", {
@@ -749,30 +714,30 @@ const _sfc_main = defineComponent({
                                         class: normalizeClass(["wh-rank-btn", { active: sampleLabel.value === lb.name }]),
                                         onClick: ($event) => (toggleSampleLabel(lb.name))
                                     }, [
-                                        createBaseVNode("span", _hoisted_57, toDisplayString(lb.name), 1),
-                                        createBaseVNode("span", _hoisted_58, [
+                                        createBaseVNode("span", _hoisted_55, toDisplayString(lb.name), 1),
+                                        createBaseVNode("span", _hoisted_56, [
                                             createBaseVNode("i", {
                                                 style: normalizeStyle({ width: lb.pct + '%' })
                                             }, null, 4)
                                         ]),
-                                        createBaseVNode("b", _hoisted_59, toDisplayString(lb.count.toLocaleString()), 1)
-                                    ], 10, _hoisted_56));
+                                        createBaseVNode("b", _hoisted_57, toDisplayString(lb.count.toLocaleString()), 1)
+                                    ], 10, _hoisted_54));
                                 }), 128)),
                                 (!topLabelsList.value.length)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_60, "暂无标签统计"))
+                                    ? (openBlock(), createElementBlock("div", _hoisted_58, "暂无标签统计"))
                                     : createCommentVNode("v-if", true)
                             ])
                         ]),
                         createCommentVNode(" 12 帧实时抽样画廊 "),
-                        createBaseVNode("section", _hoisted_61, [
-                            createBaseVNode("div", _hoisted_62, [
+                        createBaseVNode("section", _hoisted_59, [
+                            createBaseVNode("div", _hoisted_60, [
                                 createBaseVNode("div", null, [
                                     createBaseVNode("strong", null, "原始库实时抽样 · " + toDisplayString(selectedMiningProject.value || "—"), 1),
                                     (sampleLabel.value)
-                                        ? (openBlock(), createElementBlock("span", _hoisted_63, toDisplayString(sampleLabel.value), 1))
+                                        ? (openBlock(), createElementBlock("span", _hoisted_61, toDisplayString(sampleLabel.value), 1))
                                         : createCommentVNode("v-if", true)
                                 ]),
-                                createBaseVNode("div", _hoisted_64, [
+                                createBaseVNode("div", _hoisted_62, [
                                     (sampleLabel.value)
                                         ? (openBlock(), createElementBlock("button", {
                                             key: 0,
@@ -785,29 +750,29 @@ const _sfc_main = defineComponent({
                                         type: "button",
                                         class: "btn sm secondary",
                                         disabled: samplesLoading.value,
-                                        onClick: loadMiningSamples
-                                    }, toDisplayString(samplesLoading.value ? "抽样中…" : "换一批"), 9, _hoisted_65)
+                                        onClick: loadMiningAnalytics
+                                    }, toDisplayString(samplesLoading.value ? "抽样中…" : "换一批"), 9, _hoisted_63)
                                 ])
                             ]),
-                            createBaseVNode("div", _hoisted_66, [
-                                (openBlock(true), createElementBlock(Fragment, null, renderList(samples.value, (s, idx) => {
+                            createBaseVNode("div", _hoisted_64, [
+                                (openBlock(true), createElementBlock(Fragment, null, renderList(filteredSamples.value, (s, idx) => {
                                     return (openBlock(), createElementBlock("div", {
-                                        key: s.frame_id || idx,
+                                        key: s.asset_id || idx,
                                         class: "wh-thumb-card"
                                     }, [
                                         createBaseVNode("img", {
-                                            src: s.thumb_url || s.url || s.img_url,
+                                            src: `/api/mining/thumb?path=${encodeURIComponent(s.path)}`,
                                             loading: "lazy",
                                             alt: "sample"
-                                        }, null, 8, _hoisted_67),
-                                        createBaseVNode("div", _hoisted_68, [
-                                            createBaseVNode("span", null, toDisplayString(s.time_of_day || s.tod || "—"), 1),
-                                            createBaseVNode("span", null, toDisplayString(s.resolution || (s.w && s.h ? `${s.w}×${s.h}` : "")), 1)
+                                        }, null, 8, _hoisted_65),
+                                        createBaseVNode("div", _hoisted_66, [
+                                            createBaseVNode("span", null, toDisplayString(s.time_tag || "—"), 1),
+                                            createBaseVNode("span", null, toDisplayString(s.width && s.height ? `${s.width}×${s.height}` : ""), 1)
                                         ])
                                     ]));
                                 }), 128)),
-                                (!samples.value.length && !samplesLoading.value)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_69, " 暂无抽样图片 "))
+                                (!filteredSamples.value.length && !samplesLoading.value)
+                                    ? (openBlock(), createElementBlock("div", _hoisted_67, " 暂无抽样图片 "))
                                     : createCommentVNode("v-if", true)
                             ])
                         ])
@@ -815,8 +780,8 @@ const _sfc_main = defineComponent({
                     : (tab.value === 'datasets')
                         ? (openBlock(), createElementBlock(Fragment, { key: 2 }, [
                             createCommentVNode(" ==================== TAB 2: 数据集管理（与任务中心 100% 统一） ==================== "),
-                            createBaseVNode("div", _hoisted_70, [
-                                createBaseVNode("div", _hoisted_71, [
+                            createBaseVNode("div", _hoisted_68, [
+                                createBaseVNode("div", _hoisted_69, [
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: normalizeClass({ active: moduleFilter.value === 'ALL' }),
@@ -841,7 +806,7 @@ const _sfc_main = defineComponent({
                                         onClick: _cache[9] || (_cache[9] = ($event) => (moduleFilter.value = 'GND'))
                                     }, " GND ", 2)
                                 ]),
-                                createBaseVNode("div", _hoisted_72, [
+                                createBaseVNode("div", _hoisted_70, [
                                     withDirectives(createBaseVNode("select", {
                                         "onUpdate:modelValue": _cache[10] || (_cache[10] = ($event) => ((country).value = $event))
                                     }, [
@@ -850,7 +815,7 @@ const _sfc_main = defineComponent({
                                             return (openBlock(), createElementBlock("option", {
                                                 key: c,
                                                 value: c
-                                            }, toDisplayString(c), 9, _hoisted_73));
+                                            }, toDisplayString(c), 9, _hoisted_71));
                                         }), 128))
                                     ], 512), [
                                         [vModelSelect, country.value]
@@ -862,7 +827,7 @@ const _sfc_main = defineComponent({
                                         ]))], 512), [
                                         [vModelSelect, quality.value]
                                     ]),
-                                    createBaseVNode("div", _hoisted_74, [
+                                    createBaseVNode("div", _hoisted_72, [
                                         createVNode(_sfc_main$1, {
                                             name: "search",
                                             size: 14
@@ -877,20 +842,20 @@ const _sfc_main = defineComponent({
                                 ])
                             ]),
                             createCommentVNode(" 导出控制条 "),
-                            createBaseVNode("div", _hoisted_75, [
-                                createBaseVNode("span", _hoisted_76, [
+                            createBaseVNode("div", _hoisted_73, [
+                                createBaseVNode("span", _hoisted_74, [
                                     _cache[40] || (_cache[40] = createTextVNode(" 已筛选 ", -1)),
-                                    createBaseVNode("b", _hoisted_77, toDisplayString(datasetsFiltered.value.length), 1),
+                                    createBaseVNode("b", _hoisted_75, toDisplayString(datasetsFiltered.value.length), 1),
                                     _cache[41] || (_cache[41] = createTextVNode(" 个数据集 ", -1)),
                                     (selectedJobList.value.length)
                                         ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
                                             _cache[38] || (_cache[38] = createTextVNode(" · 已勾选 ", -1)),
-                                            createBaseVNode("b", _hoisted_78, toDisplayString(selectedJobList.value.length), 1),
+                                            createBaseVNode("b", _hoisted_76, toDisplayString(selectedJobList.value.length), 1),
                                             _cache[39] || (_cache[39] = createTextVNode(" 个", -1))
                                         ], 64))
                                         : createCommentVNode("v-if", true)
                                 ]),
-                                createBaseVNode("div", _hoisted_79, [
+                                createBaseVNode("div", _hoisted_77, [
                                     withDirectives(createBaseVNode("input", {
                                         "onUpdate:modelValue": _cache[13] || (_cache[13] = ($event) => ((exportPath).value = $event)),
                                         placeholder: "导出目标目录（如 /mnt/Data_Platform/delivery）",
@@ -903,12 +868,12 @@ const _sfc_main = defineComponent({
                                         class: "btn sm",
                                         disabled: exporting.value || !selectedJobList.value.length,
                                         onClick: _cache[14] || (_cache[14] = ($event) => (exportDatasets(selectedJobList.value)))
-                                    }, toDisplayString(exporting.value ? "导出中…" : `批量导出选中 (${selectedJobList.value.length})`), 9, _hoisted_80)
+                                    }, toDisplayString(exporting.value ? "导出中…" : `批量导出选中 (${selectedJobList.value.length})`), 9, _hoisted_78)
                                 ])
                             ]),
                             createCommentVNode(" 与任务中心完全一致的紧凑数据表 "),
-                            createBaseVNode("div", _hoisted_81, [
-                                createBaseVNode("table", _hoisted_82, [
+                            createBaseVNode("div", _hoisted_79, [
+                                createBaseVNode("table", _hoisted_80, [
                                     _cache[53] || (_cache[53] = createBaseVNode("colgroup", null, [
                                         createBaseVNode("col", { style: { "width": "36px" } }),
                                         createBaseVNode("col", { style: { "width": "22%" } }),
@@ -928,7 +893,7 @@ const _sfc_main = defineComponent({
                                                     type: "checkbox",
                                                     checked: allFilteredSelected.value,
                                                     onChange: _cache[15] || (_cache[15] = ($event) => (toggleAllFiltered($event.target.checked)))
-                                                }, null, 40, _hoisted_83)
+                                                }, null, 40, _hoisted_81)
                                             ]),
                                             _cache[42] || (_cache[42] = createBaseVNode("th", null, "数据集 / 任务 ID", -1)),
                                             _cache[43] || (_cache[43] = createBaseVNode("th", null, "模块", -1)),
@@ -950,19 +915,19 @@ const _sfc_main = defineComponent({
                                                     withDirectives(createBaseVNode("input", {
                                                         type: "checkbox",
                                                         "onUpdate:modelValue": ($event) => ((selectedJobs.value[d.job]) = $event)
-                                                    }, null, 8, _hoisted_84), [
+                                                    }, null, 8, _hoisted_82), [
                                                         [vModelCheckbox, selectedJobs.value[d.job]]
                                                     ])
                                                 ]),
                                                 createBaseVNode("td", null, [
-                                                    createBaseVNode("div", _hoisted_85, [
+                                                    createBaseVNode("div", _hoisted_83, [
                                                         createBaseVNode("strong", {
                                                             title: d.dataset || d.job
-                                                        }, toDisplayString(d.dataset || d.job), 9, _hoisted_86),
-                                                        createBaseVNode("div", _hoisted_87, [
+                                                        }, toDisplayString(d.dataset || d.job), 9, _hoisted_84),
+                                                        createBaseVNode("div", _hoisted_85, [
                                                             createBaseVNode("span", {
                                                                 title: d.job
-                                                            }, toDisplayString(d.job), 9, _hoisted_88)
+                                                            }, toDisplayString(d.job), 9, _hoisted_86)
                                                         ])
                                                     ])
                                                 ]),
@@ -972,10 +937,10 @@ const _sfc_main = defineComponent({
                                                     }, toDisplayString(String(d.module || "TSR").toUpperCase()), 3)
                                                 ]),
                                                 createBaseVNode("td", null, toDisplayString(d.country || "—"), 1),
-                                                createBaseVNode("td", _hoisted_89, toDisplayString(d.version || "—"), 1),
-                                                createBaseVNode("td", _hoisted_90, toDisplayString(Number(d.frames || 0).toLocaleString()), 1),
+                                                createBaseVNode("td", _hoisted_87, toDisplayString(d.version || "—"), 1),
+                                                createBaseVNode("td", _hoisted_88, toDisplayString(Number(d.frames || 0).toLocaleString()), 1),
                                                 createBaseVNode("td", null, [
-                                                    createBaseVNode("span", _hoisted_91, toDisplayString(annLabel(d.annotation_status)), 1)
+                                                    createBaseVNode("span", _hoisted_89, toDisplayString(annLabel(d.annotation_status)), 1)
                                                 ]),
                                                 createBaseVNode("td", null, [
                                                     createBaseVNode("span", {
@@ -985,26 +950,26 @@ const _sfc_main = defineComponent({
                                                         createTextVNode(" " + toDisplayString(qualityLabel(d.quality_status)), 1)
                                                     ], 2)
                                                 ]),
-                                                createBaseVNode("td", _hoisted_92, toDisplayString(fmtTime(d.created)), 1),
-                                                createBaseVNode("td", _hoisted_93, [
-                                                    createBaseVNode("div", _hoisted_94, [
+                                                createBaseVNode("td", _hoisted_90, toDisplayString(fmtTime(d.created)), 1),
+                                                createBaseVNode("td", _hoisted_91, [
+                                                    createBaseVNode("div", _hoisted_92, [
                                                         createBaseVNode("button", {
                                                             type: "button",
                                                             class: "btn sm secondary",
                                                             onClick: ($event) => (unref(router).push(`/results/${encodeURIComponent(d.job)}`))
-                                                        }, " 查看 ", 8, _hoisted_95),
+                                                        }, " 查看 ", 8, _hoisted_93),
                                                         createBaseVNode("button", {
                                                             type: "button",
                                                             class: "btn sm",
                                                             disabled: exporting.value,
                                                             onClick: ($event) => (exportDatasets([d]))
-                                                        }, " 导出 ", 8, _hoisted_96)
+                                                        }, " 导出 ", 8, _hoisted_94)
                                                     ])
                                                 ])
                                             ]));
                                         }), 128)),
                                         (!datasetsFiltered.value.length)
-                                            ? (openBlock(), createElementBlock("tr", _hoisted_97, [...(_cache[52] || (_cache[52] = [
+                                            ? (openBlock(), createElementBlock("tr", _hoisted_95, [...(_cache[52] || (_cache[52] = [
                                                     createBaseVNode("td", {
                                                         colspan: "10",
                                                         class: "muted",
@@ -1023,13 +988,32 @@ const _sfc_main = defineComponent({
                             ], 64))
                             : (openBlock(), createElementBlock(Fragment, { key: 4 }, [
                                 createCommentVNode(" ==================== TAB 4: Tar 交付包 ==================== "),
-                                createBaseVNode("div", _hoisted_98, [
-                                    createBaseVNode("section", _hoisted_99, [
-                                        createBaseVNode("div", _hoisted_100, [
+                                createBaseVNode("div", _hoisted_96, [
+                                    createBaseVNode("section", _hoisted_97, [
+                                        createBaseVNode("div", _hoisted_98, [
                                             _cache[54] || (_cache[54] = createBaseVNode("strong", null, "按导出类型", -1)),
-                                            createBaseVNode("span", _hoisted_101, toDisplayString(records.value.length) + " 包", 1)
+                                            createBaseVNode("span", _hoisted_99, toDisplayString(records.value.length) + " 包", 1)
                                         ]),
                                         (openBlock(true), createElementBlock(Fragment, null, renderList(distTarType.value, (x) => {
+                                            return (openBlock(), createElementBlock("div", {
+                                                key: x.name,
+                                                class: "wh-hbar"
+                                            }, [
+                                                createBaseVNode("label", null, toDisplayString(x.name), 1),
+                                                createBaseVNode("div", _hoisted_100, [
+                                                    createBaseVNode("i", {
+                                                        style: normalizeStyle({ width: (x.count / Math.max(1, records.value.length)) * 100 + '%' })
+                                                    }, null, 4)
+                                                ]),
+                                                createBaseVNode("b", null, toDisplayString(x.count), 1)
+                                            ]));
+                                        }), 128))
+                                    ]),
+                                    createBaseVNode("section", _hoisted_101, [
+                                        _cache[55] || (_cache[55] = createBaseVNode("div", { class: "wh-sec-head" }, [
+                                            createBaseVNode("strong", null, "按国家 / 区域")
+                                        ], -1)),
+                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarCountry.value, (x) => {
                                             return (openBlock(), createElementBlock("div", {
                                                 key: x.name,
                                                 class: "wh-hbar"
@@ -1045,10 +1029,10 @@ const _sfc_main = defineComponent({
                                         }), 128))
                                     ]),
                                     createBaseVNode("section", _hoisted_103, [
-                                        _cache[55] || (_cache[55] = createBaseVNode("div", { class: "wh-sec-head" }, [
-                                            createBaseVNode("strong", null, "按国家 / 区域")
+                                        _cache[56] || (_cache[56] = createBaseVNode("div", { class: "wh-sec-head" }, [
+                                            createBaseVNode("strong", null, "按交付状态")
                                         ], -1)),
-                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarCountry.value, (x) => {
+                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarState.value, (x) => {
                                             return (openBlock(), createElementBlock("div", {
                                                 key: x.name,
                                                 class: "wh-hbar"
@@ -1062,29 +1046,10 @@ const _sfc_main = defineComponent({
                                                 createBaseVNode("b", null, toDisplayString(x.count), 1)
                                             ]));
                                         }), 128))
-                                    ]),
-                                    createBaseVNode("section", _hoisted_105, [
-                                        _cache[56] || (_cache[56] = createBaseVNode("div", { class: "wh-sec-head" }, [
-                                            createBaseVNode("strong", null, "按交付状态")
-                                        ], -1)),
-                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarState.value, (x) => {
-                                            return (openBlock(), createElementBlock("div", {
-                                                key: x.name,
-                                                class: "wh-hbar"
-                                            }, [
-                                                createBaseVNode("label", null, toDisplayString(x.name), 1),
-                                                createBaseVNode("div", _hoisted_106, [
-                                                    createBaseVNode("i", {
-                                                        style: normalizeStyle({ width: (x.count / Math.max(1, records.value.length)) * 100 + '%' })
-                                                    }, null, 4)
-                                                ]),
-                                                createBaseVNode("b", null, toDisplayString(x.count), 1)
-                                            ]));
-                                        }), 128))
                                     ])
                                 ]),
-                                createBaseVNode("div", _hoisted_107, [
-                                    createBaseVNode("table", _hoisted_108, [
+                                createBaseVNode("div", _hoisted_105, [
+                                    createBaseVNode("table", _hoisted_106, [
                                         _cache[58] || (_cache[58] = createBaseVNode("colgroup", null, [
                                             createBaseVNode("col", { style: { "width": "22%" } }),
                                             createBaseVNode("col", { style: { "width": "8%" } }),
@@ -1106,7 +1071,7 @@ const _sfc_main = defineComponent({
                                         createBaseVNode("tbody", null, [
                                             (openBlock(true), createElementBlock(Fragment, null, renderList(records.value, (r, i) => {
                                                 return (openBlock(), createElementBlock("tr", { key: i }, [
-                                                    createBaseVNode("td", _hoisted_109, toDisplayString(r.job || "—"), 1),
+                                                    createBaseVNode("td", _hoisted_107, toDisplayString(r.job || "—"), 1),
                                                     createBaseVNode("td", null, [
                                                         createBaseVNode("span", {
                                                             class: normalizeClass(["mod-badge", String(r.module || r.type || 'tsr').toLowerCase()])
@@ -1117,13 +1082,13 @@ const _sfc_main = defineComponent({
                                                         class: "mono muted",
                                                         style: { "font-size": "11.5px", "overflow": "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" },
                                                         title: r.tar || r.path || r.out
-                                                    }, toDisplayString(r.tar || r.path || r.out || "—"), 9, _hoisted_110),
-                                                    createBaseVNode("td", _hoisted_111, toDisplayString(fmtSize(r.size || r.bytes)), 1),
-                                                    createBaseVNode("td", _hoisted_112, toDisplayString(fmtTime(r.created || r.at)), 1)
+                                                    }, toDisplayString(r.tar || r.path || r.out || "—"), 9, _hoisted_108),
+                                                    createBaseVNode("td", _hoisted_109, toDisplayString(fmtSize(r.size || r.bytes)), 1),
+                                                    createBaseVNode("td", _hoisted_110, toDisplayString(fmtTime(r.created || r.at)), 1)
                                                 ]));
                                             }), 128)),
                                             (!records.value.length)
-                                                ? (openBlock(), createElementBlock("tr", _hoisted_113, [...(_cache[57] || (_cache[57] = [
+                                                ? (openBlock(), createElementBlock("tr", _hoisted_111, [...(_cache[57] || (_cache[57] = [
                                                         createBaseVNode("td", {
                                                             colspan: "6",
                                                             class: "muted",

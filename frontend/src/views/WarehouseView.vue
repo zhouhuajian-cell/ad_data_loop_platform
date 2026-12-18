@@ -95,13 +95,36 @@ const donutBg = computed(() => {
 });
 
 const sortedMiningProjects = computed(() =>
-  [...miningProjects.value].sort((a: any, b: any) => (b.frames || 0) - (a.frames || 0)),
+  [...miningProjects.value].sort((a: any, b: any) => Number(b.asset_count || 0) - Number(a.asset_count || 0)),
 );
 
+const totalDatasetFrames = computed(() =>
+  datasets.value.reduce((s: number, d: any) => s + Number(d.frames || 0), 0),
+);
+const totalDatasetTargets = computed(() =>
+  datasets.value.reduce((s: number, d: any) => s + Number(d.targets || 0), 0),
+);
+const tsrTopCountries = computed(() => {
+  const c = assets.value?.tsr?.countries || {};
+  const list = Object.entries(c)
+    .map(([name, count]) => ({ name, count: Number(count || 0) }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+  const max = Math.max(1, ...list.map((x) => x.count));
+  return list.map((x) => ({ ...x, pct: Math.round((x.count / max) * 100) }));
+});
+const tsrCountryCount = computed(() => Object.keys(assets.value?.tsr?.countries || {}).length);
+
 const dayNightDonut = computed(() => {
-  const t = analytics.value?.time_of_day || {};
-  const day = Number(t["白天"] || t["day"] || 0);
-  const night = Number(t["夜晚"] || t["night"] || 0) + Number(t["黄昏"] || t["dusk"] || 0);
+  const dist: { name: string; count: number }[] = analytics.value?.time_dist || [];
+  let day = 0;
+  let night = 0;
+  for (const item of dist) {
+    const n = String(item.name || "");
+    const c = Number(item.count || 0);
+    if (n.includes("白") || n.toLowerCase().includes("day")) day += c;
+    else night += c;
+  }
   const total = Math.max(1, day + night);
   const dayPct = Math.round((day / total) * 100);
   const nightPct = 100 - dayPct;
@@ -121,20 +144,22 @@ const dayNightDonut = computed(() => {
 });
 
 const topLabelsList = computed(() => {
-  const raw = analytics.value?.top_labels || analytics.value?.labels || [];
-  let entries: { name: string; count: number }[] = [];
-  if (Array.isArray(raw)) {
-    entries = raw.map((x: any) =>
-      Array.isArray(x)
-        ? { name: String(x[0]), count: Number(x[1] || 0) }
-        : { name: String(x.label || x.name || ""), count: Number(x.count || x.n || 0) },
-    );
-  } else if (raw && typeof raw === "object") {
-    entries = Object.entries(raw).map(([name, count]) => ({ name, count: Number(count || 0) }));
-  }
-  entries = entries.filter((e) => e.name).sort((a, b) => b.count - a.count).slice(0, 8);
+  const raw: { name: string; count: number }[] = analytics.value?.label_dist || [];
+  const entries = raw
+    .map((x: any) => ({ name: String(x.name || ""), count: Number(x.count || 0) }))
+    .filter((e) => e.name)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
   const max = Math.max(1, ...entries.map((e) => e.count));
   return entries.map((e) => ({ ...e, pct: Math.round((e.count / max) * 100) }));
+});
+
+const filteredSamples = computed(() => {
+  const list = samples.value || [];
+  if (!sampleLabel.value) return list.slice(0, 12);
+  return list
+    .filter((s: any) => (s.boxes || []).some((b: any) => b.label === sampleLabel.value))
+    .slice(0, 12);
 });
 
 function projectSharePct(frames: number) {
@@ -260,37 +285,28 @@ function quickCleanProject(proj: string) {
 async function selectMiningProject(proj: string) {
   selectedMiningProject.value = proj;
   sampleLabel.value = "";
-  await Promise.all([loadMiningAnalytics(), loadMiningSamples()]);
+  await loadMiningAnalytics();
 }
 
-async function toggleSampleLabel(lbl: string) {
+function toggleSampleLabel(lbl: string) {
   sampleLabel.value = sampleLabel.value === lbl ? "" : lbl;
-  await loadMiningSamples();
 }
 
 async function loadMiningAnalytics() {
   if (!selectedMiningProject.value) return;
   analyticsLoading.value = true;
-  try {
-    const r = await fetch(`/api/mining/analytics?project=${encodeURIComponent(selectedMiningProject.value)}`);
-    if (r.ok) analytics.value = await r.json();
-  } finally {
-    analyticsLoading.value = false;
-  }
-}
-
-async function loadMiningSamples() {
-  if (!selectedMiningProject.value) return;
   samplesLoading.value = true;
   try {
-    const q = new URLSearchParams({ project: selectedMiningProject.value, limit: "12" });
-    if (sampleLabel.value) q.set("label", sampleLabel.value);
-    const r = await fetch(`/api/mining/samples?${q.toString()}`);
+    const r = await fetch(
+      `/api/mining/project_stats?project=${encodeURIComponent(selectedMiningProject.value)}&sample_limit=24`,
+    );
     if (r.ok) {
       const d = await r.json();
-      samples.value = d.samples || d.items || [];
+      analytics.value = d;
+      samples.value = d.samples || [];
     }
   } finally {
+    analyticsLoading.value = false;
     samplesLoading.value = false;
   }
 }
@@ -305,7 +321,7 @@ async function load() {
       fetch("/api/assets/distribution"),
       fetch("/api/clip-flow"),
       fetch("/api/mining/projects"),
-      fetch("/api/mining/clean_pools"),
+      fetch("/api/mining/pools"),
     ]);
     const [dd, ed, ad, cd, md, pd] = await Promise.all([
       dr.json(),
@@ -324,21 +340,21 @@ async function load() {
 
     miningProjects.value = md.projects || [];
     miningTotalFrames.value =
-      Number(md.total_frames || 0) ||
-      miningProjects.value.reduce((s: number, p: any) => s + Number(p.frames || 0), 0);
+      Number(md.total_assets || md.total_frames || 0) ||
+      miningProjects.value.reduce((s: number, p: any) => s + Number(p.asset_count || 0), 0);
     cacheFrames.value = Number(md.cache_frames || 0);
     cursorCount.value = Number(md.cursor_count || 0);
     const pools = pd.pools || [];
     cleanPoolsCount.value = pools.length;
     cleanPoolsFrames.value = pools.reduce(
-      (s: number, p: any) => s + Number(p.selected_frames || p.frames || 0),
+      (s: number, p: any) => s + Number(p.frame_count || p.selected_frames || 0),
       0,
     );
     if (!selectedMiningProject.value && sortedMiningProjects.value.length) {
-      selectedMiningProject.value = sortedMiningProjects.value[0].project || sortedMiningProjects.value[0].name;
+      selectedMiningProject.value = sortedMiningProjects.value[0].name || sortedMiningProjects.value[0].project;
     }
 
-    await Promise.all([loadMiningAnalytics(), loadMiningSamples()]);
+    await loadMiningAnalytics();
   } catch (e: any) {
     error.value = e?.message || String(e);
   } finally {
@@ -402,29 +418,29 @@ onMounted(() => {
     <template v-if="tab === 'dashboard'">
       <div class="wh-kpi-grid">
         <div class="wh-kpi blue">
-          <span class="wh-kpi-lbl">原始索引总量</span>
+          <span class="wh-kpi-lbl">原始采集索引</span>
           <strong class="wh-kpi-val">{{ fmtCompact(miningTotalFrames) }}</strong>
-          <span class="wh-kpi-sub">{{ miningProjects.length }} 个区域项目 · 零拷贝接入</span>
+          <span class="wh-kpi-sub">{{ miningProjects.length }} 个项目 · 零拷贝接入</span>
+        </div>
+        <div class="wh-kpi cyan">
+          <span class="wh-kpi-lbl">Clip 片段库</span>
+          <strong class="wh-kpi-val">{{ (clipData?.total || 0).toLocaleString() }}</strong>
+          <span class="wh-kpi-sub">{{ clipProjects.length }} 个项目 · {{ clipProject || "当前项目" }}</span>
         </div>
         <div class="wh-kpi emerald">
-          <span class="wh-kpi-lbl">TSR 缓存库</span>
-          <strong class="wh-kpi-val">{{ cacheFrames.toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">增量游标 {{ cursorCount }} 个断点</span>
+          <span class="wh-kpi-lbl">TSR 标牌资产</span>
+          <strong class="wh-kpi-val">{{ Number(assets?.tsr?.total || 0).toLocaleString() }}</strong>
+          <span class="wh-kpi-sub">覆盖 {{ tsrCountryCount }} 国 · OBJ {{ assets?.obj?.total || 0 }} / GND {{ assets?.gnd?.total || 0 }}</span>
         </div>
         <div class="wh-kpi purple">
           <span class="wh-kpi-lbl">仿真数据集</span>
           <strong class="wh-kpi-val">{{ datasets.length }}</strong>
-          <span class="wh-kpi-sub">覆盖 {{ countries.length }} 个国家 / 区域</span>
+          <span class="wh-kpi-sub">{{ totalDatasetFrames.toLocaleString() }} 帧 · {{ totalDatasetTargets.toLocaleString() }} 标牌</span>
         </div>
         <div class="wh-kpi amber">
-          <span class="wh-kpi-lbl">清洗池交付</span>
+          <span class="wh-kpi-lbl">清洗池 & 缓存</span>
           <strong class="wh-kpi-val">{{ cleanPoolsFrames.toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ cleanPoolsCount }} 个清洗池 · Clip {{ (clipData?.total || 0).toLocaleString() }}</span>
-        </div>
-        <div class="wh-kpi cyan">
-          <span class="wh-kpi-lbl">素材与 Tar 包</span>
-          <strong class="wh-kpi-val">{{ totalAssets.toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">TSR/OBJ/GND · 导出 {{ records.length }} 包</span>
+          <span class="wh-kpi-sub">{{ cleanPoolsCount }} 池 · 缓存 {{ cacheFrames.toLocaleString() }} · Tar {{ records.length }}</span>
         </div>
       </div>
 
@@ -440,19 +456,19 @@ onMounted(() => {
         <div class="wh-proj-grid">
           <button
             v-for="p in sortedMiningProjects"
-            :key="p.project || p.name"
+            :key="p.name"
             type="button"
             class="wh-proj-card"
-            :class="{ active: selectedMiningProject === (p.project || p.name) }"
-            @click="selectMiningProject(p.project || p.name)"
+            :class="{ active: selectedMiningProject === p.name }"
+            @click="selectMiningProject(p.name)"
           >
             <div class="wh-proj-top">
-              <strong class="wh-proj-name">{{ p.project || p.name }}</strong>
-              <span class="wh-proj-pct">{{ projectSharePct(p.frames || 0) }}%</span>
+              <strong class="wh-proj-name">{{ p.display_name || p.name }}</strong>
+              <span class="wh-proj-pct">{{ projectSharePct(Number(p.asset_count || 0)) }}%</span>
             </div>
-            <div class="wh-proj-num">{{ fmtCompact(p.frames || 0) }} <small>帧</small></div>
+            <div class="wh-proj-num">{{ fmtCompact(Number(p.asset_count || 0)) }} <small>帧</small></div>
             <div class="wh-proj-bar">
-              <span :style="{ width: projectSharePct(p.frames || 0) + '%' }"></span>
+              <span :style="{ width: projectSharePct(Number(p.asset_count || 0)) + '%' }"></span>
             </div>
           </button>
         </div>
@@ -510,28 +526,18 @@ onMounted(() => {
           </div>
         </section>
 
-        <!-- 2. 数据集模块 & 国家分布 -->
+        <!-- 2. TSR 标牌按国家 Top-8 + 仿真数据集模块分布 -->
         <section class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>数据集模块 & 国家分布</strong>
-            <span class="muted">{{ datasets.length }} 个数据集</span>
+            <strong>TSR 标牌按国家 Top-8</strong>
+            <span class="muted">共 {{ Number(assets?.tsr?.total || 0).toLocaleString() }} 张 · {{ tsrCountryCount }} 国</span>
           </div>
-          <div v-if="distModule.length" class="wh-mini-donut-row">
-            <div class="wh-conic-donut" :style="{ background: donutBg }"></div>
-            <div style="display:flex;flex-direction:column;gap:5px">
-              <div v-for="(x, i) in distModule" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: palette[i % palette.length] }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count }}</b>
-              </div>
-            </div>
-          </div>
-          <div v-for="x in distCountry.slice(0, 5)" :key="x.name" class="wh-hbar">
+          <div v-for="x in tsrTopCountries" :key="x.name" class="wh-hbar">
             <label>{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: (x.count / datasetCountryMax) * 100 + '%' }" /></div>
+            <div class="wh-hbar-track"><i :style="{ width: x.pct + '%' }" /></div>
             <b>{{ x.count }}</b>
           </div>
-          <div v-if="!distCountry.length" class="muted" style="padding:24px;text-align:center">暂无数据集</div>
+          <div v-if="!tsrTopCountries.length" class="muted" style="padding:24px;text-align:center">暂无 TSR 统计</div>
         </section>
 
         <!-- 3. YOLO / 场景标签 Top-8 -->
@@ -567,20 +573,20 @@ onMounted(() => {
             <button v-if="sampleLabel" type="button" class="btn sm secondary" @click="toggleSampleLabel(sampleLabel)">
               清除筛选
             </button>
-            <button type="button" class="btn sm secondary" :disabled="samplesLoading" @click="loadMiningSamples">
+            <button type="button" class="btn sm secondary" :disabled="samplesLoading" @click="loadMiningAnalytics">
               {{ samplesLoading ? "抽样中…" : "换一批" }}
             </button>
           </div>
         </div>
         <div class="wh-thumb-grid">
-          <div v-for="(s, idx) in samples" :key="s.frame_id || idx" class="wh-thumb-card">
-            <img :src="s.thumb_url || s.url || s.img_url" loading="lazy" alt="sample" />
+          <div v-for="(s, idx) in filteredSamples" :key="s.asset_id || idx" class="wh-thumb-card">
+            <img :src="`/api/mining/thumb?path=${encodeURIComponent(s.path)}`" loading="lazy" alt="sample" />
             <div class="wh-thumb-meta">
-              <span>{{ s.time_of_day || s.tod || "—" }}</span>
-              <span>{{ s.resolution || (s.w && s.h ? `${s.w}×${s.h}` : "") }}</span>
+              <span>{{ s.time_tag || "—" }}</span>
+              <span>{{ s.width && s.height ? `${s.width}×${s.height}` : "" }}</span>
             </div>
           </div>
-          <div v-if="!samples.length && !samplesLoading" class="muted" style="grid-column:1/-1;text-align:center;padding:24px">
+          <div v-if="!filteredSamples.length && !samplesLoading" class="muted" style="grid-column:1/-1;text-align:center;padding:24px">
             暂无抽样图片
           </div>
         </div>

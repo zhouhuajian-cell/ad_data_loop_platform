@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.3.2",
+    "platform": "2.3.3",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1166,6 +1166,12 @@
       "component": "platform",
       "version": "2.3.2",
       "summary": "数据仓库 UI 全面升级并与任务中心排版统一：采用统一 .page / .filter-bar / .table-wrap / .data-table 紧凑行距表格、模块胶囊与状态灯徽章，收拢为 4 个清晰标签（总览仪表盘 / 数据集管理 / Clip 分布与判定 / Tar 交付包），同步升级单条与批量导出体验"
+    },
+    {
+      "date": "2026-12-19T00:31:00+08:00",
+      "component": "platform",
+      "version": "2.3.3",
+      "summary": "修复数据仓库接口字段与路由绑定（total_assets / asset_count / /api/mining/pools / /api/mining/project_stats / /api/mining/thumb），总览仪表盘完整展示真实原始索引、Clip 总数、TSR 3.4w 标牌按国家 Top-8 分布、仿真数据集帧/标牌总量与实时抽样缩略图"
     }
   ]
 }
