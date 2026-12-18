@@ -36,11 +36,15 @@ DEFAULT_GPU_BATCH = int(os.environ.get("CLEAN_GPU_BATCH") or 48)
 PREFETCH_QUEUE_MAX = int(os.environ.get("CLEAN_PREFETCH_MAX") or 160)
 
 
+_WRITE_LOCK = threading.Lock()
+
+
 def _write_atomic(path, payload):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    with _WRITE_LOCK:
+        tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, path)
 
 
 def _load_cursors():
