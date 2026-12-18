@@ -188,7 +188,14 @@ function poolProgressPct(p: CleanPool): number {
   if (p.state === "done") return 100;
   if (p.state === "failed") return 100;
   const t = Math.max(1, p.target_frames || 1);
-  return Math.max(6, Math.min(98, Math.round((p.frame_count / t) * 100)));
+  return Math.max(2, Math.min(99.99, Number(((p.frame_count / t) * 100).toFixed(2))));
+}
+
+function poolProgressLabel(p: CleanPool): string {
+  if (p.state === "done") return "100.00%";
+  const t = Math.max(1, p.target_frames || 1);
+  const pct = Math.min(99.99, Math.max(0, (p.frame_count / t) * 100));
+  return `${pct.toFixed(2)}%`;
 }
 
 async function fetchStats(projectName: string) {
@@ -575,13 +582,13 @@ onUnmounted(() => {
       <div class="table-wrap">
         <table class="data-table">
           <colgroup>
-            <col style="width: 30%" />
-            <col style="width: 68px" />
-            <col style="width: 16%" />
-            <col style="width: 184px" />
-            <col style="width: 96px" />
-            <col style="width: 102px" />
-            <col style="width: 176px" />
+            <col style="width: 28%" />
+            <col style="width: 64px" />
+            <col style="width: 15%" />
+            <col style="width: 214px" />
+            <col style="width: 88px" />
+            <col style="width: 98px" />
+            <col style="width: 172px" />
           </colgroup>
           <thead>
             <tr>
@@ -618,10 +625,14 @@ onUnmounted(() => {
                       <i class="status-lamp" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'" />
                       {{ p.state === "running" ? "运行中" : p.state === "failed" ? "失败" : "已完成" }}
                     </span>
-                    <span class="progress-pct mono">{{ p.frame_count }}<template v-if="p.state === 'running' && p.target_frames">/{{ p.target_frames }}</template> 帧</span>
+                    <span class="progress-pct mono">{{ poolProgressLabel(p) }}</span>
                   </div>
                   <div class="progress-track" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'">
                     <i :style="{ width: poolProgressPct(p) + '%' }" />
+                  </div>
+                  <div class="mono muted" style="font-size: 11px; display: flex; justify-content: space-between">
+                    <span>{{ p.frame_count }}<template v-if="p.state === 'running' && p.target_frames">/{{ p.target_frames }}</template> 帧</span>
+                    <span v-if="p.scanned_count">已扫 {{ formatNum(p.scanned_count) }}</span>
                   </div>
                 </div>
               </td>

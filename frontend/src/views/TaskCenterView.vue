@@ -174,9 +174,18 @@ function rowBadgeText(t: TaskRow): string {
 
 function rowProgressPct(t: TaskRow): number {
   if (t.state === "done") return 100;
-  if (isFailed(t)) return t.frames > 0 && t.done > 0 ? Math.min(100, Math.round((t.done / t.frames) * 100)) : 100;
-  if (t.frames > 0) return Math.max(4, Math.min(99, Math.round((t.done / t.frames) * 100)));
+  if (isFailed(t)) return t.frames > 0 && t.done > 0 ? Math.min(100, Number(((t.done / t.frames) * 100).toFixed(2))) : 100;
+  if (t.frames > 0) return Math.max(2, Math.min(99.99, Number(((t.done / t.frames) * 100).toFixed(2))));
   return t.state === "running" ? 30 : 8;
+}
+
+function rowProgressLabel(t: TaskRow): string {
+  if (t.state === "done") return "100.00%";
+  if (t.frames > 0) {
+    const pct = Math.min(100, Math.max(0, (t.done / t.frames) * 100));
+    return `${pct.toFixed(2)}%`;
+  }
+  return t.state === "running" ? "运行中" : "0.00%";
 }
 
 function formatOutput(t: TaskRow): string {
@@ -521,7 +530,7 @@ onUnmounted(() => {
                     <i class="status-lamp" :class="rowBadgeClass(t)" />
                     {{ rowBadgeText(t) }}
                   </span>
-                  <span class="progress-pct mono">{{ rowProgressPct(t) }}%</span>
+                  <span class="progress-pct mono">{{ rowProgressLabel(t) }}</span>
                 </div>
                 <div
                   class="progress-track"
