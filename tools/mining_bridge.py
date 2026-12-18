@@ -228,8 +228,8 @@ def run_clean_pool(params):
         where.append("(image_path LIKE ? OR ai_tags LIKE ? OR final_tags LIKE ? OR detections LIKE ?)")
         args.extend([like, like, like, like])
 
-    # Fetch a bounded candidate window for fast zero-copy filtering
-    scan_limit = min(max_frames * max(stride, 4) * 6, 120000) if quota_mode else min(max_frames * stride * 4, 80000)
+    # Fetch a bounded candidate window for fast zero-copy filtering (max 12,000 luma reads -> <15s)
+    scan_limit = min(max_frames * max(stride, 2) * 3, 12000) if quota_mode else min(max_frames * stride * 4, 20000)
     sql = (
         "SELECT asset_id, image_path, width, height, ai_tags, final_tags, detections, asset_metadata "
         "FROM assets WHERE " + " AND ".join(where) + " LIMIT ?"
@@ -245,9 +245,18 @@ def run_clean_pool(params):
     day_got = 0
     dusk_got = 0
     night_got = 0
+    progress_cb = params.get("_progress_cb")
+    t_start = time.time()
 
     for asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw in cur.execute(sql, args):
+        if quota_mode and (time.time() - t_start) > 25.0 and len(frames) > 0:
+            break
         scanned += 1
+        if progress_cb and (scanned % 40 == 0):
+            try:
+                progress_cb(scanned, len(frames))
+            except Exception:
+                pass
         if stride > 1 and (scanned - 1) % stride != 0:
             continue
         p = str(img_path or "").strip()
@@ -841,6 +850,11 @@ def start_clean_async(params, mode="mining"):
         try:
             p2 = dict(params)
             p2["name"] = name
+            def _on_prog(sc, fc):
+                init_payload["scanned_count"] = sc
+                init_payload["frame_count"] = fc
+                _write_pool_atomic(manifest_path, init_payload)
+            p2["_progress_cb"] = _on_prog
             # Auto-oversample 1.35x when TSR detector will filter empty frames, so final quota hits 100%
             will_filter_tsr = (module == "TSR" and params.get("auto_tsr_detect", True) and params.get("require_tsr", False))
             if will_filter_tsr:
