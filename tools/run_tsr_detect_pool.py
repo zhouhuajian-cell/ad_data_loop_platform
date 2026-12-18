@@ -105,6 +105,29 @@ def _preload_cache_map(con):
     return mp
 
 
+QUALITY_PRESETS = {
+    "high_yield": {"min_side": 16, "min_conf": 0.22, "night_conf": 0.20, "min_sharp": 10.0, "dedup_h": 2, "dedup_win": 16},
+    "balanced":   {"min_side": 20, "min_conf": 0.30, "night_conf": 0.25, "min_sharp": 18.0, "dedup_h": 3, "dedup_win": 24},
+    "strict":     {"min_side": 36, "min_conf": 0.45, "night_conf": 0.38, "min_sharp": 45.0, "dedup_h": 5, "dedup_win": 64},
+}
+
+
+def _classify_time_sky_aware(gray_48x27):
+    """Sky-aware day/dusk/night classification so urban night scenes with bright headlights
+    on the road (bottom 60%) + dark night sky (top 38%) are accurately classified as 夜晚."""
+    px = list(gray_48x27.getdata())
+    if not px:
+        return 0.0, "夜晚"
+    luma = sum(px) / float(len(px))
+    top_n = 48 * 10  # top ~37% rows (sky region)
+    sky_luma = sum(px[:top_n]) / float(top_n)
+    if luma < 56.0 or (sky_luma < 45.0 and luma < 78.0):
+        return luma, "夜晚"
+    if luma >= 85.0 and sky_luma >= 68.0:
+        return luma, "白天"
+    return luma, "黄昏"
+
+
 def _dhash64_pil(gray_im):
     g = gray_im.resize((9, 8))
     px = list(g.getdata())
@@ -239,8 +262,16 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     module = str(data.get("module") or "TSR").upper()
     require_tsr = bool(params.get("require_tsr", module == "TSR"))
     run_yolo = (module == "TSR") and bool(params.get("auto_tsr_detect", True))
+    q_preset_name = str(params.get("quality_preset") or "balanced").strip().lower()
+    qp = QUALITY_PRESETS.get(q_preset_name, QUALITY_PRESETS["balanced"])
+    min_side_px = int(params.get("min_sign_px") or qp["min_side"])
+    min_conf_day = float(qp["min_conf"])
+    min_conf_night = float(qp["night_conf"])
+    min_sharp_val = float(qp["min_sharp"])
+
     dedup_on = bool(params.get("dedup", True))
-    dedup_thresh = int(params.get("dedup_threshold") if params.get("dedup_threshold") is not None else 6)
+    dedup_thresh = int(params.get("dedup_threshold") if params.get("dedup_threshold") is not None else qp["dedup_h"])
+    dedup_win = int(qp["dedup_win"])
     if not dedup_on:
         dedup_thresh = 0
     stride = max(1, int(params.get("stride") or 2))
@@ -343,31 +374,23 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 except Exception:
                     pass
                 small = im.convert("L").resize((48, 27))
-                px = list(small.getdata())
-                luma = (sum(px) / float(len(px))) if px else 0.0
-                if luma < 6.0:
+                luma, t_tag = _classify_time_sky_aware(small)
+                if luma < 5.0:
                     return None
                 dh = _dhash64_pil(small)
         except Exception:
             return None
-
-        if luma >= 85.0:
-            t_tag = "白天"
-        elif luma >= 48.0:
-            t_tag = "黄昏"
-        else:
-            t_tag = "夜晚"
 
         # Fast-skip BEFORE 1080p decode if this time bucket is already 100% full!
         if not bucket_needed(t_tag):
             return {"skip": "bucket_full"}
 
         with state_lock:
-            if dedup_thresh > 0 and any(_hamming(dh, kh) <= dedup_thresh for kh in recent_hashes[-128:]):
+            if dedup_thresh > 0 and any(_hamming(dh, kh) <= dedup_thresh for kh in recent_hashes[-dedup_win:]):
                 return {"skip": "dedup"}
             recent_hashes.append(dh)
-            if len(recent_hashes) > 320:
-                del recent_hashes[:-160]
+            if len(recent_hashes) > 160:
+                del recent_hashes[:-80]
 
         bgr = None
         scale_x = 1.0
@@ -529,7 +552,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             try:
                 results = model.predict(
                     imgs,
-                    conf=conf,
+                    conf=min(conf, min_conf_night),
                     imgsz=1280,
                     half=use_half,
                     batch=cur_gpu_batch,
@@ -543,7 +566,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                     cur_gpu_batch = max(8, cur_gpu_batch // 2)
                     results = model.predict(
                         imgs,
-                        conf=conf,
+                        conf=min(conf, min_conf_night),
                         imgsz=1280,
                         half=use_half,
                         batch=cur_gpu_batch,
@@ -554,28 +577,51 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                     raise
 
             for it, res in zip(active, results):
-                it.pop("_bgr", None)
+                bgr_im = it.pop("_bgr", None)
                 sx = it.pop("_sx", 1.0)
                 sy = it.pop("_sy", 1.0)
+                ow, oh = it["width"], it["height"]
+                req_cf = min_conf_night if it["time_tag"] == "夜晚" else min_conf_day
                 boxes_out = []
                 if res.boxes is not None and len(res.boxes) > 0:
                     xyxy = res.boxes.xyxy.cpu().tolist()
                     confs = res.boxes.conf.cpu().tolist()
                     clss = res.boxes.cls.cpu().tolist()
                     for bb, cf, cl in zip(xyxy, confs, clss):
+                        if cf < req_cf:
+                            continue
+                        x1 = float(bb[0]) * sx
+                        y1 = float(bb[1]) * sy
+                        x2 = float(bb[2]) * sx
+                        y2 = float(bb[3]) * sy
+                        bw_box = x2 - x1
+                        bh_box = y2 - y1
+                        if min(bw_box, bh_box) < min_side_px:
+                            continue
+                        # Reject severely border-clipped signs (<2px from frame edge)
+                        if x1 < 2 or y1 < 2 or (ow - x2) < 2 or (oh - y2) < 2:
+                            continue
+                        # Lightweight anti-blur check on resized BGR crop
+                        sharp_val = 99.0
+                        if bgr_im is not None and min_sharp_val > 0:
+                            rx1 = max(0, int(bb[0]))
+                            ry1 = max(0, int(bb[1]))
+                            rx2 = min(bgr_im.shape[1], int(bb[2]))
+                            ry2 = min(bgr_im.shape[0], int(bb[3]))
+                            if (rx2 - rx1) >= 10 and (ry2 - ry1) >= 10:
+                                roi_g = cv2.cvtColor(bgr_im[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2GRAY)
+                                sharp_val = float(cv2.Laplacian(roi_g, cv2.CV_32F).var())
+                                if sharp_val < (min_sharp_val * 0.65 if it["time_tag"] == "夜晚" else min_sharp_val):
+                                    continue
                         lb = str(names.get(int(cl), "traffic_sign"))
-                        if not any(k in lb.lower() for k in ("sign", "tsr", "stop", "limit", "标牌")):
+                        if not any(k in lb.lower() for k in ("sign", "tsr", "stop", "limit", "warning", "prohibition", "mandatory", "guide", "crosswalk", "标牌")):
                             lb = "tsr_" + lb
                         boxes_out.append({
                             "engine": "tsr_sign",
                             "label": lb,
                             "confidence": round(float(cf), 3),
-                            "box": [
-                                round(float(bb[0]) * sx, 1),
-                                round(float(bb[1]) * sy, 1),
-                                round(float(bb[2]) * sx, 1),
-                                round(float(bb[3]) * sy, 1),
-                            ],
+                            "sharpness": round(sharp_val, 1),
+                            "box": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
                         })
                 bj = json.dumps(boxes_out, ensure_ascii=False)
                 pending_cache_rows.append(

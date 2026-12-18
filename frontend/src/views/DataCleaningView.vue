@@ -114,7 +114,8 @@ const country = ref("FI");
 const poolName = ref("");
 const keyword = ref("");
 const stride = ref(2);
-const dedupThreshold = ref(6);
+const dedupThreshold = ref(3);
+const qualityPreset = ref<"balanced" | "high_yield" | "strict">("balanced");
 const maxFrames = ref(500);
 const dayQuota = ref(500);
 const duskQuota = ref(0);
@@ -276,6 +277,7 @@ async function submitClean() {
           max_frames: maxFrames.value,
           require_tsr: requireTsr.value,
           incremental: incremental.value,
+          quality_preset: qualityPreset.value,
         }
       : {
           project: selectedProject.value,
@@ -290,7 +292,9 @@ async function submitClean() {
           night_quota: nightQuota.value,
           require_tsr: requireTsr.value,
           dedup: dedup.value,
+          dedup_threshold: dedupThreshold.value,
           incremental: incremental.value,
+          quality_preset: qualityPreset.value,
         };
     const r = await fetch(url, {
       method: "POST",
@@ -531,8 +535,13 @@ onUnmounted(() => {
       </div>
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--border-subtle)">
-        <div style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap">
-          <input v-model="poolName" style="width: 260px; height: 34px" placeholder="清洗池名称（可选，留空自动命名）" />
+        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap">
+          <input v-model="poolName" style="width: 220px; height: 34px" placeholder="清洗池名称（可选，留空自动命名）" />
+          <select v-model="qualityPreset" style="height: 34px" title="准入质量与产量平衡档位">
+            <option value="balanced">准入档位：生产均衡 (≥20px · 推荐)</option>
+            <option value="high_yield">准入档位：高产召回 (≥16px · 最大产量)</option>
+            <option value="strict">准入档位：严苛特写 (≥36px · 仅大标牌)</option>
+          </select>
           <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer" title="开启后自动从上次扫描断点向后遍历，并跳过历史清洗池已入库图片">
             <input v-model="incremental" type="checkbox" />
             <span>增量遍历</span>
