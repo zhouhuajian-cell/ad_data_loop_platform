@@ -121,6 +121,7 @@ const duskQuota = ref(0);
 const nightQuota = ref(500);
 const requireTsr = ref(true);
 const dedup = ref(true);
+const incremental = ref(true);
 
 let pollTimer: number | null = null;
 
@@ -274,6 +275,7 @@ async function submitClean() {
           night_quota: nightQuota.value,
           max_frames: maxFrames.value,
           require_tsr: requireTsr.value,
+          incremental: incremental.value,
         }
       : {
           project: selectedProject.value,
@@ -288,6 +290,7 @@ async function submitClean() {
           night_quota: nightQuota.value,
           require_tsr: requireTsr.value,
           dedup: dedup.value,
+          incremental: incremental.value,
         };
     const r = await fetch(url, {
       method: "POST",
@@ -372,6 +375,23 @@ function sendToWorkbench(pool: CleanPool) {
       pool_id: pool.pool_id,
     },
   });
+}
+
+async function stopPool(pool: CleanPool) {
+  if (!window.confirm(`确认截停「${pool.name}」并保留当前已产出的 ${pool.frame_count} 帧作为可用清洗池？`)) return;
+  try {
+    const r = await fetch("/api/mining/pool/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pool_id: pool.pool_id }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || "截停失败");
+    ui.toast(`已截停并保存 ${d.frame_count} 帧有效清洗数据`, "success");
+    await fetchPoolsOnly();
+  } catch (e) {
+    ui.toast(String((e as Error).message || e), "error");
+  }
 }
 
 async function deletePool(pool: CleanPool) {
@@ -530,9 +550,13 @@ onUnmounted(() => {
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--border-subtle)">
         <div style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap">
           <input v-model="poolName" style="width: 260px; height: 34px" placeholder="清洗池名称（可选，留空自动命名）" />
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer" title="开启后自动从上次扫描断点向后遍历，并跳过历史清洗池已入库图片">
+            <input v-model="incremental" type="checkbox" />
+            <span>增量遍历</span>
+          </label>
           <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer">
             <input v-model="requireTsr" type="checkbox" />
-            <span>必含 TSR 标牌（自动超采满额）</span>
+            <span>必含 TSR 标牌</span>
           </label>
           <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer">
             <input v-model="dedup" type="checkbox" />
@@ -582,20 +606,22 @@ onUnmounted(() => {
       <div class="table-wrap">
         <table class="data-table">
           <colgroup>
-            <col style="width: 28%" />
-            <col style="width: 64px" />
-            <col style="width: 15%" />
-            <col style="width: 214px" />
-            <col style="width: 88px" />
-            <col style="width: 98px" />
-            <col style="width: 172px" />
+            <col style="width: 25%" />
+            <col style="width: 58px" />
+            <col style="width: 13%" />
+            <col style="width: 92px" />
+            <col style="width: 224px" />
+            <col style="width: 76px" />
+            <col style="width: 92px" />
+            <col style="width: 166px" />
           </colgroup>
           <thead>
             <tr>
               <th>清洗池名称 / ID</th>
               <th>模块</th>
               <th>来源项目</th>
-              <th>状态与进度</th>
+              <th>状态</th>
+              <th>进度</th>
               <th>去重率</th>
               <th>创建时间</th>
               <th class="col-sticky-right">操作</th>
@@ -603,7 +629,7 @@ onUnmounted(() => {
           </thead>
           <tbody>
             <tr v-if="!filteredPools.length">
-              <td colspan="7" class="muted" style="text-align: center; height: 110px">
+              <td colspan="8" class="muted" style="text-align: center; height: 110px">
                 暂无清洗池，点击右上角「+ 新建清洗任务」即可发起零拷贝清洗与 TSR 标牌检测
               </td>
             </tr>
@@ -619,20 +645,27 @@ onUnmounted(() => {
               </td>
               <td :title="p.project">{{ p.project }}</td>
               <td>
+                <span class="badge" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'">
+                  <i class="status-lamp" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'" />
+                  {{ p.state === "running" ? "运行中" : p.state === "failed" ? "失败" : "已完成" }}
+                </span>
+              </td>
+              <td>
                 <div class="progress-cell">
-                  <div class="progress-head">
-                    <span class="badge" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'">
-                      <i class="status-lamp" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'" />
-                      {{ p.state === "running" ? "运行中" : p.state === "failed" ? "失败" : "已完成" }}
+                  <div class="progress-meta-row mono">
+                    <div class="progress-tags">
+                      <span class="pm-valid">有效 <b>{{ p.frame_count }}<template v-if="p.target_frames">/{{ p.target_frames }}</template></b></span>
+                      <template v-if="p.scanned_count">
+                        <span class="pm-sep">·</span>
+                        <span class="pm-scan">已扫 <b>{{ formatNum(p.scanned_count) }}</b></span>
+                      </template>
+                    </div>
+                    <span class="pm-pct" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'">
+                      {{ poolProgressLabel(p) }}
                     </span>
-                    <span class="progress-pct mono">{{ poolProgressLabel(p) }}</span>
                   </div>
                   <div class="progress-track" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'">
-                    <i :style="{ width: poolProgressPct(p) + '%' }" />
-                  </div>
-                  <div class="mono muted" style="font-size: 11px; display: flex; justify-content: space-between">
-                    <span>{{ p.frame_count }}<template v-if="p.state === 'running' && p.target_frames">/{{ p.target_frames }}</template> 帧</span>
-                    <span v-if="p.scanned_count">已扫 {{ formatNum(p.scanned_count) }}</span>
+                    <span class="progress-fill" :style="{ width: poolProgressPct(p) + '%' }"></span>
                   </div>
                 </div>
               </td>
@@ -643,7 +676,17 @@ onUnmounted(() => {
               <td class="col-sticky-right" @click.stop>
                 <div class="row-actions">
                   <button type="button" class="btn sm secondary" @click="openPoolConfirm(p)">质检</button>
-                  <button type="button" class="btn sm" :disabled="p.state !== 'done'" @click="sendToWorkbench(p)">送入仿真</button>
+                  <button
+                    v-if="p.state === 'running'"
+                    type="button"
+                    class="btn sm secondary"
+                    style="color: #F5B84B; border-color: rgba(245, 184, 75, 0.45)"
+                    title="提前结束扫描并保留当前已产出的全部有效帧"
+                    @click="stopPool(p)"
+                  >
+                    截停
+                  </button>
+                  <button v-else type="button" class="btn sm" :disabled="p.state !== 'done'" @click="sendToWorkbench(p)">送入仿真</button>
                   <button type="button" class="icon-btn" title="删除" @click="deletePool(p)">
                     <SvgIcon name="trash" :size="13" />
                   </button>

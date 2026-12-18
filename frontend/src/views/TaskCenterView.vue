@@ -188,6 +188,26 @@ function rowProgressLabel(t: TaskRow): string {
   return t.state === "running" ? "运行中" : "0.00%";
 }
 
+function formatCompactNum(n?: number): string {
+  const v = Number(n || 0);
+  if (v >= 10000) return `${(v / 10000).toFixed(1)}w`;
+  return String(v);
+}
+
+function rowProgressMeta(t: TaskRow): string {
+  const pctStr = rowProgressLabel(t);
+  const parts: string[] = [];
+  if (t.frames > 0) {
+    const valid = t.state === "done" ? (t.n || t.frames) : t.done;
+    parts.push(`有效 ${valid}/${t.frames}`);
+  }
+  if (t.scanned && t.scanned > 0) {
+    parts.push(`已扫 ${formatCompactNum(t.scanned)}`);
+  }
+  parts.push(pctStr);
+  return parts.join(" · ");
+}
+
 function formatOutput(t: TaskRow): string {
   if (t.module === "TSR") {
     if (t.n > 0 && t.frames > 0 && t.n !== t.frames) {
@@ -456,15 +476,16 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width: 36px" />
-          <col style="width: 26%" />
-          <col style="width: 68px" />
+          <col style="width: 34px" />
           <col style="width: 22%" />
-          <col style="width: 84px" />
-          <col style="width: 176px" />
-          <col style="width: 104px" />
-          <col style="width: 98px" />
-          <col style="width: 142px" />
+          <col style="width: 60px" />
+          <col style="width: 17%" />
+          <col style="width: 72px" />
+          <col style="width: 92px" />
+          <col style="width: 218px" />
+          <col style="width: 92px" />
+          <col style="width: 90px" />
+          <col style="width: 136px" />
         </colgroup>
         <thead>
           <tr>
@@ -473,7 +494,8 @@ onUnmounted(() => {
             <th>模块</th>
             <th>策略与特征</th>
             <th>国家</th>
-            <th>状态与进度</th>
+            <th>状态</th>
+            <th>进度</th>
             <th>产出</th>
             <th>时间</th>
             <th class="col-sticky-right">操作</th>
@@ -524,19 +546,36 @@ onUnmounted(() => {
             <td>{{ countryLabel(t.country) }}</td>
 
             <td>
+              <span class="badge" :class="rowBadgeClass(t)">
+                <i class="status-lamp" :class="rowBadgeClass(t)" />
+                {{ rowBadgeText(t) }}
+              </span>
+            </td>
+
+            <td>
               <div class="progress-cell">
-                <div class="progress-head">
-                  <span class="badge" :class="rowBadgeClass(t)">
-                    <i class="status-lamp" :class="rowBadgeClass(t)" />
-                    {{ rowBadgeText(t) }}
+                <div class="progress-meta-row mono">
+                  <div class="progress-tags">
+                    <span v-if="t.frames > 0" class="pm-valid">
+                      有效 <b>{{ t.state === "done" ? (t.n || t.frames) : t.done }}/{{ t.frames }}</b>
+                    </span>
+                    <template v-if="t.scanned && t.scanned > 0">
+                      <span class="pm-sep">·</span>
+                      <span class="pm-scan">已扫 <b>{{ formatCompactNum(t.scanned) }}</b></span>
+                    </template>
+                  </div>
+                  <span
+                    class="pm-pct"
+                    :class="t.state === 'running' ? 'running' : isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : 'done'"
+                  >
+                    {{ rowProgressLabel(t) }}
                   </span>
-                  <span class="progress-pct mono">{{ rowProgressLabel(t) }}</span>
                 </div>
                 <div
                   class="progress-track"
                   :class="t.state === 'running' ? 'running' : isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : t.state === 'done' ? 'done' : ''"
                 >
-                  <i :style="{ width: rowProgressPct(t) + '%' }" />
+                  <span class="progress-fill" :style="{ width: rowProgressPct(t) + '%' }"></span>
                 </div>
               </div>
             </td>
