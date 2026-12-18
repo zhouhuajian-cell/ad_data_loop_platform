@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import fcntl,json,os,runpy,sys,traceback
+from task_provenance import verify_source_files
 with open(sys.argv[1],encoding='utf8') as f: cfg=json.load(f)
 os.environ['HF_HUB_OFFLINE']='1';os.environ['TRANSFORMERS_OFFLINE']='1'
 # Local model, no Hub access. All outputs are in the local render directory.
@@ -24,6 +25,7 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
    '--min-sign',str(cfg.get('min_sign') or 16),'--conf',str(cfg.get('conf') or .15),'--signs-dir',cfg['signs_dir'],
    '--jobs-progress',progress,'--vary-class']
  if cfg.get('quotas'):sys.argv+=['--quotas',json.dumps(cfg['quotas'])]
+ if cfg.get('image_manifest'):sys.argv+=['--image-manifest',cfg['image_manifest']]
  if cfg.get('pin_class'):sys.argv+=['--pin-class',cfg['pin_class']]
  if cfg.get('pin_material'):sys.argv+=['--pin-material',cfg['pin_material']]
  # VLM-SHAPE-RUNNER: 用 Qwen2-VL 判定原牌形状，并按素材语义筛选（形状/底色/单牌）
@@ -31,7 +33,9 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
   sys.argv+=['--vlm-shape','--asset-semantic']
   if cfg.get('shape_cache'):
    sys.argv+=['--shape-cache',cfg['shape_cache']]
- try: runpy.run_path(sys.argv[0],run_name='__main__')
+ try:
+  verify_source_files(cfg['out'])
+  runpy.run_path(sys.argv[0],run_name='__main__')
  except SystemExit as e:
   if e.code not in (None,0) and not (cfg.get("quotas") and os.path.isfile(os.path.join(cfg["out"],"distribution_stats.json"))):
    with open(progress,'w') as f:json.dump({'phase':'failed','done':0,'total':cfg['frames'],'error':'batch_walk exit '+str(e.code)},f)
@@ -40,3 +44,9 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
   traceback.print_exc()
   with open(progress,'w') as f:json.dump({'phase':'failed','done':0,'total':cfg['frames'],'error':str(e)},f)
   raise
+ finally:
+  try:
+   verify_source_files(cfg['out'])
+  except (OSError, ValueError) as e:
+   with open(progress,'w',encoding='utf8') as f:json.dump({'phase':'failed','done':0,'total':cfg['frames'],'error':str(e)},f,ensure_ascii=False)
+   raise

@@ -129,7 +129,10 @@ const filtered = computed(() => {
     if (activeTab.value === "pending_review" && !isPendingReview(t)) return false;
     if (activeTab.value === "failed" && !isFailed(t)) return false;
 
-    if (activeModule.value !== "ALL" && t.module !== activeModule.value) return false;
+    // While viewing the live GPU queue, always include running/queued tasks
+    // from every module (e.g. CLEAN jobs) even if a module filter is active.
+    if (activeTab.value !== "running" && activeTab.value !== "queued" &&
+        activeModule.value !== "ALL" && t.module !== activeModule.value) return false;
     if (activeCountry.value !== "ALL" && t.country !== activeCountry.value) return false;
     if (minCreated > 0 && (t.created || 0) < minCreated) return false;
 
@@ -263,6 +266,10 @@ function openTaskDetail(t: TaskRow) {
   editingName.value = t.customName || t.displayName;
   openMenuJob.value = "";
   store.fetchDetail(t.job);
+}
+
+function openResult(t: TaskRow) {
+  router.push(`/results/${encodeURIComponent(t.job)}`);
 }
 
 async function saveCustomName() {
@@ -605,21 +612,12 @@ onUnmounted(() => {
                 >
                   补齐
                 </router-link>
-                <router-link
+                <button
                   v-else
+                  type="button"
                   class="btn sm secondary"
-                  :to="`/results/${encodeURIComponent(t.job)}`"
-                >
-                  查看
-                </router-link>
-                <router-link
-                  v-if="!isShortfall(t)"
-                  class="btn sm ghost"
-                  :to="`/results/${encodeURIComponent(t.job)}?play=1`"
-                  title="打开并连续播放仿真帧"
-                >
-                  播放
-                </router-link>
+                  @click.stop="openResult(t)"
+                >查看</button>
 
                 <button
                   type="button"
@@ -638,7 +636,6 @@ onUnmounted(() => {
                     @click.stop
                   >
                   <router-link :to="`/results/${encodeURIComponent(t.job)}`">查看结果与诊断</router-link>
-                  <router-link :to="`/results/${encodeURIComponent(t.job)}?play=1`">连续播放仿真帧</router-link>
                   <router-link :to="`/quality/${encodeURIComponent(t.job)}`">查看数据质量报告</router-link>
                   <button type="button" @click="openTaskDetail(t)">五维状态与路径详情</button>
                   <div class="menu-sep" />
@@ -890,9 +887,6 @@ onUnmounted(() => {
         </router-link>
         <router-link class="btn" :to="`/results/${encodeURIComponent(selectedJob)}`">
           打开结果与诊断查看器
-        </router-link>
-        <router-link class="btn secondary" :to="`/results/${encodeURIComponent(selectedJob)}?play=1`">
-          连续播放
         </router-link>
       </template>
     </SlideDrawer>

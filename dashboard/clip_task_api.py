@@ -1,5 +1,9 @@
-import os, re, json, hashlib, subprocess, time, uuid, sys, random
+import os, re, json, hashlib, subprocess, time, uuid, sys, random, glob
 sys.path.insert(0, "/opt/ue5_synth/tools")
+try:
+    from tools.task_provenance import load_pool_snapshot, write_provenance
+except ImportError:
+    from task_provenance import load_pool_snapshot, write_provenance
 from urllib.parse import unquote
 ROOT='/data/test_data/real_clips'
 OUT='/data/render_hybrid'
@@ -13,6 +17,10 @@ INDEX='/data/assets_global/OBJ_3D/asset_index_obj3d.json'
 
 VERSION_FILE='/opt/ue5_synth/dashboard/release_versions.json'
 COUNTRIES_FILE='/usr/share/iso-codes/json/iso_3166-1.json'
+def _write_json(path, value):
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(value, f, ensure_ascii=False)
+
 def versions():
     try:
         with open(VERSION_FILE,encoding='utf8') as f:return json.load(f).get('versions',{})
@@ -261,13 +269,18 @@ def start(body, defer=False):
     if preview:
         cfg['params']['preview_first_frame'] = True
     frames = 1 if preview else source['frames']
-    config=os.path.join(out,'config.json');json.dump(cfg,open(config,'w'),ensure_ascii=False)
+    config=os.path.join(out,'config.json');_write_json(config,cfg)
     meta={'job':job,'source':str(body['path']),'country':str(body.get('country') or ''),'trajectory':mode,'asset_ids':[a['uid'] for a in selected],'asset_specs':specs,'frames':frames,'created':time.time(),'versions':versions(),'module':'obj','batch':batch,'clip':clip}
-    json.dump(meta,open(os.path.join(out,'task.json'),'w'),ensure_ascii=False)
+    camera_dir = os.path.join(source_path, source['camera'])
+    source_images = sorted(glob.glob(os.path.join(camera_dir, '*.jpg')) + glob.glob(os.path.join(camera_dir, '*.png')))
+    if not source_images: raise ValueError('片段没有可校验的源图片')
+    write_provenance(out, job, 'obj', source_path, cfg, meta['versions'],
+                     assets=[{'uid': a['uid'], 'model_sha256': a.get('model_revision')} for a in selected], source_paths=source_images, source_directory=camera_dir)
+    _write_json(os.path.join(out,'task.json'),meta)
     if preview:
         meta['preview_first_frame'] = True
     meta.update(pid=0,deferred=True,batch_parent=body.get('batch_parent'),scene_template_hash=body.get('scene_template_hash'))
-    json.dump(meta,open(os.path.join(out,'task.json'),'w'),ensure_ascii=False)
+    _write_json(os.path.join(out,'task.json'),meta)
     if not defer:launch_deferred(job)
     return {'ok':True,'job':job,'frames':frames,'first':source['first'],'out':out,'batch':batch,'clip':clip,'module':('gnd' if str(body.get('module') or '').lower()=='gnd' else 'obj')}
 
@@ -296,12 +309,19 @@ def _start_gnd(body,source):
         'dash':int(body.get('dash') or 0),
         'stop':int(body.get('stop') or 0),
         'module':'gnd'}}
-    config=os.path.join(out,'config.json');json.dump(cfg,open(config,'w'),ensure_ascii=False)
+    config=os.path.join(out,'config.json');_write_json(config,cfg)
     meta={'job':job,'module':'gnd','source':str(body['path']),
           'country':str(body.get('country') or ''),'mat':mat,'marking_mode':mode,
           'lanes':cfg['params']['lanes'],'frames':source['frames'],
           'created':time.time(),'versions':versions()}
-    json.dump(meta,open(os.path.join(out,'task.json'),'w'),ensure_ascii=False)
+    with open(os.path.join('/data/gnd_assets', mat, 'tex.png'), 'rb') as asset_file:
+        texture_sha256 = hashlib.sha256(asset_file.read()).hexdigest()
+    camera_dir = os.path.join(source_path, source['camera'])
+    source_images = sorted(glob.glob(os.path.join(camera_dir, '*.jpg')) + glob.glob(os.path.join(camera_dir, '*.png')))
+    if not source_images: raise ValueError('片段没有可校验的源图片')
+    write_provenance(out, job, 'gnd', source_path, cfg, meta['versions'],
+                     assets=[{'material': mat, 'texture_sha256': texture_sha256}], source_paths=source_images, source_directory=camera_dir)
+    _write_json(os.path.join(out,'task.json'),meta)
     env=dict(os.environ,PYTHONPATH='/opt/ue5_synth/tools',
              HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
     log=open(os.path.join(out,'run.log'),'w')
@@ -311,13 +331,15 @@ def _start_gnd(body,source):
                           start_new_session=True)
     log.close()
     meta['pid']=proc.pid
-    json.dump(meta,open(os.path.join(out,'task.json'),'w'),ensure_ascii=False)
+    _write_json(os.path.join(out,'task.json'),meta)
     return {'ok':True,'job':job,'frames':source['frames'],'out':out,'batch':batch,'clip':clip,'module':('gnd' if str(body.get('module') or '').lower()=='gnd' else 'obj')}
 
 def start_tsr(body, source_path):
     """TSR preview output is always local; input paths are read-only."""
     country=country_code(body.get('country'))
-    if not source_path or not os.path.isdir(source_path):raise ValueError('数据路径不存在')
+    pool_id = str(body.get('pool_id') or '').strip()
+    pool_bytes, pool = load_pool_snapshot(pool_id, 'TSR', country) if pool_id else (None, None)
+    if pool is None and (not source_path or not os.path.isdir(source_path)):raise ValueError('数据路径不存在')
     library='/data/tsr_library_v2'
     quotas=body.get('quotas',{})
     if isinstance(quotas,dict) and isinstance(quotas.get('classes'),list):
@@ -338,37 +360,62 @@ def start_tsr(body, source_path):
     conf=float(body.get('conf') or .15);min_sign=int(body.get('min_sign') or 12)
     if not .05 <= conf <= .95 or not 8 <= min_sign <= 500:
         raise ValueError('置信度需在 0.05 至 0.95，最小尺寸需在 12 至 500 像素')
-    cameras=[os.path.join(source_path,c) for c in CAMS if os.path.isdir(os.path.join(source_path,c))]
+    cameras=[os.path.join(source_path,c) for c in CAMS if os.path.isdir(os.path.join(source_path,c))] if pool is None else []
     if len(cameras)>1:raise ValueError('片段存在多个前向相机目录，请明确输入相机目录')
-    images=cameras[0] if cameras else source_path
+    images=cameras[0] if cameras else (source_path if pool is None else os.path.dirname(pool['frames'][0]['path']))
     base='/data/render/tsr_v3_10';os.makedirs(base,exist_ok=True)
     job=country+'_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]
     out=os.path.join(base,'walk_'+job);os.makedirs(out)
     progress=os.path.join(base,'walk_'+job+'_progress.json')
     # TSR-PRESET-TOTAL: 提交时就把已知帧数写进 progress，避免前端显示 0
     _pf=0
+    source_images=[]
     try:
         _exts=('.jpg','.jpeg','.png')
-        for _r,_d,_fs in os.walk(images):
-            _pf+=sum(1 for _f in _fs if _f.lower().endswith(_exts))
-            if _pf>=100000: break
+        if pool is not None:
+            _pf = len(pool['frames'])
+        else:
+            for _r,_d,_fs in os.walk(images):
+                for _f in _fs:
+                    if _f.lower().endswith(_exts):
+                        source_images.append(os.path.join(_r,_f))
+                        if len(source_images)>=200000: break
+                if len(source_images)>=200000: break
+            _pf=len(source_images)
     except OSError: pass
     cfg={'quotas':quotas,'images':images,'source':source_path,'country':country,'signs_dir':library,'out':out,'progress':progress,
          'frames':_pf,'limit':int(body.get('limit') or 0),'min_sign':min_sign,   # LIMIT-UNLIMITED: 0=按扫描结果全部渲染
          'conf':conf,'pin_class':str(body.get('pin_class') or ''),
          'pin_material':str(body.get('pin_material') or '')}
-    config=os.path.join(out,'config.json');json.dump(cfg,open(config,'w'),ensure_ascii=False)
+    cfg['image_manifest'] = os.path.join(out, 'source_pool.json' if pool_bytes is not None else 'source_files.json')
+    if pool is None and not source_images:
+        raise ValueError('数据目录没有可校验的图片')
+    # Provenance hashing is synchronous; for very large clips (thousands of
+    # network-disk frames) defer/skip full hashing so task creation returns
+    # immediately and the renderer can start. Small clips keep full integrity.
+    prov_paths = source_images if len(source_images) <= 200 else None
+    if prov_paths is None:
+        # batch_walk needs an image manifest even when full integrity hashing
+        # is skipped for large clips; keep provenance separate from this list.
+        fast_manifest = os.path.join(out, 'source_images.json')
+        json.dump({'schema': 1, 'files': [{'path': p} for p in source_images]},
+                  open(fast_manifest, 'w', encoding='utf-8'), ensure_ascii=False)
+        cfg['image_manifest'] = fast_manifest
+    provenance = write_provenance(out, job, 'tsr', source_path, cfg, versions(), pool_id, pool_bytes, source_paths=prov_paths)
+    config=os.path.join(out,'config.json');_write_json(config,cfg)
     json.dump({'phase':'queued','done':0,'total':_pf,'ok':0},open(progress,'w'))
     meta={'job':job,'module':'tsr','country':country,'source':source_path,'created':time.time(),
           'frames':0,'quotas':quotas,'renderer':'tsr_engine','signs_dir':library,'versions':versions()}
-    mp=os.path.join(out,'task.json');json.dump(meta,open(mp,'w'),ensure_ascii=False)
+    if pool_bytes is not None:
+        meta.update(source_pool_id=pool_id, source_pool_sha256=provenance['source_pool_sha256'])
+    mp=os.path.join(out,'task.json');_write_json(mp,meta)
     log=open(os.path.join(out,'run.log'),'w')
     try:
         proc=subprocess.Popen(['/opt/ad_mining/venv/bin/python','-u','/opt/ue5_synth/tools/tsr_queued_runner.py',config],
             stdout=log,stderr=subprocess.STDOUT,start_new_session=True,
             env=dict(os.environ,HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1'))
     finally:log.close()
-    meta['pid']=proc.pid;json.dump(meta,open(mp,'w'),ensure_ascii=False)
+    meta['pid']=proc.pid;_write_json(mp,meta)
     return {'ok':True,'job':job,'out':out,'progress':progress,'renderer':meta['renderer']}
 
 def _last_error(out):

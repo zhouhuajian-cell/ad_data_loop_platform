@@ -12,6 +12,7 @@ export interface TaskRow {
   frames: number;
   done: number;
   n: number;
+  scanned?: number;
   source: string;
   country: string;
   error?: string;
@@ -329,6 +330,7 @@ export const useTasksStore = defineStore("tasks", {
             frames: Number(c.frames) || 0,
             done: Number(c.done) || 0,
             n: Number(c.output_count) || 0,
+            scanned: Number(c.scanned) || 0,
             source: c.source || "",
             country: c.country || "",
             error: c.error || "",

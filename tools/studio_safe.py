@@ -123,6 +123,19 @@ def thumb(task,version):
 
 
 def model_path(task,version):
+    if version == 'source':
+        folder = os.path.join(STAGE, _id(task))
+        source = os.path.join(folder, 'source.glb')
+        if os.path.isfile(source):
+            return source
+        edit = os.path.join(folder, 'edit.json')
+        if os.path.isfile(edit):
+            uid = _read(edit).get('uid')
+            entry = next((a for a in _read(INDEX).get('assets', []) if a.get('uid') == uid), None)
+            candidate = os.path.realpath(entry.get('path', '')) if entry else ''
+            if candidate and os.path.commonpath([os.path.realpath(ROOT), candidate]) == os.path.realpath(ROOT):
+                return candidate
+        return source
     task, version = _id(task), _id(version)
     candidates = [os.path.join(STAGE,task,version,'model.glb'),
                   os.path.join(STAGE,task,'model.glb'),

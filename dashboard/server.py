@@ -1695,6 +1695,41 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
         if u.path == "/api/v2/task_meta":
             return self._send(200, {"ok": True, "meta": _task_meta_load()})
+        if u.path == "/api/gnd/diagnostics":
+            try:
+                job = (q.get("job") or [""])[0]
+                stem = (q.get("stem") or [""])[0]
+                layer = (q.get("layer") or ["real_depth"])[0]
+                if layer not in ("real_depth", "sim_depth"):
+                    return self._send(400, {"ok": False, "error": "invalid layer"})
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+", job or "") or not re.fullmatch(r"[A-Za-z0-9_.-]+", stem or ""):
+                    return self._send(400, {"ok": False, "error": "invalid job/stem"})
+                jd = ""
+                for root in ("/data/render_hybrid", "/data/render", "/data/render/tsr_v3_10"):
+                    for name in (job, "manual_gnd_" + job):
+                        p = os.path.join(root, name)
+                        if os.path.isdir(p):
+                            jd = p
+                            break
+                    if jd:
+                        break
+                if not jd:
+                    return self._send(404, {"ok": False, "error": "GND 任务目录不存在"})
+                out_real = os.path.join(jd, "gnd_diagnostics", stem + "_real_depth.png")
+                out = os.path.join(jd, "gnd_diagnostics", stem + "_" + layer + ".png")
+                if not os.path.isfile(out_real) or not os.path.isfile(out):
+                    proc = subprocess.run([ALGO_PYTHON, os.path.join(TOOLS_DIR, "gnd_diagnostic.py"),
+                                           jd, stem, out_real], capture_output=True, text=True, timeout=120,
+                                          env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
+                    if not os.path.isfile(out):
+                        msg = (proc.stdout or proc.stderr or "生成失败")[-500:]
+                        return self._send(500, {"ok": False, "error": msg})
+                with open(out, "rb") as f:
+                    data = f.read()
+                return self._send(200, data, "image/png")
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
         if u.path == "/api/v2/task_frames":
             try:
                 job = (q.get("job") or [""])[0].strip()

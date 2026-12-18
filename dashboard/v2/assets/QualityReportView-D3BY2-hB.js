@@ -1,4 +1,4 @@
-import { d as defineComponent, o as onMounted, c as createElementBlock, e as createBaseVNode, f as createTextVNode, t as toDisplayString, F as Fragment, b as createCommentVNode, g as createVNode, l as withCtx, n as normalizeClass, r as renderList, h as withDirectives, k as vModelCheckbox, J as createBlock, s as computed, q as ref, C as resolveComponent, y as useRoute, z as openBlock, _ as _sfc_main$1, A as normalizeStyle } from './index-CD_AICTz.js';
+import { d as defineComponent, o as onMounted, c as createElementBlock, e as createBaseVNode, f as createTextVNode, t as toDisplayString, F as Fragment, b as createCommentVNode, g as createVNode, l as withCtx, n as normalizeClass, r as renderList, h as withDirectives, k as vModelCheckbox, J as createBlock, s as computed, q as ref, C as resolveComponent, y as useRoute, z as openBlock, _ as _sfc_main$1, A as normalizeStyle } from './index-C0ucFiga.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -51,22 +51,11 @@ const _hoisted_24 = { class: "kv-item" };
 const _hoisted_25 = ["title"];
 const _hoisted_26 = { class: "panel" };
 const _hoisted_27 = { class: "panel-head-row" };
-const _hoisted_28 = ["disabled"];
 const _hoisted_29 = { class: "kv-grid" };
 const _hoisted_30 = { class: "mono" };
 const _hoisted_31 = {
     key: 0,
     class: "kv-item"
-};
-const _hoisted_32 = { class: "kv-item" };
-const _hoisted_33 = {
-    class: "mono",
-    style: { "color": "var(--success)" }
-};
-const _hoisted_34 = { class: "kv-item" };
-const _hoisted_35 = {
-    class: "mono",
-    style: { "color": "var(--danger)" }
 };
 const _hoisted_36 = {
     key: 0,
@@ -89,19 +78,6 @@ const _hoisted_42 = {
 const _hoisted_43 = { class: "mono" };
 const _hoisted_44 = { class: "mono" };
 const _hoisted_45 = { class: "inline-progress" };
-const _hoisted_46 = { class: "panel" };
-const _hoisted_47 = { class: "panel-head-row" };
-const _hoisted_48 = { class: "seg-mini" };
-const _hoisted_49 = {
-    key: 0,
-    class: "muted",
-    style: { "padding": "16px 0" }
-};
-const _hoisted_50 = {
-    key: 1,
-    class: "quota-table"
-};
-const _hoisted_51 = { class: "mono" };
 const _sfc_main = defineComponent({
     __name: 'QualityReportView',
     setup(__props) {
@@ -113,7 +89,6 @@ const _sfc_main = defineComponent({
         const loading = ref(true);
         const error = ref("");
         const onlyShortfall = ref(false);
-        const reviewFilter = ref("ALL");
         const quotaCompletionRate = computed(() => {
             const plan = Number(detail.value.targets_planned || 0);
             const actual = Number(detail.value.targets_actual || 0);
@@ -143,12 +118,6 @@ const _sfc_main = defineComponent({
             });
             return onlyShortfall.value ? rows.filter((r) => r.gap > 0) : rows;
         });
-        const filteredReviews = computed(() => {
-            return Object.entries(reviews.value)
-                .map(([stem, r]) => ({ ...r, stem }))
-                .filter((r) => (reviewFilter.value === "ALL" ? true : r.status === reviewFilter.value))
-                .sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        });
         function pct(v) {
             return v == null ? "—" : `${(Number(v) * 100).toFixed(1)}%`;
         }
@@ -177,24 +146,6 @@ const _sfc_main = defineComponent({
                 unknown: "未知",
                 not_exported: "未导出",
             }[s || ""] || s || "未知";
-        }
-        function exportIssues() {
-            const rows = Object.values(reviews.value)
-                .filter((r) => r.status === "issue" || r.status === "pending")
-                .map((r) => ({
-                job: job.value,
-                stem: r.stem,
-                status: r.status,
-                issues: r.issues,
-                note: r.note,
-                updated: r.updated,
-            }));
-            const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
-            const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
-            a.download = `${job.value}_quality_issues.json`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }
         onMounted(async () => {
             try {
@@ -365,13 +316,8 @@ const _sfc_main = defineComponent({
                                 createCommentVNode(" XML 标注匹配与人工复核统计 (§8.2) "),
                                 createBaseVNode("section", _hoisted_26, [
                                     createBaseVNode("div", _hoisted_27, [
-                                        _cache[23] || (_cache[23] = createBaseVNode("h2", null, "XML 标注完整性与人工复核", -1)),
-                                        createBaseVNode("button", {
-                                            type: "button",
-                                            class: "btn sm ghost",
-                                            disabled: !Object.keys(reviews.value).length,
-                                            onClick: exportIssues
-                                        }, " 导出异常清单 JSON ", 8, _hoisted_28)
+                                        _cache[23] || (_cache[23] = createBaseVNode("h2", null, "XML 标注完整性", -1)),
+                                        createCommentVNode("v-if", true)
                                     ]),
                                     createBaseVNode("div", _hoisted_29, [
                                         (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.xml_status || {}, (v, k) => {
@@ -389,14 +335,8 @@ const _sfc_main = defineComponent({
                                                     createBaseVNode("b", null, "当前任务未包含 XML 对照统计", -1)
                                                 ]))]))
                                             : createCommentVNode("v-if", true),
-                                        createBaseVNode("div", _hoisted_32, [
-                                            _cache[25] || (_cache[25] = createBaseVNode("span", null, "人工复核 · 通过", -1)),
-                                            createBaseVNode("b", _hoisted_33, toDisplayString(counts.value.approved) + " 帧", 1)
-                                        ]),
-                                        createBaseVNode("div", _hoisted_34, [
-                                            _cache[26] || (_cache[26] = createBaseVNode("span", null, "人工复核 · 存在问题 / 待复核", -1)),
-                                            createBaseVNode("b", _hoisted_35, toDisplayString(counts.value.issue) + " 问题 / " + toDisplayString(counts.value.pending) + " 待查", 1)
-                                        ])
+                                        createCommentVNode("v-if", true),
+                                        createCommentVNode("v-if", true)
                                     ])
                                 ])
                             ]),
@@ -485,68 +425,7 @@ const _sfc_main = defineComponent({
                                 ]))
                                 : createCommentVNode("v-if", true),
                             createCommentVNode(" 人工复核与异常样本记录表 "),
-                            createBaseVNode("section", _hoisted_46, [
-                                createBaseVNode("div", _hoisted_47, [
-                                    createBaseVNode("h2", null, "人工复核样本记录 (" + toDisplayString(filteredReviews.value.length) + ")", 1),
-                                    createBaseVNode("div", _hoisted_48, [
-                                        createBaseVNode("button", {
-                                            type: "button",
-                                            class: normalizeClass({ active: reviewFilter.value === 'ALL' }),
-                                            onClick: _cache[1] || (_cache[1] = ($event) => (reviewFilter.value = 'ALL'))
-                                        }, " 全部 ", 2),
-                                        createBaseVNode("button", {
-                                            type: "button",
-                                            class: normalizeClass({ active: reviewFilter.value === 'issue' }),
-                                            onClick: _cache[2] || (_cache[2] = ($event) => (reviewFilter.value = 'issue'))
-                                        }, " 存在问题 (" + toDisplayString(counts.value.issue) + ") ", 3),
-                                        createBaseVNode("button", {
-                                            type: "button",
-                                            class: normalizeClass({ active: reviewFilter.value === 'pending' }),
-                                            onClick: _cache[3] || (_cache[3] = ($event) => (reviewFilter.value = 'pending'))
-                                        }, " 待复核 (" + toDisplayString(counts.value.pending) + ") ", 3)
-                                    ])
-                                ]),
-                                (!filteredReviews.value.length)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_49, " 暂无符合筛选条件的人工复核记录。可在结果查看器中按快捷键 `1 / 2 / 3` 快速标记帧状态。 "))
-                                    : (openBlock(), createElementBlock("table", _hoisted_50, [
-                                        _cache[31] || (_cache[31] = createBaseVNode("thead", null, [
-                                            createBaseVNode("tr", null, [
-                                                createBaseVNode("th", null, "帧标识 (stem)"),
-                                                createBaseVNode("th", { style: { "width": "110px" } }, "复核结论"),
-                                                createBaseVNode("th", null, "问题标签"),
-                                                createBaseVNode("th", null, "备注"),
-                                                createBaseVNode("th", { style: { "width": "100px" } }, "操作")
-                                            ])
-                                        ], -1)),
-                                        createBaseVNode("tbody", null, [
-                                            (openBlock(true), createElementBlock(Fragment, null, renderList(filteredReviews.value, (r) => {
-                                                return (openBlock(), createElementBlock("tr", {
-                                                    key: r.stem
-                                                }, [
-                                                    createBaseVNode("td", _hoisted_51, toDisplayString(r.stem), 1),
-                                                    createBaseVNode("td", null, [
-                                                        createBaseVNode("span", {
-                                                            class: normalizeClass(["badge", r.status === 'approved' ? 'success' : r.status === 'issue' ? 'danger' : 'warn'])
-                                                        }, toDisplayString(r.status === "approved" ? "通过" : r.status === "issue" ? "存在问题" : "待复核"), 3)
-                                                    ]),
-                                                    createBaseVNode("td", null, toDisplayString((r.issues || []).join(" · ") || "—"), 1),
-                                                    createBaseVNode("td", null, toDisplayString(r.note || "—"), 1),
-                                                    createBaseVNode("td", null, [
-                                                        createVNode(_component_router_link, {
-                                                            class: "link-btn",
-                                                            to: `/results/${encodeURIComponent(job.value)}?stem=${encodeURIComponent(String(r.stem))}`
-                                                        }, {
-                                                            default: withCtx(() => [...(_cache[30] || (_cache[30] = [
-                                                                    createTextVNode(" 定位该帧 → ", -1)
-                                                                ]))]),
-                                                            _: 1
-                                                        }, 8, ["to"])
-                                                    ])
-                                                ]));
-                                            }), 128))
-                                        ])
-                                    ]))
-                            ])
+                            createCommentVNode("v-if", true)
                         ], 64))
             ]));
         };

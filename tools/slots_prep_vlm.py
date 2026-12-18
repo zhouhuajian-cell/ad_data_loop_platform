@@ -54,7 +54,14 @@ def geometry_shape_gate(img, b):
 def main():
     root=sys.argv[1]; out=sys.argv[2]
     os.makedirs(os.path.join(out,'annotations'), exist_ok=True)
-    fs=sorted(glob.glob(os.path.join(root,'**','*.jpg'), recursive=True))+sorted(glob.glob(os.path.join(root,'**','*.jpeg'), recursive=True))
+    if os.path.isfile(root):
+        with open(root, encoding='utf-8') as f:
+            pool = json.load(f)
+        fs = list(dict.fromkeys(str(frame.get('path') or '') for frame in pool.get('frames', []) if frame.get('path')))
+        if not fs:
+            raise ValueError('清洗池没有可用图片')
+    else:
+        fs=sorted(glob.glob(os.path.join(root,'**','*.jpg'), recursive=True))+sorted(glob.glob(os.path.join(root,'**','*.jpeg'), recursive=True))
     made=0
     for idx,p in enumerate(fs):
         try: img=cv2.imread(p)

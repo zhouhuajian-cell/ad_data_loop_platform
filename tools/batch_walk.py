@@ -137,6 +137,16 @@ def walk_images(root, max_scan=2000000, on_progress=None, every=100):
     return out
 
 
+def load_manifest_images(manifest, max_scan):
+    with open(manifest, encoding="utf-8") as mf:
+        pool = json.load(mf)
+    entries = pool.get("frames") if "frames" in pool else pool.get("files", [])
+    files = list(dict.fromkeys(f["path"] for f in entries if isinstance(f, dict) and isinstance(f.get("path"), str)))
+    if not files or any(not os.path.isabs(p) or not os.path.isfile(p) for p in files):
+        raise ValueError("清洗池快照存在缺失或无效图片")
+    return files[:max_scan]
+
+
 def tsr_build():
     import hashlib
     from pathlib import Path
@@ -158,6 +168,7 @@ def main():
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--images", required=True, help="根目录（递归）")
+    ap.add_argument("--image-manifest", default="", help="清洗池快照 JSON，仅处理其中的帧")
     ap.add_argument("--country", default="BR")
     ap.add_argument("--pin-class", default="",
                     help="指定标牌类别：只仿这一类（如 speed_limit_60）")
@@ -313,7 +324,11 @@ def main():
         except Exception:
             pass
 
-    files = walk_images(a.images, a.max_scan, on_progress=_scan_progress)
+    if a.image_manifest:
+        files = load_manifest_images(a.image_manifest, a.max_scan)
+        _scan_progress(len(files), 0, a.image_manifest)
+    else:
+        files = walk_images(a.images, a.max_scan, on_progress=_scan_progress)
     if a.shuffle:
         import random as _rnd
         _rnd.seed(42)          # 固定种子，结果可复现

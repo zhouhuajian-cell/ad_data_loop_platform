@@ -1399,7 +1399,7 @@ textarea {
   display: block;
   width: 100%;
   height: auto;
-  max-height: 64vh;
+  max-height: 76vh;
   object-fit: contain;
   user-select: none;
   -webkit-user-drag: none;
@@ -1414,7 +1414,7 @@ textarea {
   background: #050a10 !important;
 }
 .page.is-fullscreen .img-zoom img {
-  max-height: 72vh;
+  max-height: 80vh;
 }
 .page.is-fullscreen .viewer-bar {
   position: sticky;
@@ -1514,6 +1514,24 @@ textarea {
 }
 .obj-bev3d-host { width: 100%; min-height: 540px; }
 .obj-bev3d-host [data-stage] { height: 540px !important; min-height: 540px !important; }
+.diag-fit-grid .img-stage { height: clamp(300px, calc(100vh - 410px), 620px); min-height: 300px; }
+.diag-fit-grid .img-stage > img { width: 100%; height: 100%; max-height: none !important; object-fit: cover; object-position: center; }
+.diag-fit-grid .frame-card { min-height: 0; }
+.play-fit-grid:not(.single) .img-stage { height: clamp(300px, calc(100vh - 410px), 620px); min-height: 300px; }
+.play-fit-grid:not(.single) .img-stage .img-zoom {
+  width: auto;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  max-width: none;
+  flex: 0 0 auto;
+  margin: 0 auto;
+}
+.play-fit-grid:not(.single) .img-stage .img-zoom > img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
 .bev-stage-grid { align-items: stretch; }
 .bev-canvas-box .frame-card { display: flex; flex-direction: column; }
 .bev-canvas-box .obj-camera-preview { flex: 1; height: 100%; min-height: 0; background: #060a10; }

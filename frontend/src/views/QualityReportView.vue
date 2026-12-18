@@ -242,8 +242,8 @@ onMounted(async () => {
         <!-- XML 标注匹配与人工复核统计 (§8.2) -->
         <section class="panel">
           <div class="panel-head-row">
-            <h2>XML 标注完整性与人工复核</h2>
-            <button
+            <h2>XML 标注完整性</h2>
+            <button v-if="false"
               type="button"
               class="btn sm ghost"
               :disabled="!Object.keys(reviews).length"
@@ -265,11 +265,11 @@ onMounted(async () => {
               <b>当前任务未包含 XML 对照统计</b>
             </div>
 
-            <div class="kv-item">
+            <div v-if="false" class="kv-item">
               <span>人工复核 · 通过</span>
               <b class="mono" style="color: var(--success)">{{ counts.approved }} 帧</b>
             </div>
-            <div class="kv-item">
+            <div v-if="false" class="kv-item">
               <span>人工复核 · 存在问题 / 待复核</span>
               <b class="mono" style="color: var(--danger)">{{ counts.issue }} 问题 / {{ counts.pending }} 待查</b>
             </div>
@@ -337,7 +337,7 @@ onMounted(async () => {
       </section>
 
       <!-- 人工复核与异常样本记录表 -->
-      <section class="panel">
+      <section v-if="false" class="panel">
         <div class="panel-head-row">
           <h2>人工复核样本记录 ({{ filteredReviews.length }})</h2>
           <div class="seg-mini">

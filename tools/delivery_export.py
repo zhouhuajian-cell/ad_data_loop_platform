@@ -265,6 +265,11 @@ def export_gnd_frame(job,ann_path,out,ctx):
 def export_job(module,job_dir,out_root,limit=0):
  if module not in ('obj','tsr','gnd'):raise ValueError('unknown module')
  job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir)
+ from task_provenance import verify_source_files
+ verify_source_files(job_dir)
+ task_file=os.path.join(job_dir,'task.json')
+ if os.path.isfile(task_file) and read_json(task_file).get('failure'):
+  raise ValueError('任务执行失败，无法导出')
  # NODELETE-PUBLISH: 用户给路径可能已带模块名（.../zhj_datasim/TSR），不再重复拼 TSR/TSR
  _abs=os.path.abspath(out_root)
  base=_abs if os.path.basename(_abs).upper()==module.upper() else os.path.join(_abs,module.upper())
@@ -317,6 +322,19 @@ def export_job(module,job_dir,out_root,limit=0):
     seen.add(r['frame']);records.append(r)
    except Exception as exc:errors.append({'frame':os.path.basename(ap),'error':str(exc)})
   report={'schema':2,'module':module,'job':job,'complete':len(records)==len(files) and not bool(limit),'subset_export':bool(limit),'frames_expected':len(files),'frames_exported':len(records),'errors':errors,'frames':records,'training_eligible':False,'note':'Dataset export correctness does not replace annotation/appearance review. Original LiDAR contains no synthetic returns.'}
+  summary_path=os.path.join(job_dir,'summary.json')
+  if os.path.isfile(summary_path):
+   summary=read_json(summary_path)
+   report['provenance']={k:summary[k] for k in ('source_pool_id','source_pool_sha256','parent_job_id','dataset','source_root','country','version') if k in summary}
+  provenance_path=os.path.join(job_dir,'provenance.json')
+  if os.path.isfile(provenance_path):
+   report['provenance']=read_json(provenance_path)
+  else:
+   from task_provenance import reconstruct_provenance
+   report['provenance']=reconstruct_provenance(job_dir,job)
+  source_manifest_path=os.path.join(job_dir,'source_files.json')
+  if os.path.isfile(source_manifest_path):
+   report['source_files']=read_json(source_manifest_path)
   save_json(os.path.join(stage,'export_manifest.json'),report)
   if errors:
    fail=os.path.join(base,job+'_export_errors_'+str(time.time_ns())+'.json');save_json(fail,report)

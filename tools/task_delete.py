@@ -18,6 +18,12 @@ def _audit(job, ok, msg):
 
 
 def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
+    if (job or '').startswith('CLEAN_'):
+        from mining_bridge import delete_clean_pool
+        result = delete_clean_pool(job)
+        if not result.get('ok'):
+            raise ValueError(result.get('error') or '删除清洗池失败')
+        return {'ok': True, 'deleted': [job]}
     if re.fullmatch(r'gnd_\d+_[0-9a-f]{6}', job or ''):
         record = Path('/data/render/manual_task_records') / (job + '.json')
         try:

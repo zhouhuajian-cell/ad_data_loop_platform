@@ -71,7 +71,10 @@ def detect_signs(image_path, conf=0.3, weights="/opt/ad_mining/tsr_sign.pt"):
         model.to(dev)
     except Exception:
         dev = "cpu"
-    res = model(image_path, conf=conf, device=dev, verbose=False, half=(dev != "cpu"))[0]
+    from ultralytics.utils import DEFAULT_CFG_DICT
+    precision = ({"quantize": 16 if dev != "cpu" else 32}
+                 if "quantize" in DEFAULT_CFG_DICT else {"half": dev != "cpu"})
+    res = model(image_path, conf=conf, device=dev, verbose=False, **precision)[0]
     out = []
     for b in res.boxes:
         x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].tolist()]

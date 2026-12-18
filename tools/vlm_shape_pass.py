@@ -89,7 +89,7 @@ def build_shape_map(files, min_sign=12, conf=0.15, cache_path=DEFAULT_CACHE,
                     detector_key=None, batch=1, max_new=4000, verbose=True):
     """返回 {key: label}，同时把新结果写回缓存。"""
     cache = load_cache(cache_path)
-    todo = []          # (key, inner_crop)
+    todo = []          # paths and coordinates only
     hit = 0
     t0 = time.time()
 
@@ -111,7 +111,7 @@ def build_shape_map(files, min_sign=12, conf=0.15, cache_path=DEFAULT_CACHE,
             if k in seen:
                 continue
             seen.add(k)
-            todo.append(k)
+            todo.append((k, p, tuple(bb)))
             if len(todo) >= max_new:
                 break
         if len(todo) >= max_new:
@@ -124,20 +124,12 @@ def build_shape_map(files, min_sign=12, conf=0.15, cache_path=DEFAULT_CACHE,
 
     import sign_shape_vlm as vlm
 
-    # 第二遍：按 todo 顺序裁剪并推理（保持路径顺序稳定）
-    by_key = {}
-    for p in files:
-        for d in detect_for(p, conf, detector_key):
-            try:
-                if min(float(d.get('w') or 0), float(d.get('h') or 0)) < min_sign:
-                    continue
-                bb = d['bbox']
-            except Exception:
-                continue
-            k = key_of(p, bb)
-            if k not in todo or k in by_key:
-                continue
-            img = cv2.imread(p)
+    def crops():
+        last_path = img = None
+        for k, p, bb in todo:
+            if p != last_path:
+                img = cv2.imread(p)
+                last_path = p
             if img is None:
                 continue
             x1, y1, x2, y2 = [int(round(float(v))) for v in bb]
@@ -149,11 +141,7 @@ def build_shape_map(files, min_sign=12, conf=0.15, cache_path=DEFAULT_CACHE,
             inner = img[b1:b2, a1:a2]
             if inner.size == 0:
                 continue
-            by_key[k] = inner
-
-    keys = [k for k in todo if k in by_key]
-    if verbose:
-        print('  [VLM] 实际裁剪 %d 个' % len(keys), flush=True)
+            yield k, inner.copy()
 
     # The detector and VLM share the GPU. Unload our detector before loading
     # the VLM; detector weights will be loaded on demand again during rendering.
@@ -170,20 +158,25 @@ def build_shape_map(files, min_sign=12, conf=0.15, cache_path=DEFAULT_CACHE,
             print('  [VLM] GPU free %.2f/%.2f GiB' % (free/2**30,total/2**30), flush=True)
             if free < 6 * 2**30:
                 raise RuntimeError('VLM skipped: insufficient free GPU memory')
-        preds = vlm.classify([by_key[k] for k in keys], batch_size=max(1, min(int(batch), 1)))
+        preds = []
+        for k, crop in crops():
+            result = vlm.classify([crop], batch_size=1)
+            if len(result) != 1:
+                raise RuntimeError('VLM result count mismatch')
+            cache[k] = result[0][0]
+            preds.append(result[0])
+            if len(preds) % 100 == 0:
+                save_cache(cache_path, cache)
+                if verbose:
+                    print('  [VLM] 已判 %d/%d' % (len(preds), len(todo)), flush=True)
     finally:
         # Also release partially initialized models after an exception/OOM.
         vlm.release()
-    if len(preds) != len(keys):
-        raise RuntimeError('VLM result count mismatch')
-    for k, (lab, _raw) in zip(keys, preds):
-        cache[k] = lab
-
     save_cache(cache_path, cache)
     if verbose:
         from collections import Counter
         print('  [VLM] 完成 %d 个，耗时 %.1fs，分布 %s'
-              % (len(keys), time.time() - t0, dict(Counter(preds_i[0] for preds_i in preds))),
+              % (len(preds), time.time() - t0, dict(Counter(preds_i[0] for preds_i in preds))),
               flush=True)
     return cache
 

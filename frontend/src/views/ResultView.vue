@@ -106,6 +106,16 @@ const diagLayerUrl = computed(() => {
   if (diagLayer.value !== "alpha") qs.set("sub", "obj_diagnostics");
   return `/api/render_job_image?${qs.toString()}`;
 });
+const gndDiagError = ref(false);
+const gndSimDiagError = ref(false);
+const gndDiagUrl = computed(() => {
+  if (moduleType.value !== "GND" || !cur.value) return "";
+  return `/api/gnd/diagnostics?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(String(cur.value.stem || ""))}`;
+});
+const gndSimDiagUrl = computed(() => {
+  if (moduleType.value !== "GND" || !cur.value) return "";
+  return `/api/gnd/diagnostics?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(String(cur.value.stem || ""))}&layer=sim_depth`;
+});
 
 const readableTitle = computed(() =>
   buildDefaultTaskName({
@@ -688,6 +698,8 @@ watch(cur, (it) => {
   loadReview(it);
   preloadNeighbors(index.value);
   diagImageError.value = false;
+  gndDiagError.value = false;
+  gndSimDiagError.value = false;
   if (showDiffLayer.value || subTab.value === "diag") {
     renderDiffOverlay();
   }
@@ -822,9 +834,6 @@ onUnmounted(() => {
             <button type="button" :class="{ active: subTab === 'diag' }" @click="subTab = 'diag'">
               诊断分析
             </button>
-            <button type="button" :class="{ active: subTab === 'annotations' }" @click="subTab = 'annotations'">
-              标注检查 ({{ (cur.objects || []).length }})
-            </button>
             <button type="button" :class="{ active: subTab === 'config' }" @click="subTab = 'config'">
               任务配置
             </button>
@@ -911,7 +920,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 统一颜色标准图例 (§7.2) -->
-      <div class="legend-strip">
+      <div v-if="subTab === 'diag'" class="legend-strip">
         <strong>统一诊断图例：</strong>
         <span class="legend-dot"><i style="background: var(--diag-ego)" /> 自车 EGO</span>
         <span class="legend-dot"><i style="background: var(--diag-sim)" /> 仿真目标 SIM</span>
@@ -920,12 +929,12 @@ onUnmounted(() => {
         <span class="legend-dot"><i style="background: var(--diag-plan)" /> 规划轨迹</span>
         <span class="legend-dot"><i style="background: var(--diag-anomaly)" /> 碰撞与异常</span>
         <span style="margin-left: auto" class="mono">
-          快捷键：Space 播放 · ←/→ 逐帧 · 1 通过 · 2 问题 · 3 待复核 · N 下一异常
+          快捷键：Space 播放 · ←/→ 逐帧 · N 下一异常
         </span>
       </div>
 
       <!-- 异常帧人工复核栏 (§7.3 按模块区分问题标签) -->
-      <div class="review-bar">
+      <div v-if="false" class="review-bar">
         <span class="muted">人工复核：</span>
         <button
           type="button"
@@ -1009,14 +1018,14 @@ onUnmounted(() => {
               :src="displaySimUrl(cur)"
               alt="仿真图"
               draggable="false"
-              style="display: block; width: 100%; height: auto; max-height: 64vh; object-fit: contain"
+              style="display: block; width: 100%; height: auto; max-height: 76vh; object-fit: contain"
             />
             <div class="split-overlay" :style="{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }">
               <img
                 :src="displayOrigUrl(cur)"
                 alt="原图"
                 draggable="false"
-                style="display: block; width: 100%; height: auto; max-height: 64vh; object-fit: contain"
+                style="display: block; width: 100%; height: auto; max-height: 76vh; object-fit: contain"
               />
             </div>
             <div class="split-handle" :style="{ left: splitPos + '%' }">
@@ -1026,7 +1035,7 @@ onUnmounted(() => {
         </figure>
 
         <!-- 左右并排 / 单图模式（固定单行标题防上下错位！） -->
-        <div v-else class="viewer-grid" :class="{ single: viewMode !== 'side' }">
+        <div v-else class="viewer-grid play-fit-grid" :class="{ single: viewMode !== 'side' }">
           <figure v-if="viewMode !== 'sim'" class="frame-card">
             <figcaption>
               <span class="fig-title mono" :title="cur.stem">
@@ -1131,16 +1140,16 @@ onUnmounted(() => {
 
       <!-- ==================== TAB 2: 诊断分析视图 ==================== -->
       <div v-else-if="subTab === 'diag'" class="viewer-grid">
-        <figure v-if="moduleType !== 'OBJ'" class="frame-card">
+        <figure v-if="moduleType !== 'OBJ' && moduleType !== 'GND'" class="frame-card">
           <figcaption>
             <span>像素级合成差异与掩码激活区（紫色高亮为算法实际修改像素）</span>
           </figcaption>
           <div class="img-stage" style="padding: 8px">
-            <canvas ref="diffCanvas" style="width: 100%; max-height: 58vh; object-fit: contain" />
+            <canvas ref="diffCanvas" style="width: 100%; max-height: 72vh; object-fit: contain" />
           </div>
         </figure>
 
-        <section v-if="moduleType !== 'OBJ'" class="panel" style="display: flex; flex-direction: column; gap: 12px">
+        <section v-if="false" class="panel" style="display: flex; flex-direction: column; gap: 12px">
           <h2>诊断图层可用性矩阵（{{ moduleType }}）</h2>
           <div class="kv-grid">
             <div class="kv-item">
@@ -1185,14 +1194,14 @@ onUnmounted(() => {
             </select>
             <span class="muted" style="font-size: 12px">{{ diagLayerMeta.hint }}</span>
           </div>
-          <div class="viewer-grid">
+          <div class="viewer-grid diag-fit-grid">
             <figure class="frame-card">
               <figcaption>
                 <span class="fig-title mono">仿真图 · {{ shortStem(cur.composed || cur.stem) }}</span>
                 <span class="badge info">{{ (cur.objects || []).length }} 目标</span>
               </figcaption>
               <div class="img-stage">
-                <img :src="displaySimUrl(cur)" alt="仿真图" draggable="false" style="width:100%;max-height:60vh;object-fit:contain" />
+                <img :src="displaySimUrl(cur)" alt="仿真图" draggable="false" style="width:100%;max-height:76vh;object-fit:contain" />
               </div>
             </figure>
             <figure class="frame-card">
@@ -1204,7 +1213,7 @@ onUnmounted(() => {
                   v-if="diagLayerUrl && !diagImageError"
                   :src="diagLayerUrl"
                   :alt="diagLayerMeta.label"
-                  style="width:100%; max-height: 60vh; object-fit: contain"
+                  style="width:100%; max-height: 76vh; object-fit: contain"
                   @error="diagImageError = true"
                 />
                 <div v-else-if="diagImageError" class="muted" style="padding: 40px 16px">
@@ -1215,10 +1224,50 @@ onUnmounted(() => {
             </figure>
           </div>
         </section>
+        <section v-if="moduleType === 'GND'" class="panel" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+            <h2 style="margin: 0">GND 诊断分析</h2>
+            <span class="muted" style="font-size: 12px">仿真深度 + 实拍 LiDAR 深度 · 按距离着色：&lt;10m / 10–20m / 20–40m / 40–80m / ≥80m</span>
+          </div>
+          <div class="viewer-grid diag-fit-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+            <figure class="frame-card">
+              <figcaption><span class="fig-title mono">仿真图 · {{ shortStem(cur.composed || cur.stem) }}</span></figcaption>
+              <div class="img-stage">
+                <img :src="displaySimUrl(cur)" alt="仿真图" draggable="false" style="width:100%;max-height:76vh;object-fit:contain" />
+              </div>
+            </figure>
+            <figure class="frame-card">
+              <figcaption><span class="fig-title">仿真深度 · {{ shortStem(cur.composed || cur.stem) }}</span></figcaption>
+              <div class="img-stage" style="min-height: 220px">
+                <img
+                  v-if="gndSimDiagUrl && !gndSimDiagError"
+                  :src="gndSimDiagUrl"
+                  alt="仿真深度"
+                  style="width:100%;max-height:76vh;object-fit:contain"
+                  @error="gndSimDiagError = true"
+                />
+                <div v-else class="muted" style="padding: 40px 16px">该帧无仿真深度（需掩码/地面位姿）</div>
+              </div>
+            </figure>
+            <figure class="frame-card">
+              <figcaption><span class="fig-title">实拍 LiDAR 深度 · {{ shortStem(cur.composed || cur.stem) }}</span></figcaption>
+              <div class="img-stage" style="min-height: 220px">
+                <img
+                  v-if="gndDiagUrl && !gndDiagError"
+                  :src="gndDiagUrl"
+                  alt="实拍 LiDAR 深度"
+                  style="width:100%;max-height:76vh;object-fit:contain"
+                  @error="gndDiagError = true"
+                />
+                <div v-else class="muted" style="padding: 40px 16px">该帧 LiDAR 深度不可用（需源片段含标定与同帧 LiDAR）</div>
+              </div>
+            </figure>
+          </div>
+        </section>
       </div>
 
       <!-- ==================== TAB 3: 标注结构检查 ==================== -->
-      <section v-else-if="subTab === 'annotations'" class="panel">
+      <section v-else-if="false" class="panel">
         <h2>当前帧对象标注清单（{{ cur.stem }}）</h2>
         <table class="quota-table">
           <thead>
