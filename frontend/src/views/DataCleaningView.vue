@@ -244,38 +244,40 @@ watch(activeTab, (tab) => {
 
 async function submitClean() {
   if (submitting.value) return;
-  if (sourceMode.value === "raw_dir" && !rawDir.value.trim()) {
-    ui.toast("请输入原始数据目录路径", "warn");
+  const isCustomDir = selectedProject.value === "__CUSTOM_DIR__";
+  if (isCustomDir && !rawDir.value.trim()) {
+    ui.toast("请输入自定义目录路径", "warn");
     return;
   }
   submitting.value = true;
   try {
-    const url = sourceMode.value === "raw_dir" ? "/api/mining/analyze_dir" : "/api/mining/clean";
-    const body =
-      sourceMode.value === "raw_dir"
-        ? {
-            source_dir: rawDir.value.trim(),
-            module: targetModule.value,
-            country: country.value,
-            name: poolName.value.trim(),
-            stride: stride.value,
-            dedup_threshold: dedupThreshold.value,
-            max_frames: maxFrames.value,
-            require_tsr: requireTsr.value,
-          }
-        : {
-            project: selectedProject.value,
-            module: targetModule.value,
-            country: country.value,
-            name: poolName.value.trim(),
-            keyword: keyword.value.trim(),
-            stride: stride.value,
-            max_frames: maxFrames.value,
-            day_quota: dayQuota.value,
-            night_quota: nightQuota.value,
-            require_tsr: requireTsr.value,
-            dedup: dedup.value,
-          };
+    const url = isCustomDir ? "/api/mining/analyze_dir" : "/api/mining/clean";
+    const body = isCustomDir
+      ? {
+          source_dir: rawDir.value.trim(),
+          module: targetModule.value,
+          country: country.value,
+          name: poolName.value.trim(),
+          stride: stride.value,
+          dedup_threshold: dedup.value ? dedupThreshold.value : 0,
+          day_quota: dayQuota.value,
+          night_quota: nightQuota.value,
+          max_frames: maxFrames.value,
+          require_tsr: requireTsr.value,
+        }
+      : {
+          project: selectedProject.value,
+          module: targetModule.value,
+          country: country.value,
+          name: poolName.value.trim(),
+          keyword: keyword.value.trim(),
+          stride: stride.value,
+          max_frames: maxFrames.value,
+          day_quota: dayQuota.value,
+          night_quota: nightQuota.value,
+          require_tsr: requireTsr.value,
+          dedup: dedup.value,
+        };
     const r = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -617,57 +619,43 @@ onUnmounted(() => {
       @close="createDrawerOpen = false"
     >
       <div style="display: flex; flex-direction: column; gap: 14px">
-        <div class="tabs" style="width: 100%">
-          <button type="button" style="flex: 1" :class="{ active: sourceMode === 'mining_project' }" @click="sourceMode = 'mining_project'">
-            Mining 项目库
-          </button>
-          <button type="button" style="flex: 1" :class="{ active: sourceMode === 'raw_dir' }" @click="sourceMode = 'raw_dir'">
-            指定原始目录
-          </button>
+        <label class="field">
+          <span>数据仓来源（已有项目或自定义目录）</span>
+          <select v-model="selectedProject">
+            <option value="">全部项目（跨库 {{ formatNum(totalAssets) }} 帧）</option>
+            <option v-for="p in projects" :key="p.id" :value="p.name">
+              {{ p.display_name }} ({{ formatNum(p.asset_count) }} 帧)
+            </option>
+            <option value="__CUSTOM_DIR__">+ 指定自定义目录路径…</option>
+          </select>
+        </label>
+
+        <label v-if="selectedProject === '__CUSTOM_DIR__'" class="field">
+          <span>原始目录路径（支持 Linux / W:\ 网盘路径）</span>
+          <input v-model="rawDir" placeholder="/mnt/... 或 W:\..." />
+        </label>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+          <label class="field">
+            <span>白天配额 (帧)</span>
+            <input v-model.number="dayQuota" type="number" min="0" max="10000" step="100" />
+          </label>
+          <label class="field">
+            <span>黑夜/暗光配额 (帧)</span>
+            <input v-model.number="nightQuota" type="number" min="0" max="10000" step="100" />
+          </label>
         </div>
 
-        <template v-if="sourceMode === 'mining_project'">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
           <label class="field">
-            <span>数据项目</span>
-            <select v-model="selectedProject">
-              <option value="">全部项目（{{ formatNum(totalAssets) }} 帧）</option>
-              <option v-for="p in projects" :key="p.id" :value="p.name">
-                {{ p.display_name }} ({{ formatNum(p.asset_count) }})
-              </option>
-            </select>
+            <span>抽帧步长 (Stride)</span>
+            <input v-model.number="stride" type="number" min="1" max="100" />
           </label>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-            <label class="field">
-              <span>白天配额 (帧)</span>
-              <input v-model.number="dayQuota" type="number" min="0" max="10000" step="100" />
-            </label>
-            <label class="field">
-              <span>黑夜/暗光配额 (帧)</span>
-              <input v-model.number="nightQuota" type="number" min="0" max="10000" step="100" />
-            </label>
-          </div>
-        </template>
-
-        <template v-else>
           <label class="field">
-            <span>原始目录路径</span>
-            <input v-model="rawDir" placeholder="/mnt/... 或 W:\..." />
+            <span>去重阈值 (dHash 0-20)</span>
+            <input v-model.number="dedupThreshold" type="number" min="0" max="20" />
           </label>
-          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px">
-            <label class="field">
-              <span>抽帧步长</span>
-              <input v-model.number="stride" type="number" min="1" max="100" />
-            </label>
-            <label class="field">
-              <span>去重阈值</span>
-              <input v-model.number="dedupThreshold" type="number" min="0" max="20" />
-            </label>
-            <label class="field">
-              <span>最大帧数</span>
-              <input v-model.number="maxFrames" type="number" min="10" max="5000" step="100" />
-            </label>
-          </div>
-        </template>
+        </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
           <label class="field">

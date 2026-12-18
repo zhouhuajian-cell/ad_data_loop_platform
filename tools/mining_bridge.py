@@ -622,7 +622,10 @@ def analyze_raw_dir(params):
     name = str(params.get("name") or "").strip()
     stride = max(1, min(100, int(params.get("stride") or 1)))
     dedup_thresh = max(0, min(20, int(params.get("dedup_threshold") if params.get("dedup_threshold") is not None else 6)))
-    max_frames = max(10, min(5000, int(params.get("max_frames") or 500)))
+    day_quota = max(0, min(10000, int(params.get("day_quota") or 0)))
+    night_quota = max(0, min(10000, int(params.get("night_quota") or 0)))
+    quota_mode = (day_quota > 0 or night_quota > 0)
+    max_frames = (day_quota + night_quota) if quota_mode else max(10, min(5000, int(params.get("max_frames") or 500)))
 
     from PIL import Image
 
@@ -653,6 +656,8 @@ def analyze_raw_dir(params):
     frames = []
     time_dist = {}
     res_dist = {}
+    day_got = 0
+    night_got = 0
 
     for idx, fp in enumerate(all_imgs):
         if stride > 1 and (idx % stride) != 0:
@@ -683,6 +688,17 @@ def analyze_raw_dir(params):
             t_tag = "黄昏/阴暗"
         else:
             t_tag = "夜间"
+
+        if quota_mode:
+            if t_tag == "白天":
+                if day_got >= day_quota:
+                    continue
+                day_got += 1
+            else:
+                if night_got >= night_quota:
+                    continue
+                night_got += 1
+
         time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
         rk = "%dx%d" % (w, h)
         res_dist[rk] = res_dist.get(rk, 0) + 1
@@ -698,7 +714,10 @@ def analyze_raw_dir(params):
             "weather_tag": "原图直读",
             "boxes": [],
         })
-        if len(frames) >= max_frames:
+        if quota_mode:
+            if day_got >= day_quota and night_got >= night_quota:
+                break
+        elif len(frames) >= max_frames:
             break
 
     if not frames:
@@ -800,7 +819,7 @@ def start_clean_async(params, mode="mining"):
             p2["name"] = name
             # Auto-oversample 1.35x when TSR detector will filter empty frames, so final quota hits 100%
             will_filter_tsr = (module == "TSR" and params.get("auto_tsr_detect", True) and params.get("require_tsr", False))
-            if will_filter_tsr and mode == "mining":
+            if will_filter_tsr:
                 if day_q > 0:
                     p2["day_quota"] = int(day_q * 1.35) + 20
                 if night_q > 0:
