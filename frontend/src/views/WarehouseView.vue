@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useUiStore } from "../stores/ui";
 import SvgIcon from "../components/SvgIcon.vue";
 import ClipFlow from "./ClipFlow.vue";
+import PieChart from "../components/PieChart.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -624,27 +625,15 @@ onMounted(() => {
       <div class="wh-charts-grid">
         <section class="panel wh-card">
           <div class="wh-sec-head"><strong>按导出类型</strong><span class="muted">{{ records.length }} 包</span></div>
-          <div v-for="x in distTarType" :key="x.name" class="wh-hbar">
-            <label>{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: (x.count / Math.max(1, records.length)) * 100 + '%' }" /></div>
-            <b>{{ x.count }}</b>
-          </div>
+          <PieChart :items="distTarType" />
         </section>
         <section class="panel wh-card">
           <div class="wh-sec-head"><strong>按国家 / 区域</strong></div>
-          <div v-for="x in distTarCountry" :key="x.name" class="wh-hbar">
-            <label>{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: (x.count / Math.max(1, records.length)) * 100 + '%' }" /></div>
-            <b>{{ x.count }}</b>
-          </div>
+          <PieChart :items="distTarCountry" />
         </section>
         <section class="panel wh-card">
           <div class="wh-sec-head"><strong>按交付状态</strong></div>
-          <div v-for="x in distTarState" :key="x.name" class="wh-hbar">
-            <label>{{ x.name }}</label>
-            <div class="wh-hbar-track"><i :style="{ width: (x.count / Math.max(1, records.length)) * 100 + '%' }" /></div>
-            <b>{{ x.count }}</b>
-          </div>
+          <PieChart :items="distTarState" />
         </section>
       </div>
 
@@ -693,7 +682,7 @@ onMounted(() => {
   </div>
 </template>
 
-<style scoped>
+<style>
 .wh-proj-strip {
   display: flex;
   align-items: center;

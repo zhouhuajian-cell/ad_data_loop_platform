@@ -1,5 +1,72 @@
-import { d as defineComponent, u as useUiStore, o as onMounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, h as createTextVNode, t as toDisplayString, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, g as createVNode, D as normalizeStyle, k as createStaticVNode, l as vModelText, r as ref, y as computed, x as useRoute, s as useRouter, A as openBlock, B as _sfc_main$1, m as vModelCheckbox, f as unref } from './index-pBtQf-5x.js';
-import { _ as _sfc_main$2 } from './ClipFlow-KmupJoJF.js';
+import { d as defineComponent, A as openBlock, c as createElementBlock, e as createBaseVNode, D as normalizeStyle, F as Fragment, j as renderList, t as toDisplayString, b as createCommentVNode, y as computed, u as useUiStore, o as onMounted, C as normalizeClass, h as createTextVNode, i as withDirectives, v as vModelSelect, g as createVNode, k as createStaticVNode, l as vModelText, r as ref, x as useRoute, s as useRouter, B as _sfc_main$2, m as vModelCheckbox, f as unref } from './index-CPrzXL3V.js';
+import { _ as _sfc_main$3 } from './ClipFlow-CbQveCNX.js';
+
+const _hoisted_1$1 = { class: "pie-chart" };
+const _hoisted_2$1 = { class: "pie-legend" };
+const _hoisted_3$1 = ["title"];
+const _hoisted_4$1 = {
+    key: 0,
+    class: "muted",
+    style: { "padding": "16px" }
+};
+const _sfc_main$1 = defineComponent({
+    __name: 'PieChart',
+    props: {
+        items: { type: Array, required: true }
+    },
+    setup(__props) {
+        const props = __props;
+        const colors = ["#3b82f6", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1", "#14b8a6"];
+        const total = computed(() => props.items.reduce((s, x) => s + Number(x.count || 0), 0));
+        const slices = computed(() => {
+            const t = total.value || 1;
+            let acc = 0;
+            return props.items.slice(0, 12).map((x, i) => {
+                acc += Number(x.count || 0);
+                return { ...x, color: colors[i % colors.length], pct: Number(x.count || 0) / t * 100 };
+            });
+        });
+        const conic = computed(() => {
+            let acc = 0;
+            const t = total.value || 1;
+            return "conic-gradient(" + (slices.value.map(s => {
+                const from = acc / t * 360;
+                acc += s.count;
+                return `${s.color} ${from}deg ${acc / t * 360}deg`;
+            }).join(",") || "#253247 0deg 360deg") + ")";
+        });
+        return (_ctx, _cache) => {
+            return (openBlock(), createElementBlock("div", _hoisted_1$1, [
+                createBaseVNode("div", {
+                    class: "pie",
+                    style: normalizeStyle({ background: conic.value })
+                }, [...(_cache[0] || (_cache[0] = [
+                        createBaseVNode("div", { class: "pie-hole" }, null, -1)
+                    ]))], 4),
+                createBaseVNode("div", _hoisted_2$1, [
+                    (openBlock(true), createElementBlock(Fragment, null, renderList(slices.value, (s) => {
+                        return (openBlock(), createElementBlock("div", {
+                            key: s.name,
+                            class: "legend-row"
+                        }, [
+                            createBaseVNode("i", {
+                                style: normalizeStyle({ background: s.color })
+                            }, null, 4),
+                            createBaseVNode("span", {
+                                title: s.name
+                            }, toDisplayString(s.name), 9, _hoisted_3$1),
+                            createBaseVNode("b", null, toDisplayString(s.count), 1),
+                            createBaseVNode("em", null, toDisplayString(s.pct.toFixed(1)) + "%", 1)
+                        ]));
+                    }), 128)),
+                    (!slices.value.length)
+                        ? (openBlock(), createElementBlock("div", _hoisted_4$1, "暂无数据"))
+                        : createCommentVNode("v-if", true)
+                ])
+            ]));
+        };
+    }
+});
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -110,21 +177,18 @@ const _hoisted_84 = { class: "wh-charts-grid" };
 const _hoisted_85 = { class: "panel wh-card" };
 const _hoisted_86 = { class: "wh-sec-head" };
 const _hoisted_87 = { class: "muted" };
-const _hoisted_88 = { class: "wh-hbar-track" };
+const _hoisted_88 = { class: "panel wh-card" };
 const _hoisted_89 = { class: "panel wh-card" };
-const _hoisted_90 = { class: "wh-hbar-track" };
-const _hoisted_91 = { class: "panel wh-card" };
-const _hoisted_92 = { class: "wh-hbar-track" };
-const _hoisted_93 = { class: "table-wrap" };
-const _hoisted_94 = { class: "data-table" };
-const _hoisted_95 = { class: "mono" };
-const _hoisted_96 = ["title"];
-const _hoisted_97 = { class: "mono" };
-const _hoisted_98 = {
+const _hoisted_90 = { class: "table-wrap" };
+const _hoisted_91 = { class: "data-table" };
+const _hoisted_92 = { class: "mono" };
+const _hoisted_93 = ["title"];
+const _hoisted_94 = { class: "mono" };
+const _hoisted_95 = {
     class: "mono muted",
     style: { "font-size": "12px" }
 };
-const _hoisted_99 = { key: 0 };
+const _hoisted_96 = { key: 0 };
 const _sfc_main = defineComponent({
     __name: 'WarehouseView',
     setup(__props) {
@@ -461,7 +525,7 @@ const _sfc_main = defineComponent({
                             disabled: loading.value,
                             onClick: load
                         }, [
-                            createVNode(_sfc_main$1, {
+                            createVNode(_sfc_main$2, {
                                 name: "refresh",
                                 size: 14
                             }),
@@ -471,7 +535,7 @@ const _sfc_main = defineComponent({
                 ]),
                 (error.value)
                     ? (openBlock(), createElementBlock("div", _hoisted_8, [
-                        createVNode(_sfc_main$1, {
+                        createVNode(_sfc_main$2, {
                             name: "alert",
                             size: 15
                         }),
@@ -725,12 +789,12 @@ const _sfc_main = defineComponent({
                                     withDirectives(createBaseVNode("select", {
                                         "onUpdate:modelValue": _cache[10] || (_cache[10] = ($event) => ((quality).value = $event))
                                     }, [...(_cache[29] || (_cache[29] = [
-                                            createStaticVNode("<option value=\"\" data-v-11e34867>质量：全部</option><option value=\"passed\" data-v-11e34867>质检通过</option><option value=\"pending_review\" data-v-11e34867>待复核</option><option value=\"failed\" data-v-11e34867>未通过</option><option value=\"unchecked\" data-v-11e34867>未检查</option>", 5)
+                                            createStaticVNode("<option value=\"\">质量：全部</option><option value=\"passed\">质检通过</option><option value=\"pending_review\">待复核</option><option value=\"failed\">未通过</option><option value=\"unchecked\">未检查</option>", 5)
                                         ]))], 512), [
                                         [vModelSelect, quality.value]
                                     ]),
                                     createBaseVNode("div", _hoisted_60, [
-                                        createVNode(_sfc_main$1, {
+                                        createVNode(_sfc_main$2, {
                                             name: "search",
                                             size: 14
                                         }),
@@ -884,7 +948,7 @@ const _sfc_main = defineComponent({
                         : (tab.value === 'clips')
                             ? (openBlock(), createElementBlock(Fragment, { key: 3 }, [
                                 createCommentVNode(" ==================== TAB 3: Clip 分布与判定 ==================== "),
-                                createVNode(_sfc_main$2)
+                                createVNode(_sfc_main$3)
                             ], 64))
                             : (openBlock(), createElementBlock(Fragment, { key: 4 }, [
                                 createCommentVNode(" ==================== TAB 4: Tar 交付包 ==================== "),
@@ -894,62 +958,23 @@ const _sfc_main = defineComponent({
                                             _cache[46] || (_cache[46] = createBaseVNode("strong", null, "按导出类型", -1)),
                                             createBaseVNode("span", _hoisted_87, toDisplayString(records.value.length) + " 包", 1)
                                         ]),
-                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarType.value, (x) => {
-                                            return (openBlock(), createElementBlock("div", {
-                                                key: x.name,
-                                                class: "wh-hbar"
-                                            }, [
-                                                createBaseVNode("label", null, toDisplayString(x.name), 1),
-                                                createBaseVNode("div", _hoisted_88, [
-                                                    createBaseVNode("i", {
-                                                        style: normalizeStyle({ width: (x.count / Math.max(1, records.value.length)) * 100 + '%' })
-                                                    }, null, 4)
-                                                ]),
-                                                createBaseVNode("b", null, toDisplayString(x.count), 1)
-                                            ]));
-                                        }), 128))
+                                        createVNode(_sfc_main$1, { items: distTarType.value }, null, 8, ["items"])
                                     ]),
-                                    createBaseVNode("section", _hoisted_89, [
+                                    createBaseVNode("section", _hoisted_88, [
                                         _cache[47] || (_cache[47] = createBaseVNode("div", { class: "wh-sec-head" }, [
                                             createBaseVNode("strong", null, "按国家 / 区域")
                                         ], -1)),
-                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarCountry.value, (x) => {
-                                            return (openBlock(), createElementBlock("div", {
-                                                key: x.name,
-                                                class: "wh-hbar"
-                                            }, [
-                                                createBaseVNode("label", null, toDisplayString(x.name), 1),
-                                                createBaseVNode("div", _hoisted_90, [
-                                                    createBaseVNode("i", {
-                                                        style: normalizeStyle({ width: (x.count / Math.max(1, records.value.length)) * 100 + '%' })
-                                                    }, null, 4)
-                                                ]),
-                                                createBaseVNode("b", null, toDisplayString(x.count), 1)
-                                            ]));
-                                        }), 128))
+                                        createVNode(_sfc_main$1, { items: distTarCountry.value }, null, 8, ["items"])
                                     ]),
-                                    createBaseVNode("section", _hoisted_91, [
+                                    createBaseVNode("section", _hoisted_89, [
                                         _cache[48] || (_cache[48] = createBaseVNode("div", { class: "wh-sec-head" }, [
                                             createBaseVNode("strong", null, "按交付状态")
                                         ], -1)),
-                                        (openBlock(true), createElementBlock(Fragment, null, renderList(distTarState.value, (x) => {
-                                            return (openBlock(), createElementBlock("div", {
-                                                key: x.name,
-                                                class: "wh-hbar"
-                                            }, [
-                                                createBaseVNode("label", null, toDisplayString(x.name), 1),
-                                                createBaseVNode("div", _hoisted_92, [
-                                                    createBaseVNode("i", {
-                                                        style: normalizeStyle({ width: (x.count / Math.max(1, records.value.length)) * 100 + '%' })
-                                                    }, null, 4)
-                                                ]),
-                                                createBaseVNode("b", null, toDisplayString(x.count), 1)
-                                            ]));
-                                        }), 128))
+                                        createVNode(_sfc_main$1, { items: distTarState.value }, null, 8, ["items"])
                                     ])
                                 ]),
-                                createBaseVNode("div", _hoisted_93, [
-                                    createBaseVNode("table", _hoisted_94, [
+                                createBaseVNode("div", _hoisted_90, [
+                                    createBaseVNode("table", _hoisted_91, [
                                         _cache[50] || (_cache[50] = createBaseVNode("colgroup", null, [
                                             createBaseVNode("col", { style: { "width": "22%" } }),
                                             createBaseVNode("col", { style: { "width": "8%" } }),
@@ -971,7 +996,7 @@ const _sfc_main = defineComponent({
                                         createBaseVNode("tbody", null, [
                                             (openBlock(true), createElementBlock(Fragment, null, renderList(records.value, (r, i) => {
                                                 return (openBlock(), createElementBlock("tr", { key: i }, [
-                                                    createBaseVNode("td", _hoisted_95, toDisplayString(r.job || "—"), 1),
+                                                    createBaseVNode("td", _hoisted_92, toDisplayString(r.job || "—"), 1),
                                                     createBaseVNode("td", null, [
                                                         createBaseVNode("span", {
                                                             class: normalizeClass(["mod-badge", String(r.module || r.type || 'tsr').toLowerCase()])
@@ -982,13 +1007,13 @@ const _sfc_main = defineComponent({
                                                         class: "mono muted",
                                                         style: { "font-size": "11.5px", "overflow": "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" },
                                                         title: r.tar || r.path || r.out
-                                                    }, toDisplayString(r.tar || r.path || r.out || "—"), 9, _hoisted_96),
-                                                    createBaseVNode("td", _hoisted_97, toDisplayString(fmtSize(r.size || r.bytes)), 1),
-                                                    createBaseVNode("td", _hoisted_98, toDisplayString(fmtTime(r.created || r.at)), 1)
+                                                    }, toDisplayString(r.tar || r.path || r.out || "—"), 9, _hoisted_93),
+                                                    createBaseVNode("td", _hoisted_94, toDisplayString(fmtSize(r.size || r.bytes)), 1),
+                                                    createBaseVNode("td", _hoisted_95, toDisplayString(fmtTime(r.created || r.at)), 1)
                                                 ]));
                                             }), 128)),
                                             (!records.value.length)
-                                                ? (openBlock(), createElementBlock("tr", _hoisted_99, [...(_cache[49] || (_cache[49] = [
+                                                ? (openBlock(), createElementBlock("tr", _hoisted_96, [...(_cache[49] || (_cache[49] = [
                                                         createBaseVNode("td", {
                                                             colspan: "6",
                                                             class: "muted",

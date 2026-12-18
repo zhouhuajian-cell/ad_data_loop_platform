@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.3.6",
+    "platform": "2.3.7",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1190,6 +1190,12 @@
       "component": "platform",
       "version": "2.3.6",
       "summary": "数据仓库总览仪表盘全部 12 项核心维度（Clip 9 维 + TSR 形状 + TSR 国家 + OBJ 类别）统一升级为彩色环形饼图仪表盘，直观呈现各维度占比"
+    },
+    {
+      "date": "2026-12-19T00:54:00+08:00",
+      "component": "platform",
+      "version": "2.3.7",
+      "summary": "修复 WarehouseView.vue 中 <style scoped> 在纯 Node Rollup 打包下未注入 data-v 属性导致环形饼图样式失效的问题，恢复 108×108 完整圆形环形图与卡片排版"
     }
   ]
 }
