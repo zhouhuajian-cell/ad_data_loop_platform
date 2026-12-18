@@ -221,7 +221,7 @@ def run_clean_pool(params):
     if min_h > 0:
         where.append("(height IS NULL OR height >= ?)")
         args.append(min_h)
-    if require_tsr:
+    if require_tsr and not params.get("auto_tsr_detect", True):
         where.append("(detections LIKE '%sign%' OR detections LIKE '%tsr%' OR detections LIKE '%stop%' OR ai_tags LIKE '%sign%' OR ai_tags LIKE '%标牌%')")
     if keyword:
         like = "%" + keyword + "%"
@@ -263,7 +263,7 @@ def run_clean_pool(params):
             seen_keys.add(key)
 
         boxes = _parse_boxes(det_raw)
-        if require_tsr:
+        if require_tsr and not params.get("auto_tsr_detect", True):
             has_tsr = any(
                 any(sk in (b.get("label") or "").lower() for sk in ("sign", "tsr", "stop", "limit", "标牌", "标志"))
                 for b in boxes

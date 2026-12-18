@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.1.4",
+    "platform": "2.1.5",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1064,6 +1064,12 @@
       "component": "platform",
       "version": "2.1.4",
       "summary": "数据清洗严格拆分「白天 / 黄昏 / 夜晚」三类独立配额与质检筛选，互不混用"
+    },
+    {
+      "date": "2026-12-18T14:03:00+08:00",
+      "component": "platform",
+      "version": "2.1.5",
+      "summary": "修复清洗阶段被原 COCO 检测字段过滤掉 95% 标牌帧导致产量低的问题，放开全库候选交由 tsr_sign.pt 专用模型精准筛选"
     }
   ]
 }
