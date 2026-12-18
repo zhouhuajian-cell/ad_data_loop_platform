@@ -2490,3 +2490,46 @@ textarea {
   background-size: 18px 18px;
   box-shadow: 0 0 10px rgba(59, 130, 246, 0.6);
 }
+
+
+/* ==================== V2.1.12 TIGHT COMPACT TABLE ROW & COLUMN DENSITY ==================== */
+.data-table th {
+  padding: 6px 10px !important;
+  height: 32px;
+  font-size: 11.5px;
+}
+.data-table td {
+  height: 36px !important;
+  padding: 3px 10px !important;
+  font-size: 12.5px;
+  line-height: 1.22;
+}
+.task-title-cell {
+  gap: 0px !important;
+  line-height: 1.2;
+}
+.task-title-cell strong {
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.task-id-sub {
+  font-size: 10.5px !important;
+  line-height: 1.15;
+}
+.progress-cell {
+  gap: 3px !important;
+  max-width: 280px;
+}
+.progress-track {
+  height: 5px !important;
+  min-height: 5px !important;
+}
+.data-table .badge {
+  padding: 2px 7px;
+  font-size: 11.5px;
+}
+.data-table .btn.sm {
+  height: 25px;
+  padding: 0 9px;
+  font-size: 12px;
+}

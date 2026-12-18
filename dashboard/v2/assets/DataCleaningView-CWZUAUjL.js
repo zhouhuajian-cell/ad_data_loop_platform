@@ -1,4 +1,4 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, n as normalizeClass, f as createTextVNode, t as toDisplayString, g as createVNode, _ as _sfc_main$1, h as withDirectives, v as vModelSelect, F as Fragment, r as renderList, i as createStaticVNode, j as vModelText, k as vModelCheckbox, l as withCtx, m as _sfc_main$2, p as withModifiers, q as ref, s as computed, x as useRouter, y as useRoute, z as openBlock, A as normalizeStyle } from './index-Cbz-8TDP.js';
+import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, n as normalizeClass, f as createTextVNode, t as toDisplayString, g as createVNode, _ as _sfc_main$1, h as withDirectives, v as vModelSelect, F as Fragment, r as renderList, i as createStaticVNode, j as vModelText, k as vModelCheckbox, l as withCtx, m as _sfc_main$2, p as withModifiers, q as ref, s as computed, x as useRouter, y as useRoute, z as openBlock, A as normalizeStyle } from './index-CRpis0t8.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -893,14 +893,14 @@ const _sfc_main = defineComponent({
                         createBaseVNode("div", _hoisted_36, [
                             createBaseVNode("table", _hoisted_37, [
                                 _cache[63] || (_cache[63] = createBaseVNode("colgroup", null, [
-                                    createBaseVNode("col", { style: { "width": "25%" } }),
-                                    createBaseVNode("col", { style: { "width": "58px" } }),
+                                    createBaseVNode("col", { style: { "width": "22%" } }),
+                                    createBaseVNode("col", { style: { "width": "68px" } }),
                                     createBaseVNode("col", { style: { "width": "13%" } }),
-                                    createBaseVNode("col", { style: { "width": "92px" } }),
-                                    createBaseVNode("col", { style: { "width": "224px" } }),
-                                    createBaseVNode("col", { style: { "width": "76px" } }),
-                                    createBaseVNode("col", { style: { "width": "92px" } }),
-                                    createBaseVNode("col", { style: { "width": "166px" } })
+                                    createBaseVNode("col", { style: { "width": "96px" } }),
+                                    createBaseVNode("col", { style: { "width": "25%" } }),
+                                    createBaseVNode("col", { style: { "width": "82px" } }),
+                                    createBaseVNode("col", { style: { "width": "108px" } }),
+                                    createBaseVNode("col", { style: { "width": "152px" } })
                                 ], -1)),
                                 _cache[64] || (_cache[64] = createBaseVNode("thead", null, [
                                     createBaseVNode("tr", null, [
