@@ -61,14 +61,16 @@ def main():
         total_signs = 0
         kept = []
         req_day = int(data.get("req_day_quota") or 0)
+        req_dusk = int(data.get("req_dusk_quota") or 0)
         req_night = int(data.get("req_night_quota") or 0)
-        use_quota_cap = args.filter_empty and (req_day > 0 or req_night > 0)
+        use_quota_cap = args.filter_empty and (req_day > 0 or req_dusk > 0 or req_night > 0)
         day_kept = 0
+        dusk_kept = 0
         night_kept = 0
         t0 = time.time()
 
         for i in range(0, total, args.batch):
-            if use_quota_cap and day_kept >= req_day and night_kept >= req_night:
+            if use_quota_cap and day_kept >= req_day and dusk_kept >= req_dusk and night_kept >= req_night:
                 break
             chunk = frames[i:i + args.batch]
             valid_idx = []
@@ -116,10 +118,16 @@ def main():
                         if day_kept >= req_day:
                             continue
                         day_kept += 1
-                    else:
+                    elif tt == "黄昏":
+                        if dusk_kept >= req_dusk:
+                            continue
+                        dusk_kept += 1
+                    elif tt == "夜晚":
                         if night_kept >= req_night:
                             continue
                         night_kept += 1
+                    else:
+                        continue
                 if bx:
                     tsr_frames += 1
                     total_signs += len(bx)

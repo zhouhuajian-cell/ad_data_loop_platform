@@ -118,8 +118,10 @@ def get_clean_pool(pool_id, page=1, page_size=48, time_filter=""):
     tf = str(time_filter or "").strip()
     if tf == "day":
         filtered = [x for x in all_frames if x.get("time_tag") == "白天"]
+    elif tf == "dusk":
+        filtered = [x for x in all_frames if x.get("time_tag") == "黄昏"]
     elif tf == "night":
-        filtered = [x for x in all_frames if x.get("time_tag") in ("夜间", "黄昏/阴暗")]
+        filtered = [x for x in all_frames if x.get("time_tag") == "夜晚"]
     else:
         filtered = all_frames
     page_size = max(12, min(120, int(page_size or 48)))
@@ -160,6 +162,13 @@ def delete_clean_pool(pool_id):
     fp = os.path.join(POOLS_DIR, pool_id + ".json")
     if not os.path.isfile(fp):
         return {"ok": False, "error": "清洗池不存在"}
+    try:
+        with open(fp, encoding="utf-8") as f:
+            pool = json.load(f)
+    except (OSError, ValueError):
+        return {"ok": False, "error": "无法读取清洗池状态，请检查后重试"}
+    if pool.get("state") in ("running", "queued"):
+        return {"ok": False, "error": "清洗任务仍在运行，无法删除"}
     os.remove(fp)
     return {"ok": True, "deleted": pool_id}
 
@@ -181,10 +190,11 @@ def run_clean_pool(params):
     dedup = bool(params.get("dedup", True))
     stride = max(1, min(50, int(params.get("stride") or 1)))
     day_quota = max(0, min(10000, int(params.get("day_quota") or 0)))
+    dusk_quota = max(0, min(10000, int(params.get("dusk_quota") or 0)))
     night_quota = max(0, min(10000, int(params.get("night_quota") or 0)))
     require_tsr = bool(params.get("require_tsr", False))
-    quota_mode = (day_quota > 0 or night_quota > 0)
-    max_frames = (day_quota + night_quota) if quota_mode else max(10, min(10000, int(params.get("max_frames") or 500)))
+    quota_mode = (day_quota > 0 or dusk_quota > 0 or night_quota > 0)
+    max_frames = (day_quota + dusk_quota + night_quota) if quota_mode else max(10, min(10000, int(params.get("max_frames") or 500)))
     only_existing = bool(params.get("only_existing", False))
 
     con = _ro_conn(MINING_DB)
@@ -233,6 +243,7 @@ def run_clean_pool(params):
     time_dist = {}
     res_dist = {}
     day_got = 0
+    dusk_got = 0
     night_got = 0
 
     for asset_id, img_path, w, h, ai_tags, final_tags, det_raw, meta_raw in cur.execute(sql, args):
@@ -268,7 +279,11 @@ def run_clean_pool(params):
                 if day_got >= day_quota:
                     continue
                 day_got += 1
-            elif t_tag in ("夜间", "黄昏/阴暗"):
+            elif t_tag == "黄昏":
+                if dusk_got >= dusk_quota:
+                    continue
+                dusk_got += 1
+            elif t_tag == "夜晚":
                 if night_got >= night_quota:
                     continue
                 night_got += 1
@@ -292,7 +307,7 @@ def run_clean_pool(params):
             "tags": (final_tags or ai_tags or "")[:180],
         })
         if quota_mode:
-            if day_got >= day_quota and night_got >= night_quota:
+            if day_got >= day_quota and dusk_got >= dusk_quota and night_got >= night_quota:
                 break
         elif len(frames) >= max_frames:
             break
@@ -412,20 +427,20 @@ def _infer_time_weather(ai_tags_raw, final_tags_raw, meta_raw, img_path):
 
     time_tag = "未知"
     if any(k in text for k in ("night", "夜间", "夜晚", "黑夜")):
-        time_tag = "夜间"
+        time_tag = "夜晚"
     elif any(k in text for k in ("dusk", "dawn", "黄昏", "傍晚", "黎明")):
-        time_tag = "黄昏/阴暗"
+        time_tag = "黄昏"
     elif any(k in text for k in ("day", "白天", "日间", "daytime")):
         time_tag = "白天"
     else:
         luma = _pixel_luma(img_path)
         if luma is not None:
-            if luma >= 82.0:
+            if luma >= 85.0:
                 time_tag = "白天"
             elif luma >= 48.0:
-                time_tag = "黄昏/阴暗"
+                time_tag = "黄昏"
             else:
-                time_tag = "夜间"
+                time_tag = "夜晚"
 
     weather_tag = "未知"
     if any(k in text for k in ("rain", "雨", "wet", "rainy")):
@@ -623,9 +638,10 @@ def analyze_raw_dir(params):
     stride = max(1, min(100, int(params.get("stride") or 1)))
     dedup_thresh = max(0, min(20, int(params.get("dedup_threshold") if params.get("dedup_threshold") is not None else 6)))
     day_quota = max(0, min(10000, int(params.get("day_quota") or 0)))
+    dusk_quota = max(0, min(10000, int(params.get("dusk_quota") or 0)))
     night_quota = max(0, min(10000, int(params.get("night_quota") or 0)))
-    quota_mode = (day_quota > 0 or night_quota > 0)
-    max_frames = (day_quota + night_quota) if quota_mode else max(10, min(5000, int(params.get("max_frames") or 500)))
+    quota_mode = (day_quota > 0 or dusk_quota > 0 or night_quota > 0)
+    max_frames = (day_quota + dusk_quota + night_quota) if quota_mode else max(10, min(5000, int(params.get("max_frames") or 500)))
 
     from PIL import Image
 
@@ -657,6 +673,7 @@ def analyze_raw_dir(params):
     time_dist = {}
     res_dist = {}
     day_got = 0
+    dusk_got = 0
     night_got = 0
 
     for idx, fp in enumerate(all_imgs):
@@ -682,22 +699,28 @@ def analyze_raw_dir(params):
             continue
         kept_hashes.append(dh)
 
-        if luma >= 82.0:
+        if luma >= 85.0:
             t_tag = "白天"
         elif luma >= 48.0:
-            t_tag = "黄昏/阴暗"
+            t_tag = "黄昏"
         else:
-            t_tag = "夜间"
+            t_tag = "夜晚"
 
         if quota_mode:
             if t_tag == "白天":
                 if day_got >= day_quota:
                     continue
                 day_got += 1
-            else:
+            elif t_tag == "黄昏":
+                if dusk_got >= dusk_quota:
+                    continue
+                dusk_got += 1
+            elif t_tag == "夜晚":
                 if night_got >= night_quota:
                     continue
                 night_got += 1
+            else:
+                continue
 
         time_dist[t_tag] = time_dist.get(t_tag, 0) + 1
         rk = "%dx%d" % (w, h)
@@ -715,7 +738,7 @@ def analyze_raw_dir(params):
             "boxes": [],
         })
         if quota_mode:
-            if day_got >= day_quota and night_got >= night_quota:
+            if day_got >= day_quota and dusk_got >= dusk_quota and night_got >= night_quota:
                 break
         elif len(frames) >= max_frames:
             break
@@ -783,8 +806,9 @@ def start_clean_async(params, mode="mining"):
     country = str(params.get("country") or "FI").strip().upper()
     project = str(params.get("project") or os.path.basename(_win_to_linux_path(params.get("source_dir") or "").rstrip("/")) or "全库").strip()
     day_q = max(0, int(params.get("day_quota") or 0))
+    dusk_q = max(0, int(params.get("dusk_quota") or 0))
     night_q = max(0, int(params.get("night_quota") or 0))
-    target_total = (day_q + night_q) if (mode == "mining" and (day_q > 0 or night_q > 0)) else max(10, int(params.get("max_frames") or 500))
+    target_total = (day_q + dusk_q + night_q) if (day_q > 0 or dusk_q > 0 or night_q > 0) else max(10, int(params.get("max_frames") or 500))
     pool_id = "CLEAN_%s_%s_%s" % (module, time.strftime("%Y%m%d_%H%M%S"), uuid.uuid4().hex[:4].upper())
     name = str(params.get("name") or "").strip() or ("%s · %s 清洗 (%d帧)" % (project, module, target_total))
 
@@ -822,6 +846,8 @@ def start_clean_async(params, mode="mining"):
             if will_filter_tsr:
                 if day_q > 0:
                     p2["day_quota"] = int(day_q * 1.35) + 20
+                if dusk_q > 0:
+                    p2["dusk_quota"] = int(dusk_q * 1.35) + 20
                 if night_q > 0:
                     p2["night_quota"] = int(night_q * 1.35) + 20
             res = analyze_raw_dir(p2) if mode == "raw_dir" else run_clean_pool(p2)
@@ -840,6 +866,7 @@ def start_clean_async(params, mode="mining"):
                 full["state"] = "running" if (module == "TSR" and params.get("auto_tsr_detect", True)) else "done"
                 full["target_frames"] = target_total
                 full["req_day_quota"] = day_q
+                full["req_dusk_quota"] = dusk_q
                 full["req_night_quota"] = night_q
                 full["created_at"] = now_ts
                 _write_pool_atomic(manifest_path, full)
@@ -876,11 +903,14 @@ def start_clean_async(params, mode="mining"):
     return {"ok": True, "pool_id": pool_id, "pool": {k: v for k, v in init_payload.items() if k != "frames"}}
 
 
-def list_clean_tasks_for_summary():
+def list_clean_tasks_for_summary(offset=0, limit=100):
     """Expose cleaning jobs in /api/tasks/summary format for Task Center."""
     os.makedirs(POOLS_DIR, exist_ok=True)
     out = []
-    for fp in sorted(glob.glob(os.path.join(POOLS_DIR, "*.json")), key=os.path.getmtime, reverse=True)[:100]:
+    files = sorted(glob.glob(os.path.join(POOLS_DIR, "*.json")), key=os.path.getmtime, reverse=True)
+    offset = max(0, int(offset))
+    limit = max(1, min(200, int(limit)))
+    for fp in files[offset:offset + limit]:
         try:
             with open(fp, "r", encoding="utf-8") as f:
                 d = json.load(f)
