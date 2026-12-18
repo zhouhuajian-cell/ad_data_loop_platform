@@ -1,126 +1,148 @@
-import { d as defineComponent, E as useAssetsStore, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, e as createBaseVNode, g as createVNode, l as withCtx, n as normalizeClass, b as createCommentVNode, F as Fragment, t as toDisplayString, D as unref, r as renderList, h as withDirectives, v as vModelSelect, i as createStaticVNode, j as vModelText, f as createTextVNode, q as ref, s as computed, C as resolveComponent, x as useRouter, z as openBlock, _ as _sfc_main$1, G as _sfc_main$2, H as readableTsrCategory, p as withModifiers, I as readableObjGroup } from './index-CblTGcJr.js';
+import { d as defineComponent, G as useAssetsStore, l as useUiStore, o as onMounted, m as watch, a as onUnmounted, c as createElementBlock, e as createBaseVNode, p as createVNode, y as withCtx, n as normalizeClass, t as toDisplayString, F as Fragment, f as renderList, h as createCommentVNode, C as unref, w as withDirectives, v as vModelSelect, q as createStaticVNode, g as vModelText, i as createTextVNode, r as ref, k as computed, z as resolveComponent, A as useRouter, b as openBlock, B as _sfc_main$1, H as _sfc_main$2, I as readableTsrCategory, j as withModifiers, J as readableObjGroup, K as vShow } from './index-W3LkN1_E.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
 const _hoisted_3 = { class: "head-actions" };
 const _hoisted_4 = { class: "module-bar" };
 const _hoisted_5 = { class: "tabs" };
-const _hoisted_6 = { class: "stat-row" };
-const _hoisted_7 = { class: "stat-card" };
-const _hoisted_8 = { class: "stat-card blue" };
-const _hoisted_9 = { class: "stat-card green" };
-const _hoisted_10 = { class: "stat-card" };
-const _hoisted_11 = { class: "filters" };
-const _hoisted_12 = { style: { "display": "flex", "align-items": "center", "gap": "8px", "flex-wrap": "wrap" } };
-const _hoisted_13 = { class: "tabs" };
-const _hoisted_14 = ["onClick"];
-const _hoisted_15 = ["value"];
-const _hoisted_16 = { class: "filter-right" };
-const _hoisted_17 = ["value"];
-const _hoisted_18 = { class: "search-box" };
-const _hoisted_19 = {
+const _hoisted_6 = {
+    key: 0,
+    class: "panel",
+    style: { "margin-bottom": "12px" }
+};
+const _hoisted_7 = {
+    key: 0,
+    style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "font-size": "12px" }
+};
+const _hoisted_8 = { class: "badge info" };
+const _hoisted_9 = {
+    key: 1,
+    style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "font-size": "12px" }
+};
+const _hoisted_10 = { class: "badge info" };
+const _hoisted_11 = { class: "tag-pill" };
+const _hoisted_12 = { class: "tag-pill" };
+const _hoisted_13 = {
+    key: 2,
+    style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap", "font-size": "12px" }
+};
+const _hoisted_14 = { class: "badge info" };
+const _hoisted_15 = { class: "stat-row" };
+const _hoisted_16 = { class: "stat-card" };
+const _hoisted_17 = { class: "stat-card blue" };
+const _hoisted_18 = { class: "stat-card green" };
+const _hoisted_19 = { class: "stat-card" };
+const _hoisted_20 = { class: "filters" };
+const _hoisted_21 = { style: { "display": "flex", "align-items": "center", "gap": "8px", "flex-wrap": "wrap" } };
+const _hoisted_22 = { class: "tabs" };
+const _hoisted_23 = ["onClick"];
+const _hoisted_24 = ["value"];
+const _hoisted_25 = { class: "filter-right" };
+const _hoisted_26 = ["value"];
+const _hoisted_27 = { class: "search-box" };
+const _hoisted_28 = {
     key: 0,
     class: "panel muted"
 };
-const _hoisted_20 = {
+const _hoisted_29 = {
     key: 1,
     class: "asset-grid"
 };
-const _hoisted_21 = { class: "asset-thumb" };
-const _hoisted_22 = { class: "asset-body" };
-const _hoisted_23 = ["title"];
-const _hoisted_24 = { class: "muted" };
-const _hoisted_25 = { class: "asset-tags" };
-const _hoisted_26 = {
+const _hoisted_30 = { class: "asset-thumb" };
+const _hoisted_31 = { class: "asset-body" };
+const _hoisted_32 = ["title"];
+const _hoisted_33 = { class: "muted" };
+const _hoisted_34 = { class: "asset-tags" };
+const _hoisted_35 = {
     key: 0,
     class: "tag-pill"
 };
-const _hoisted_27 = { class: "asset-foot" };
-const _hoisted_28 = ["onClick"];
-const _hoisted_29 = ["onClick"];
-const _hoisted_30 = {
+const _hoisted_36 = { class: "asset-foot" };
+const _hoisted_37 = ["onClick"];
+const _hoisted_38 = ["onClick"];
+const _hoisted_39 = {
     key: 0,
     class: "dropdown-menu",
     style: { "bottom": "34px", "top": "auto" }
 };
-const _hoisted_31 = ["onClick"];
-const _hoisted_32 = ["onClick"];
-const _hoisted_33 = { class: "pager" };
-const _hoisted_34 = { class: "pager-btns" };
-const _hoisted_35 = ["disabled"];
-const _hoisted_36 = ["disabled"];
-const _hoisted_37 = { class: "stat-row" };
-const _hoisted_38 = { class: "stat-card" };
-const _hoisted_39 = { class: "stat-card blue" };
-const _hoisted_40 = { class: "stat-card green" };
-const _hoisted_41 = { class: "stat-card" };
-const _hoisted_42 = { class: "filters" };
-const _hoisted_43 = { style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap" } };
-const _hoisted_44 = { class: "tabs" };
-const _hoisted_45 = ["value"];
-const _hoisted_46 = { class: "filter-right" };
-const _hoisted_47 = { class: "search-box" };
-const _hoisted_48 = {
+const _hoisted_40 = ["onClick"];
+const _hoisted_41 = ["onClick"];
+const _hoisted_42 = { class: "pager" };
+const _hoisted_43 = { class: "pager-btns" };
+const _hoisted_44 = ["disabled"];
+const _hoisted_45 = ["disabled"];
+const _hoisted_46 = { class: "stat-row" };
+const _hoisted_47 = { class: "stat-card" };
+const _hoisted_48 = { class: "stat-card blue" };
+const _hoisted_49 = { class: "stat-card green" };
+const _hoisted_50 = { class: "stat-card" };
+const _hoisted_51 = { class: "filters" };
+const _hoisted_52 = { style: { "display": "flex", "gap": "8px", "flex-wrap": "wrap" } };
+const _hoisted_53 = { class: "tabs" };
+const _hoisted_54 = ["value"];
+const _hoisted_55 = { class: "filter-right" };
+const _hoisted_56 = { class: "search-box" };
+const _hoisted_57 = {
     key: 0,
     class: "panel muted"
 };
-const _hoisted_49 = {
+const _hoisted_58 = {
     key: 1,
     class: "asset-grid"
 };
-const _hoisted_50 = { class: "asset-thumb" };
-const _hoisted_51 = { class: "asset-body" };
-const _hoisted_52 = ["title"];
-const _hoisted_53 = { class: "muted" };
-const _hoisted_54 = {
+const _hoisted_59 = { class: "asset-thumb" };
+const _hoisted_60 = { class: "asset-body" };
+const _hoisted_61 = ["title"];
+const _hoisted_62 = { class: "muted" };
+const _hoisted_63 = {
     key: 0,
     class: "mono muted",
     style: { "font-size": "11px" }
 };
-const _hoisted_55 = { class: "asset-tags" };
-const _hoisted_56 = {
+const _hoisted_64 = { class: "asset-tags" };
+const _hoisted_65 = {
     key: 0,
     class: "tag-pill verified"
 };
-const _hoisted_57 = {
+const _hoisted_66 = {
     key: 1,
     class: "tag-pill verified"
 };
-const _hoisted_58 = {
+const _hoisted_67 = {
     key: 2,
     class: "tag-pill"
 };
-const _hoisted_59 = {
+const _hoisted_68 = {
     key: 3,
     class: "tag-pill"
 };
-const _hoisted_60 = { class: "tag-pill" };
-const _hoisted_61 = { class: "asset-foot" };
-const _hoisted_62 = ["onClick"];
-const _hoisted_63 = ["onClick"];
-const _hoisted_64 = {
+const _hoisted_69 = { class: "tag-pill" };
+const _hoisted_70 = { class: "asset-foot" };
+const _hoisted_71 = ["onClick"];
+const _hoisted_72 = ["onClick"];
+const _hoisted_73 = {
     key: 0,
     class: "dropdown-menu",
     style: { "bottom": "34px", "top": "auto" }
 };
-const _hoisted_65 = ["onClick"];
-const _hoisted_66 = ["onClick"];
-const _hoisted_67 = { class: "pager" };
-const _hoisted_68 = { class: "pager-btns" };
-const _hoisted_69 = ["disabled"];
-const _hoisted_70 = ["disabled"];
-const _hoisted_71 = { class: "filters" };
-const _hoisted_72 = { class: "tabs" };
-const _hoisted_73 = { class: "filter-right" };
-const _hoisted_74 = { class: "asset-grid" };
-const _hoisted_75 = { class: "asset-thumb" };
-const _hoisted_76 = { class: "asset-body" };
-const _hoisted_77 = { class: "mono muted" };
-const _hoisted_78 = { class: "asset-tags" };
-const _hoisted_79 = { class: "tag-pill" };
-const _hoisted_80 = { class: "tag-pill" };
-const _hoisted_81 = { class: "asset-foot" };
-const _hoisted_82 = ["disabled", "onClick"];
+const _hoisted_74 = ["onClick"];
+const _hoisted_75 = ["onClick"];
+const _hoisted_76 = { class: "pager" };
+const _hoisted_77 = { class: "pager-btns" };
+const _hoisted_78 = ["disabled"];
+const _hoisted_79 = ["disabled"];
+const _hoisted_80 = { class: "filters" };
+const _hoisted_81 = { class: "tabs" };
+const _hoisted_82 = { class: "filter-right" };
+const _hoisted_83 = { class: "asset-grid" };
+const _hoisted_84 = { class: "asset-thumb" };
+const _hoisted_85 = { class: "asset-body" };
+const _hoisted_86 = { class: "mono muted" };
+const _hoisted_87 = { class: "asset-tags" };
+const _hoisted_88 = { class: "tag-pill" };
+const _hoisted_89 = { class: "tag-pill" };
+const _hoisted_90 = { class: "asset-foot" };
+const _hoisted_91 = ["disabled", "onClick"];
 const PAGE_SIZE = 36;
 const _sfc_main = defineComponent({
     __name: 'AssetLibraryView',
@@ -143,6 +165,15 @@ const _sfc_main = defineComponent({
         const gndColorFilter = ref("ALL");
         const gndPatternFilter = ref("ALL");
         const openCardMenu = ref("");
+        const assetDist = ref(null);
+        onMounted(async () => {
+            try {
+                const r = await fetch("/api/assets/distribution", { cache: "no-store" });
+                if (r.ok)
+                    assetDist.value = await r.json();
+            }
+            catch { }
+        });
         const LIFECYCLE_LABEL = {
             unrated: "未评级",
             pending: "待处理",
@@ -358,30 +389,86 @@ const _sfc_main = defineComponent({
                         }, " 道路标线 GND ", 2)
                     ])
                 ]),
+                (assetDist.value?.ok)
+                    ? (openBlock(), createElementBlock("section", _hoisted_6, [
+                        _cache[26] || (_cache[26] = createBaseVNode("div", { class: "panel-head-row" }, [
+                            createBaseVNode("h2", { style: { "margin": "0" } }, "资产分布"),
+                            createBaseVNode("span", {
+                                class: "muted",
+                                style: { "font-size": "11px" }
+                            }, "按当前库数据实时统计")
+                        ], -1)),
+                        (activeTab.value === 'tsr')
+                            ? (openBlock(), createElementBlock("div", _hoisted_7, [
+                                createBaseVNode("span", _hoisted_8, "TSR " + toDisplayString(assetDist.value.tsr.total) + " 个素材", 1),
+                                (openBlock(true), createElementBlock(Fragment, null, renderList(assetDist.value.tsr.shapes, (n, k) => {
+                                    return (openBlock(), createElementBlock("span", {
+                                        key: 'sh' + k,
+                                        class: "tag-pill"
+                                    }, toDisplayString(SHAPE_LABEL[k] || k) + " " + toDisplayString(n), 1));
+                                }), 128)),
+                                (openBlock(true), createElementBlock(Fragment, null, renderList(assetDist.value.tsr.countries, (n, k) => {
+                                    return withDirectives((openBlock(), createElementBlock("span", {
+                                        key: 'cc' + k,
+                                        class: "tag-pill"
+                                    }, toDisplayString(k) + " " + toDisplayString(n), 1)), [
+                                        [vShow, Number(n) >= 50]
+                                    ]);
+                                }), 128)),
+                                (openBlock(true), createElementBlock(Fragment, null, renderList(assetDist.value.lifecycle, (n, k) => {
+                                    return (openBlock(), createElementBlock("span", {
+                                        key: 'lc' + k,
+                                        class: "tag-pill"
+                                    }, toDisplayString(LIFECYCLE_LABEL[k] || k) + " " + toDisplayString(n), 1));
+                                }), 128))
+                            ]))
+                            : (activeTab.value === 'obj')
+                                ? (openBlock(), createElementBlock("div", _hoisted_9, [
+                                    createBaseVNode("span", _hoisted_10, "OBJ " + toDisplayString(assetDist.value.obj.total) + " 个模型", 1),
+                                    (openBlock(true), createElementBlock(Fragment, null, renderList(assetDist.value.obj.motion, (n, k) => {
+                                        return (openBlock(), createElementBlock("span", {
+                                            key: 'm' + k,
+                                            class: "tag-pill"
+                                        }, toDisplayString(k === 'static' ? '静态' : '动态') + " " + toDisplayString(n), 1));
+                                    }), 128)),
+                                    createBaseVNode("span", _hoisted_11, "轮转 " + toDisplayString(assetDist.value.obj.wheel), 1),
+                                    createBaseVNode("span", _hoisted_12, "步态 " + toDisplayString(assetDist.value.obj.gait), 1),
+                                    (openBlock(true), createElementBlock(Fragment, null, renderList(assetDist.value.obj.classes, (n, k) => {
+                                        return (openBlock(), createElementBlock("span", {
+                                            key: 'cls' + k,
+                                            class: "tag-pill"
+                                        }, toDisplayString(k) + " " + toDisplayString(n), 1));
+                                    }), 128))
+                                ]))
+                                : (openBlock(), createElementBlock("div", _hoisted_13, [
+                                    createBaseVNode("span", _hoisted_14, "GND " + toDisplayString(assetDist.value.gnd.total) + " 个标线素材", 1)
+                                ]))
+                    ]))
+                    : createCommentVNode("v-if", true),
                 createCommentVNode(" ==================== TSR 素材库 (§10.2 / §10.3) ==================== "),
                 (activeTab.value === 'tsr')
-                    ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
-                        createBaseVNode("div", _hoisted_6, [
-                            createBaseVNode("div", _hoisted_7, [
-                                _cache[26] || (_cache[26] = createBaseVNode("span", null, "覆盖国家 / 地区", -1)),
+                    ? (openBlock(), createElementBlock(Fragment, { key: 1 }, [
+                        createBaseVNode("div", _hoisted_15, [
+                            createBaseVNode("div", _hoisted_16, [
+                                _cache[27] || (_cache[27] = createBaseVNode("span", null, "覆盖国家 / 地区", -1)),
                                 createBaseVNode("b", null, toDisplayString(unref(assetsStore).tsrCountries.length), 1)
                             ]),
-                            createBaseVNode("div", _hoisted_8, [
-                                _cache[27] || (_cache[27] = createBaseVNode("span", null, "全球标牌文件总数", -1)),
+                            createBaseVNode("div", _hoisted_17, [
+                                _cache[28] || (_cache[28] = createBaseVNode("span", null, "全球标牌文件总数", -1)),
                                 createBaseVNode("b", null, toDisplayString(unref(assetsStore).tsrTotalAssets.toLocaleString()), 1)
                             ]),
-                            createBaseVNode("div", _hoisted_9, [
+                            createBaseVNode("div", _hoisted_18, [
                                 createBaseVNode("span", null, toDisplayString(activeCountry.value) + " 标牌类别数", 1),
                                 createBaseVNode("b", null, toDisplayString(currentCountryObj.value?.class_count || tsrRawClasses.value.length), 1)
                             ]),
-                            createBaseVNode("div", _hoisted_10, [
-                                _cache[28] || (_cache[28] = createBaseVNode("span", null, "当前筛选命中", -1)),
+                            createBaseVNode("div", _hoisted_19, [
+                                _cache[29] || (_cache[29] = createBaseVNode("span", null, "当前筛选命中", -1)),
                                 createBaseVNode("b", null, toDisplayString(filteredTsr.value.length), 1)
                             ])
                         ]),
-                        createBaseVNode("div", _hoisted_11, [
-                            createBaseVNode("div", _hoisted_12, [
-                                createBaseVNode("div", _hoisted_13, [
+                        createBaseVNode("div", _hoisted_20, [
+                            createBaseVNode("div", _hoisted_21, [
+                                createBaseVNode("div", _hoisted_22, [
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(topCountries.value, (c) => {
                                         return (openBlock(), createElementBlock("button", {
                                             key: c.country,
@@ -391,7 +478,7 @@ const _sfc_main = defineComponent({
                                         }, [
                                             createTextVNode(toDisplayString(c.country) + " ", 1),
                                             createBaseVNode("small", null, toDisplayString(c.class_count), 1)
-                                        ], 10, _hoisted_14));
+                                        ], 10, _hoisted_23));
                                     }), 128))
                                 ]),
                                 withDirectives(createBaseVNode("select", {
@@ -402,23 +489,23 @@ const _sfc_main = defineComponent({
                                         return (openBlock(), createElementBlock("option", {
                                             key: c.country,
                                             value: c.country
-                                        }, toDisplayString(c.country) + " (" + toDisplayString(c.class_count) + " 类 / " + toDisplayString(c.count) + " 张) ", 9, _hoisted_15));
+                                        }, toDisplayString(c.country) + " (" + toDisplayString(c.class_count) + " 类 / " + toDisplayString(c.count) + " 张) ", 9, _hoisted_24));
                                     }), 128))
                                 ], 512), [
                                     [vModelSelect, activeCountry.value]
                                 ])
                             ]),
-                            createBaseVNode("div", _hoisted_16, [
+                            createBaseVNode("div", _hoisted_25, [
                                 withDirectives(createBaseVNode("select", {
                                     "onUpdate:modelValue": _cache[4] || (_cache[4] = ($event) => ((catFilter).value = $event))
-                                }, [...(_cache[29] || (_cache[29] = [
+                                }, [...(_cache[30] || (_cache[30] = [
                                         createStaticVNode("<option value=\"ALL\">全部功能分类</option><option value=\"限速标牌\">限速标牌</option><option value=\"禁令标牌\">禁令标牌</option><option value=\"警告标牌\">警告标牌</option><option value=\"指示标牌\">指示标牌</option><option value=\"通用标牌\">通用标牌</option>", 6)
                                     ]))], 512), [
                                     [vModelSelect, catFilter.value]
                                 ]),
                                 withDirectives(createBaseVNode("select", {
                                     "onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => ((shapeFilter).value = $event))
-                                }, [...(_cache[30] || (_cache[30] = [
+                                }, [...(_cache[31] || (_cache[31] = [
                                         createStaticVNode("<option value=\"ALL\">全部几何形状</option><option value=\"circle\">圆形</option><option value=\"triangle\">三角形</option><option value=\"rect\">矩形</option><option value=\"square\">方形</option><option value=\"octagon\">八角形</option>", 6)
                                     ]))], 512), [
                                     [vModelSelect, shapeFilter.value]
@@ -426,17 +513,17 @@ const _sfc_main = defineComponent({
                                 withDirectives(createBaseVNode("select", {
                                     "onUpdate:modelValue": _cache[6] || (_cache[6] = ($event) => ((lifecycleFilter).value = $event))
                                 }, [
-                                    _cache[31] || (_cache[31] = createBaseVNode("option", { value: "ALL" }, "全部质量分级", -1)),
+                                    _cache[32] || (_cache[32] = createBaseVNode("option", { value: "ALL" }, "全部质量分级", -1)),
                                     (openBlock(), createElementBlock(Fragment, null, renderList(lifecycleOptions, (lc) => {
                                         return createBaseVNode("option", {
                                             key: lc,
                                             value: lc
-                                        }, toDisplayString(LIFECYCLE_LABEL[lc]), 9, _hoisted_17);
+                                        }, toDisplayString(LIFECYCLE_LABEL[lc]), 9, _hoisted_26);
                                     }), 64))
                                 ], 512), [
                                     [vModelSelect, lifecycleFilter.value]
                                 ]),
-                                createBaseVNode("div", _hoisted_18, [
+                                createBaseVNode("div", _hoisted_27, [
                                     createVNode(_sfc_main$1, {
                                         name: "search",
                                         size: 14
@@ -451,24 +538,24 @@ const _sfc_main = defineComponent({
                             ])
                         ]),
                         (unref(assetsStore).tsrLoading && !pagedTsr.value.length)
-                            ? (openBlock(), createElementBlock("div", _hoisted_19, "正在加载素材索引…"))
-                            : (openBlock(), createElementBlock("div", _hoisted_20, [
+                            ? (openBlock(), createElementBlock("div", _hoisted_28, "正在加载素材索引…"))
+                            : (openBlock(), createElementBlock("div", _hoisted_29, [
                                 (openBlock(true), createElementBlock(Fragment, null, renderList(pagedTsr.value, (item) => {
                                     return (openBlock(), createElementBlock("article", {
                                         key: item.class,
                                         class: "asset-card"
                                     }, [
-                                        createBaseVNode("div", _hoisted_21, [
+                                        createBaseVNode("div", _hoisted_30, [
                                             createVNode(_sfc_main$2, {
                                                 src: `/api/tsr/library/thumb?country=${encodeURIComponent(activeCountry.value)}&class=${encodeURIComponent(item.class)}`,
                                                 label: item.class
                                             }, null, 8, ["src", "label"])
                                         ]),
-                                        createBaseVNode("div", _hoisted_22, [
+                                        createBaseVNode("div", _hoisted_31, [
                                             createBaseVNode("strong", {
                                                 title: item.class
-                                            }, toDisplayString(item.class), 9, _hoisted_23),
-                                            createBaseVNode("span", _hoisted_24, [
+                                            }, toDisplayString(item.class), 9, _hoisted_32),
+                                            createBaseVNode("span", _hoisted_33, [
                                                 createTextVNode(toDisplayString(activeCountry.value) + " · " + toDisplayString(unref(readableTsrCategory)(item.class)) + " ", 1),
                                                 (item.count)
                                                     ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
@@ -476,20 +563,20 @@ const _sfc_main = defineComponent({
                                                     ], 64))
                                                     : createCommentVNode("v-if", true)
                                             ]),
-                                            createBaseVNode("div", _hoisted_25, [
+                                            createBaseVNode("div", _hoisted_34, [
                                                 createBaseVNode("span", {
                                                     class: normalizeClass(["tag-pill", { verified: item.lifecycle === 'verified' || item.lifecycle === 'production' }])
                                                 }, toDisplayString(LIFECYCLE_LABEL[item.lifecycle || "unrated"]), 3),
                                                 (item.shape && item.shape !== 'unknown')
-                                                    ? (openBlock(), createElementBlock("span", _hoisted_26, toDisplayString(SHAPE_LABEL[item.shape] || item.shape), 1))
+                                                    ? (openBlock(), createElementBlock("span", _hoisted_35, toDisplayString(SHAPE_LABEL[item.shape] || item.shape), 1))
                                                     : createCommentVNode("v-if", true)
                                             ]),
-                                            createBaseVNode("div", _hoisted_27, [
+                                            createBaseVNode("div", _hoisted_36, [
                                                 createBaseVNode("button", {
                                                     type: "button",
                                                     class: "btn sm secondary",
                                                     onClick: ($event) => (unref(router).push(`/workbench?module=tsr&country=${encodeURIComponent(activeCountry.value)}&pin=${encodeURIComponent(item.class)}`))
-                                                }, " 使用素材 ", 8, _hoisted_28),
+                                                }, " 使用素材 ", 8, _hoisted_37),
                                                 createBaseVNode("div", {
                                                     style: { "position": "relative" },
                                                     onClick: _cache[8] || (_cache[8] = withModifiers(() => { }, ["stop"]))
@@ -504,21 +591,21 @@ const _sfc_main = defineComponent({
                                                             name: "more",
                                                             size: 15
                                                         })
-                                                    ], 8, _hoisted_29),
+                                                    ], 8, _hoisted_38),
                                                     (openCardMenu.value === item.class)
-                                                        ? (openBlock(), createElementBlock("div", _hoisted_30, [
+                                                        ? (openBlock(), createElementBlock("div", _hoisted_39, [
                                                             (openBlock(), createElementBlock(Fragment, null, renderList(lifecycleOptions, (lc) => {
                                                                 return createBaseVNode("button", {
                                                                     key: lc,
                                                                     type: "button",
                                                                     onClick: ($event) => (updateTsrLifecycle(item, lc))
-                                                                }, " 设为：" + toDisplayString(LIFECYCLE_LABEL[lc]), 9, _hoisted_31);
+                                                                }, " 设为：" + toDisplayString(LIFECYCLE_LABEL[lc]), 9, _hoisted_40);
                                                             }), 64)),
-                                                            _cache[32] || (_cache[32] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
+                                                            _cache[33] || (_cache[33] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
                                                             createBaseVNode("button", {
                                                                 type: "button",
                                                                 onClick: ($event) => { unref(ui).copyText(item.class, '标牌类别'); openCardMenu.value = ''; }
-                                                            }, " 复制类别标识 ", 8, _hoisted_32)
+                                                            }, " 复制类别标识 ", 8, _hoisted_41)
                                                         ]))
                                                         : createCommentVNode("v-if", true)
                                                 ])
@@ -527,52 +614,52 @@ const _sfc_main = defineComponent({
                                     ]));
                                 }), 128))
                             ])),
-                        createBaseVNode("div", _hoisted_33, [
+                        createBaseVNode("div", _hoisted_42, [
                             createBaseVNode("span", null, [
-                                _cache[33] || (_cache[33] = createTextVNode(" 当前国家共 ", -1)),
+                                _cache[34] || (_cache[34] = createTextVNode(" 当前国家共 ", -1)),
                                 createBaseVNode("b", null, toDisplayString(filteredTsr.value.length), 1),
                                 createTextVNode(" 类匹配 · 第 " + toDisplayString(tsrPage.value) + " / " + toDisplayString(tsrPageCount.value) + " 页（分页渲染保障零卡顿） ", 1)
                             ]),
-                            createBaseVNode("div", _hoisted_34, [
+                            createBaseVNode("div", _hoisted_43, [
                                 createBaseVNode("button", {
                                     type: "button",
                                     class: "btn sm ghost",
                                     disabled: tsrPage.value <= 1,
                                     onClick: _cache[9] || (_cache[9] = ($event) => (tsrPage.value--))
-                                }, "上一页", 8, _hoisted_35),
+                                }, "上一页", 8, _hoisted_44),
                                 createBaseVNode("button", {
                                     type: "button",
                                     class: "btn sm ghost",
                                     disabled: tsrPage.value >= tsrPageCount.value,
                                     onClick: _cache[10] || (_cache[10] = ($event) => (tsrPage.value++))
-                                }, "下一页", 8, _hoisted_36)
+                                }, "下一页", 8, _hoisted_45)
                             ])
                         ])
                     ], 64))
                     : (activeTab.value === 'obj')
-                        ? (openBlock(), createElementBlock(Fragment, { key: 1 }, [
+                        ? (openBlock(), createElementBlock(Fragment, { key: 2 }, [
                             createCommentVNode(" ==================== OBJ 三维模型库 (§10.1 / §10.2) ==================== "),
-                            createBaseVNode("div", _hoisted_37, [
-                                createBaseVNode("div", _hoisted_38, [
-                                    _cache[34] || (_cache[34] = createBaseVNode("span", null, "三维类别分组", -1)),
+                            createBaseVNode("div", _hoisted_46, [
+                                createBaseVNode("div", _hoisted_47, [
+                                    _cache[35] || (_cache[35] = createBaseVNode("span", null, "三维类别分组", -1)),
                                     createBaseVNode("b", null, toDisplayString(unref(assetsStore).objGroups.length), 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_39, [
-                                    _cache[35] || (_cache[35] = createBaseVNode("span", null, "筛选命中模型", -1)),
+                                createBaseVNode("div", _hoisted_48, [
+                                    _cache[36] || (_cache[36] = createBaseVNode("span", null, "筛选命中模型", -1)),
                                     createBaseVNode("b", null, toDisplayString(filteredObjAssets.value.length), 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_40, [
-                                    _cache[36] || (_cache[36] = createBaseVNode("span", null, "动态目标组", -1)),
+                                createBaseVNode("div", _hoisted_49, [
+                                    _cache[37] || (_cache[37] = createBaseVNode("span", null, "动态目标组", -1)),
                                     createBaseVNode("b", null, toDisplayString(unref(assetsStore).objGroups.filter((g) => g.motion_group === "dynamic").length), 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_41, [
-                                    _cache[37] || (_cache[37] = createBaseVNode("span", null, "静态障碍物组", -1)),
+                                createBaseVNode("div", _hoisted_50, [
+                                    _cache[38] || (_cache[38] = createBaseVNode("span", null, "静态障碍物组", -1)),
                                     createBaseVNode("b", null, toDisplayString(unref(assetsStore).objGroups.filter((g) => g.motion_group === "static").length), 1)
                                 ])
                             ]),
-                            createBaseVNode("div", _hoisted_42, [
-                                createBaseVNode("div", _hoisted_43, [
-                                    createBaseVNode("div", _hoisted_44, [
+                            createBaseVNode("div", _hoisted_51, [
+                                createBaseVNode("div", _hoisted_52, [
+                                    createBaseVNode("div", _hoisted_53, [
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: normalizeClass({ active: motionFilter.value === 'ALL' }),
@@ -592,21 +679,21 @@ const _sfc_main = defineComponent({
                                     withDirectives(createBaseVNode("select", {
                                         "onUpdate:modelValue": _cache[14] || (_cache[14] = ($event) => ((selectedObjGroup).value = $event))
                                     }, [
-                                        _cache[38] || (_cache[38] = createBaseVNode("option", { value: "ALL" }, "全部障碍物类别", -1)),
+                                        _cache[39] || (_cache[39] = createBaseVNode("option", { value: "ALL" }, "全部障碍物类别", -1)),
                                         (openBlock(true), createElementBlock(Fragment, null, renderList(filteredObjGroups.value, (g) => {
                                             return (openBlock(), createElementBlock("option", {
                                                 key: g.key,
                                                 value: g.key
-                                            }, toDisplayString(unref(readableObjGroup)(g.key)) + " (" + toDisplayString(g.n) + ") ", 9, _hoisted_45));
+                                            }, toDisplayString(unref(readableObjGroup)(g.key)) + " (" + toDisplayString(g.n) + ") ", 9, _hoisted_54));
                                         }), 128))
                                     ], 512), [
                                         [vModelSelect, selectedObjGroup.value]
                                     ])
                                 ]),
-                                createBaseVNode("div", _hoisted_46, [
+                                createBaseVNode("div", _hoisted_55, [
                                     withDirectives(createBaseVNode("select", {
                                         "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((capFilter).value = $event))
-                                    }, [...(_cache[39] || (_cache[39] = [
+                                    }, [...(_cache[40] || (_cache[40] = [
                                             createBaseVNode("option", { value: "ALL" }, "全部运动能力", -1),
                                             createBaseVNode("option", { value: "wheel" }, "支持车轮转动", -1),
                                             createBaseVNode("option", { value: "gait" }, "支持骨骼步态", -1),
@@ -614,7 +701,7 @@ const _sfc_main = defineComponent({
                                         ]))], 512), [
                                         [vModelSelect, capFilter.value]
                                     ]),
-                                    createBaseVNode("div", _hoisted_47, [
+                                    createBaseVNode("div", _hoisted_56, [
                                         createVNode(_sfc_main$1, {
                                             name: "search",
                                             size: 14
@@ -629,48 +716,48 @@ const _sfc_main = defineComponent({
                                 ])
                             ]),
                             (unref(assetsStore).objLoading)
-                                ? (openBlock(), createElementBlock("div", _hoisted_48, "正在加载三维模型库…"))
-                                : (openBlock(), createElementBlock("div", _hoisted_49, [
+                                ? (openBlock(), createElementBlock("div", _hoisted_57, "正在加载三维模型库…"))
+                                : (openBlock(), createElementBlock("div", _hoisted_58, [
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(pagedObj.value, (a) => {
                                         return (openBlock(), createElementBlock("article", {
                                             key: a.uid,
                                             class: "asset-card"
                                         }, [
-                                            createBaseVNode("div", _hoisted_50, [
+                                            createBaseVNode("div", _hoisted_59, [
                                                 createVNode(_sfc_main$2, {
                                                     src: objThumb(a),
                                                     label: a.display_name || a.uid
                                                 }, null, 8, ["src", "label"])
                                             ]),
-                                            createBaseVNode("div", _hoisted_51, [
+                                            createBaseVNode("div", _hoisted_60, [
                                                 createBaseVNode("strong", {
                                                     title: a.display_name || a.uid
-                                                }, toDisplayString(a.display_name || a.groupLabel), 9, _hoisted_52),
-                                                createBaseVNode("span", _hoisted_53, toDisplayString(a.groupLabel) + " · " + toDisplayString(a.motion_group === "static" ? "静态固定" : "动态障碍物"), 1),
+                                                }, toDisplayString(a.display_name || a.groupLabel), 9, _hoisted_61),
+                                                createBaseVNode("span", _hoisted_62, toDisplayString(a.groupLabel) + " · " + toDisplayString(a.motion_group === "static" ? "静态固定" : "动态障碍物"), 1),
                                                 (a.lwh)
-                                                    ? (openBlock(), createElementBlock("span", _hoisted_54, toDisplayString(a.lwh.map((v) => Number(v).toFixed(2)).join(" × ")) + " m ", 1))
+                                                    ? (openBlock(), createElementBlock("span", _hoisted_63, toDisplayString(a.lwh.map((v) => Number(v).toFixed(2)).join(" × ")) + " m ", 1))
                                                     : createCommentVNode("v-if", true),
-                                                createBaseVNode("div", _hoisted_55, [
+                                                createBaseVNode("div", _hoisted_64, [
                                                     (a.wheel_count)
-                                                        ? (openBlock(), createElementBlock("span", _hoisted_56, "轮组可转 (" + toDisplayString(a.wheel_count) + ")", 1))
+                                                        ? (openBlock(), createElementBlock("span", _hoisted_65, "轮组可转 (" + toDisplayString(a.wheel_count) + ")", 1))
                                                         : createCommentVNode("v-if", true),
                                                     (a.pose_cycle)
-                                                        ? (openBlock(), createElementBlock("span", _hoisted_57, "支持步态"))
+                                                        ? (openBlock(), createElementBlock("span", _hoisted_66, "支持步态"))
                                                         : createCommentVNode("v-if", true),
                                                     (a.fixed_pose)
-                                                        ? (openBlock(), createElementBlock("span", _hoisted_58, "固定姿态"))
+                                                        ? (openBlock(), createElementBlock("span", _hoisted_67, "固定姿态"))
                                                         : createCommentVNode("v-if", true),
                                                     (a.motion_group === 'static')
-                                                        ? (openBlock(), createElementBlock("span", _hoisted_59, "世界坐标固定"))
+                                                        ? (openBlock(), createElementBlock("span", _hoisted_68, "世界坐标固定"))
                                                         : createCommentVNode("v-if", true),
-                                                    createBaseVNode("span", _hoisted_60, toDisplayString(LIFECYCLE_LABEL[a.lifecycle || "unrated"]), 1)
+                                                    createBaseVNode("span", _hoisted_69, toDisplayString(LIFECYCLE_LABEL[a.lifecycle || "unrated"]), 1)
                                                 ]),
-                                                createBaseVNode("div", _hoisted_61, [
+                                                createBaseVNode("div", _hoisted_70, [
                                                     createBaseVNode("button", {
                                                         type: "button",
                                                         class: "btn sm secondary",
                                                         onClick: ($event) => (unref(router).push(`/workbench?module=obj&uid=${encodeURIComponent(a.uid)}`))
-                                                    }, " 使用素材 ", 8, _hoisted_62),
+                                                    }, " 使用素材 ", 8, _hoisted_71),
                                                     createBaseVNode("div", {
                                                         style: { "position": "relative" },
                                                         onClick: _cache[17] || (_cache[17] = withModifiers(() => { }, ["stop"]))
@@ -685,30 +772,30 @@ const _sfc_main = defineComponent({
                                                                 name: "more",
                                                                 size: 15
                                                             })
-                                                        ], 8, _hoisted_63),
+                                                        ], 8, _hoisted_72),
                                                         (openCardMenu.value === a.uid)
-                                                            ? (openBlock(), createElementBlock("div", _hoisted_64, [
+                                                            ? (openBlock(), createElementBlock("div", _hoisted_73, [
                                                                 createVNode(_component_router_link, {
                                                                     to: `/studio?uid=${encodeURIComponent(a.uid)}`
                                                                 }, {
-                                                                    default: withCtx(() => [...(_cache[40] || (_cache[40] = [
+                                                                    default: withCtx(() => [...(_cache[41] || (_cache[41] = [
                                                                             createTextVNode("在素材工坊中校正", -1)
                                                                         ]))]),
                                                                     _: 1
                                                                 }, 8, ["to"]),
-                                                                _cache[41] || (_cache[41] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
+                                                                _cache[42] || (_cache[42] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
                                                                 (openBlock(), createElementBlock(Fragment, null, renderList(['corrected', 'verified', 'production', 'disabled'], (lc) => {
                                                                     return createBaseVNode("button", {
                                                                         key: lc,
                                                                         type: "button",
                                                                         onClick: ($event) => (updateObjLifecycle(a, lc))
-                                                                    }, " 设为：" + toDisplayString(LIFECYCLE_LABEL[lc]), 9, _hoisted_65);
+                                                                    }, " 设为：" + toDisplayString(LIFECYCLE_LABEL[lc]), 9, _hoisted_74);
                                                                 }), 64)),
-                                                                _cache[42] || (_cache[42] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
+                                                                _cache[43] || (_cache[43] = createBaseVNode("div", { class: "menu-sep" }, null, -1)),
                                                                 createBaseVNode("button", {
                                                                     type: "button",
                                                                     onClick: ($event) => { unref(ui).copyText(a.uid, '模型 UID'); openCardMenu.value = ''; }
-                                                                }, " 复制 UID (" + toDisplayString(a.uid.slice(0, 10)) + ") ", 9, _hoisted_66)
+                                                                }, " 复制 UID (" + toDisplayString(a.uid.slice(0, 10)) + ") ", 9, _hoisted_75)
                                                             ]))
                                                             : createCommentVNode("v-if", true)
                                                     ])
@@ -717,32 +804,32 @@ const _sfc_main = defineComponent({
                                         ]));
                                     }), 128))
                                 ])),
-                            createBaseVNode("div", _hoisted_67, [
+                            createBaseVNode("div", _hoisted_76, [
                                 createBaseVNode("span", null, [
-                                    _cache[43] || (_cache[43] = createTextVNode("共 ", -1)),
+                                    _cache[44] || (_cache[44] = createTextVNode("共 ", -1)),
                                     createBaseVNode("b", null, toDisplayString(filteredObjAssets.value.length), 1),
                                     createTextVNode(" 个三维模型 · 第 " + toDisplayString(objPage.value) + " / " + toDisplayString(objPageCount.value) + " 页", 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_68, [
+                                createBaseVNode("div", _hoisted_77, [
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm ghost",
                                         disabled: objPage.value <= 1,
                                         onClick: _cache[18] || (_cache[18] = ($event) => (objPage.value--))
-                                    }, "上一页", 8, _hoisted_69),
+                                    }, "上一页", 8, _hoisted_78),
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm ghost",
                                         disabled: objPage.value >= objPageCount.value,
                                         onClick: _cache[19] || (_cache[19] = ($event) => (objPage.value++))
-                                    }, "下一页", 8, _hoisted_70)
+                                    }, "下一页", 8, _hoisted_79)
                                 ])
                             ])
                         ], 64))
-                        : (openBlock(), createElementBlock(Fragment, { key: 2 }, [
+                        : (openBlock(), createElementBlock(Fragment, { key: 3 }, [
                             createCommentVNode(" ==================== GND 道路标线库 (§10.2) ==================== "),
-                            createBaseVNode("div", _hoisted_71, [
-                                createBaseVNode("div", _hoisted_72, [
+                            createBaseVNode("div", _hoisted_80, [
+                                createBaseVNode("div", _hoisted_81, [
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: normalizeClass({ active: gndColorFilter.value === 'ALL' }),
@@ -759,10 +846,10 @@ const _sfc_main = defineComponent({
                                         onClick: _cache[22] || (_cache[22] = ($event) => (gndColorFilter.value = '黄色'))
                                     }, " 黄色标线 ", 2)
                                 ]),
-                                createBaseVNode("div", _hoisted_73, [
+                                createBaseVNode("div", _hoisted_82, [
                                     withDirectives(createBaseVNode("select", {
                                         "onUpdate:modelValue": _cache[23] || (_cache[23] = ($event) => ((gndPatternFilter).value = $event))
-                                    }, [...(_cache[44] || (_cache[44] = [
+                                    }, [...(_cache[45] || (_cache[45] = [
                                             createBaseVNode("option", { value: "ALL" }, "全部线型", -1),
                                             createBaseVNode("option", { value: "实线" }, "实线", -1),
                                             createBaseVNode("option", { value: "虚线" }, "虚线", -1)
@@ -771,35 +858,35 @@ const _sfc_main = defineComponent({
                                     ])
                                 ])
                             ]),
-                            createBaseVNode("div", _hoisted_74, [
+                            createBaseVNode("div", _hoisted_83, [
                                 (openBlock(true), createElementBlock(Fragment, null, renderList(filteredGnd.value, (m) => {
                                     return (openBlock(), createElementBlock("article", {
                                         key: m.key,
                                         class: "asset-card"
                                     }, [
-                                        createBaseVNode("div", _hoisted_75, [
+                                        createBaseVNode("div", _hoisted_84, [
                                             createVNode(_sfc_main$2, {
                                                 src: m.thumb,
                                                 label: m.label_zh
                                             }, null, 8, ["src", "label"])
                                         ]),
-                                        createBaseVNode("div", _hoisted_76, [
+                                        createBaseVNode("div", _hoisted_85, [
                                             createBaseVNode("strong", null, toDisplayString(m.label_zh), 1),
-                                            createBaseVNode("span", _hoisted_77, toDisplayString(m.key), 1),
-                                            createBaseVNode("div", _hoisted_78, [
-                                                createBaseVNode("span", _hoisted_79, toDisplayString(m.color), 1),
-                                                createBaseVNode("span", _hoisted_80, toDisplayString(m.pattern), 1),
+                                            createBaseVNode("span", _hoisted_86, toDisplayString(m.key), 1),
+                                            createBaseVNode("div", _hoisted_87, [
+                                                createBaseVNode("span", _hoisted_88, toDisplayString(m.color), 1),
+                                                createBaseVNode("span", _hoisted_89, toDisplayString(m.pattern), 1),
                                                 createBaseVNode("span", {
                                                     class: normalizeClass(["tag-pill", { verified: m.supported_clip }])
                                                 }, toDisplayString(m.supported_clip ? "生产可用" : "规划中"), 3)
                                             ]),
-                                            createBaseVNode("div", _hoisted_81, [
+                                            createBaseVNode("div", _hoisted_90, [
                                                 createBaseVNode("button", {
                                                     type: "button",
                                                     class: "btn sm secondary",
                                                     disabled: !m.supported_clip,
                                                     onClick: ($event) => (unref(router).push(`/workbench?module=gnd&mat=${encodeURIComponent(m.key)}`))
-                                                }, " 使用素材 ", 8, _hoisted_82)
+                                                }, " 使用素材 ", 8, _hoisted_91)
                                             ])
                                         ])
                                     ]));

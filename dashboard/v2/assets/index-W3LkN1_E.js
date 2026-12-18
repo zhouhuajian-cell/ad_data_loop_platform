@@ -7594,6 +7594,46 @@ function patchClass(el, value, isSVG) {
 
 const vShowOriginalDisplay = /* @__PURE__ */ Symbol("_vod");
 const vShowHidden = /* @__PURE__ */ Symbol("_vsh");
+const vShow = {
+  // used for prop mismatch check during hydration
+  name: "show",
+  beforeMount(el, { value }, { transition }) {
+    el[vShowOriginalDisplay] = el.style.display === "none" ? "" : el.style.display;
+    if (transition && value) {
+      transition.beforeEnter(el);
+    } else {
+      setDisplay(el, value);
+    }
+  },
+  mounted(el, { value }, { transition }) {
+    if (transition && value) {
+      transition.enter(el);
+    }
+  },
+  updated(el, { value, oldValue }, { transition }) {
+    if (!value === !oldValue) return;
+    if (transition) {
+      if (value) {
+        transition.beforeEnter(el);
+        setDisplay(el, true);
+        transition.enter(el);
+      } else {
+        transition.leave(el, () => {
+          setDisplay(el, false);
+        });
+      }
+    } else {
+      setDisplay(el, value);
+    }
+  },
+  beforeUnmount(el, { value }) {
+    setDisplay(el, value);
+  }
+};
+function setDisplay(el, value) {
+  el.style.display = value ? el[vShowOriginalDisplay] : "none";
+  el[vShowHidden] = !value;
+}
 
 const CSS_VAR_TEXT = /* @__PURE__ */ Symbol("");
 
@@ -11220,6 +11260,7 @@ let detailAbort = null;
 const useTasksStore = defineStore("tasks", {
     state: () => ({
         tasks: [],
+        clipJobs: [],
         taskMeta: {},
         details: {},
         detailLoading: false,
@@ -11258,6 +11299,7 @@ const useTasksStore = defineStore("tasks", {
                 const summary = await summaryRes.json();
                 const tsr = await tsrRes.json();
                 const metaMap = summary?.task_meta || this.taskMeta || {};
+                this.clipJobs = summary?.clip_jobs || [];
                 this.taskMeta = metaMap;
                 // Build lookup of verified completed TSR output folders so stale failed status never hides real output
                 const tsrOutputMap = new Map();
@@ -12224,7 +12266,7 @@ const _sfc_main$4 = defineComponent({
             { key: "cleaning", label: "数据清洗", icon: "filter", to: "/cleaning" },
             { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
             { key: "tasks", label: "任务中心", icon: "tasks", to: "/tasks", badge: true },
-            { key: "delivery", label: "数据交付", icon: "delivery", to: "/delivery" },
+            { key: "delivery", label: "数据仓库", icon: "delivery", to: "/warehouse" },
         ];
         const assetNav = [
             { key: "library", label: "素材库", icon: "library", to: "/library" },
@@ -14500,7 +14542,14 @@ const _sfc_main$1 = defineComponent({
             try {
                 let res;
                 if (moduleName.value === "tsr") {
-                    if (tsrMode.value === "quota") {
+                    const poolId = String(route.query.pool_id || "");
+                    if (poolId && String(route.query.source || "").trim() !== path.value.trim()) {
+                        throw new Error("清洗池路径已改变，请重新从清洗池进入，避免误扫整个目录");
+                    }
+                    if (poolId && tsrMode.value === "quota" && !quotaRows.value.some(x => Number(x.quota) > 0)) {
+                        throw new Error("请先设置正整数配额");
+                    }
+                    if (tsrMode.value === "quota" && !poolId) {
                         res = await fetch("/api/tsr/quota_start", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
@@ -14518,8 +14567,10 @@ const _sfc_main$1 = defineComponent({
                             headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({
                                 root: path.value.trim(),
+                                pool_id: poolId || undefined,
+                                quotas: tsrMode.value === "quota" ? Object.fromEntries(quotaRows.value.filter(x => Number(x.quota) > 0).map(x => [x.class, Number(x.quota)])) : undefined,
                                 country: country.value.trim().toUpperCase(),
-                                limit: Number(tsrLimit.value) || 500,
+                                limit: tsrMode.value === "quota" ? 0 : Number(tsrLimit.value) || 500,
                                 conf: Number(tsrConf.value) || 0.25,
                                 min_sign: Number(tsrMinSign.value) || 16,
                                 vary_class: true,
@@ -16703,6 +16754,18 @@ const _sfc_main = defineComponent({
             return (openBlock(), createElementBlock("div", _hoisted_1, [
                 createBaseVNode("div", _hoisted_2, [
                     _cache[31] || (_cache[31] = createBaseVNode("h1", null, "任务中心", -1)),
+                    (openBlock(true), createElementBlock(Fragment, null, renderList(unref(store).clipJobs, (j) => {
+                        return (openBlock(), createBlock(_component_router_link, {
+                            key: j.project + j.state,
+                            class: "btn secondary",
+                            to: { path: '/cleaning', query: { tab: 'clips', project: j.project, job: j.state } }
+                        }, {
+                            default: withCtx(() => [
+                                createTextVNode(toDisplayString(j.project) + " · Clip " + toDisplayString(j.state === 'running' ? '判定中' : j.state === 'failed' ? '判定失败' : '待判定') + " " + toDisplayString(j.n), 1)
+                            ]),
+                            _: 2
+                        }, 1032, ["to"]));
+                    }), 128)),
                     createBaseVNode("div", _hoisted_3, [
                         (pickedDeleteIds.value.length)
                             ? (openBlock(), createElementBlock("button", {
@@ -17103,13 +17166,13 @@ const _sfc_main = defineComponent({
                                                 ? (openBlock(), createBlock(_component_router_link, {
                                                     key: 2,
                                                     class: "btn sm secondary",
-                                                    to: "/cleaning"
+                                                    to: { path: '/cleaning', query: { pool_id: t.job } }
                                                 }, {
                                                     default: withCtx(() => [...(_cache[51] || (_cache[51] = [
                                                             createTextVNode(" 查看 ", -1)
                                                         ]))]),
                                                     _: 1
-                                                }))
+                                                }, 8, ["to"]))
                                                 : (isShortfall(t))
                                                     ? (openBlock(), createBlock(_component_router_link, {
                                                         key: 3,
@@ -17505,43 +17568,48 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-CscvsFlM.js'),
+            component: () => import('./DataCleaningView-Cif_jmEz.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-7Re17SL3.js'),
+            component: () => import('./DeliveryView-XhfpBwJD.js'),
+        },
+        {
+            path: "/warehouse",
+            name: "warehouse",
+            component: () => import('./WarehouseView-BUOmS4LE.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-BTxdnpd9.js'),
+            component: () => import('./AssetLibraryView-_Dt7fOjt.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-DfcOdf5E.js'),
+            component: () => import('./AssetStudioView-CIZKpk8J.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-DRn3eMa4.js'),
+            component: () => import('./SystemSettingsView-0us8Ztq3.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BWLoKu4_.js'),
+            component: () => import('./ResultView-DxWQPNSj.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-DaKs_CXp.js'),
+            component: () => import('./QualityReportView-CjWFS2Vo.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { normalizeStyle as A, useTasksStore as B, resolveComponent as C, unref as D, useAssetsStore as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, createBlock as J, withKeys as K, buildDefaultTaskName as L, nextTick as M, _sfc_main$8 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, createTextVNode as f, createVNode as g, withDirectives as h, createStaticVNode as i, vModelText as j, vModelCheckbox as k, withCtx as l, _sfc_main$7 as m, normalizeClass as n, onMounted as o, withModifiers as p, ref as q, renderList as r, computed as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useRouter as x, useRoute as y, openBlock as z };
+export { useRouter as A, _sfc_main$8 as B, unref as C, normalizeStyle as D, useTasksStore as E, Fragment as F, useAssetsStore as G, _sfc_main$2 as H, readableTsrCategory as I, readableObjGroup as J, vShow as K, withKeys as L, buildDefaultTaskName as M, nextTick as N, _sfc_main$7 as _, onUnmounted as a, openBlock as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, renderList as f, vModelText as g, createCommentVNode as h, createTextVNode as i, withModifiers as j, computed as k, useUiStore as l, watch as m, normalizeClass as n, onMounted as o, createVNode as p, createStaticVNode as q, ref as r, vModelCheckbox as s, toDisplayString as t, useRoute as u, vModelSelect as v, withDirectives as w, createBlock as x, withCtx as y, resolveComponent as z };

@@ -61,11 +61,31 @@ def list_projects(force=False):
     except Exception as e:
         return {"ok": False, "available": False, "error": str(e), "projects": [], "total_assets": 0}
 
+    cache_frames = 0
+    try:
+        cache_db = os.path.join(POOLS_DIR, "_tsr_det_cache.sqlite")
+        if os.path.isfile(cache_db):
+            cc = _ro_conn(cache_db)
+            cache_frames = int(cc.execute("SELECT COUNT(*) FROM frame_cache").fetchone()[0] or 0)
+            cc.close()
+    except Exception:
+        cache_frames = 0
+
+    cursor_count = 0
+    try:
+        cfp = os.path.join(POOLS_DIR, "_scan_cursor.json")
+        if os.path.isfile(cfp):
+            cursor_count = len(json.load(open(cfp, "r", encoding="utf-8")) or {})
+    except Exception:
+        cursor_count = 0
+
     res = {
         "ok": True,
         "available": True,
         "db_path": MINING_DB,
         "total_assets": total_assets,
+        "cache_frames": cache_frames,
+        "cursor_count": cursor_count,
         "projects": projects,
     }
     _PROJECTS_CACHE["ts"] = now
@@ -639,6 +659,66 @@ def _hamming(a, b):
     return bin(a ^ b).count("1")
 
 
+def scan_source_meta(raw_dir):
+    """Zero-copy scan: keep source directories/paths for LiDAR, calibration and poses."""
+    root = os.path.realpath(_win_to_linux_path(raw_dir or ""))
+    clips = []
+    if not os.path.isdir(root):
+        return {"root": root, "clips": clips, "zero_copy": True}
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = os.path.relpath(dirpath, root).count(os.sep)
+        if depth > 4:
+            dirnames[:] = []
+            continue
+        has_lidar = [d for d in dirnames if d.startswith("lidar")]
+        has_calib = "parameter_yaml" in dirnames
+        if not (has_lidar or has_calib) or dirpath in seen:
+            continue
+        seen.add(dirpath)
+        cdirs = [d for d in dirnames if d.startswith("cam_")]
+        label_dirs = [os.path.join(dirpath, d) for d in dirnames if d.startswith("label_lidar")]
+        lidar = []
+        for ld in has_lidar:
+            lp = os.path.join(dirpath, ld)
+            try:
+                files = [f for f in os.listdir(lp) if f.lower().endswith((".bin", ".las"))]
+                lidar.append({"dir": lp, "file_count": len(files), "files": files[:200]})
+            except OSError:
+                pass
+        calib = []
+        pp = os.path.join(dirpath, "parameter_yaml")
+        if os.path.isdir(pp):
+            for base, _, fs in os.walk(pp):
+                for f in fs:
+                    if f.endswith((".yaml", ".yml")):
+                        calib.append(os.path.join(base, f))
+        poses = []
+        for cand in ("IMU", "ego_trajectory.json", "trajectory_manifest.json", "rtkimu_qj_7683"):
+            cp = os.path.join(dirpath, cand)
+            if os.path.exists(cp):
+                poses.append(cp)
+        clips.append({
+            "clip_dir": dirpath,
+            "camera_dirs": cdirs,
+            "label_dirs": label_dirs,
+            "lidar": lidar,
+            "calibration_yaml": calib[:60],
+            "pose_refs": poses,
+            "zero_copy": True,
+            "readiness": {
+                "tsr": bool(cdirs),
+                # OBJ reads camera calibration from the paired label XML; IMU/BLF/PCAP
+                # are not required. LiDAR + matched labels + camera images are enough.
+                "obj": bool(cdirs and lidar and (calib or label_dirs)),
+                "gnd": bool(cdirs and lidar and calib and poses),
+            },
+        })
+        if len(clips) >= 100:
+            break
+    return {"root": root, "clips": clips, "zero_copy": True, "clip_count": len(clips)}
+
+
 def analyze_raw_dir(params):
     """Zero-copy raw directory scan: stride sampling + dHash perceptual dedup + pixel luma day/night + quality check."""
     if _strict_tsr(params):
@@ -794,6 +874,7 @@ def analyze_raw_dir(params):
         "quality_dropped": quality_dropped,
         "quality_summary": quality_summary,
         "common_dir": raw_dir,
+        "source_meta": scan_source_meta(raw_dir),
         "filters": {"source_dir": raw_dir, "stride": stride, "dedup_threshold": dedup_thresh, "max_frames": max_frames},
         "created_at": time.time(),
         "frames": frames,
@@ -853,6 +934,7 @@ def start_clean_async(params, mode="mining", wait=False):
         "quality_dropped": 0,
         "error": "",
         "common_dir": _win_to_linux_path(params.get("source_dir") or ""),
+        "source_meta": scan_source_meta(params.get("source_dir") or ""),
         "filters": params,
         "created_at": now_ts,
         "frames": [],

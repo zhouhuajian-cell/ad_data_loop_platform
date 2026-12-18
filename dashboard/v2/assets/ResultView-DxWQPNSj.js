@@ -1,4 +1,4 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, g as createVNode, l as withCtx, n as normalizeClass, t as toDisplayString, J as createBlock, F as Fragment, i as createStaticVNode, D as unref, f as createTextVNode, A as normalizeStyle, p as withModifiers, r as renderList, h as withDirectives, v as vModelSelect, _ as _sfc_main$1, j as vModelText, K as withKeys, k as vModelCheckbox, s as computed, q as ref, C as resolveComponent, y as useRoute, z as openBlock, G as _sfc_main$2, L as buildDefaultTaskName, M as nextTick } from './index-CblTGcJr.js';
+import { d as defineComponent, l as useUiStore, m as watch, o as onMounted, a as onUnmounted, c as createElementBlock, h as createCommentVNode, e as createBaseVNode, p as createVNode, y as withCtx, n as normalizeClass, t as toDisplayString, x as createBlock, F as Fragment, f as renderList, q as createStaticVNode, C as unref, i as createTextVNode, D as normalizeStyle, j as withModifiers, w as withDirectives, v as vModelSelect, B as _sfc_main$1, g as vModelText, L as withKeys, s as vModelCheckbox, k as computed, r as ref, z as resolveComponent, u as useRoute, b as openBlock, H as _sfc_main$2, M as buildDefaultTaskName, N as nextTick } from './index-W3LkN1_E.js';
 
 const _hoisted_1 = {
     class: "page-head",
@@ -29,171 +29,141 @@ const _hoisted_13 = {
     class: "seg-mini"
 };
 const _hoisted_14 = { class: "viewer-bar-group" };
-const _hoisted_15 = ["disabled", "title"];
-const _hoisted_16 = ["title"];
-const _hoisted_17 = {
-    key: 3,
+const _hoisted_15 = ["value"];
+const _hoisted_16 = ["disabled", "title"];
+const _hoisted_17 = ["title"];
+const _hoisted_18 = {
+    key: 4,
     type: "button",
     class: "chip-btn",
     disabled: "",
     title: "当前任务未生成独立深度图数据层",
     style: { "opacity": "0.4", "cursor": "not-allowed" }
 };
-const _hoisted_18 = {
-    key: 4,
+const _hoisted_19 = {
+    key: 5,
     type: "button",
     class: "chip-btn",
     disabled: "",
     title: "当前任务未生成 LiDAR 点云投影层",
     style: { "opacity": "0.4", "cursor": "not-allowed" }
 };
-const _hoisted_19 = {
+const _hoisted_20 = {
     key: 0,
     class: "legend-strip"
 };
-const _hoisted_26 = {
+const _hoisted_27 = {
     key: 0,
     class: "frame-card"
 };
-const _hoisted_27 = ["title"];
-const _hoisted_28 = ["src"];
+const _hoisted_28 = ["title"];
 const _hoisted_29 = ["src"];
-const _hoisted_30 = {
+const _hoisted_30 = ["src"];
+const _hoisted_31 = {
+    key: 0,
+    class: "split-boxes",
+    style: { "position": "absolute", "inset": "0", "pointer-events": "none" }
+};
+const _hoisted_32 = {
     key: 0,
     class: "frame-card"
 };
-const _hoisted_31 = ["title"];
-const _hoisted_32 = { style: { "display": "flex", "align-items": "center", "gap": "6px", "flex-shrink": "0" } };
-const _hoisted_33 = {
+const _hoisted_33 = ["title"];
+const _hoisted_34 = { style: { "display": "flex", "align-items": "center", "gap": "6px", "flex-shrink": "0" } };
+const _hoisted_35 = {
     key: 0,
     class: "badge danger"
 };
-const _hoisted_34 = ["src"];
-const _hoisted_35 = {
+const _hoisted_36 = ["src"];
+const _hoisted_37 = {
     key: 1,
     class: "frame-card"
 };
-const _hoisted_36 = ["title"];
-const _hoisted_37 = { style: { "display": "flex", "align-items": "center", "gap": "6px", "flex-shrink": "0" } };
-const _hoisted_38 = { class: "badge info" };
-const _hoisted_39 = ["src"];
-const _hoisted_40 = ["viewBox"];
-const _hoisted_41 = ["x1", "y1", "x2", "y2", "stroke"];
-const _hoisted_42 = { class: "viewer-grid" };
-const _hoisted_43 = {
+const _hoisted_38 = ["title"];
+const _hoisted_39 = { style: { "display": "flex", "align-items": "center", "gap": "6px", "flex-shrink": "0" } };
+const _hoisted_40 = { class: "badge info" };
+const _hoisted_41 = ["src"];
+const _hoisted_42 = ["viewBox"];
+const _hoisted_43 = ["x1", "y1", "x2", "y2", "stroke"];
+const _hoisted_44 = { class: "viewer-grid" };
+const _hoisted_45 = {
     key: 0,
     class: "frame-card"
 };
-const _hoisted_44 = {
+const _hoisted_46 = {
     class: "img-stage",
     style: { "padding": "8px" }
 };
-const _hoisted_51 = {
+const _hoisted_53 = {
     key: 2,
     class: "panel",
     style: { "grid-column": "1 / -1", "display": "flex", "flex-direction": "column", "gap": "12px" }
 };
-const _hoisted_52 = { style: { "display": "flex", "align-items": "center", "gap": "10px", "flex-wrap": "wrap" } };
-const _hoisted_53 = ["value"];
-const _hoisted_54 = {
+const _hoisted_54 = { style: { "display": "flex", "align-items": "center", "gap": "10px", "flex-wrap": "wrap" } };
+const _hoisted_55 = { style: { "margin": "0" } };
+const _hoisted_56 = ["value"];
+const _hoisted_57 = {
     class: "muted",
     style: { "font-size": "12px" }
 };
-const _hoisted_55 = { class: "viewer-grid diag-fit-grid" };
-const _hoisted_56 = { class: "frame-card" };
-const _hoisted_57 = { class: "fig-title mono" };
-const _hoisted_58 = { class: "badge info" };
-const _hoisted_59 = { class: "img-stage" };
-const _hoisted_60 = ["src"];
-const _hoisted_61 = { class: "frame-card" };
-const _hoisted_62 = { class: "fig-title" };
-const _hoisted_63 = {
+const _hoisted_58 = { class: "viewer-grid diag-fit-grid" };
+const _hoisted_59 = { class: "frame-card" };
+const _hoisted_60 = { class: "fig-title mono" };
+const _hoisted_61 = { class: "badge info" };
+const _hoisted_62 = { class: "img-stage" };
+const _hoisted_63 = ["src"];
+const _hoisted_64 = { class: "frame-card" };
+const _hoisted_65 = { class: "fig-title" };
+const _hoisted_66 = {
     class: "img-stage",
     style: { "min-height": "220px" }
 };
-const _hoisted_64 = ["src", "alt"];
-const _hoisted_65 = {
+const _hoisted_67 = ["src", "alt"];
+const _hoisted_68 = {
     key: 1,
     class: "muted",
     style: { "padding": "40px 16px" }
 };
-const _hoisted_66 = {
+const _hoisted_69 = {
     key: 2,
     class: "muted",
     style: { "padding": "40px 16px" }
 };
-const _hoisted_67 = {
-    key: 3,
-    class: "panel",
-    style: { "grid-column": "1 / -1", "display": "flex", "flex-direction": "column", "gap": "12px" }
-};
-const _hoisted_68 = {
-    class: "viewer-grid diag-fit-grid",
-    style: { "grid-template-columns": "repeat(3, minmax(0, 1fr))" }
-};
-const _hoisted_69 = { class: "frame-card" };
-const _hoisted_70 = { class: "fig-title mono" };
-const _hoisted_71 = { class: "img-stage" };
-const _hoisted_72 = ["src"];
-const _hoisted_73 = { class: "frame-card" };
-const _hoisted_74 = { class: "fig-title" };
-const _hoisted_75 = {
-    class: "img-stage",
-    style: { "min-height": "220px" }
-};
-const _hoisted_76 = ["src"];
-const _hoisted_77 = {
-    key: 1,
-    class: "muted",
-    style: { "padding": "40px 16px" }
-};
-const _hoisted_78 = { class: "frame-card" };
-const _hoisted_79 = { class: "fig-title" };
-const _hoisted_80 = {
-    class: "img-stage",
-    style: { "min-height": "220px" }
-};
-const _hoisted_81 = ["src"];
-const _hoisted_82 = {
-    key: 1,
-    class: "muted",
-    style: { "padding": "40px 16px" }
-};
-const _hoisted_91 = { class: "panel" };
-const _hoisted_92 = { class: "kv-grid" };
-const _hoisted_93 = { class: "kv-item" };
-const _hoisted_94 = { class: "mono" };
-const _hoisted_95 = { class: "kv-item" };
-const _hoisted_96 = { class: "kv-item" };
-const _hoisted_97 = { class: "mono" };
-const _hoisted_98 = { class: "kv-item" };
-const _hoisted_99 = { class: "kv-item" };
-const _hoisted_100 = { class: "kv-item" };
-const _hoisted_101 = { class: "mono" };
-const _hoisted_102 = { class: "kv-item wide" };
-const _hoisted_103 = { class: "mono" };
-const _hoisted_104 = { class: "kv-item wide" };
-const _hoisted_105 = { class: "mono" };
-const _hoisted_106 = { class: "player-transport" };
-const _hoisted_107 = ["disabled"];
-const _hoisted_108 = {
+const _hoisted_78 = { class: "panel" };
+const _hoisted_79 = { class: "kv-grid" };
+const _hoisted_80 = { class: "kv-item" };
+const _hoisted_81 = { class: "mono" };
+const _hoisted_82 = { class: "kv-item" };
+const _hoisted_83 = { class: "kv-item" };
+const _hoisted_84 = { class: "mono" };
+const _hoisted_85 = { class: "kv-item" };
+const _hoisted_86 = { class: "kv-item" };
+const _hoisted_87 = { class: "kv-item" };
+const _hoisted_88 = { class: "mono" };
+const _hoisted_89 = { class: "kv-item wide" };
+const _hoisted_90 = { class: "mono" };
+const _hoisted_91 = { class: "kv-item wide" };
+const _hoisted_92 = { class: "mono" };
+const _hoisted_93 = { class: "player-transport" };
+const _hoisted_94 = ["disabled"];
+const _hoisted_95 = {
     class: "mono",
     style: { "min-width": "78px", "text-align": "center" }
 };
-const _hoisted_109 = ["disabled"];
-const _hoisted_110 = ["max", "value"];
-const _hoisted_111 = { style: { "display": "flex", "align-items": "center", "gap": "4px" } };
-const _hoisted_112 = ["max", "onKeydown"];
-const _hoisted_113 = { style: { "display": "inline-flex", "align-items": "center", "gap": "4px", "font-size": "12px", "color": "var(--muted)" } };
-const _hoisted_114 = { style: { "display": "inline-flex", "align-items": "center", "gap": "4px", "font-size": "12px", "color": "var(--warn)" } };
-const _hoisted_115 = ["disabled"];
-const _hoisted_116 = { style: { "display": "flex", "align-items": "center", "gap": "4px", "margin-left": "auto" } };
-const _hoisted_117 = {
+const _hoisted_96 = ["disabled"];
+const _hoisted_97 = ["max", "value"];
+const _hoisted_98 = { style: { "display": "flex", "align-items": "center", "gap": "4px" } };
+const _hoisted_99 = ["max", "onKeydown"];
+const _hoisted_100 = { style: { "display": "inline-flex", "align-items": "center", "gap": "4px", "font-size": "12px", "color": "var(--muted)" } };
+const _hoisted_101 = { style: { "display": "inline-flex", "align-items": "center", "gap": "4px", "font-size": "12px", "color": "var(--warn)" } };
+const _hoisted_102 = ["disabled"];
+const _hoisted_103 = { style: { "display": "flex", "align-items": "center", "gap": "4px", "margin-left": "auto" } };
+const _hoisted_104 = {
     class: "mono muted",
     style: { "min-width": "42px", "text-align": "center" }
 };
-const _hoisted_118 = ["title", "onClick"];
-const _hoisted_119 = { class: "idx-tag mono" };
+const _hoisted_105 = ["title", "onClick"];
+const _hoisted_106 = { class: "idx-tag mono" };
 const THUMB_STEP = 96;
 const DISPLAY_MAX = 1280;
 const _sfc_main = defineComponent({
@@ -262,13 +232,28 @@ const _sfc_main = defineComponent({
             { key: "occupancy", label: "实拍障碍物占用 · BEV", hint: "前方 60 米 · 0.5 米网格，红色为占用。" },
             { key: "drivable", label: "感知识别行驶区域 · BEV", hint: "绿色=有道路及地面证据；橙色=非机动车路面或路外区域；红色=障碍物占用。" },
         ];
+        const GND_LAYERS = [
+            { key: "sim_depth", label: "仿真标线深度", hint: "按可见标线与地面平面估算相机深度。橙、黄、绿、青、紫分界为 10、20、40、80 米。" },
+            { key: "real_depth", label: "实拍 LiDAR 深度", hint: "同帧激光点投影，黑色表示没有深度回波。" },
+            { key: "alpha", label: "标线可见 Mask", hint: "白色为最终可见的仿真标线。" },
+            { key: "foreground", label: "实拍前景 Mask", hint: "白色为高出参考地面 0.22 至 2.8 米的最近回波。" },
+            { key: "occlusion", label: "遮挡复核", hint: "仅复核已绘制标线。红色为前景比标线近 0.35 米以上，绿色为未检测到遮挡，黄色为无回波。" },
+            ...DIAG_LAYERS.filter(layer => ["lidar_bev", "lidar_image", "occupancy"].includes(layer.key)),
+            { key: "drivable", label: "地面通行参考 · BEV", hint: "绿色为近地回波，红色为障碍物，灰色为证据不足。仅作几何参考，未区分道路与人行道。" },
+        ];
+        const activeLayers = computed(() => moduleType.value === "GND" ? GND_LAYERS : DIAG_LAYERS);
         const diagLayer = ref("alpha");
         const diagImageError = ref(false);
-        const diagLayerMeta = computed(() => DIAG_LAYERS.find((x) => x.key === diagLayer.value) || DIAG_LAYERS[0]);
+        const diagLayerMeta = computed(() => activeLayers.value.find((x) => x.key === diagLayer.value) || activeLayers.value[0]);
         const diagLayerUrl = computed(() => {
-            if (moduleType.value !== "OBJ" || !cur.value)
+            if (!cur.value)
                 return "";
             const stem = String(cur.value.stem || "");
+            if (moduleType.value === "GND" && stem) {
+                return "/api/gnd/diagnostics?" + new URLSearchParams({ job: job.value, stem, layer: diagLayer.value });
+            }
+            if (moduleType.value !== "OBJ")
+                return "";
             if (!stem)
                 return "";
             const qs = new URLSearchParams({
@@ -278,18 +263,6 @@ const _sfc_main = defineComponent({
             if (diagLayer.value !== "alpha")
                 qs.set("sub", "obj_diagnostics");
             return `/api/render_job_image?${qs.toString()}`;
-        });
-        const gndDiagError = ref(false);
-        const gndSimDiagError = ref(false);
-        const gndDiagUrl = computed(() => {
-            if (moduleType.value !== "GND" || !cur.value)
-                return "";
-            return `/api/gnd/diagnostics?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(String(cur.value.stem || ""))}`;
-        });
-        const gndSimDiagUrl = computed(() => {
-            if (moduleType.value !== "GND" || !cur.value)
-                return "";
-            return `/api/gnd/diagnostics?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(String(cur.value.stem || ""))}&layer=sim_depth`;
         });
         const readableTitle = computed(() => buildDefaultTaskName({
             job: job.value,
@@ -829,7 +802,8 @@ const _sfc_main = defineComponent({
                     subTab.value = wantTab;
                 }
                 const wantLayer = String(route.query.layer || "");
-                if (wantLayer && DIAG_LAYERS.some((x) => x.key === wantLayer)) {
+                diagLayer.value = activeLayers.value[0].key;
+                if (wantLayer && activeLayers.value.some((x) => x.key === wantLayer)) {
                     diagLayer.value = wantLayer;
                 }
                 const wantStem = String(route.query.stem || "");
@@ -862,8 +836,6 @@ const _sfc_main = defineComponent({
             loadReview(it);
             preloadNeighbors(index.value);
             diagImageError.value = false;
-            gndDiagError.value = false;
-            gndSimDiagError.value = false;
             if (showDiffLayer.value || subTab.value === "diag") {
                 renderDiffOverlay();
             }
@@ -954,7 +926,7 @@ const _sfc_main = defineComponent({
                             class: "btn sm ghost",
                             to: "/tasks"
                         }, {
-                            default: withCtx(() => [...(_cache[30] || (_cache[30] = [
+                            default: withCtx(() => [...(_cache[29] || (_cache[29] = [
                                     createTextVNode("← 返回任务", -1)
                                 ]))]),
                             _: 1
@@ -983,7 +955,7 @@ const _sfc_main = defineComponent({
                             class: "btn sm secondary",
                             to: `/quality/${encodeURIComponent(job.value)}`
                         }, {
-                            default: withCtx(() => [...(_cache[31] || (_cache[31] = [
+                            default: withCtx(() => [...(_cache[30] || (_cache[30] = [
                                     createTextVNode(" 数据质量报告 ", -1)
                                 ]))]),
                             _: 1
@@ -994,7 +966,7 @@ const _sfc_main = defineComponent({
                                 class: "btn sm",
                                 to: `/delivery?job=${encodeURIComponent(job.value)}`
                             }, {
-                                default: withCtx(() => [...(_cache[32] || (_cache[32] = [
+                                default: withCtx(() => [...(_cache[31] || (_cache[31] = [
                                         createTextVNode(" 交付预检与导出 ", -1)
                                     ]))]),
                                 _: 1
@@ -1062,50 +1034,70 @@ const _sfc_main = defineComponent({
                                     createCommentVNode(" 诊断图层开关 (§7.2) "),
                                     createBaseVNode("div", _hoisted_14, [
                                         _cache[33] || (_cache[33] = createBaseVNode("span", { class: "muted" }, "诊断层：", -1)),
+                                        (moduleType.value === 'GND' && subTab.value !== 'diag')
+                                            ? (openBlock(), createElementBlock("select", {
+                                                key: 0,
+                                                class: "layer-select",
+                                                "aria-label": "打开地面诊断图层",
+                                                value: "",
+                                                onChange: _cache[7] || (_cache[7] = ($event) => { diagLayer.value = $event.target.value; onDiagLayerChange(); subTab.value = 'diag'; })
+                                            }, [
+                                                _cache[32] || (_cache[32] = createBaseVNode("option", {
+                                                    disabled: "",
+                                                    value: ""
+                                                }, "深度图与点云", -1)),
+                                                (openBlock(), createElementBlock(Fragment, null, renderList(GND_LAYERS, (layer) => {
+                                                    return createBaseVNode("option", {
+                                                        key: layer.key,
+                                                        value: layer.key
+                                                    }, toDisplayString(layer.label), 9, _hoisted_15);
+                                                }), 64))
+                                            ], 32))
+                                            : createCommentVNode("v-if", true),
                                         (moduleType.value === 'TSR')
                                             ? (openBlock(), createElementBlock("button", {
-                                                key: 0,
+                                                key: 1,
                                                 type: "button",
                                                 class: normalizeClass(["chip-btn", { active: showBoxes.value }]),
-                                                onClick: _cache[7] || (_cache[7] = ($event) => (showBoxes.value = !showBoxes.value))
+                                                onClick: _cache[8] || (_cache[8] = ($event) => (showBoxes.value = !showBoxes.value))
                                             }, " 2D BBox (B) ", 2))
                                             : createCommentVNode("v-if", true),
                                         (availLayers.value.bbox3d || moduleType.value === 'OBJ')
                                             ? (openBlock(), createElementBlock("button", {
-                                                key: 1,
+                                                key: 2,
                                                 type: "button",
                                                 class: normalizeClass(["chip-btn", { active: show3dBoxes.value }]),
                                                 disabled: !availLayers.value.bbox3d,
                                                 title: availLayers.value.bbox3d ? '切换 3D 包围盒线框' : '当前任务未生成 3D 顶点数据',
-                                                onClick: _cache[8] || (_cache[8] = ($event) => (show3dBoxes.value = !show3dBoxes.value))
-                                            }, " 3D BBox ", 10, _hoisted_15))
+                                                onClick: _cache[9] || (_cache[9] = ($event) => (show3dBoxes.value = !show3dBoxes.value))
+                                            }, " 3D BBox ", 10, _hoisted_16))
                                             : createCommentVNode("v-if", true),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: normalizeClass(["chip-btn", { active: showDiffLayer.value }]),
-                                            onClick: _cache[9] || (_cache[9] = ($event) => (showDiffLayer.value = !showDiffLayer.value))
+                                            onClick: _cache[10] || (_cache[10] = ($event) => (showDiffLayer.value = !showDiffLayer.value))
                                         }, " 合成差异热力 ", 2),
-                                        (moduleType.value !== 'OBJ')
+                                        (moduleType.value === 'TSR')
                                             ? (openBlock(), createElementBlock("button", {
-                                                key: 2,
+                                                key: 3,
                                                 type: "button",
                                                 class: "chip-btn",
                                                 disabled: "",
                                                 title: availLayers.value.mask ? 'Mask 数据已检测到，图层渲染将在后续接入' : '当前任务未生成 Mask 数据',
                                                 style: { "opacity": "0.4", "cursor": "not-allowed" }
-                                            }, " Mask (" + toDisplayString(availLayers.value.mask ? "待接入" : "未生成") + ") ", 9, _hoisted_16))
+                                            }, " Mask (" + toDisplayString(availLayers.value.mask ? "待接入" : "未生成") + ") ", 9, _hoisted_17))
                                             : createCommentVNode("v-if", true),
-                                        (moduleType.value !== 'OBJ')
-                                            ? (openBlock(), createElementBlock("button", _hoisted_17, " 深度图 (未生成) "))
+                                        (moduleType.value === 'TSR')
+                                            ? (openBlock(), createElementBlock("button", _hoisted_18, " 深度图 (未生成) "))
                                             : createCommentVNode("v-if", true),
-                                        (moduleType.value !== 'OBJ')
-                                            ? (openBlock(), createElementBlock("button", _hoisted_18, " 点云 (未生成) "))
+                                        (moduleType.value === 'TSR')
+                                            ? (openBlock(), createElementBlock("button", _hoisted_19, " 点云 (未生成) "))
                                             : createCommentVNode("v-if", true)
                                     ])
                                 ]),
                                 createCommentVNode(" 统一颜色标准图例 (§7.2) "),
                                 (subTab.value === 'diag')
-                                    ? (openBlock(), createElementBlock("div", _hoisted_19, [...(_cache[34] || (_cache[34] = [
+                                    ? (openBlock(), createElementBlock("div", _hoisted_20, [...(_cache[34] || (_cache[34] = [
                                             createStaticVNode("<strong>统一诊断图例：</strong><span class=\"legend-dot\"><i style=\"background:var(--diag-ego);\"></i> 自车 EGO</span><span class=\"legend-dot\"><i style=\"background:var(--diag-sim);\"></i> 仿真目标 SIM</span><span class=\"legend-dot\"><i style=\"background:var(--diag-real);\"></i> 实拍目标 REAL</span><span class=\"legend-dot\"><i style=\"background:var(--diag-drivable);\"></i> 可行驶区域</span><span class=\"legend-dot\"><i style=\"background:var(--diag-plan);\"></i> 规划轨迹</span><span class=\"legend-dot\"><i style=\"background:var(--diag-anomaly);\"></i> 碰撞与异常</span><span style=\"margin-left:auto;\" class=\"mono\"> 快捷键：Space 播放 · ←/→ 逐帧 · N 下一异常 </span>", 8)
                                         ]))]))
                                     : createCommentVNode("v-if", true),
@@ -1116,16 +1108,16 @@ const _sfc_main = defineComponent({
                                     ? (openBlock(), createElementBlock(Fragment, { key: 2 }, [
                                         createCommentVNode(" 滑动分割对比模式 (Split Curtain) "),
                                         (viewMode.value === 'split')
-                                            ? (openBlock(), createElementBlock("figure", _hoisted_26, [
+                                            ? (openBlock(), createElementBlock("figure", _hoisted_27, [
                                                 createBaseVNode("figcaption", null, [
                                                     createBaseVNode("div", {
                                                         class: "fig-title mono",
                                                         title: cur.value.stem
-                                                    }, " 滑动分割对比（左：实拍原图 · 右：合成仿真图） · " + toDisplayString(shortStem(cur.value.stem)), 9, _hoisted_27),
+                                                    }, " 滑动分割对比（左：实拍原图 · 右：合成仿真图） · " + toDisplayString(shortStem(cur.value.stem)), 9, _hoisted_28),
                                                     createBaseVNode("button", {
                                                         type: "button",
                                                         class: "link-btn",
-                                                        onClick: _cache[15] || (_cache[15] = ($event) => (unref(ui).copyText(cur.value.stem, '帧标识')))
+                                                        onClick: _cache[16] || (_cache[16] = ($event) => (unref(ui).copyText(cur.value.stem, '帧标识')))
                                                     }, [
                                                         createVNode(_sfc_main$1, {
                                                             name: "copy",
@@ -1144,7 +1136,7 @@ const _sfc_main = defineComponent({
                                                         alt: "仿真图",
                                                         draggable: "false",
                                                         style: { "display": "block", "width": "100%", "height": "auto", "max-height": "76vh", "object-fit": "contain" }
-                                                    }, null, 8, _hoisted_28),
+                                                    }, null, 8, _hoisted_29),
                                                     createBaseVNode("div", {
                                                         class: "split-overlay",
                                                         style: normalizeStyle({ clipPath: `inset(0 ${100 - splitPos.value}% 0 0)` })
@@ -1154,14 +1146,27 @@ const _sfc_main = defineComponent({
                                                             alt: "原图",
                                                             draggable: "false",
                                                             style: { "display": "block", "width": "100%", "height": "auto", "max-height": "76vh", "object-fit": "contain" }
-                                                        }, null, 8, _hoisted_29)
+                                                        }, null, 8, _hoisted_30)
                                                     ], 4),
                                                     createBaseVNode("div", {
                                                         class: "split-handle",
                                                         style: normalizeStyle({ left: splitPos.value + '%' })
                                                     }, [...(_cache[37] || (_cache[37] = [
                                                             createBaseVNode("div", { class: "split-knob" }, "⇆", -1)
-                                                        ]))], 4)
+                                                        ]))], 4),
+                                                    (showBoxes.value && moduleType.value === 'TSR')
+                                                        ? (openBlock(), createElementBlock("div", _hoisted_31, [
+                                                            (openBlock(true), createElementBlock(Fragment, null, renderList(cur.value.objects || [], (o, i) => {
+                                                                return (openBlock(), createElementBlock("div", {
+                                                                    key: 'spl' + i,
+                                                                    class: normalizeClass(["bbox", o.source === 'real' ? 'real' : 'sim']),
+                                                                    style: normalizeStyle(bboxStyle(o.bbox || o.bbox2d_sim || o.bbox2d, cur.value))
+                                                                }, [
+                                                                    createBaseVNode("span", null, toDisplayString(o.class || o.cls || "sim"), 1)
+                                                                ], 6));
+                                                            }), 128))
+                                                        ]))
+                                                        : createCommentVNode("v-if", true)
                                                 ], 32)
                                             ]))
                                             : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
@@ -1170,22 +1175,22 @@ const _sfc_main = defineComponent({
                                                     class: normalizeClass(["viewer-grid play-fit-grid", { single: viewMode.value !== 'side' }])
                                                 }, [
                                                     (viewMode.value !== 'sim')
-                                                        ? (openBlock(), createElementBlock("figure", _hoisted_30, [
+                                                        ? (openBlock(), createElementBlock("figure", _hoisted_32, [
                                                             createBaseVNode("figcaption", null, [
                                                                 createBaseVNode("span", {
                                                                     class: "fig-title mono",
                                                                     title: cur.value.stem
-                                                                }, " 实拍原图 · " + toDisplayString(shortStem(cur.value.stem)), 9, _hoisted_31),
-                                                                createBaseVNode("div", _hoisted_32, [
+                                                                }, " 实拍原图 · " + toDisplayString(shortStem(cur.value.stem)), 9, _hoisted_33),
+                                                                createBaseVNode("div", _hoisted_34, [
                                                                     (isAnomaly(cur.value))
-                                                                        ? (openBlock(), createElementBlock("span", _hoisted_33, "异常候选"))
+                                                                        ? (openBlock(), createElementBlock("span", _hoisted_35, "异常候选"))
                                                                         : createCommentVNode("v-if", true),
                                                                     createBaseVNode("button", {
                                                                         type: "button",
                                                                         class: "icon-btn",
                                                                         style: { "width": "22px", "height": "22px" },
                                                                         title: "复制完整帧名",
-                                                                        onClick: _cache[16] || (_cache[16] = ($event) => (unref(ui).copyText(cur.value.stem, '帧文件名')))
+                                                                        onClick: _cache[17] || (_cache[17] = ($event) => (unref(ui).copyText(cur.value.stem, '帧文件名')))
                                                                     }, [
                                                                         createVNode(_sfc_main$1, {
                                                                             name: "copy",
@@ -1201,7 +1206,7 @@ const _sfc_main = defineComponent({
                                                             }, [
                                                                 createBaseVNode("div", {
                                                                     class: "img-zoom",
-                                                                    style: normalizeStyle(zoomStyle.value),
+                                                                    style: normalizeStyle([zoomStyle.value, { aspectRatio: `${cur.value.width || 1920} / ${cur.value.height || 1080}` }]),
                                                                     onPointerdown: onPointerDown,
                                                                     onPointermove: onPointerMove,
                                                                     onPointerup: onPointerUp,
@@ -1211,7 +1216,7 @@ const _sfc_main = defineComponent({
                                                                         src: displayOrigUrl(cur.value),
                                                                         alt: "原图",
                                                                         draggable: "false"
-                                                                    }, null, 8, _hoisted_34),
+                                                                    }, null, 8, _hoisted_36),
                                                                     (showBoxes.value && moduleType.value === 'TSR')
                                                                         ? (openBlock(true), createElementBlock(Fragment, { key: 0 }, renderList(cur.value.objects || [], (o, i) => {
                                                                             return (openBlock(), createElementBlock("div", {
@@ -1228,14 +1233,14 @@ const _sfc_main = defineComponent({
                                                         ]))
                                                         : createCommentVNode("v-if", true),
                                                     (viewMode.value !== 'orig')
-                                                        ? (openBlock(), createElementBlock("figure", _hoisted_35, [
+                                                        ? (openBlock(), createElementBlock("figure", _hoisted_37, [
                                                             createBaseVNode("figcaption", null, [
                                                                 createBaseVNode("span", {
                                                                     class: "fig-title mono",
                                                                     title: cur.value.composed || cur.value.stem
-                                                                }, " 合成仿真图 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 9, _hoisted_36),
-                                                                createBaseVNode("div", _hoisted_37, [
-                                                                    createBaseVNode("span", _hoisted_38, toDisplayString((cur.value.objects || []).length) + " 目标", 1)
+                                                                }, " 合成仿真图 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 9, _hoisted_38),
+                                                                createBaseVNode("div", _hoisted_39, [
+                                                                    createBaseVNode("span", _hoisted_40, toDisplayString((cur.value.objects || []).length) + " 目标", 1)
                                                                 ])
                                                             ]),
                                                             createBaseVNode("div", {
@@ -1245,7 +1250,7 @@ const _sfc_main = defineComponent({
                                                             }, [
                                                                 createBaseVNode("div", {
                                                                     class: "img-zoom",
-                                                                    style: normalizeStyle(zoomStyle.value),
+                                                                    style: normalizeStyle([zoomStyle.value, { aspectRatio: `${cur.value.width || 1920} / ${cur.value.height || 1080}` }]),
                                                                     onPointerdown: onPointerDown,
                                                                     onPointermove: onPointerMove,
                                                                     onPointerup: onPointerUp,
@@ -1255,7 +1260,7 @@ const _sfc_main = defineComponent({
                                                                         src: displaySimUrl(cur.value),
                                                                         alt: "仿真图",
                                                                         draggable: "false"
-                                                                    }, null, 8, _hoisted_39),
+                                                                    }, null, 8, _hoisted_41),
                                                                     (showDiffLayer.value)
                                                                         ? (openBlock(), createElementBlock("canvas", {
                                                                             key: 0,
@@ -1303,12 +1308,12 @@ const _sfc_main = defineComponent({
                                                                                                 y2: o.corners[ed[1]][1],
                                                                                                 stroke: o.source === 'synthetic' ? '#A855F7' : '#F59E0B',
                                                                                                 "stroke-width": "3"
-                                                                                            }, null, 8, _hoisted_41);
+                                                                                            }, null, 8, _hoisted_43);
                                                                                         }), 64))
                                                                                         : createCommentVNode("v-if", true)
                                                                                 ], 64));
                                                                             }), 128))
-                                                                        ], 8, _hoisted_40))
+                                                                        ], 8, _hoisted_42))
                                                                         : createCommentVNode("v-if", true)
                                                                 ], 36)
                                                             ], 34)
@@ -1320,13 +1325,13 @@ const _sfc_main = defineComponent({
                                     : (subTab.value === 'diag')
                                         ? (openBlock(), createElementBlock(Fragment, { key: 3 }, [
                                             createCommentVNode(" ==================== TAB 2: 诊断分析视图 ==================== "),
-                                            createBaseVNode("div", _hoisted_42, [
+                                            createBaseVNode("div", _hoisted_44, [
                                                 (moduleType.value !== 'OBJ' && moduleType.value !== 'GND')
-                                                    ? (openBlock(), createElementBlock("figure", _hoisted_43, [
+                                                    ? (openBlock(), createElementBlock("figure", _hoisted_45, [
                                                         _cache[38] || (_cache[38] = createBaseVNode("figcaption", null, [
                                                             createBaseVNode("span", null, "像素级合成差异与掩码激活区（紫色高亮为算法实际修改像素）")
                                                         ], -1)),
-                                                        createBaseVNode("div", _hoisted_44, [
+                                                        createBaseVNode("div", _hoisted_46, [
                                                             createBaseVNode("canvas", {
                                                                 ref_key: "diffCanvas",
                                                                 ref: diffCanvas,
@@ -1336,116 +1341,58 @@ const _sfc_main = defineComponent({
                                                     ]))
                                                     : createCommentVNode("v-if", true),
                                                 createCommentVNode("v-if", true),
-                                                (moduleType.value === 'OBJ')
-                                                    ? (openBlock(), createElementBlock("section", _hoisted_51, [
-                                                        createBaseVNode("div", _hoisted_52, [
-                                                            _cache[45] || (_cache[45] = createBaseVNode("h2", { style: { "margin": "0" } }, "OBJ 诊断分析", -1)),
+                                                (moduleType.value === 'OBJ' || moduleType.value === 'GND')
+                                                    ? (openBlock(), createElementBlock("section", _hoisted_53, [
+                                                        createBaseVNode("div", _hoisted_54, [
+                                                            createBaseVNode("h2", _hoisted_55, toDisplayString(moduleType.value) + " 诊断分析", 1),
                                                             withDirectives(createBaseVNode("select", {
-                                                                "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((diagLayer).value = $event)),
+                                                                "onUpdate:modelValue": _cache[18] || (_cache[18] = ($event) => ((diagLayer).value = $event)),
                                                                 class: "layer-select",
                                                                 style: { "height": "32px", "font-size": "12px", "max-width": "280px" },
                                                                 onChange: onDiagLayerChange
                                                             }, [
-                                                                (openBlock(), createElementBlock(Fragment, null, renderList(DIAG_LAYERS, (L) => {
-                                                                    return createBaseVNode("option", {
+                                                                (openBlock(true), createElementBlock(Fragment, null, renderList(activeLayers.value, (L) => {
+                                                                    return (openBlock(), createElementBlock("option", {
                                                                         key: L.key,
                                                                         value: L.key
-                                                                    }, toDisplayString(L.label), 9, _hoisted_53);
-                                                                }), 64))
+                                                                    }, toDisplayString(L.label), 9, _hoisted_56));
+                                                                }), 128))
                                                             ], 544), [
                                                                 [vModelSelect, diagLayer.value]
                                                             ]),
-                                                            createBaseVNode("span", _hoisted_54, toDisplayString(diagLayerMeta.value.hint), 1)
+                                                            createBaseVNode("span", _hoisted_57, toDisplayString(diagLayerMeta.value.hint), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_55, [
-                                                            createBaseVNode("figure", _hoisted_56, [
+                                                        createBaseVNode("div", _hoisted_58, [
+                                                            createBaseVNode("figure", _hoisted_59, [
                                                                 createBaseVNode("figcaption", null, [
-                                                                    createBaseVNode("span", _hoisted_57, "仿真图 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1),
-                                                                    createBaseVNode("span", _hoisted_58, toDisplayString((cur.value.objects || []).length) + " 目标", 1)
+                                                                    createBaseVNode("span", _hoisted_60, "仿真图 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1),
+                                                                    createBaseVNode("span", _hoisted_61, toDisplayString((cur.value.objects || []).length) + " 目标", 1)
                                                                 ]),
-                                                                createBaseVNode("div", _hoisted_59, [
+                                                                createBaseVNode("div", _hoisted_62, [
                                                                     createBaseVNode("img", {
                                                                         src: displaySimUrl(cur.value),
                                                                         alt: "仿真图",
                                                                         draggable: "false",
                                                                         style: { "width": "100%", "max-height": "76vh", "object-fit": "contain" }
-                                                                    }, null, 8, _hoisted_60)
+                                                                    }, null, 8, _hoisted_63)
                                                                 ])
                                                             ]),
-                                                            createBaseVNode("figure", _hoisted_61, [
+                                                            createBaseVNode("figure", _hoisted_64, [
                                                                 createBaseVNode("figcaption", null, [
-                                                                    createBaseVNode("span", _hoisted_62, toDisplayString(diagLayerMeta.value.label) + " · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1)
+                                                                    createBaseVNode("span", _hoisted_65, toDisplayString(diagLayerMeta.value.label) + " · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1)
                                                                 ]),
-                                                                createBaseVNode("div", _hoisted_63, [
+                                                                createBaseVNode("div", _hoisted_66, [
                                                                     (diagLayerUrl.value && !diagImageError.value)
                                                                         ? (openBlock(), createElementBlock("img", {
-                                                                            key: 0,
+                                                                            key: diagLayerUrl.value,
                                                                             src: diagLayerUrl.value,
                                                                             alt: diagLayerMeta.value.label,
                                                                             style: { "width": "100%", "max-height": "76vh", "object-fit": "contain" },
-                                                                            onError: _cache[18] || (_cache[18] = ($event) => (diagImageError.value = true))
-                                                                        }, null, 40, _hoisted_64))
+                                                                            onError: _cache[19] || (_cache[19] = ($event) => (diagImageError.value = true))
+                                                                        }, null, 40, _hoisted_67))
                                                                         : (diagImageError.value)
-                                                                            ? (openBlock(), createElementBlock("div", _hoisted_65, " 此帧没有保存该图层：" + toDisplayString(diagLayerMeta.value.label), 1))
-                                                                            : (openBlock(), createElementBlock("div", _hoisted_66, "暂无可显示图层"))
-                                                                ])
-                                                            ])
-                                                        ])
-                                                    ]))
-                                                    : createCommentVNode("v-if", true),
-                                                (moduleType.value === 'GND')
-                                                    ? (openBlock(), createElementBlock("section", _hoisted_67, [
-                                                        _cache[46] || (_cache[46] = createBaseVNode("div", { style: { "display": "flex", "align-items": "center", "gap": "10px", "flex-wrap": "wrap" } }, [
-                                                            createBaseVNode("h2", { style: { "margin": "0" } }, "GND 诊断分析"),
-                                                            createBaseVNode("span", {
-                                                                class: "muted",
-                                                                style: { "font-size": "12px" }
-                                                            }, "仿真深度 + 实拍 LiDAR 深度 · 按距离着色：<10m / 10–20m / 20–40m / 40–80m / ≥80m")
-                                                        ], -1)),
-                                                        createBaseVNode("div", _hoisted_68, [
-                                                            createBaseVNode("figure", _hoisted_69, [
-                                                                createBaseVNode("figcaption", null, [
-                                                                    createBaseVNode("span", _hoisted_70, "仿真图 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1)
-                                                                ]),
-                                                                createBaseVNode("div", _hoisted_71, [
-                                                                    createBaseVNode("img", {
-                                                                        src: displaySimUrl(cur.value),
-                                                                        alt: "仿真图",
-                                                                        draggable: "false",
-                                                                        style: { "width": "100%", "max-height": "76vh", "object-fit": "contain" }
-                                                                    }, null, 8, _hoisted_72)
-                                                                ])
-                                                            ]),
-                                                            createBaseVNode("figure", _hoisted_73, [
-                                                                createBaseVNode("figcaption", null, [
-                                                                    createBaseVNode("span", _hoisted_74, "仿真深度 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1)
-                                                                ]),
-                                                                createBaseVNode("div", _hoisted_75, [
-                                                                    (gndSimDiagUrl.value && !gndSimDiagError.value)
-                                                                        ? (openBlock(), createElementBlock("img", {
-                                                                            key: 0,
-                                                                            src: gndSimDiagUrl.value,
-                                                                            alt: "仿真深度",
-                                                                            style: { "width": "100%", "max-height": "76vh", "object-fit": "contain" },
-                                                                            onError: _cache[19] || (_cache[19] = ($event) => (gndSimDiagError.value = true))
-                                                                        }, null, 40, _hoisted_76))
-                                                                        : (openBlock(), createElementBlock("div", _hoisted_77, "该帧无仿真深度（需掩码/地面位姿）"))
-                                                                ])
-                                                            ]),
-                                                            createBaseVNode("figure", _hoisted_78, [
-                                                                createBaseVNode("figcaption", null, [
-                                                                    createBaseVNode("span", _hoisted_79, "实拍 LiDAR 深度 · " + toDisplayString(shortStem(cur.value.composed || cur.value.stem)), 1)
-                                                                ]),
-                                                                createBaseVNode("div", _hoisted_80, [
-                                                                    (gndDiagUrl.value && !gndDiagError.value)
-                                                                        ? (openBlock(), createElementBlock("img", {
-                                                                            key: 0,
-                                                                            src: gndDiagUrl.value,
-                                                                            alt: "实拍 LiDAR 深度",
-                                                                            style: { "width": "100%", "max-height": "76vh", "object-fit": "contain" },
-                                                                            onError: _cache[20] || (_cache[20] = ($event) => (gndDiagError.value = true))
-                                                                        }, null, 40, _hoisted_81))
-                                                                        : (openBlock(), createElementBlock("div", _hoisted_82, "该帧 LiDAR 深度不可用（需源片段含标定与同帧 LiDAR）"))
+                                                                            ? (openBlock(), createElementBlock("div", _hoisted_68, " 当前帧无法加载图层：" + toDisplayString(diagLayerMeta.value.label), 1))
+                                                                            : (openBlock(), createElementBlock("div", _hoisted_69, "暂无可显示图层"))
                                                                 ])
                                                             ])
                                                         ])
@@ -1455,46 +1402,46 @@ const _sfc_main = defineComponent({
                                         ], 2112))
                                         : (openBlock(), createElementBlock(Fragment, { key: 5 }, [
                                                 createCommentVNode(" ==================== TAB 4: 任务配置快照 ==================== "),
-                                                createBaseVNode("section", _hoisted_91, [
-                                                    _cache[57] || (_cache[57] = createBaseVNode("h2", null, "任务版本与配置快照", -1)),
-                                                    createBaseVNode("div", _hoisted_92, [
-                                                        createBaseVNode("div", _hoisted_93, [
-                                                            _cache[49] || (_cache[49] = createBaseVNode("span", null, "任务 ID", -1)),
-                                                            createBaseVNode("b", _hoisted_94, toDisplayString(job.value), 1)
+                                                createBaseVNode("section", _hoisted_78, [
+                                                    _cache[55] || (_cache[55] = createBaseVNode("h2", null, "任务版本与配置快照", -1)),
+                                                    createBaseVNode("div", _hoisted_79, [
+                                                        createBaseVNode("div", _hoisted_80, [
+                                                            _cache[47] || (_cache[47] = createBaseVNode("span", null, "任务 ID", -1)),
+                                                            createBaseVNode("b", _hoisted_81, toDisplayString(job.value), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_95, [
-                                                            _cache[50] || (_cache[50] = createBaseVNode("span", null, "所属模块", -1)),
+                                                        createBaseVNode("div", _hoisted_82, [
+                                                            _cache[48] || (_cache[48] = createBaseVNode("span", null, "所属模块", -1)),
                                                             createBaseVNode("b", null, toDisplayString(moduleType.value), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_96, [
-                                                            _cache[51] || (_cache[51] = createBaseVNode("span", null, "算法/渲染器版本", -1)),
-                                                            createBaseVNode("b", _hoisted_97, toDisplayString(detail.value.version || detail.value.renderer || "—"), 1)
+                                                        createBaseVNode("div", _hoisted_83, [
+                                                            _cache[49] || (_cache[49] = createBaseVNode("span", null, "算法/渲染器版本", -1)),
+                                                            createBaseVNode("b", _hoisted_84, toDisplayString(detail.value.version || detail.value.renderer || "—"), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_98, [
-                                                            _cache[52] || (_cache[52] = createBaseVNode("span", null, "数据集模板", -1)),
+                                                        createBaseVNode("div", _hoisted_85, [
+                                                            _cache[50] || (_cache[50] = createBaseVNode("span", null, "数据集模板", -1)),
                                                             createBaseVNode("b", null, toDisplayString(detail.value.dataset || "—"), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_99, [
-                                                            _cache[53] || (_cache[53] = createBaseVNode("span", null, "国家/地区", -1)),
+                                                        createBaseVNode("div", _hoisted_86, [
+                                                            _cache[51] || (_cache[51] = createBaseVNode("span", null, "国家/地区", -1)),
                                                             createBaseVNode("b", null, toDisplayString(detail.value.country || "—"), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_100, [
-                                                            _cache[54] || (_cache[54] = createBaseVNode("span", null, "自动质检通过率", -1)),
-                                                            createBaseVNode("b", _hoisted_101, toDisplayString(detail.value.auto_qc_rate != null ? `${(detail.value.auto_qc_rate * 100).toFixed(1)}%` : "—"), 1)
+                                                        createBaseVNode("div", _hoisted_87, [
+                                                            _cache[52] || (_cache[52] = createBaseVNode("span", null, "自动质检通过率", -1)),
+                                                            createBaseVNode("b", _hoisted_88, toDisplayString(detail.value.auto_qc_rate != null ? `${(detail.value.auto_qc_rate * 100).toFixed(1)}%` : "—"), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_102, [
-                                                            _cache[55] || (_cache[55] = createBaseVNode("span", null, "产出目录", -1)),
-                                                            createBaseVNode("b", _hoisted_103, toDisplayString(dir.value), 1)
+                                                        createBaseVNode("div", _hoisted_89, [
+                                                            _cache[53] || (_cache[53] = createBaseVNode("span", null, "产出目录", -1)),
+                                                            createBaseVNode("b", _hoisted_90, toDisplayString(dir.value), 1)
                                                         ]),
-                                                        createBaseVNode("div", _hoisted_104, [
-                                                            _cache[56] || (_cache[56] = createBaseVNode("span", null, "源数据路径", -1)),
-                                                            createBaseVNode("b", _hoisted_105, toDisplayString(detail.value.source_root || detail.value.source_path || "—"), 1)
+                                                        createBaseVNode("div", _hoisted_91, [
+                                                            _cache[54] || (_cache[54] = createBaseVNode("span", null, "源数据路径", -1)),
+                                                            createBaseVNode("b", _hoisted_92, toDisplayString(detail.value.source_root || detail.value.source_path || "—"), 1)
                                                         ])
                                                     ])
                                                 ])
                                             ], 2112)),
                                 createCommentVNode(" 统一播放器传输控制条 (§7.1: 播放/循环/倍速fps/进度滑块/跳帧/缩放/全屏) "),
-                                createBaseVNode("div", _hoisted_106, [
+                                createBaseVNode("div", _hoisted_93, [
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm secondary",
@@ -1510,33 +1457,33 @@ const _sfc_main = defineComponent({
                                         type: "button",
                                         class: "btn sm ghost",
                                         disabled: index.value <= 0,
-                                        onClick: _cache[21] || (_cache[21] = ($event) => (go(-1)))
-                                    }, "◀", 8, _hoisted_107),
-                                    createBaseVNode("span", _hoisted_108, toDisplayString(index.value + 1) + " / " + toDisplayString(total.value), 1),
+                                        onClick: _cache[20] || (_cache[20] = ($event) => (go(-1)))
+                                    }, "◀", 8, _hoisted_94),
+                                    createBaseVNode("span", _hoisted_95, toDisplayString(index.value + 1) + " / " + toDisplayString(total.value), 1),
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm ghost",
                                         disabled: index.value >= total.value - 1,
-                                        onClick: _cache[22] || (_cache[22] = ($event) => (go(1)))
-                                    }, "▶", 8, _hoisted_109),
+                                        onClick: _cache[21] || (_cache[21] = ($event) => (go(1)))
+                                    }, "▶", 8, _hoisted_96),
                                     createBaseVNode("input", {
                                         type: "range",
                                         class: "scrubber",
                                         min: "0",
                                         max: Math.max(0, total.value - 1),
                                         value: index.value,
-                                        onInput: _cache[23] || (_cache[23] = ($event) => { index.value = Number($event.target.value); jumpInput.value = String(index.value + 1); scrollThumbIntoView(index.value); })
-                                    }, null, 40, _hoisted_110),
-                                    createBaseVNode("div", _hoisted_111, [
+                                        onInput: _cache[22] || (_cache[22] = ($event) => { index.value = Number($event.target.value); jumpInput.value = String(index.value + 1); scrollThumbIntoView(index.value); })
+                                    }, null, 40, _hoisted_97),
+                                    createBaseVNode("div", _hoisted_98, [
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[24] || (_cache[24] = ($event) => ((jumpInput).value = $event)),
+                                            "onUpdate:modelValue": _cache[23] || (_cache[23] = ($event) => ((jumpInput).value = $event)),
                                             type: "number",
                                             min: "1",
                                             max: total.value,
                                             style: { "width": "64px", "height": "28px", "padding": "0 6px", "text-align": "center" },
                                             class: "mono",
                                             onKeydown: withKeys(withModifiers(jumpToFrame, ["prevent"]), ["enter"])
-                                        }, null, 40, _hoisted_112), [
+                                        }, null, 40, _hoisted_99), [
                                             [vModelText, jumpInput.value]
                                         ]),
                                         createBaseVNode("button", {
@@ -1546,10 +1493,10 @@ const _sfc_main = defineComponent({
                                         }, "跳帧")
                                     ]),
                                     withDirectives(createBaseVNode("select", {
-                                        "onUpdate:modelValue": _cache[25] || (_cache[25] = ($event) => ((fps).value = $event)),
+                                        "onUpdate:modelValue": _cache[24] || (_cache[24] = ($event) => ((fps).value = $event)),
                                         style: { "height": "30px", "padding": "0 8px", "font-size": "12px" },
                                         title: "连续播放帧率"
-                                    }, [...(_cache[58] || (_cache[58] = [
+                                    }, [...(_cache[56] || (_cache[56] = [
                                             createBaseVNode("option", { value: 2 }, "2 fps", -1),
                                             createBaseVNode("option", { value: 6 }, "6 fps", -1),
                                             createBaseVNode("option", { value: 10 }, "10 fps", -1),
@@ -1562,40 +1509,40 @@ const _sfc_main = defineComponent({
                                             { number: true }
                                         ]
                                     ]),
-                                    createBaseVNode("label", _hoisted_113, [
+                                    createBaseVNode("label", _hoisted_100, [
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[26] || (_cache[26] = ($event) => ((loopPlay).value = $event)),
+                                            "onUpdate:modelValue": _cache[25] || (_cache[25] = ($event) => ((loopPlay).value = $event)),
                                             type: "checkbox"
                                         }, null, 512), [
                                             [vModelCheckbox, loopPlay.value]
                                         ]),
-                                        _cache[59] || (_cache[59] = createTextVNode(" 循环 ", -1))
+                                        _cache[57] || (_cache[57] = createTextVNode(" 循环 ", -1))
                                     ]),
-                                    createBaseVNode("label", _hoisted_114, [
+                                    createBaseVNode("label", _hoisted_101, [
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[27] || (_cache[27] = ($event) => ((onlyAnomaly).value = $event)),
+                                            "onUpdate:modelValue": _cache[26] || (_cache[26] = ($event) => ((onlyAnomaly).value = $event)),
                                             type: "checkbox",
                                             disabled: !anomalyTotal.value
-                                        }, null, 8, _hoisted_115), [
+                                        }, null, 8, _hoisted_102), [
                                             [vModelCheckbox, onlyAnomaly.value]
                                         ]),
                                         createTextVNode(" 只看异常 (" + toDisplayString(anomalyTotal.value) + ") ", 1)
                                     ]),
-                                    createBaseVNode("div", _hoisted_116, [
-                                        _cache[60] || (_cache[60] = createBaseVNode("span", {
+                                    createBaseVNode("div", _hoisted_103, [
+                                        _cache[58] || (_cache[58] = createBaseVNode("span", {
                                             class: "muted",
                                             style: { "font-size": "11px" }
                                         }, "双击图像放大/复位，放大后拖动平移", -1)),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: "btn sm ghost",
-                                            onClick: _cache[28] || (_cache[28] = ($event) => (zoomBy(1 / 1.25)))
+                                            onClick: _cache[27] || (_cache[27] = ($event) => (zoomBy(1 / 1.25)))
                                         }, "−"),
-                                        createBaseVNode("span", _hoisted_117, toDisplayString(Math.round(zoom.value * 100)) + "%", 1),
+                                        createBaseVNode("span", _hoisted_104, toDisplayString(Math.round(zoom.value * 100)) + "%", 1),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: "btn sm ghost",
-                                            onClick: _cache[29] || (_cache[29] = ($event) => (zoomBy(1.25)))
+                                            onClick: _cache[28] || (_cache[28] = ($event) => (zoomBy(1.25)))
                                         }, "+"),
                                         (zoom.value > 1)
                                             ? (openBlock(), createElementBlock("button", {
@@ -1644,8 +1591,8 @@ const _sfc_main = defineComponent({
                                                     label: String(vt.idx + 1),
                                                     fit: "cover"
                                                 }, null, 8, ["src", "label"]),
-                                                createBaseVNode("span", _hoisted_119, toDisplayString(vt.idx + 1), 1)
-                                            ], 14, _hoisted_118));
+                                                createBaseVNode("span", _hoisted_106, toDisplayString(vt.idx + 1), 1)
+                                            ], 14, _hoisted_105));
                                         }), 128))
                                     ], 4)
                                 ], 544)
