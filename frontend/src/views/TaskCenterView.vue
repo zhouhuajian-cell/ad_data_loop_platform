@@ -15,7 +15,7 @@ const router = useRouter();
 const store = useTasksStore();
 const ui = useUiStore();
 
-const activeTab = ref<"ALL" | "running" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
+const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
 const activeModule = ref("ALL");
 const activeCountry = ref("ALL");
 const dateRange = ref<"all" | "7d" | "today">("all");
@@ -82,6 +82,7 @@ const tabCounts = computed(() => {
   const c = {
     ALL: 0,
     running: 0,
+    paused: 0,
     queued: 0,
     done: 0,
     shortfall: 0,
@@ -96,6 +97,7 @@ const tabCounts = computed(() => {
     }
     c.ALL++;
     if (t.state === "running") c.running++;
+    else if (t.state === "paused") c.paused++;
     else if (t.state === "queued") c.queued++;
     else if (isFailed(t)) c.failed++;
     else if (t.state === "done") c.done++;
@@ -123,6 +125,7 @@ const filtered = computed(() => {
     }
 
     if (activeTab.value === "running" && t.state !== "running") return false;
+    if (activeTab.value === "paused" && t.state !== "paused") return false;
     if (activeTab.value === "queued" && t.state !== "queued") return false;
     if (activeTab.value === "done" && t.state !== "done") return false;
     if (activeTab.value === "shortfall" && !isShortfall(t)) return false;
@@ -157,6 +160,7 @@ watch([activeTab, activeModule, activeCountry, dateRange, query], () => {
 
 function rowBadgeClass(t: TaskRow): string {
   if (t.state === "running" || t.state === "queued") return t.state;
+  if (t.state === "paused") return "warn";
   if (isFailed(t)) return "failed";
   if (isShortfall(t)) return "warn";
   if (isPendingReview(t)) return "pending_review";
@@ -166,6 +170,7 @@ function rowBadgeClass(t: TaskRow): string {
 
 function rowBadgeText(t: TaskRow): string {
   if (t.state === "running") return "运行中";
+  if (t.state === "paused") return "已暂停";
   if (t.state === "queued") return "排队中";
   if (t.state === "stopped") return "已停止";
   if (t.state === "failed") return "异常失败";
@@ -282,6 +287,34 @@ async function saveCustomName() {
     ui.toast(String((e as Error).message || e), "error");
   } finally {
     savingName.value = false;
+  }
+}
+
+const pausingJob = ref("");
+
+async function onTogglePause(t: TaskRow) {
+  if (pausingJob.value) return;
+  const wantPause = t.state !== "paused";
+  pausingJob.value = t.job;
+  openMenuJob.value = "";
+  try {
+    await store.togglePauseTask(t.job, wantPause);
+    ui.toast(wantPause ? `任务已暂停：${t.displayName}` : `任务已继续运行：${t.displayName}`, "info");
+  } catch (e) {
+    ui.toast(String((e as Error).message || e), "error");
+  } finally {
+    pausingJob.value = "";
+  }
+}
+
+async function onStopCleanEarly(t: TaskRow) {
+  if (!window.confirm(`确认提前结束「${t.displayName}」并保留当前已产出的 ${t.done || t.n} 帧归档入库？`)) return;
+  openMenuJob.value = "";
+  try {
+    const d = await store.stopCleanTaskEarly(t.job);
+    ui.toast(`已截停归档 ${d.frame_count} 帧有效数据`, "success");
+  } catch (e) {
+    ui.toast(String((e as Error).message || e), "error");
   }
 }
 
@@ -422,6 +455,14 @@ onUnmounted(() => {
         <button type="button" :class="{ active: activeTab === 'running' }" @click="activeTab = 'running'">
           运行中 <small>{{ tabCounts.running }}</small>
         </button>
+        <button
+          v-if="tabCounts.paused > 0 || activeTab === 'paused'"
+          type="button"
+          :class="{ active: activeTab === 'paused' }"
+          @click="activeTab = 'paused'"
+        >
+          已暂停 <small>{{ tabCounts.paused }}</small>
+        </button>
         <button type="button" :class="{ active: activeTab === 'queued' }" @click="activeTab = 'queued'">
           排队中 <small>{{ tabCounts.queued }}</small>
         </button>
@@ -492,7 +533,7 @@ onUnmounted(() => {
           <col style="width: 18.7%" />
           <col style="width: 8.2%" />
           <col style="width: 9.4%" />
-          <col style="width: 148px" />
+          <col style="width: 172px" />
         </colgroup>
         <thead>
           <tr>
@@ -520,7 +561,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="t.state === 'running' || t.state === 'queued'"
+                :disabled="t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -598,6 +639,28 @@ onUnmounted(() => {
 
             <td class="col-sticky-right allow-overflow" @click.stop>
               <div class="row-actions">
+                <button
+                  v-if="t.state === 'running' || t.state === 'queued'"
+                  type="button"
+                  class="btn sm secondary"
+                  style="color: #F5B84B; border-color: rgba(245, 184, 75, 0.45)"
+                  :disabled="pausingJob === t.job"
+                  title="暂停当前任务（保留全部进度，可随时继续）"
+                  @click.stop="onTogglePause(t)"
+                >
+                  暂停
+                </button>
+                <button
+                  v-else-if="t.state === 'paused'"
+                  type="button"
+                  class="btn sm"
+                  :disabled="pausingJob === t.job"
+                  title="从暂停断点继续执行"
+                  @click.stop="onTogglePause(t)"
+                >
+                  继续
+                </button>
+
                 <router-link
                   v-if="t.module === 'CLEAN'"
                   class="btn sm secondary"
@@ -656,6 +719,20 @@ onUnmounted(() => {
                   <button v-if="t.source" type="button" @click="ui.copyText(t.source, '源数据路径'); openMenuJob = ''">
                     复制源数据路径
                   </button>
+                  <button
+                    v-if="t.state === 'running' || t.state === 'queued' || t.state === 'paused'"
+                    type="button"
+                    @click="onTogglePause(t)"
+                  >
+                    {{ t.state === "paused" ? "继续运行任务" : "暂停任务" }}
+                  </button>
+                  <button
+                    v-if="t.module === 'CLEAN' && (t.state === 'running' || t.state === 'paused')"
+                    type="button"
+                    @click="onStopCleanEarly(t)"
+                  >
+                    截停并归档已产出帧
+                  </button>
                   <button v-if="t.module === 'TSR' && t.state === 'running'" type="button" @click="stopBatchTask(t)">
                     停止批量渲染
                   </button>
@@ -664,7 +741,7 @@ onUnmounted(() => {
                       {{ t.archived ? "取消归档" : "归档" }}
                     </button>
                     <button
-                      v-if="t.state !== 'running' && t.state !== 'queued'"
+                      v-if="t.state !== 'running' && t.state !== 'paused' && t.state !== 'queued'"
                       type="button"
                       style="color: var(--danger)"
                       @click="deleteSelectedTasks([t.job])"

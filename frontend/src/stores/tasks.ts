@@ -224,6 +224,9 @@ export const useTasksStore = defineStore("tasks", {
           }
 
           const custom = metaMap[row.job];
+          if (custom?.paused && (state === "running" || state === "queued")) {
+            state = "paused";
+          }
           const existing = byJob.get(row.job);
           const merged: TaskRow = {
             ...(existing || {}),
@@ -423,6 +426,31 @@ export const useTasksStore = defineStore("tasks", {
           row.archived = Boolean(d.record.archived);
         }
       }
+    },
+
+    async togglePauseTask(job: string, pause: boolean) {
+      const r = await fetch("/api/task/pause", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job, pause }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || (pause ? "暂停失败" : "恢复失败"));
+      this.taskMeta[job] = d.record;
+      await this.fetchAll(true);
+      return d;
+    },
+
+    async stopCleanTaskEarly(job: string) {
+      const r = await fetch("/api/mining/pool/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pool_id: job }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || "截停失败");
+      await this.fetchAll(true);
+      return d;
     },
   },
 });

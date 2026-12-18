@@ -1,4 +1,4 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, n as normalizeClass, f as createTextVNode, t as toDisplayString, g as createVNode, _ as _sfc_main$1, h as withDirectives, v as vModelSelect, F as Fragment, r as renderList, i as createStaticVNode, j as vModelText, k as vModelCheckbox, l as withCtx, m as _sfc_main$2, p as withModifiers, q as ref, s as computed, x as useRouter, y as useRoute, z as openBlock, A as normalizeStyle } from './index-BYYkY190.js';
+import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, n as normalizeClass, f as createTextVNode, t as toDisplayString, g as createVNode, _ as _sfc_main$1, h as withDirectives, v as vModelSelect, F as Fragment, r as renderList, i as createStaticVNode, j as vModelText, k as vModelCheckbox, l as withCtx, m as _sfc_main$2, p as withModifiers, q as ref, s as computed, x as useRouter, y as useRoute, z as openBlock, A as normalizeStyle } from './index-Bh51BF--.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -65,135 +65,134 @@ const _hoisted_49 = {
 const _hoisted_50 = { class: "mono muted" };
 const _hoisted_51 = { class: "row-actions" };
 const _hoisted_52 = ["onClick"];
-const _hoisted_53 = ["onClick"];
+const _hoisted_53 = ["disabled", "onClick"];
 const _hoisted_54 = ["disabled", "onClick"];
-const _hoisted_55 = ["onClick"];
-const _hoisted_56 = { style: { "display": "flex", "flex-direction": "column", "gap": "14px" } };
-const _hoisted_57 = {
+const _hoisted_55 = { style: { "display": "flex", "flex-direction": "column", "gap": "14px" } };
+const _hoisted_56 = {
     class: "panel",
     style: { "padding": "14px 16px", "display": "flex", "align-items": "center", "justify-content": "space-between", "gap": "12px", "flex-wrap": "wrap" }
 };
-const _hoisted_58 = { style: { "display": "flex", "align-items": "center", "gap": "10px" } };
-const _hoisted_59 = ["value"];
-const _hoisted_60 = {
+const _hoisted_57 = { style: { "display": "flex", "align-items": "center", "gap": "10px" } };
+const _hoisted_58 = ["value"];
+const _hoisted_59 = {
     key: 0,
     class: "muted mono",
     style: { "font-size": "12px" }
 };
-const _hoisted_61 = {
+const _hoisted_60 = {
     key: 0,
     class: "panel muted",
     style: { "padding": "36px", "text-align": "center" }
 };
-const _hoisted_62 = { style: { "display": "grid", "grid-template-columns": "repeat(3, minmax(0, 1fr))", "gap": "14px" } };
-const _hoisted_63 = {
+const _hoisted_61 = { style: { "display": "grid", "grid-template-columns": "repeat(3, minmax(0, 1fr))", "gap": "14px" } };
+const _hoisted_62 = {
     class: "panel",
     style: { "padding": "14px 16px" }
 };
-const _hoisted_64 = { style: { "width": "72px", "flex-shrink": "0" } };
-const _hoisted_65 = {
+const _hoisted_63 = { style: { "width": "72px", "flex-shrink": "0" } };
+const _hoisted_64 = {
     class: "progress-track",
     style: { "flex": "1" }
 };
-const _hoisted_66 = {
+const _hoisted_65 = {
     class: "mono muted",
     style: { "width": "42px", "text-align": "right" }
 };
-const _hoisted_67 = {
+const _hoisted_66 = {
     class: "panel",
     style: { "padding": "14px 16px" }
 };
-const _hoisted_68 = { style: { "width": "96px", "flex-shrink": "0" } };
-const _hoisted_69 = {
+const _hoisted_67 = { style: { "width": "96px", "flex-shrink": "0" } };
+const _hoisted_68 = {
     class: "progress-track done",
     style: { "flex": "1" }
 };
-const _hoisted_70 = {
+const _hoisted_69 = {
     class: "mono muted",
     style: { "width": "42px", "text-align": "right" }
 };
-const _hoisted_71 = {
+const _hoisted_70 = {
     class: "panel",
     style: { "padding": "14px 16px" }
 };
-const _hoisted_72 = { style: { "display": "flex", "flex-wrap": "wrap", "gap": "6px" } };
-const _hoisted_73 = ["onClick"];
-const _hoisted_74 = {
+const _hoisted_71 = { style: { "display": "flex", "flex-wrap": "wrap", "gap": "6px" } };
+const _hoisted_72 = ["onClick"];
+const _hoisted_73 = {
     class: "mono",
     style: { "margin-left": "4px", "color": "#6EA8FE" }
 };
-const _hoisted_75 = {
+const _hoisted_74 = {
     key: 0,
     style: { "display": "grid", "grid-template-columns": "repeat(auto-fill, minmax(170px, 1fr))", "gap": "10px" }
 };
-const _hoisted_76 = ["onClick"];
-const _hoisted_77 = ["src", "alt"];
-const _hoisted_78 = { style: { "padding": "6px 8px", "display": "flex", "justify-content": "space-between", "font-size": "11.5px" } };
-const _hoisted_79 = { class: "muted" };
-const _hoisted_80 = {
+const _hoisted_75 = ["onClick"];
+const _hoisted_76 = ["src", "alt"];
+const _hoisted_77 = { style: { "padding": "6px 8px", "display": "flex", "justify-content": "space-between", "font-size": "11.5px" } };
+const _hoisted_78 = { class: "muted" };
+const _hoisted_79 = {
     key: 0,
     class: "mono",
     style: { "color": "#FBBF24", "font-weight": "700" }
 };
-const _hoisted_81 = {
+const _hoisted_80 = {
     key: 1,
     class: "mono muted"
 };
-const _hoisted_82 = {
+const _hoisted_81 = {
     key: 0,
     style: { "display": "flex", "flex-direction": "column", "gap": "14px" }
 };
-const _hoisted_83 = { style: { "display": "flex", "align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "gap": "8px" } };
-const _hoisted_84 = { style: { "display": "flex", "gap": "6px", "flex-wrap": "wrap" } };
-const _hoisted_85 = {
+const _hoisted_82 = { style: { "display": "flex", "align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "gap": "8px" } };
+const _hoisted_83 = { style: { "display": "flex", "gap": "6px", "flex-wrap": "wrap" } };
+const _hoisted_84 = {
     class: "mono",
     style: { "margin-left": "4px" }
 };
-const _hoisted_86 = ["disabled"];
-const _hoisted_87 = { style: { "display": "flex", "align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "gap": "8px" } };
-const _hoisted_88 = { class: "tabs" };
-const _hoisted_89 = { style: { "display": "flex", "align-items": "center", "gap": "8px", "font-size": "12px" } };
-const _hoisted_90 = { class: "muted mono" };
+const _hoisted_85 = ["disabled"];
+const _hoisted_86 = { style: { "display": "flex", "align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "gap": "8px" } };
+const _hoisted_87 = { class: "tabs" };
+const _hoisted_88 = { style: { "display": "flex", "align-items": "center", "gap": "8px", "font-size": "12px" } };
+const _hoisted_89 = { class: "muted mono" };
+const _hoisted_90 = ["disabled"];
 const _hoisted_91 = ["disabled"];
-const _hoisted_92 = ["disabled"];
-const _hoisted_93 = {
+const _hoisted_92 = {
     key: 0,
     class: "muted",
     style: { "padding": "40px 0", "text-align": "center" }
 };
-const _hoisted_94 = {
+const _hoisted_93 = {
     key: 1,
     style: { "display": "grid", "grid-template-columns": "repeat(4, minmax(0, 1fr))", "gap": "8px" }
 };
-const _hoisted_95 = ["onClick"];
-const _hoisted_96 = ["src", "alt"];
-const _hoisted_97 = { style: { "padding": "5px 7px", "font-size": "11px", "display": "flex", "justify-content": "space-between", "align-items": "center" } };
-const _hoisted_98 = { class: "muted" };
-const _hoisted_99 = {
+const _hoisted_94 = ["onClick"];
+const _hoisted_95 = ["src", "alt"];
+const _hoisted_96 = { style: { "padding": "5px 7px", "font-size": "11px", "display": "flex", "justify-content": "space-between", "align-items": "center" } };
+const _hoisted_97 = { class: "muted" };
+const _hoisted_98 = {
     key: 0,
     class: "mono",
     style: { "color": "#FBBF24", "font-weight": "700" }
 };
-const _hoisted_100 = {
+const _hoisted_99 = {
     key: 1,
     class: "mono muted"
 };
-const _hoisted_101 = {
+const _hoisted_100 = {
     class: "panel",
     style: { "width": "min(1100px, 95vw)", "max-height": "92vh", "overflow": "auto", "padding": "16px", "display": "flex", "flex-direction": "column", "gap": "12px" }
 };
-const _hoisted_102 = { style: { "display": "flex", "align-items": "center", "justify-content": "space-between", "gap": "10px" } };
-const _hoisted_103 = { style: { "display": "flex", "align-items": "center", "gap": "8px" } };
-const _hoisted_104 = { class: "badge neutral" };
-const _hoisted_105 = { class: "badge warn" };
-const _hoisted_106 = { style: { "display": "flex", "align-items": "center", "gap": "10px" } };
+const _hoisted_101 = { style: { "display": "flex", "align-items": "center", "justify-content": "space-between", "gap": "10px" } };
+const _hoisted_102 = { style: { "display": "flex", "align-items": "center", "gap": "8px" } };
+const _hoisted_103 = { class: "badge neutral" };
+const _hoisted_104 = { class: "badge warn" };
+const _hoisted_105 = { style: { "display": "flex", "align-items": "center", "gap": "10px" } };
+const _hoisted_106 = { style: { "display": "flex", "align-items": "center", "gap": "5px", "font-size": "12px", "cursor": "pointer" } };
 const _hoisted_107 = { style: { "display": "flex", "align-items": "center", "gap": "5px", "font-size": "12px", "cursor": "pointer" } };
-const _hoisted_108 = { style: { "display": "flex", "align-items": "center", "gap": "5px", "font-size": "12px", "cursor": "pointer" } };
-const _hoisted_109 = { style: { "position": "relative", "width": "100%", "background": "#000", "border-radius": "8px", "overflow": "hidden" } };
-const _hoisted_110 = ["src", "alt"];
-const _hoisted_111 = ["viewBox"];
-const _hoisted_112 = ["x", "y", "width", "height", "fill", "stroke", "stroke-width"];
-const _hoisted_113 = ["x", "y", "fill"];
+const _hoisted_108 = { style: { "position": "relative", "width": "100%", "background": "#000", "border-radius": "8px", "overflow": "hidden" } };
+const _hoisted_109 = ["src", "alt"];
+const _hoisted_110 = ["viewBox"];
+const _hoisted_111 = ["x", "y", "width", "height", "fill", "stroke", "stroke-width"];
+const _hoisted_112 = ["x", "y", "fill"];
 const inspectPageSize = 48;
 const _sfc_main = defineComponent({
     __name: 'DataCleaningView',
@@ -238,7 +237,7 @@ const _sfc_main = defineComponent({
         const dedup = ref(true);
         const incremental = ref(true);
         let pollTimer = null;
-        const hasRunningPool = computed(() => pools.value.some((p) => p.state === "running"));
+        const hasRunningPool = computed(() => pools.value.some((p) => p.state === "running" || p.state === "paused"));
         const runningPoolCount = computed(() => pools.value.filter((p) => p.state === "running").length);
         const totalDeliveredFrames = computed(() => pools.value.reduce((acc, p) => acc + (p.state === "done" ? p.frame_count || 0 : 0), 0));
         const filteredPools = computed(() => {
@@ -485,25 +484,6 @@ const _sfc_main = defineComponent({
                     pool_id: pool.pool_id,
                 },
             });
-        }
-        async function stopPool(pool) {
-            if (!window.confirm(`确认截停「${pool.name}」并保留当前已产出的 ${pool.frame_count} 帧作为可用清洗池？`))
-                return;
-            try {
-                const r = await fetch("/api/mining/pool/stop", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ pool_id: pool.pool_id }),
-                });
-                const d = await r.json();
-                if (!r.ok || !d.ok)
-                    throw new Error(d.error || "截停失败");
-                ui.toast(`已截停并保存 ${d.frame_count} 帧有效清洗数据`, "success");
-                await fetchPoolsOnly();
-            }
-            catch (e) {
-                ui.toast(String(e.message || e), "error");
-            }
         }
         async function deletePool(pool) {
             if (!window.confirm(`删除清洗池「${pool.name}」？（仅删除索引，不删原图）`))
@@ -948,12 +928,12 @@ const _sfc_main = defineComponent({
                                             }, toDisplayString(p.project), 9, _hoisted_43),
                                             createBaseVNode("td", null, [
                                                 createBaseVNode("span", {
-                                                    class: normalizeClass(["badge", p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'])
+                                                    class: normalizeClass(["badge", p.state === 'running' ? 'running' : p.state === 'paused' ? 'warn' : p.state === 'failed' ? 'failed' : 'done'])
                                                 }, [
                                                     createBaseVNode("i", {
-                                                        class: normalizeClass(["status-lamp", p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'])
+                                                        class: normalizeClass(["status-lamp", p.state === 'running' ? 'running' : p.state === 'paused' ? 'warn' : p.state === 'failed' ? 'failed' : 'done'])
                                                     }, null, 2),
-                                                    createTextVNode(" " + toDisplayString(p.state === "running" ? "运行中" : p.state === "failed" ? "失败" : "已完成"), 1)
+                                                    createTextVNode(" " + toDisplayString(p.state === "running" ? "运行中" : p.state === "paused" ? "已暂停" : p.state === "failed" ? "失败" : "已完成"), 1)
                                                 ], 2)
                                             ]),
                                             createBaseVNode("td", null, [
@@ -1007,33 +987,24 @@ const _sfc_main = defineComponent({
                                                         class: "btn sm secondary",
                                                         onClick: ($event) => (openPoolConfirm(p))
                                                     }, "质检", 8, _hoisted_52),
-                                                    (p.state === 'running')
-                                                        ? (openBlock(), createElementBlock("button", {
-                                                            key: 0,
-                                                            type: "button",
-                                                            class: "btn sm secondary",
-                                                            style: { "color": "#F5B84B", "border-color": "rgba(245, 184, 75, 0.45)" },
-                                                            title: "提前结束扫描并保留当前已产出的全部有效帧",
-                                                            onClick: ($event) => (stopPool(p))
-                                                        }, " 截停 ", 8, _hoisted_53))
-                                                        : (openBlock(), createElementBlock("button", {
-                                                            key: 1,
-                                                            type: "button",
-                                                            class: "btn sm",
-                                                            disabled: p.state !== 'done',
-                                                            onClick: ($event) => (sendToWorkbench(p))
-                                                        }, "送入仿真", 8, _hoisted_54)),
+                                                    createBaseVNode("button", {
+                                                        type: "button",
+                                                        class: "btn sm",
+                                                        disabled: p.state !== 'done',
+                                                        onClick: ($event) => (sendToWorkbench(p))
+                                                    }, "送入仿真", 8, _hoisted_53),
                                                     createBaseVNode("button", {
                                                         type: "button",
                                                         class: "icon-btn",
                                                         title: "删除",
+                                                        disabled: p.state === 'running' || p.state === 'paused',
                                                         onClick: ($event) => (deletePool(p))
                                                     }, [
                                                         createVNode(_sfc_main$1, {
                                                             name: "trash",
                                                             size: 13
                                                         })
-                                                    ], 8, _hoisted_55)
+                                                    ], 8, _hoisted_54)
                                                 ])
                                             ])
                                         ], 8, _hoisted_39));
@@ -1044,9 +1015,9 @@ const _sfc_main = defineComponent({
                     ], 64))
                     : (openBlock(), createElementBlock(Fragment, { key: 2 }, [
                         createCommentVNode(" TAB 2: 项目数据分布（独立清爽看板） "),
-                        createBaseVNode("div", _hoisted_56, [
-                            createBaseVNode("div", _hoisted_57, [
-                                createBaseVNode("div", _hoisted_58, [
+                        createBaseVNode("div", _hoisted_55, [
+                            createBaseVNode("div", _hoisted_56, [
+                                createBaseVNode("div", _hoisted_57, [
                                     _cache[66] || (_cache[66] = createBaseVNode("strong", { style: { "font-size": "13.5px" } }, "切换项目", -1)),
                                     withDirectives(createBaseVNode("select", {
                                         "onUpdate:modelValue": _cache[20] || (_cache[20] = ($event) => ((selectedProject).value = $event)),
@@ -1057,22 +1028,22 @@ const _sfc_main = defineComponent({
                                             return (openBlock(), createElementBlock("option", {
                                                 key: p.id,
                                                 value: p.name
-                                            }, toDisplayString(p.display_name) + " (" + toDisplayString(formatNum(p.asset_count)) + " 帧) ", 9, _hoisted_59));
+                                            }, toDisplayString(p.display_name) + " (" + toDisplayString(formatNum(p.asset_count)) + " 帧) ", 9, _hoisted_58));
                                         }), 128))
                                     ], 512), [
                                         [vModelSelect, selectedProject.value]
                                     ])
                                 ]),
                                 (stats.value)
-                                    ? (openBlock(), createElementBlock("span", _hoisted_60, " 总帧 " + toDisplayString(formatNum(stats.value.total_assets)) + " · 抽样 " + toDisplayString(stats.value.sampled) + " 帧 ", 1))
+                                    ? (openBlock(), createElementBlock("span", _hoisted_59, " 总帧 " + toDisplayString(formatNum(stats.value.total_assets)) + " · 抽样 " + toDisplayString(stats.value.sampled) + " 帧 ", 1))
                                     : createCommentVNode("v-if", true)
                             ]),
                             (statsLoading.value)
-                                ? (openBlock(), createElementBlock("div", _hoisted_61, "正在分析项目像素亮度与标签分布…"))
+                                ? (openBlock(), createElementBlock("div", _hoisted_60, "正在分析项目像素亮度与标签分布…"))
                                 : (stats.value)
                                     ? (openBlock(), createElementBlock(Fragment, { key: 1 }, [
-                                        createBaseVNode("div", _hoisted_62, [
-                                            createBaseVNode("div", _hoisted_63, [
+                                        createBaseVNode("div", _hoisted_61, [
+                                            createBaseVNode("div", _hoisted_62, [
                                                 _cache[67] || (_cache[67] = createBaseVNode("div", {
                                                     class: "muted",
                                                     style: { "font-size": "12px", "margin-bottom": "10px" }
@@ -1082,17 +1053,17 @@ const _sfc_main = defineComponent({
                                                         key: item.name,
                                                         style: { "display": "flex", "align-items": "center", "gap": "8px", "margin-bottom": "8px", "font-size": "12.5px" }
                                                     }, [
-                                                        createBaseVNode("span", _hoisted_64, toDisplayString(item.name), 1),
-                                                        createBaseVNode("div", _hoisted_65, [
+                                                        createBaseVNode("span", _hoisted_63, toDisplayString(item.name), 1),
+                                                        createBaseVNode("div", _hoisted_64, [
                                                             createBaseVNode("i", {
                                                                 style: normalizeStyle({ width: barPct(item.count, stats.value.time_dist) })
                                                             }, null, 4)
                                                         ]),
-                                                        createBaseVNode("span", _hoisted_66, toDisplayString(item.count), 1)
+                                                        createBaseVNode("span", _hoisted_65, toDisplayString(item.count), 1)
                                                     ]));
                                                 }), 128))
                                             ]),
-                                            createBaseVNode("div", _hoisted_67, [
+                                            createBaseVNode("div", _hoisted_66, [
                                                 _cache[68] || (_cache[68] = createBaseVNode("div", {
                                                     class: "muted",
                                                     style: { "font-size": "12px", "margin-bottom": "10px" }
@@ -1102,22 +1073,22 @@ const _sfc_main = defineComponent({
                                                         key: item.name,
                                                         style: { "display": "flex", "align-items": "center", "gap": "8px", "margin-bottom": "8px", "font-size": "12.5px" }
                                                     }, [
-                                                        createBaseVNode("span", _hoisted_68, toDisplayString(item.name), 1),
-                                                        createBaseVNode("div", _hoisted_69, [
+                                                        createBaseVNode("span", _hoisted_67, toDisplayString(item.name), 1),
+                                                        createBaseVNode("div", _hoisted_68, [
                                                             createBaseVNode("i", {
                                                                 style: normalizeStyle({ width: barPct(item.count, stats.value.weather_dist) })
                                                             }, null, 4)
                                                         ]),
-                                                        createBaseVNode("span", _hoisted_70, toDisplayString(item.count), 1)
+                                                        createBaseVNode("span", _hoisted_69, toDisplayString(item.count), 1)
                                                     ]));
                                                 }), 128))
                                             ]),
-                                            createBaseVNode("div", _hoisted_71, [
+                                            createBaseVNode("div", _hoisted_70, [
                                                 _cache[69] || (_cache[69] = createBaseVNode("div", {
                                                     class: "muted",
                                                     style: { "font-size": "12px", "margin-bottom": "10px" }
                                                 }, "热门检测标签", -1)),
-                                                createBaseVNode("div", _hoisted_72, [
+                                                createBaseVNode("div", _hoisted_71, [
                                                     (openBlock(true), createElementBlock(Fragment, null, renderList(stats.value.label_dist.slice(0, 12), (item) => {
                                                         return (openBlock(), createElementBlock("button", {
                                                             key: item.name,
@@ -1127,14 +1098,14 @@ const _sfc_main = defineComponent({
                                                             onClick: ($event) => { keyword.value = item.name; activeTab.value = 'workspace'; sourceMode.value = 'mining_project'; }
                                                         }, [
                                                             createBaseVNode("span", null, toDisplayString(item.name), 1),
-                                                            createBaseVNode("b", _hoisted_74, toDisplayString(item.count), 1)
-                                                        ], 8, _hoisted_73));
+                                                            createBaseVNode("b", _hoisted_73, toDisplayString(item.count), 1)
+                                                        ], 8, _hoisted_72));
                                                     }), 128))
                                                 ])
                                             ])
                                         ]),
                                         (stats.value.samples.length)
-                                            ? (openBlock(), createElementBlock("div", _hoisted_75, [
+                                            ? (openBlock(), createElementBlock("div", _hoisted_74, [
                                                 (openBlock(true), createElementBlock(Fragment, null, renderList(stats.value.samples.slice(0, 12), (sf) => {
                                                     return (openBlock(), createElementBlock("div", {
                                                         key: sf.asset_id,
@@ -1147,14 +1118,14 @@ const _sfc_main = defineComponent({
                                                             alt: sf.name,
                                                             loading: "lazy",
                                                             style: { "width": "100%", "height": "96px", "object-fit": "cover", "display": "block" }
-                                                        }, null, 8, _hoisted_77),
-                                                        createBaseVNode("div", _hoisted_78, [
-                                                            createBaseVNode("span", _hoisted_79, toDisplayString(sf.time_tag), 1),
+                                                        }, null, 8, _hoisted_76),
+                                                        createBaseVNode("div", _hoisted_77, [
+                                                            createBaseVNode("span", _hoisted_78, toDisplayString(sf.time_tag), 1),
                                                             (tsrBoxCount(sf) > 0)
-                                                                ? (openBlock(), createElementBlock("span", _hoisted_80, "TSR " + toDisplayString(tsrBoxCount(sf)) + " 框", 1))
-                                                                : (openBlock(), createElementBlock("span", _hoisted_81, "无 TSR"))
+                                                                ? (openBlock(), createElementBlock("span", _hoisted_79, "TSR " + toDisplayString(tsrBoxCount(sf)) + " 框", 1))
+                                                                : (openBlock(), createElementBlock("span", _hoisted_80, "无 TSR"))
                                                         ])
-                                                    ], 8, _hoisted_76));
+                                                    ], 8, _hoisted_75));
                                                 }), 128))
                                             ]))
                                             : createCommentVNode("v-if", true)
@@ -1172,17 +1143,17 @@ const _sfc_main = defineComponent({
                 }, {
                     default: withCtx(() => [
                         (inspectPool.value)
-                            ? (openBlock(), createElementBlock("div", _hoisted_82, [
+                            ? (openBlock(), createElementBlock("div", _hoisted_81, [
                                 createCommentVNode(" 分布概览 + 快捷操作 "),
-                                createBaseVNode("div", _hoisted_83, [
-                                    createBaseVNode("div", _hoisted_84, [
+                                createBaseVNode("div", _hoisted_82, [
+                                    createBaseVNode("div", _hoisted_83, [
                                         (openBlock(true), createElementBlock(Fragment, null, renderList((inspectPool.value.quality_summary?.time_dist || []), (t) => {
                                             return (openBlock(), createElementBlock("span", {
                                                 key: t.name,
                                                 class: "badge neutral"
                                             }, [
                                                 createTextVNode(toDisplayString(t.name) + " ", 1),
-                                                createBaseVNode("b", _hoisted_85, toDisplayString(t.count), 1)
+                                                createBaseVNode("b", _hoisted_84, toDisplayString(t.count), 1)
                                             ]));
                                         }), 128)),
                                         (openBlock(true), createElementBlock(Fragment, null, renderList((inspectPool.value.quality_summary?.res_dist || []), (r) => {
@@ -1197,11 +1168,11 @@ const _sfc_main = defineComponent({
                                         class: "btn sm",
                                         disabled: inspectPool.value.state !== 'done',
                                         onClick: _cache[21] || (_cache[21] = ($event) => (sendToWorkbench(inspectPool.value)))
-                                    }, " 确认合格 · 送入仿真 → ", 8, _hoisted_86)
+                                    }, " 确认合格 · 送入仿真 → ", 8, _hoisted_85)
                                 ]),
                                 createCommentVNode(" 昼夜筛选 + 分页 "),
-                                createBaseVNode("div", _hoisted_87, [
-                                    createBaseVNode("div", _hoisted_88, [
+                                createBaseVNode("div", _hoisted_86, [
+                                    createBaseVNode("div", _hoisted_87, [
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: normalizeClass({ active: inspectTimeFilter.value === '' }),
@@ -1223,25 +1194,25 @@ const _sfc_main = defineComponent({
                                             onClick: _cache[25] || (_cache[25] = ($event) => (setInspectTimeFilter('night')))
                                         }, "夜晚", 2)
                                     ]),
-                                    createBaseVNode("div", _hoisted_89, [
-                                        createBaseVNode("span", _hoisted_90, toDisplayString(inspectFilteredTotal.value) + " 帧 · " + toDisplayString(inspectPage.value) + "/" + toDisplayString(inspectTotalPages.value) + " 页", 1),
+                                    createBaseVNode("div", _hoisted_88, [
+                                        createBaseVNode("span", _hoisted_89, toDisplayString(inspectFilteredTotal.value) + " 帧 · " + toDisplayString(inspectPage.value) + "/" + toDisplayString(inspectTotalPages.value) + " 页", 1),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: "btn sm secondary",
                                             disabled: inspectPage.value <= 1 || inspectLoading.value,
                                             onClick: _cache[26] || (_cache[26] = ($event) => (fetchPoolPage(inspectPool.value.pool_id, inspectPage.value - 1)))
-                                        }, "上一页", 8, _hoisted_91),
+                                        }, "上一页", 8, _hoisted_90),
                                         createBaseVNode("button", {
                                             type: "button",
                                             class: "btn sm secondary",
                                             disabled: inspectPage.value >= inspectTotalPages.value || inspectLoading.value,
                                             onClick: _cache[27] || (_cache[27] = ($event) => (fetchPoolPage(inspectPool.value.pool_id, inspectPage.value + 1)))
-                                        }, "下一页", 8, _hoisted_92)
+                                        }, "下一页", 8, _hoisted_91)
                                     ])
                                 ]),
                                 (inspectLoading.value)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_93, "正在加载本页原图与 TSR 标牌框…"))
-                                    : (openBlock(), createElementBlock("div", _hoisted_94, [
+                                    ? (openBlock(), createElementBlock("div", _hoisted_92, "正在加载本页原图与 TSR 标牌框…"))
+                                    : (openBlock(), createElementBlock("div", _hoisted_93, [
                                         (openBlock(true), createElementBlock(Fragment, null, renderList(inspectSamples.value, (sf) => {
                                             return (openBlock(), createElementBlock("div", {
                                                 key: sf.asset_id,
@@ -1253,14 +1224,14 @@ const _sfc_main = defineComponent({
                                                     alt: sf.name,
                                                     loading: "lazy",
                                                     style: { "width": "100%", "height": "92px", "object-fit": "cover", "display": "block" }
-                                                }, null, 8, _hoisted_96),
-                                                createBaseVNode("div", _hoisted_97, [
-                                                    createBaseVNode("span", _hoisted_98, toDisplayString(sf.time_tag), 1),
+                                                }, null, 8, _hoisted_95),
+                                                createBaseVNode("div", _hoisted_96, [
+                                                    createBaseVNode("span", _hoisted_97, toDisplayString(sf.time_tag), 1),
                                                     (tsrBoxCount(sf) > 0)
-                                                        ? (openBlock(), createElementBlock("span", _hoisted_99, "TSR " + toDisplayString(tsrBoxCount(sf)), 1))
-                                                        : (openBlock(), createElementBlock("span", _hoisted_100, "无 TSR"))
+                                                        ? (openBlock(), createElementBlock("span", _hoisted_98, "TSR " + toDisplayString(tsrBoxCount(sf)), 1))
+                                                        : (openBlock(), createElementBlock("span", _hoisted_99, "无 TSR"))
                                                 ])
-                                            ], 8, _hoisted_95));
+                                            ], 8, _hoisted_94));
                                         }), 128))
                                     ]))
                             ]))
@@ -1275,14 +1246,14 @@ const _sfc_main = defineComponent({
                         style: { "position": "fixed", "inset": "0", "background": "rgba(0,0,0,0.82)", "backdrop-filter": "blur(4px)", "z-index": "1400", "display": "flex", "align-items": "center", "justify-content": "center", "padding": "24px" },
                         onClick: _cache[34] || (_cache[34] = withModifiers(($event) => (previewFrame.value = null), ["self"]))
                     }, [
-                        createBaseVNode("div", _hoisted_101, [
-                            createBaseVNode("div", _hoisted_102, [
-                                createBaseVNode("div", _hoisted_103, [
+                        createBaseVNode("div", _hoisted_100, [
+                            createBaseVNode("div", _hoisted_101, [
+                                createBaseVNode("div", _hoisted_102, [
                                     createBaseVNode("strong", null, toDisplayString(previewFrame.value.name), 1),
-                                    createBaseVNode("span", _hoisted_104, toDisplayString(previewFrame.value.time_tag), 1),
-                                    createBaseVNode("span", _hoisted_105, "TSR " + toDisplayString(tsrBoxCount(previewFrame.value)) + " 框", 1)
+                                    createBaseVNode("span", _hoisted_103, toDisplayString(previewFrame.value.time_tag), 1),
+                                    createBaseVNode("span", _hoisted_104, "TSR " + toDisplayString(tsrBoxCount(previewFrame.value)) + " 框", 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_106, [
+                                createBaseVNode("div", _hoisted_105, [
                                     createBaseVNode("button", {
                                         type: "button",
                                         class: "btn sm secondary",
@@ -1293,7 +1264,7 @@ const _sfc_main = defineComponent({
                                         class: "btn sm secondary",
                                         onClick: _cache[30] || (_cache[30] = ($event) => (stepPreviewFrame(1)))
                                     }, "下一帧 →"),
-                                    createBaseVNode("label", _hoisted_107, [
+                                    createBaseVNode("label", _hoisted_106, [
                                         withDirectives(createBaseVNode("input", {
                                             "onUpdate:modelValue": _cache[31] || (_cache[31] = ($event) => ((tsrOnlyBoxes).value = $event)),
                                             type: "checkbox"
@@ -1302,7 +1273,7 @@ const _sfc_main = defineComponent({
                                         ]),
                                         _cache[70] || (_cache[70] = createBaseVNode("span", null, "仅 TSR", -1))
                                     ]),
-                                    createBaseVNode("label", _hoisted_108, [
+                                    createBaseVNode("label", _hoisted_107, [
                                         withDirectives(createBaseVNode("input", {
                                             "onUpdate:modelValue": _cache[32] || (_cache[32] = ($event) => ((showBoxes).value = $event)),
                                             type: "checkbox"
@@ -1318,12 +1289,12 @@ const _sfc_main = defineComponent({
                                     }, "关闭")
                                 ])
                             ]),
-                            createBaseVNode("div", _hoisted_109, [
+                            createBaseVNode("div", _hoisted_108, [
                                 createBaseVNode("img", {
                                     src: thumbUrl(previewFrame.value.path, 1280),
                                     alt: previewFrame.value.name,
                                     style: { "width": "100%", "display": "block" }
-                                }, null, 8, _hoisted_110),
+                                }, null, 8, _hoisted_109),
                                 (showBoxes.value && previewFrame.value.width > 0 && previewFrame.value.height > 0)
                                     ? (openBlock(), createElementBlock("svg", {
                                         key: 0,
@@ -1340,17 +1311,17 @@ const _sfc_main = defineComponent({
                                                     fill: isTsrBox(b) ? 'rgba(251, 191, 36, 0.16)' : 'rgba(34, 197, 139, 0.10)',
                                                     stroke: isTsrBox(b) ? '#FBBF24' : '#22C58B',
                                                     "stroke-width": isTsrBox(b) ? 4 : 2
-                                                }, null, 8, _hoisted_112),
+                                                }, null, 8, _hoisted_111),
                                                 createBaseVNode("text", {
                                                     x: b.box[0],
                                                     y: Math.max(22, b.box[1] - 6),
                                                     fill: isTsrBox(b) ? '#FBBF24' : '#22C58B',
                                                     "font-size": "22",
                                                     "font-weight": "700"
-                                                }, toDisplayString(isTsrBox(b) ? "TSR · " : "") + toDisplayString(b.label) + " " + toDisplayString((b.confidence * 100).toFixed(0)) + "% ", 9, _hoisted_113)
+                                                }, toDisplayString(isTsrBox(b) ? "TSR · " : "") + toDisplayString(b.label) + " " + toDisplayString((b.confidence * 100).toFixed(0)) + "% ", 9, _hoisted_112)
                                             ]));
                                         }), 128))
-                                    ], 8, _hoisted_111))
+                                    ], 8, _hoisted_110))
                                     : createCommentVNode("v-if", true)
                             ])
                         ])

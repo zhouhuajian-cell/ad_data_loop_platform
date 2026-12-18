@@ -75,6 +75,13 @@ def list_projects(force=False):
 
 def list_clean_pools():
     os.makedirs(POOLS_DIR, exist_ok=True)
+    task_meta = {}
+    try:
+        if os.path.isfile("/data/avsynth/state/task_meta.json"):
+            with open("/data/avsynth/state/task_meta.json", "r", encoding="utf-8") as mf:
+                task_meta = json.load(mf) or {}
+    except Exception:
+        task_meta = {}
     pools = []
     for fp in sorted(glob.glob(os.path.join(POOLS_DIR, "*.json")), key=os.path.getmtime, reverse=True):
         if os.path.basename(fp).startswith("_"):
@@ -82,13 +89,17 @@ def list_clean_pools():
         try:
             with open(fp, "r", encoding="utf-8") as f:
                 d = json.load(f)
+            pid = d.get("pool_id") or os.path.splitext(os.path.basename(fp))[0]
+            raw_st = d.get("state") or "done"
+            if raw_st == "running" and (task_meta.get(pid) or {}).get("paused"):
+                raw_st = "paused"
             pools.append({
-                "pool_id": d.get("pool_id") or os.path.splitext(os.path.basename(fp))[0],
+                "pool_id": pid,
                 "name": d.get("name") or "",
                 "project": d.get("project") or "",
                 "module": d.get("module") or "TSR",
                 "country": d.get("country") or "",
-                "state": d.get("state") or "done",
+                "state": raw_st,
                 "target_frames": int(d.get("target_frames") or d.get("frame_count") or 0),
                 "error": d.get("error") or "",
                 "frame_count": int(d.get("frame_count") or len(d.get("frames") or [])),

@@ -125,7 +125,7 @@ const incremental = ref(true);
 
 let pollTimer: number | null = null;
 
-const hasRunningPool = computed(() => pools.value.some((p) => p.state === "running"));
+const hasRunningPool = computed(() => pools.value.some((p) => p.state === "running" || p.state === "paused"));
 const runningPoolCount = computed(() => pools.value.filter((p) => p.state === "running").length);
 const totalDeliveredFrames = computed(() =>
   pools.value.reduce((acc, p) => acc + (p.state === "done" ? p.frame_count || 0 : 0), 0)
@@ -375,23 +375,6 @@ function sendToWorkbench(pool: CleanPool) {
       pool_id: pool.pool_id,
     },
   });
-}
-
-async function stopPool(pool: CleanPool) {
-  if (!window.confirm(`确认截停「${pool.name}」并保留当前已产出的 ${pool.frame_count} 帧作为可用清洗池？`)) return;
-  try {
-    const r = await fetch("/api/mining/pool/stop", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pool_id: pool.pool_id }),
-    });
-    const d = await r.json();
-    if (!r.ok || !d.ok) throw new Error(d.error || "截停失败");
-    ui.toast(`已截停并保存 ${d.frame_count} 帧有效清洗数据`, "success");
-    await fetchPoolsOnly();
-  } catch (e) {
-    ui.toast(String((e as Error).message || e), "error");
-  }
 }
 
 async function deletePool(pool: CleanPool) {
@@ -645,9 +628,9 @@ onUnmounted(() => {
               </td>
               <td :title="p.project">{{ p.project }}</td>
               <td>
-                <span class="badge" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'">
-                  <i class="status-lamp" :class="p.state === 'running' ? 'running' : p.state === 'failed' ? 'failed' : 'done'" />
-                  {{ p.state === "running" ? "运行中" : p.state === "failed" ? "失败" : "已完成" }}
+                <span class="badge" :class="p.state === 'running' ? 'running' : p.state === 'paused' ? 'warn' : p.state === 'failed' ? 'failed' : 'done'">
+                  <i class="status-lamp" :class="p.state === 'running' ? 'running' : p.state === 'paused' ? 'warn' : p.state === 'failed' ? 'failed' : 'done'" />
+                  {{ p.state === "running" ? "运行中" : p.state === "paused" ? "已暂停" : p.state === "failed" ? "失败" : "已完成" }}
                 </span>
               </td>
               <td>
@@ -676,18 +659,8 @@ onUnmounted(() => {
               <td class="col-sticky-right" @click.stop>
                 <div class="row-actions">
                   <button type="button" class="btn sm secondary" @click="openPoolConfirm(p)">质检</button>
-                  <button
-                    v-if="p.state === 'running'"
-                    type="button"
-                    class="btn sm secondary"
-                    style="color: #F5B84B; border-color: rgba(245, 184, 75, 0.45)"
-                    title="提前结束扫描并保留当前已产出的全部有效帧"
-                    @click="stopPool(p)"
-                  >
-                    截停
-                  </button>
-                  <button v-else type="button" class="btn sm" :disabled="p.state !== 'done'" @click="sendToWorkbench(p)">送入仿真</button>
-                  <button type="button" class="icon-btn" title="删除" @click="deletePool(p)">
+                  <button type="button" class="btn sm" :disabled="p.state !== 'done'" @click="sendToWorkbench(p)">送入仿真</button>
+                  <button type="button" class="icon-btn" title="删除" :disabled="p.state === 'running' || p.state === 'paused'" @click="deletePool(p)">
                     <SvgIcon name="trash" :size="13" />
                   </button>
                 </div>

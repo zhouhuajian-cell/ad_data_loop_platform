@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.1.13",
+    "platform": "2.2.0",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1118,6 +1118,12 @@
       "component": "platform",
       "version": "2.1.13",
       "summary": "校准数据清洗与任务中心各列宽度占比，消除「清洗池名称/ID」与「来源项目」右侧过宽留白，使全表列间距均匀一致"
+    },
+    {
+      "date": "2026-12-18T19:25:00+08:00",
+      "component": "platform",
+      "version": "2.2.0",
+      "summary": "任务中心新增全模块统一「暂停 / 继续」控制（支持 CLEAN / TSR / OBJ / GND 所有任务进程树级无损暂停 SIGSTOP 与断点恢复 SIGCONT），并将清洗任务暂停/截停控制统一收敛至任务中心"
     }
   ]
 }

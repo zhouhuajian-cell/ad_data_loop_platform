@@ -1468,6 +1468,54 @@ def _asset_state_load():
         return {}
 
 
+def _set_job_pause_tree(job, pause=True):
+    """Pause (SIGSTOP) or resume (SIGCONT) the entire OS process tree for any running task."""
+    import signal as _sig
+    sig = getattr(_sig, "SIGSTOP", None) if pause else getattr(_sig, "SIGCONT", None)
+    if sig is None or not os.path.isdir("/proc"):
+        return []
+    my_pid = os.getpid()
+    children_by_ppid = {}
+    root_pids = set()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid in (1, my_pid):
+            continue
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "ignore")
+            if job in cmd and "server.py" not in cmd:
+                root_pids.add(pid)
+            with open("/proc/%d/stat" % pid, "r", encoding="utf-8", errors="ignore") as f:
+                st = f.read()
+            rparen = st.rfind(")")
+            if rparen > 0:
+                parts = st[rparen + 2:].split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    ppid = int(parts[1])
+                    children_by_ppid.setdefault(ppid, []).append(pid)
+        except Exception:
+            continue
+    target_pids = set(root_pids)
+    frontier = list(root_pids)
+    while frontier:
+        cur_p = frontier.pop()
+        for ch in children_by_ppid.get(cur_p, []):
+            if ch not in target_pids and ch != my_pid:
+                target_pids.add(ch)
+                frontier.append(ch)
+    signaled = []
+    for pid in sorted(target_pids):
+        try:
+            os.kill(pid, sig)
+            signaled.append(pid)
+        except Exception:
+            continue
+    return signaled
+
+
 def _task_meta_load():
     try:
         d = json.load(open(_TASK_META_PATH, encoding="utf-8"))
@@ -7028,6 +7076,28 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     with open(os.path.join(_EXPORT_ROOT, "export_records.jsonl"), "a", encoding="utf-8") as rf:
                         rf.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 return self._send(200, {"ok": True, **rec})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+
+        if u.path == "/api/task/pause":
+            try:
+                body = self._body() if not isinstance(p, dict) else p
+                job = str((body or {}).get("job") or "").strip()
+                pause = bool((body or {}).get("pause", True))
+                if not _JOB_ID_RE.fullmatch(job):
+                    return self._send(400, {"ok": False, "error": "invalid job"})
+                pids = _set_job_pause_tree(job, pause=pause)
+                with _TASK_META_LOCK:
+                    os.makedirs(os.path.dirname(_TASK_META_PATH), exist_ok=True)
+                    data = _task_meta_load()
+                    cur = dict(data.get(job) or {})
+                    cur["paused"] = pause
+                    cur["updated"] = time.time()
+                    data[job] = cur
+                    tmp = _TASK_META_PATH + ".tmp"
+                    json.dump(data, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                    os.replace(tmp, _TASK_META_PATH)
+                return self._send(200, {"ok": True, "job": job, "paused": pause, "pids": pids, "record": cur})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
