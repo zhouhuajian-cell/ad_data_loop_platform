@@ -846,74 +846,13 @@ def start_clean_async(params, mode="mining"):
     }
     _write_pool_atomic(manifest_path, init_payload)
 
-    def _worker():
-        try:
-            p2 = dict(params)
-            p2["name"] = name
-            def _on_prog(sc, fc):
-                init_payload["scanned_count"] = sc
-                init_payload["frame_count"] = fc
-                _write_pool_atomic(manifest_path, init_payload)
-            p2["_progress_cb"] = _on_prog
-            # Auto-oversample 1.35x when TSR detector will filter empty frames, so final quota hits 100%
-            will_filter_tsr = (module == "TSR" and params.get("auto_tsr_detect", True) and params.get("require_tsr", False))
-            if will_filter_tsr:
-                if day_q > 0:
-                    p2["day_quota"] = int(day_q * 1.35) + 20
-                if dusk_q > 0:
-                    p2["dusk_quota"] = int(dusk_q * 1.35) + 20
-                if night_q > 0:
-                    p2["night_quota"] = int(night_q * 1.35) + 20
-            res = analyze_raw_dir(p2) if mode == "raw_dir" else run_clean_pool(p2)
-            if not res.get("ok"):
-                init_payload["state"] = "failed"
-                init_payload["error"] = str(res.get("error") or "清洗失败")
-                _write_pool_atomic(manifest_path, init_payload)
-                return
-            # Merge the completed manifest written by run_clean_pool/analyze_raw_dir into our pool_id file
-            done_pool = res.get("pool") or {}
-            src_fp = done_pool.get("manifest_path")
-            if src_fp and os.path.isfile(src_fp) and src_fp != manifest_path:
-                with open(src_fp, "r", encoding="utf-8") as f:
-                    full = json.load(f)
-                full["pool_id"] = pool_id
-                full["state"] = "running" if (module == "TSR" and params.get("auto_tsr_detect", True)) else "done"
-                full["target_frames"] = target_total
-                full["req_day_quota"] = day_q
-                full["req_dusk_quota"] = dusk_q
-                full["req_night_quota"] = night_q
-                full["created_at"] = now_ts
-                _write_pool_atomic(manifest_path, full)
-                try:
-                    os.remove(src_fp)
-                except Exception:
-                    pass
-            else:
-                init_payload.update(done_pool)
-                init_payload["pool_id"] = pool_id
-                init_payload["state"] = "running" if (module == "TSR" and params.get("auto_tsr_detect", True)) else "done"
-                init_payload["req_day_quota"] = day_q
-                init_payload["req_night_quota"] = night_q
-                _write_pool_atomic(manifest_path, init_payload)
-
-            # Default pipeline for TSR cleaning: automatically run dedicated tsr_sign.pt detector
-            if module == "TSR" and params.get("auto_tsr_detect", True):
-                import subprocess
-                py_bin = "/opt/ad_mining/venv/bin/python"
-                if not os.path.isfile(py_bin):
-                    py_bin = "python3"
-                script = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tsr_detect_pool.py"))
-                cmd = [py_bin, script, "--manifest", manifest_path, "--conf", "0.25"]
-                if params.get("require_tsr", False):
-                    cmd.append("--filter-empty")
-                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception as exc:
-            init_payload["state"] = "failed"
-            init_payload["error"] = str(exc)[:300]
-            _write_pool_atomic(manifest_path, init_payload)
-
-    t = _threading.Thread(target=_worker, daemon=True)
-    t.start()
+    import subprocess
+    py_bin = "/opt/ad_mining/venv/bin/python"
+    if not os.path.isfile(py_bin):
+        py_bin = "python3"
+    script = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tsr_detect_pool.py"))
+    cmd = [py_bin, script, "--manifest", manifest_path, "--stream", "--conf", "0.25"]
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"ok": True, "pool_id": pool_id, "pool": {k: v for k, v in init_payload.items() if k != "frames"}}
 
 
