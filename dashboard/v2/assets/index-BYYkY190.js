@@ -13483,46 +13483,36 @@ const _hoisted_182 = { class: "panel" };
 const _hoisted_183 = { style: { "display": "grid", "grid-template-columns": "repeat(auto-fit, minmax(220px, 1fr))", "gap": "8px" } };
 const _hoisted_184 = { class: "wb-rail" };
 const _hoisted_185 = { class: "panel" };
-const _hoisted_186 = { class: "readiness-list" };
-const _hoisted_187 = { class: "step-left" };
-const _hoisted_188 = {
-    key: 0,
-    class: "step-reason"
-};
-const _hoisted_189 = {
-    key: 1,
-    class: "muted"
-};
-const _hoisted_190 = {
+const _hoisted_186 = {
     key: 0,
     class: "alert-box danger"
 };
-const _hoisted_191 = { style: { "display": "flex", "flex-direction": "column", "gap": "8px" } };
-const _hoisted_192 = ["disabled"];
-const _hoisted_193 = ["disabled"];
-const _hoisted_194 = {
+const _hoisted_187 = { style: { "display": "flex", "flex-direction": "column", "gap": "8px" } };
+const _hoisted_188 = ["disabled"];
+const _hoisted_189 = ["disabled"];
+const _hoisted_190 = {
     key: 0,
     class: "panel"
 };
-const _hoisted_195 = {
+const _hoisted_191 = {
     class: "panel-head-row",
     style: { "margin-bottom": "8px" }
 };
-const _hoisted_196 = {
+const _hoisted_192 = {
     class: "mono",
     style: { "font-size": "12.5px" }
 };
-const _hoisted_197 = {
+const _hoisted_193 = {
     class: "muted",
     style: { "margin-bottom": "10px" }
 };
-const _hoisted_198 = { style: { "color": "var(--danger)" } };
-const _hoisted_199 = { style: { "display": "flex", "gap": "8px" } };
-const _hoisted_200 = { class: "obj-target-list" };
-const _hoisted_201 = ["onClick"];
-const _hoisted_202 = { style: { "display": "flex", "align-items": "center", "gap": "10px", "min-width": "0" } };
-const _hoisted_203 = { class: "quota-thumb-box" };
-const _hoisted_204 = {
+const _hoisted_194 = { style: { "color": "var(--danger)" } };
+const _hoisted_195 = { style: { "display": "flex", "gap": "8px" } };
+const _hoisted_196 = { class: "obj-target-list" };
+const _hoisted_197 = ["onClick"];
+const _hoisted_198 = { style: { "display": "flex", "align-items": "center", "gap": "10px", "min-width": "0" } };
+const _hoisted_199 = { class: "quota-thumb-box" };
+const _hoisted_200 = {
     class: "mono truncate",
     style: { "font-size": "12.5px" }
 };
@@ -16029,27 +16019,9 @@ const _sfc_main$1 = defineComponent({
                     createCommentVNode(" 右侧常驻就绪检查与提交栏 (§2.1) "),
                     createBaseVNode("aside", _hoisted_184, [
                         createBaseVNode("section", _hoisted_185, [
-                            _cache[129] || (_cache[129] = createBaseVNode("h2", null, "仿真就绪引导", -1)),
-                            createBaseVNode("div", _hoisted_186, [
-                                (openBlock(true), createElementBlock(Fragment, null, renderList(readinessSteps.value, (st) => {
-                                    return (openBlock(), createElementBlock("div", {
-                                        key: st.title,
-                                        class: "readiness-step"
-                                    }, [
-                                        createBaseVNode("div", _hoisted_187, [
-                                            createBaseVNode("strong", null, toDisplayString(st.title), 1),
-                                            (st.reason)
-                                                ? (openBlock(), createElementBlock("span", _hoisted_188, toDisplayString(st.reason), 1))
-                                                : (openBlock(), createElementBlock("span", _hoisted_189, toDisplayString(st.status), 1))
-                                        ]),
-                                        createBaseVNode("span", {
-                                            class: normalizeClass(["badge", st.ok ? 'success' : 'warn'])
-                                        }, toDisplayString(st.ok ? "就绪" : "待完善"), 3)
-                                    ]));
-                                }), 128))
-                            ]),
+                            _cache[129] || (_cache[129] = createBaseVNode("h2", null, "任务提交", -1)),
                             (submitError.value)
-                                ? (openBlock(), createElementBlock("div", _hoisted_190, [
+                                ? (openBlock(), createElementBlock("div", _hoisted_186, [
                                     createVNode(_sfc_main$8, {
                                         name: "alert",
                                         size: 15
@@ -16057,7 +16029,7 @@ const _sfc_main$1 = defineComponent({
                                     createBaseVNode("span", null, toDisplayString(submitError.value), 1)
                                 ]))
                                 : createCommentVNode("v-if", true),
-                            createBaseVNode("div", _hoisted_191, [
+                            createBaseVNode("div", _hoisted_187, [
                                 createBaseVNode("button", {
                                     type: "button",
                                     class: "btn",
@@ -16070,7 +16042,7 @@ const _sfc_main$1 = defineComponent({
                                         size: 14
                                     }),
                                     createBaseVNode("span", null, toDisplayString(submitting.value ? "运行中…" : "开始仿真"), 1)
-                                ], 8, _hoisted_192),
+                                ], 8, _hoisted_188),
                                 (moduleName.value === 'obj')
                                     ? (openBlock(), createElementBlock("button", {
                                         key: 0,
@@ -16079,15 +16051,15 @@ const _sfc_main$1 = defineComponent({
                                         style: { "width": "100%" },
                                         disabled: !canSubmit.value,
                                         onClick: _cache[63] || (_cache[63] = ($event) => (submitSimulation(true)))
-                                    }, " 首帧预览 ", 8, _hoisted_193))
+                                    }, " 首帧预览 ", 8, _hoisted_189))
                                     : createCommentVNode("v-if", true)
                             ])
                         ]),
                         createCommentVNode(" 实时提交进度跟踪卡 "),
                         (activeJob.value)
-                            ? (openBlock(), createElementBlock("section", _hoisted_194, [
-                                createBaseVNode("div", _hoisted_195, [
-                                    createBaseVNode("strong", _hoisted_196, toDisplayString(activeJob.value), 1),
+                            ? (openBlock(), createElementBlock("section", _hoisted_190, [
+                                createBaseVNode("div", _hoisted_191, [
+                                    createBaseVNode("strong", _hoisted_192, toDisplayString(activeJob.value), 1),
                                     createBaseVNode("span", {
                                         class: normalizeClass(["badge", progress.value.phase || progress.value.state || 'running'])
                                     }, toDisplayString(progress.value.phase || progress.value.state || "已入队"), 3)
@@ -16100,7 +16072,7 @@ const _sfc_main$1 = defineComponent({
                                         style: normalizeStyle({ width: progressPct() + '%' })
                                     }, null, 4)
                                 ], 2),
-                                createBaseVNode("div", _hoisted_197, [
+                                createBaseVNode("div", _hoisted_193, [
                                     (progress.value.step)
                                         ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
                                             createTextVNode(toDisplayString(progress.value.step) + " · ", 1)
@@ -16114,11 +16086,11 @@ const _sfc_main$1 = defineComponent({
                                     (progress.value.error)
                                         ? (openBlock(), createElementBlock(Fragment, { key: 2 }, [
                                             _cache[130] || (_cache[130] = createTextVNode(" · ", -1)),
-                                            createBaseVNode("span", _hoisted_198, toDisplayString(progress.value.error), 1)
+                                            createBaseVNode("span", _hoisted_194, toDisplayString(progress.value.error), 1)
                                         ], 64))
                                         : createCommentVNode("v-if", true)
                                 ]),
-                                createBaseVNode("div", _hoisted_199, [
+                                createBaseVNode("div", _hoisted_195, [
                                     createVNode(_component_router_link, {
                                         class: "btn sm secondary",
                                         to: `/results/${encodeURIComponent(activeJob.value)}`
@@ -16158,24 +16130,24 @@ const _sfc_main$1 = defineComponent({
                         }, null, 512), [
                             [vModelText, addSignSearch.value]
                         ]),
-                        createBaseVNode("div", _hoisted_200, [
+                        createBaseVNode("div", _hoisted_196, [
                             (openBlock(true), createElementBlock(Fragment, null, renderList(addableSigns.value, (cls) => {
                                 return (openBlock(), createElementBlock("div", {
                                     key: cls,
                                     class: "obj-target-item",
                                     onClick: ($event) => (addSignToQuota(cls))
                                 }, [
-                                    createBaseVNode("div", _hoisted_202, [
-                                        createBaseVNode("div", _hoisted_203, [
+                                    createBaseVNode("div", _hoisted_198, [
+                                        createBaseVNode("div", _hoisted_199, [
                                             createVNode(_sfc_main$2, {
                                                 src: `/api/tsr/library/thumb?country=${encodeURIComponent(country.value)}&class=${encodeURIComponent(cls)}`,
                                                 label: cls
                                             }, null, 8, ["src", "label"])
                                         ]),
-                                        createBaseVNode("span", _hoisted_204, toDisplayString(cls), 1)
+                                        createBaseVNode("span", _hoisted_200, toDisplayString(cls), 1)
                                     ]),
                                     _cache[133] || (_cache[133] = createBaseVNode("span", { class: "link-btn" }, "+ 添加", -1))
-                                ], 8, _hoisted_201));
+                                ], 8, _hoisted_197));
                             }), 128))
                         ])
                     ]),
@@ -17417,39 +17389,39 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-Bnp-S_s6.js'),
+            component: () => import('./DataCleaningView-EwqjPPsO.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-DRNB1Q61.js'),
+            component: () => import('./DeliveryView-B--gYytl.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-scqe1hw8.js'),
+            component: () => import('./AssetLibraryView-DosAvhHR.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-DMKaFGlJ.js'),
+            component: () => import('./AssetStudioView-DMAPQfxG.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-XE5xnfnk.js'),
+            component: () => import('./SystemSettingsView-C8NfUPRI.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-JHOK_aWY.js'),
+            component: () => import('./ResultView-DRdRSpVz.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-D3BY2-hB.js'),
+            component: () => import('./QualityReportView-TYHz2Tu5.js'),
         },
     ],
 });

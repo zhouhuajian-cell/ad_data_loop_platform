@@ -2304,19 +2304,7 @@ onUnmounted(() => {
       <!-- 右侧常驻就绪检查与提交栏 (§2.1) -->
       <aside class="wb-rail">
         <section class="panel">
-          <h2>仿真就绪引导</h2>
-          <div class="readiness-list">
-            <div v-for="st in readinessSteps" :key="st.title" class="readiness-step">
-              <div class="step-left">
-                <strong>{{ st.title }}</strong>
-                <span v-if="st.reason" class="step-reason">{{ st.reason }}</span>
-                <span v-else class="muted">{{ st.status }}</span>
-              </div>
-              <span class="badge" :class="st.ok ? 'success' : 'warn'">
-                {{ st.ok ? "就绪" : "待完善" }}
-              </span>
-            </div>
-          </div>
+          <h2>任务提交</h2>
 
           <div v-if="submitError" class="alert-box danger">
             <SvgIcon name="alert" :size="15" />
