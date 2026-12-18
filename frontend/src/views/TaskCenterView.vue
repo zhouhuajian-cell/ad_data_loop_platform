@@ -476,16 +476,16 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width: 32px" />
-          <col style="width: 20%" />
-          <col style="width: 62px" />
+          <col style="width: 36px" />
           <col style="width: 16%" />
-          <col style="width: 72px" />
-          <col style="width: 92px" />
-          <col style="width: 22%" />
-          <col style="width: 90px" />
-          <col style="width: 92px" />
-          <col style="width: 132px" />
+          <col style="width: 7.3%" />
+          <col style="width: 12.4%" />
+          <col style="width: 7.6%" />
+          <col style="width: 9.1%" />
+          <col style="width: 18.7%" />
+          <col style="width: 8.2%" />
+          <col style="width: 9.4%" />
+          <col style="width: 148px" />
         </colgroup>
         <thead>
           <tr>

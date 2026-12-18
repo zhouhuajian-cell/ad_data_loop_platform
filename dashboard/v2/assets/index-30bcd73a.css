@@ -2533,3 +2533,11 @@ textarea {
   padding: 0 9px;
   font-size: 12px;
 }
+
+
+/* ==================== V2.1.13 UNIFORM COLUMN GAPS ==================== */
+.progress-cell {
+  max-width: 256px !important;
+  padding-right: 0;
+  box-sizing: border-box;
+}

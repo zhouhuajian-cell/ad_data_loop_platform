@@ -16886,16 +16886,16 @@ const _sfc_main = defineComponent({
                 createBaseVNode("div", _hoisted_15, [
                     createBaseVNode("table", _hoisted_16, [
                         _cache[61] || (_cache[61] = createBaseVNode("colgroup", null, [
-                            createBaseVNode("col", { style: { "width": "32px" } }),
-                            createBaseVNode("col", { style: { "width": "20%" } }),
-                            createBaseVNode("col", { style: { "width": "62px" } }),
+                            createBaseVNode("col", { style: { "width": "36px" } }),
                             createBaseVNode("col", { style: { "width": "16%" } }),
-                            createBaseVNode("col", { style: { "width": "72px" } }),
-                            createBaseVNode("col", { style: { "width": "92px" } }),
-                            createBaseVNode("col", { style: { "width": "22%" } }),
-                            createBaseVNode("col", { style: { "width": "90px" } }),
-                            createBaseVNode("col", { style: { "width": "92px" } }),
-                            createBaseVNode("col", { style: { "width": "132px" } })
+                            createBaseVNode("col", { style: { "width": "7.3%" } }),
+                            createBaseVNode("col", { style: { "width": "12.4%" } }),
+                            createBaseVNode("col", { style: { "width": "7.6%" } }),
+                            createBaseVNode("col", { style: { "width": "9.1%" } }),
+                            createBaseVNode("col", { style: { "width": "18.7%" } }),
+                            createBaseVNode("col", { style: { "width": "8.2%" } }),
+                            createBaseVNode("col", { style: { "width": "9.4%" } }),
+                            createBaseVNode("col", { style: { "width": "148px" } })
                         ], -1)),
                         _cache[62] || (_cache[62] = createBaseVNode("thead", null, [
                             createBaseVNode("tr", null, [
@@ -17446,39 +17446,39 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-CWZUAUjL.js'),
+            component: () => import('./DataCleaningView-CK8BrhVX.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
             path: "/delivery",
             name: "delivery",
-            component: () => import('./DeliveryView-Beei9HMT.js'),
+            component: () => import('./DeliveryView-BWbUsTyR.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-eqrvkBJZ.js'),
+            component: () => import('./AssetLibraryView-Bs_EWro2.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView--D_OLwNb.js'),
+            component: () => import('./AssetStudioView-BHwBLgCv.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-DPqVR5Xb.js'),
+            component: () => import('./SystemSettingsView-CgAxlhLX.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BPMHvCuO.js'),
+            component: () => import('./ResultView-CtZpSslr.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-pQ3au9cn.js'),
+            component: () => import('./QualityReportView-VvSJjHj9.js'),
         },
     ],
 });
