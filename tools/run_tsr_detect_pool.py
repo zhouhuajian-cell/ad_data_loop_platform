@@ -16,10 +16,62 @@ import sys
 import time
 
 MINING_DB = "/opt/ad_mining/workspace/mining.db"
+STATE_DIR = "/data/avsynth/state/clean_pools"
+CURSOR_FILE = "/data/avsynth/state/clean_pools/_scan_cursor.json"
+CACHE_DB = "/data/avsynth/state/clean_pools/_tsr_det_cache.sqlite"
 MODEL_CANDIDATES = [
     "/opt/ad_mining/tsr_sign.pt",
     "/opt/ad_mining/traffic-signs.pt",
 ]
+
+
+def _load_cursors():
+    if not os.path.isfile(CURSOR_FILE):
+        return {}
+    try:
+        with open(CURSOR_FILE, "r", encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _save_cursor(project_key, rem, last_id):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    cur = _load_cursors()
+    cur[project_key] = {"rem": int(rem), "last_id": int(last_id), "ts": time.time()}
+    _write_atomic(CURSOR_FILE, cur)
+
+
+def _load_previously_pooled_paths(exclude_pool_id=""):
+    used = set()
+    if not os.path.isdir(STATE_DIR):
+        return used
+    import glob
+    for fp in glob.glob(os.path.join(STATE_DIR, "CLEAN_*.json")):
+        if exclude_pool_id and exclude_pool_id in os.path.basename(fp):
+            continue
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("state") == "done":
+                for fr in d.get("frames") or []:
+                    p = fr.get("path")
+                    if p:
+                        used.add(p)
+        except Exception:
+            continue
+    return used
+
+
+def _open_det_cache():
+    os.makedirs(STATE_DIR, exist_ok=True)
+    con = sqlite3.connect(CACHE_DB, timeout=15.0)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS frame_cache ("
+        "path TEXT PRIMARY KEY, width INT, height INT, luma REAL, time_tag TEXT, dhash TEXT, boxes_json TEXT)"
+    )
+    return con
 
 
 def _write_atomic(path, payload):
@@ -79,8 +131,10 @@ def _probe_image(item):
         return None
 
 
-def _iter_mining_candidates(project, stride):
-    """Yield candidate dicts spread uniformly across the ENTIRE project (1.88M+ rows)."""
+def _iter_mining_candidates(project, stride, keyword="", incremental=True):
+    """Yield candidate dicts spread uniformly across the ENTIRE project (1.88M+ rows).
+    When incremental=True, resumes from saved (rem, last_id) cursor and updates cursor forward.
+    """
     con = sqlite3.connect("file:%s?mode=ro" % MINING_DB, uri=True, timeout=10.0)
     cur = con.cursor()
     pid = None
@@ -91,6 +145,9 @@ def _iter_mining_candidates(project, stride):
         ).fetchone()
         if row:
             pid = row[0]
+        else:
+            con.close()
+            raise ValueError("未找到项目 " + project)
 
     if pid is not None:
         mn, mx, cnt = cur.execute(
@@ -104,24 +161,45 @@ def _iter_mining_candidates(project, stride):
         con.close()
         return
 
-    # Use multi-pass modulo striding over `id` so pass 0 immediately touches every clip
-    # across the entire 1.88M dataset (day, dusk, and night!), then pass 1, pass 2...
+    proj_key = "%s_s%d" % (project or "ALL", int(stride or 1))
     base_mod = max(int(stride or 1), max(1, cnt // 25000))
-    for rem in range(base_mod):
+    if incremental:
+        saved = _load_cursors().get(proj_key) or {}
+        start_rem = int(saved.get("rem") or 0) % base_mod
+        start_last_id = int(saved.get("last_id") or 0)
+    else:
+        start_rem = 0
+        start_last_id = -1
+
+    total_passes = (base_mod + 1) if (incremental and start_last_id > 0) else base_mod
+    for step_i in range(total_passes):
+        rem = (start_rem + step_i) % base_mod
+        min_id = start_last_id if (incremental and step_i == 0) else -1
+        max_id_cap = start_last_id if (incremental and step_i == base_mod) else 999999999999
+        if min_id >= max_id_cap:
+            continue
         if pid is not None:
             sql = (
-                "SELECT asset_id, image_path, ai_tags, final_tags FROM assets "
-                "WHERE project_id = ? AND (id % ?) = ? AND image_path IS NOT NULL"
+                "SELECT id, asset_id, image_path, ai_tags, final_tags FROM assets "
+                "WHERE project_id = ? AND (id % ?) = ? AND id > ? AND id <= ? AND image_path IS NOT NULL"
             )
-            q_args = (pid, base_mod, rem)
+            q_args = (pid, base_mod, rem, min_id, max_id_cap)
         else:
             sql = (
-                "SELECT asset_id, image_path, ai_tags, final_tags FROM assets "
-                "WHERE (id % ?) = ? AND image_path IS NOT NULL"
+                "SELECT id, asset_id, image_path, ai_tags, final_tags FROM assets "
+                "WHERE (id % ?) = ? AND id > ? AND id <= ? AND image_path IS NOT NULL"
             )
-            q_args = (base_mod, rem)
-        for aid, ip, ait, fint in cur.execute(sql, q_args):
+            q_args = (base_mod, rem, min_id, max_id_cap)
+        if keyword:
+            sql += " AND (image_path LIKE ? OR ai_tags LIKE ? OR final_tags LIKE ? OR detections LIKE ?)"
+            q_args += ("%" + keyword + "%",) * 4
+        sql += " ORDER BY id ASC"
+        emitted = 0
+        for row_id, aid, ip, ait, fint in cur.execute(sql, q_args):
             if ip:
+                emitted += 1
+                if incremental and (emitted % 128 == 0):
+                    _save_cursor(proj_key, rem, row_id)
                 yield {
                     "asset_id": aid,
                     "path": str(ip).strip(),
@@ -129,6 +207,8 @@ def _iter_mining_candidates(project, stride):
                     "weather_tag": "原图直读",
                     "tags": str(fint or ait or "")[:160],
                 }
+        if incremental:
+            _save_cursor(proj_key, (rem + 1) % base_mod, 0)
     con.close()
 
 
@@ -136,6 +216,7 @@ def _iter_raw_dir_candidates(raw_dir, stride):
     exts = (".jpg", ".jpeg", ".png")
     all_files = []
     for root, _dirs, files in os.walk(raw_dir):
+        _dirs.sort()
         for fn in sorted(files):
             if fn.lower().endswith(exts):
                 all_files.append(os.path.join(root, fn))
@@ -143,7 +224,9 @@ def _iter_raw_dir_candidates(raw_dir, stride):
         return
     step = max(1, int(stride or 1))
     for rem in range(step):
-        for idx in range(rem, len(all_files), step):
+        indices = range(rem, len(all_files), step)
+        span = max(1, (len(indices)+63)//64)
+        for idx in (i for offset in range(span) for i in indices[offset::span]):
             fp = all_files[idx]
             yield {
                 "asset_id": "raw_%d" % idx,
@@ -174,6 +257,15 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     raw_dir = str(data.get("common_dir") or params.get("source_dir") or "").strip()
     is_raw = bool(params.get("source_dir"))
 
+    if require_tsr and run_yolo:
+        from tsr_clean import run
+        source = (_iter_raw_dir_candidates(raw_dir, stride) if is_raw else
+                  _iter_mining_candidates(str(params.get("project") or "").strip(), stride,
+                                          str(params.get("keyword") or "").strip()))
+        data["target_frames"] = max_frames
+        run(params, source, mp, data, batch_size)
+        return
+
     model = None
     names = {}
     device = "cpu"
@@ -191,10 +283,11 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         model = YOLO(model_path)
         names = getattr(model, "names", {}) or {}
 
+    incremental = bool(params.get("incremental", True))
     cand_iter = (
         _iter_raw_dir_candidates(raw_dir, stride)
         if is_raw
-        else _iter_mining_candidates(str(params.get("project") or ""), stride)
+        else _iter_mining_candidates(str(params.get("project") or ""), stride, str(params.get("keyword") or "").strip(), incremental=incremental)
     )
 
     kept = []
@@ -203,13 +296,16 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     night_kept = 0
     scanned = 0
     dedup_dropped = 0
-    seen_paths = set()
+    seen_paths = _load_previously_pooled_paths(exclude_pool_id=str(data.get("pool_id") or "")) if incremental else set()
+    cache_con = _open_det_cache()
     recent_hashes = []
     total_signs = 0
     tsr_frames = 0
     t0 = time.time()
 
     def quotas_done():
+        if os.path.isfile(mp + ".stop"):
+            return True
         if quota_mode:
             return day_kept >= day_q and dusk_kept >= dusk_q and night_kept >= night_q
         return len(kept) >= max_frames
@@ -257,6 +353,17 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                             "box": [round(float(x), 1) for x in bb[:4]],
                         })
                 it["boxes"] = boxes_out
+                try:
+                    cache_con.execute(
+                        "INSERT OR REPLACE INTO frame_cache VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (it["path"], it["width"], it["height"], it["luma"], it["time_tag"], str(it.get("dhash", 0)), json.dumps(boxes_out, ensure_ascii=False)),
+                    )
+                except Exception:
+                    pass
+            try:
+                cache_con.commit()
+            except Exception:
+                pass
         else:
             for it in active:
                 it["boxes"] = []
@@ -412,6 +519,9 @@ def main():
 
     with open(mp, "r", encoding="utf-8") as f:
         data = json.load(f)
+
+    if not args.stream and data.get("tsr_policy"):
+        sys.exit("严格质检池不可覆盖检测，请新建清洗任务")
 
     try:
         run_streaming_pipeline(mp, data, args.conf, args.batch)

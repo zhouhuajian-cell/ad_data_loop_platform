@@ -77,6 +77,8 @@ def list_clean_pools():
     os.makedirs(POOLS_DIR, exist_ok=True)
     pools = []
     for fp in sorted(glob.glob(os.path.join(POOLS_DIR, "*.json")), key=os.path.getmtime, reverse=True):
+        if os.path.basename(fp).startswith("_"):
+            continue
         try:
             with open(fp, "r", encoding="utf-8") as f:
                 d = json.load(f)
@@ -175,6 +177,8 @@ def delete_clean_pool(pool_id):
 
 def run_clean_pool(params):
     """Execute zero-copy cleaning against mining.db and save a lightweight manifest."""
+    if _strict_tsr(params):
+        return start_clean_async(params, "mining", wait=True)
     if not os.path.isfile(MINING_DB):
         return {"ok": False, "error": "未找到 ad_mining 数据库: " + MINING_DB}
 
@@ -635,6 +639,8 @@ def _hamming(a, b):
 
 def analyze_raw_dir(params):
     """Zero-copy raw directory scan: stride sampling + dHash perceptual dedup + pixel luma day/night + quality check."""
+    if _strict_tsr(params):
+        return start_clean_async(params, "raw_dir", wait=True)
     raw_dir = _win_to_linux_path(params.get("source_dir") or "")
     if not raw_dir or not os.path.isdir(raw_dir):
         return {"ok": False, "error": "原始数据目录不存在或不可访问：" + str(params.get("source_dir") or "")}
@@ -807,7 +813,12 @@ def _write_pool_atomic(manifest_path, payload):
     os.replace(tmp, manifest_path)
 
 
-def start_clean_async(params, mode="mining"):
+def _strict_tsr(params):
+    return (str(params.get("module") or "TSR").strip().upper() == "TSR"
+            and params.get("require_tsr", True) and params.get("auto_tsr_detect", True))
+
+
+def start_clean_async(params, mode="mining", wait=False):
     """Start a zero-copy cleaning job in a background thread and track live progress in POOLS_DIR."""
     module = str(params.get("module") or "TSR").strip().upper()
     if module not in ("TSR", "OBJ", "GND"):
@@ -852,7 +863,28 @@ def start_clean_async(params, mode="mining"):
         py_bin = "python3"
     script = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tsr_detect_pool.py"))
     cmd = [py_bin, script, "--manifest", manifest_path, "--stream", "--conf", "0.25"]
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        worker = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        init_payload.update(state="failed", error=str(exc))
+        _write_pool_atomic(manifest_path, init_payload)
+        return {"ok": False, "error": str(exc)}
+
+    def finish():
+        code = worker.wait()
+        with open(manifest_path, encoding="utf8") as f:
+            result = json.load(f)
+        if result.get("state") == "running":
+            result.update(state="failed", error="清洗进程异常退出 (%d)" % code)
+            _write_pool_atomic(manifest_path, result)
+        return result
+
+    if wait:
+        result = finish()
+        result.pop("frames", None)
+        result["manifest_path"] = manifest_path
+        return {"ok": result["state"] == "done", "pool": result, "error": result.get("error", "")}
+    _threading.Thread(target=finish, daemon=True).start()
     return {"ok": True, "pool_id": pool_id, "pool": {k: v for k, v in init_payload.items() if k != "frames"}}
 
 
@@ -864,6 +896,8 @@ def list_clean_tasks_for_summary(offset=0, limit=100):
     offset = max(0, int(offset))
     limit = max(1, min(200, int(limit)))
     for fp in files[offset:offset + limit]:
+        if os.path.basename(fp).startswith("_"):
+            continue
         try:
             with open(fp, "r", encoding="utf-8") as f:
                 d = json.load(f)
@@ -878,8 +912,9 @@ def list_clean_tasks_for_summary(offset=0, limit=100):
                 "state": st,
                 "created": float(d.get("created_at") or os.path.getmtime(fp)),
                 "frames": tf,
-                "done": fc if st != "done" else max(fc, tf),
+                "done": fc if d.get("tsr_policy") or st != "done" else max(fc, tf),
                 "output_count": fc,
+                "scanned": int(d.get("scanned_count") or 0),
                 "source": d.get("common_dir") or fp,
                 "country": d.get("country") or "",
                 "error": d.get("error") or "",
@@ -897,6 +932,10 @@ def start_tsr_detect_pool(pool_id, conf=0.25, filter_empty=False):
     fp = os.path.join(POOLS_DIR, pool_id + ".json")
     if not os.path.isfile(fp):
         return {"ok": False, "error": "清洗池不存在"}
+    with open(fp, encoding="utf8") as stream:
+        pool = json.load(stream)
+    if pool.get("tsr_policy") or pool.get("state") in ("running", "queued"):
+        return {"ok": False, "error": "运行中或已按替换标准质检的清洗池不能覆盖检测，请新建任务"}
     import subprocess
     py_bin = "/opt/ad_mining/venv/bin/python"
     if not os.path.isfile(py_bin):
@@ -907,3 +946,82 @@ def start_tsr_detect_pool(pool_id, conf=0.25, filter_empty=False):
         cmd.append("--filter-empty")
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"ok": True, "pool_id": pool_id, "state": "running"}
+
+
+def stop_clean_pool(pool_id):
+    """Gracefully stop a running cleaning job and finalize all frames collected so far as 'done'."""
+    if not pool_id or "/" in pool_id or "\\" in pool_id or ".." in pool_id:
+        return {"ok": False, "error": "无效的清洗池 ID"}
+    fp = os.path.join(POOLS_DIR, pool_id + ".json")
+    if not os.path.isfile(fp):
+        return {"ok": False, "error": "清洗池不存在"}
+
+    # Signal graceful stop file first, then terminate worker process if still running
+    stop_flag = fp + ".stop"
+    try:
+        with open(stop_flag, "w", encoding="utf-8") as sf:
+            sf.write("1")
+    except Exception:
+        pass
+
+    import subprocess
+    try:
+        subprocess.run(["pkill", "-TERM", "-f", pool_id + ".json"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+    time.sleep(0.6)
+    try:
+        if os.path.isfile(stop_flag):
+            os.remove(stop_flag)
+    except Exception:
+        pass
+
+    with open(fp, "r", encoding="utf-8") as f:
+        d = json.load(f)
+
+    frames = d.get("frames") or []
+    time_dist = {}
+    res_dist = {}
+    total_signs = 0
+    tsr_frames = 0
+    for fr in frames:
+        tt = fr.get("time_tag") or "未知"
+        time_dist[tt] = time_dist.get(tt, 0) + 1
+        if fr.get("width") and fr.get("height"):
+            rk = "%dx%d" % (int(fr["width"]), int(fr["height"]))
+            res_dist[rk] = res_dist.get(rk, 0) + 1
+        bx = fr.get("boxes") or []
+        if bx:
+            tsr_frames += 1
+            total_signs += len(bx)
+
+    if frames and not d.get("common_dir"):
+        try:
+            d["common_dir"] = os.path.commonpath([os.path.dirname(x["path"]) for x in frames[:200]])
+        except Exception:
+            d["common_dir"] = os.path.dirname(frames[0]["path"])
+
+    scanned = int(d.get("scanned_count") or len(frames))
+    dedup_dropped = int(d.get("dedup_dropped") or 0)
+    dedup_ratio = round((dedup_dropped / float(max(1, scanned))) * 100.0, 1)
+
+    d["frame_count"] = len(frames)
+    d["dedup_ratio"] = dedup_ratio
+    d["stopped_early"] = True
+    d["state"] = "done" if len(frames) > 0 else "failed"
+    if len(frames) == 0:
+        d["error"] = "已人工截停（尚未产出有效帧）"
+    d["quality_summary"] = {
+        "scanned_count": scanned,
+        "dedup_dropped": dedup_dropped,
+        "dedup_ratio": dedup_ratio,
+        "quality_dropped": int(d.get("quality_dropped") or 0),
+        "valid_count": len(frames),
+        "stopped_early": True,
+        "tsr_sign_total": total_signs,
+        "tsr_frame_count": tsr_frames,
+        "time_dist": [{"name": k, "count": v} for k, v in sorted(time_dist.items(), key=lambda kv: -kv[1])],
+        "res_dist": [{"name": k, "count": v} for k, v in sorted(res_dist.items(), key=lambda kv: -kv[1])[:5]],
+    }
+    _write_pool_atomic(fp, d)
+    return {"ok": True, "pool_id": pool_id, "frame_count": len(frames), "state": d["state"]}
