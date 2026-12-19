@@ -11261,6 +11261,8 @@ const useTasksStore = defineStore("tasks", {
     state: () => ({
         tasks: [],
         clipJobs: [],
+        intakeJobs: [],
+        deliveryJobs: [],
         taskMeta: {},
         details: {},
         detailLoading: false,
@@ -11300,6 +11302,8 @@ const useTasksStore = defineStore("tasks", {
                 const tsr = await tsrRes.json();
                 const metaMap = summary?.task_meta || this.taskMeta || {};
                 this.clipJobs = summary?.clip_jobs || [];
+                this.intakeJobs = summary?.intake_jobs || [];
+                this.deliveryJobs = summary?.delivery_jobs || [];
                 this.taskMeta = metaMap;
                 // Build lookup of verified completed TSR output folders so stale failed status never hides real output
                 const tsrOutputMap = new Map();
@@ -12196,42 +12200,38 @@ const _hoisted_14$3 = {
     class: "nav-label"
 };
 const _hoisted_15$3 = { class: "side-bottom" };
-const _hoisted_16$3 = {
-    key: 0,
-    class: "nav-label"
-};
-const _hoisted_17$3 = { class: "side-version-bar" };
-const _hoisted_18$3 = {
+const _hoisted_16$3 = { class: "side-version-bar" };
+const _hoisted_17$3 = {
     key: 0,
     class: "mono"
 };
-const _hoisted_19$3 = ["title"];
-const _hoisted_20$3 = { class: "content" };
-const _hoisted_21$3 = { class: "panel" };
-const _hoisted_22$3 = { class: "kv-grid" };
+const _hoisted_18$3 = ["title"];
+const _hoisted_19$3 = { class: "content" };
+const _hoisted_20$3 = { class: "panel" };
+const _hoisted_21$3 = { class: "kv-grid" };
+const _hoisted_22$3 = { class: "kv-item" };
 const _hoisted_23$3 = { class: "kv-item" };
-const _hoisted_24$3 = { class: "kv-item" };
-const _hoisted_25$3 = { class: "mono" };
-const _hoisted_26$3 = { class: "kv-item" };
-const _hoisted_27$3 = { class: "mono" };
-const _hoisted_28$3 = { class: "kv-item" };
-const _hoisted_29$3 = { class: "mono" };
-const _hoisted_30$3 = { class: "panel" };
-const _hoisted_31$2 = { class: "panel-head-row" };
-const _hoisted_32$2 = {
+const _hoisted_24$3 = { class: "mono" };
+const _hoisted_25$3 = { class: "kv-item" };
+const _hoisted_26$3 = { class: "mono" };
+const _hoisted_27$3 = { class: "kv-item" };
+const _hoisted_28$3 = { class: "mono" };
+const _hoisted_29$3 = { class: "panel" };
+const _hoisted_30$3 = { class: "panel-head-row" };
+const _hoisted_31$2 = {
     key: 0,
     class: "muted",
     style: { "padding": "18px 0", "text-align": "center" }
 };
-const _hoisted_33$2 = {
+const _hoisted_32$2 = {
     key: 1,
     class: "obj-target-list"
 };
-const _hoisted_34$2 = { style: { "min-width": "0", "flex": "1" } };
-const _hoisted_35$2 = { style: { "display": "flex", "align-items": "center", "gap": "6px" } };
-const _hoisted_36$2 = { class: "mono muted" };
-const _hoisted_37$2 = { class: "truncate" };
-const _hoisted_38$2 = {
+const _hoisted_33$2 = { style: { "min-width": "0", "flex": "1" } };
+const _hoisted_34$2 = { style: { "display": "flex", "align-items": "center", "gap": "6px" } };
+const _hoisted_35$2 = { class: "mono muted" };
+const _hoisted_36$2 = { class: "truncate" };
+const _hoisted_37$2 = {
     class: "mono muted truncate",
     style: { "margin-top": "3px" }
 };
@@ -12263,16 +12263,17 @@ const _sfc_main$4 = defineComponent({
             }
         }
         const primaryNav = [
+            { key: "delivery", label: "数据仓库", icon: "delivery", to: "/warehouse" },
             { key: "cleaning", label: "数据清洗", icon: "filter", to: "/cleaning" },
             { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
             { key: "tasks", label: "任务中心", icon: "tasks", to: "/tasks", badge: true },
-            { key: "delivery", label: "数据仓库", icon: "delivery", to: "/warehouse" },
         ];
         const assetNav = [
-            { key: "library", label: "素材库", icon: "library", to: "/library" },
-            { key: "studio", label: "素材工坊", icon: "studio", to: "/studio" },
+            { key: "library", label: "素材管理", icon: "library", to: "/library" },
         ];
         function isNavActive(to) {
+            if (to === "/library" && route.path.startsWith("/studio"))
+                return true;
             if (to === "/tasks" && (route.path.startsWith("/results/") || route.path.startsWith("/quality/"))) {
                 return true;
             }
@@ -12444,25 +12445,9 @@ const _sfc_main$4 = defineComponent({
                         ]),
                         createBaseVNode("div", _hoisted_15$3, [
                             _cache[12] || (_cache[12] = createBaseVNode("div", { class: "nav-divider" }, null, -1)),
-                            createVNode(_component_router_link, {
-                                to: "/settings",
-                                class: normalizeClass(["nav-item", { active: isNavActive('/settings') }]),
-                                title: unref(ui).sidebarCollapsed ? '系统配置' : undefined
-                            }, {
-                                default: withCtx(() => [
-                                    createVNode(_sfc_main$8, {
-                                        name: "settings",
-                                        size: 17
-                                    }),
-                                    (!unref(ui).sidebarCollapsed)
-                                        ? (openBlock(), createElementBlock("span", _hoisted_16$3, "系统配置"))
-                                        : createCommentVNode("v-if", true)
-                                ]),
-                                _: 1
-                            }, 8, ["class", "title"]),
-                            createBaseVNode("div", _hoisted_17$3, [
+                            createBaseVNode("div", _hoisted_16$3, [
                                 (!unref(ui).sidebarCollapsed)
-                                    ? (openBlock(), createElementBlock("span", _hoisted_18$3, "v" + toDisplayString(unref(ui).versions.platform), 1))
+                                    ? (openBlock(), createElementBlock("span", _hoisted_17$3, "v" + toDisplayString(unref(ui).versions.platform), 1))
                                     : createCommentVNode("v-if", true),
                                 createBaseVNode("button", {
                                     type: "button",
@@ -12474,11 +12459,11 @@ const _sfc_main$4 = defineComponent({
                                         name: unref(ui).sidebarCollapsed ? 'expand' : 'collapse',
                                         size: 15
                                     }, null, 8, ["name"])
-                                ], 8, _hoisted_19$3)
+                                ], 8, _hoisted_18$3)
                             ])
                         ])
                     ], 2),
-                    createBaseVNode("main", _hoisted_20$3, [
+                    createBaseVNode("main", _hoisted_19$3, [
                         createVNode(_component_router_view, null, {
                             default: withCtx(({ Component }) => [
                                 createVNode(Transition, {
@@ -12504,16 +12489,16 @@ const _sfc_main$4 = defineComponent({
                     onClose: _cache[6] || (_cache[6] = ($event) => (unref(ui).queueDrawerOpen = false))
                 }, {
                     default: withCtx(() => [
-                        createBaseVNode("section", _hoisted_21$3, [
+                        createBaseVNode("section", _hoisted_20$3, [
                             _cache[18] || (_cache[18] = createBaseVNode("h2", null, "硬件实时负载", -1)),
-                            createBaseVNode("div", _hoisted_22$3, [
-                                createBaseVNode("div", _hoisted_23$3, [
+                            createBaseVNode("div", _hoisted_21$3, [
+                                createBaseVNode("div", _hoisted_22$3, [
                                     _cache[14] || (_cache[14] = createBaseVNode("span", null, "显卡型号", -1)),
                                     createBaseVNode("b", null, toDisplayString(unref(ui).gpu?.name || "NVIDIA RTX 渲染节点"), 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_24$3, [
+                                createBaseVNode("div", _hoisted_23$3, [
                                     _cache[15] || (_cache[15] = createBaseVNode("span", null, "核心利用率 / 温度", -1)),
-                                    createBaseVNode("b", _hoisted_25$3, [
+                                    createBaseVNode("b", _hoisted_24$3, [
                                         createTextVNode(toDisplayString(unref(ui).gpu ? `${unref(ui).gpu.utilization}%` : "—") + " ", 1),
                                         (unref(ui).gpu?.temp)
                                             ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
@@ -12522,18 +12507,18 @@ const _sfc_main$4 = defineComponent({
                                             : createCommentVNode("v-if", true)
                                     ])
                                 ]),
-                                createBaseVNode("div", _hoisted_26$3, [
+                                createBaseVNode("div", _hoisted_25$3, [
                                     _cache[16] || (_cache[16] = createBaseVNode("span", null, "显存占用", -1)),
-                                    createBaseVNode("b", _hoisted_27$3, toDisplayString(unref(ui).gpu ? `${(unref(ui).gpu.used_mb / 1024).toFixed(2)} / ${(unref(ui).gpu.total_mb / 1024).toFixed(1)} GB` : "—"), 1)
+                                    createBaseVNode("b", _hoisted_26$3, toDisplayString(unref(ui).gpu ? `${(unref(ui).gpu.used_mb / 1024).toFixed(2)} / ${(unref(ui).gpu.total_mb / 1024).toFixed(1)} GB` : "—"), 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_28$3, [
+                                createBaseVNode("div", _hoisted_27$3, [
                                     _cache[17] || (_cache[17] = createBaseVNode("span", null, "系统可用内存", -1)),
-                                    createBaseVNode("b", _hoisted_29$3, toDisplayString(unref(ui).mem?.total_mb ? `${((unref(ui).mem.avail_mb || 0) / 1024).toFixed(1)} / ${(unref(ui).mem.total_mb / 1024).toFixed(0)} GB` : "正常"), 1)
+                                    createBaseVNode("b", _hoisted_28$3, toDisplayString(unref(ui).mem?.total_mb ? `${((unref(ui).mem.avail_mb || 0) / 1024).toFixed(1)} / ${(unref(ui).mem.total_mb / 1024).toFixed(0)} GB` : "正常"), 1)
                                 ])
                             ])
                         ]),
-                        createBaseVNode("section", _hoisted_30$3, [
-                            createBaseVNode("div", _hoisted_31$2, [
+                        createBaseVNode("section", _hoisted_29$3, [
+                            createBaseVNode("div", _hoisted_30$3, [
                                 createBaseVNode("h2", null, "当前队列 (" + toDisplayString(unref(tasksStore).activeCount) + ")", 1),
                                 createBaseVNode("button", {
                                     type: "button",
@@ -12542,23 +12527,23 @@ const _sfc_main$4 = defineComponent({
                                 }, "刷新队列")
                             ]),
                             (!unref(tasksStore).activeQueue.length)
-                                ? (openBlock(), createElementBlock("div", _hoisted_32$2, " 当前 GPU 空闲，无运行中或排队任务，可随时提交新仿真。 "))
-                                : (openBlock(), createElementBlock("div", _hoisted_33$2, [
+                                ? (openBlock(), createElementBlock("div", _hoisted_31$2, " 当前 GPU 空闲，无运行中或排队任务，可随时提交新仿真。 "))
+                                : (openBlock(), createElementBlock("div", _hoisted_32$2, [
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(unref(tasksStore).activeQueue, (qt, idx) => {
                                         return (openBlock(), createElementBlock("div", {
                                             key: qt.job,
                                             class: "obj-target-item",
                                             onClick: _cache[5] || (_cache[5] = ($event) => { unref(ui).queueDrawerOpen = false; unref(router).push('/tasks'); })
                                         }, [
-                                            createBaseVNode("div", _hoisted_34$2, [
-                                                createBaseVNode("div", _hoisted_35$2, [
-                                                    createBaseVNode("span", _hoisted_36$2, toDisplayString(String(idx + 1).padStart(2, "0")), 1),
+                                            createBaseVNode("div", _hoisted_33$2, [
+                                                createBaseVNode("div", _hoisted_34$2, [
+                                                    createBaseVNode("span", _hoisted_35$2, toDisplayString(String(idx + 1).padStart(2, "0")), 1),
                                                     createBaseVNode("span", {
                                                         class: normalizeClass(["badge", qt.module.toLowerCase()])
                                                     }, toDisplayString(qt.module), 3),
-                                                    createBaseVNode("strong", _hoisted_37$2, toDisplayString(qt.displayName), 1)
+                                                    createBaseVNode("strong", _hoisted_36$2, toDisplayString(qt.displayName), 1)
                                                 ]),
-                                                createBaseVNode("div", _hoisted_38$2, toDisplayString(qt.job) + " · " + toDisplayString(qt.done) + "/" + toDisplayString(qt.frames || "—") + " · " + toDisplayString(estimateEta(qt)), 1)
+                                                createBaseVNode("div", _hoisted_37$2, toDisplayString(qt.job) + " · " + toDisplayString(qt.done) + "/" + toDisplayString(qt.frames || "—") + " · " + toDisplayString(estimateEta(qt)), 1)
                                             ]),
                                             createBaseVNode("span", {
                                                 class: normalizeClass(["badge", qt.state])
@@ -14584,6 +14569,7 @@ const _sfc_main$1 = defineComponent({
                 else if (moduleName.value === "obj") {
                     const payload = {
                         module: "obj",
+                        clip_uid: String(route.query.clip_uid || "") || undefined,
                         path: path.value.trim(),
                         country: country.value.trim().toUpperCase() || "CN",
                         opacity_strength: Number(objOpacity.value) || 1.5,
@@ -14628,6 +14614,7 @@ const _sfc_main$1 = defineComponent({
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
                             module: "gnd",
+                            clip_uid: String(route.query.clip_uid || "") || undefined,
                             path: path.value.trim(),
                             country: country.value.trim().toUpperCase() || "CN",
                             marking_mode: gndMarkingMode.value,
@@ -16754,6 +16741,32 @@ const _sfc_main = defineComponent({
             return (openBlock(), createElementBlock("div", _hoisted_1, [
                 createBaseVNode("div", _hoisted_2, [
                     _cache[31] || (_cache[31] = createBaseVNode("h1", null, "任务中心", -1)),
+                    (openBlock(true), createElementBlock(Fragment, null, renderList(unref(store).deliveryJobs.filter(j => j.state !== 'done'), (j) => {
+                        return (openBlock(), createBlock(_component_router_link, {
+                            key: j.id,
+                            class: "btn secondary",
+                            title: j.error,
+                            to: { path: '/warehouse', query: { tab: 'datasets' } }
+                        }, {
+                            default: withCtx(() => [
+                                createTextVNode(" 交付" + toDisplayString(j.state === 'running' ? '处理中' : j.state === 'failed' ? '失败' : '排队中') + " " + toDisplayString(j.results.length) + "/" + toDisplayString(j.items.length), 1)
+                            ]),
+                            _: 2
+                        }, 1032, ["title"]));
+                    }), 128)),
+                    (openBlock(true), createElementBlock(Fragment, null, renderList(unref(store).intakeJobs.filter(j => j.state !== 'done'), (j) => {
+                        return (openBlock(), createBlock(_component_router_link, {
+                            key: j.id,
+                            class: "btn secondary",
+                            title: j.error,
+                            to: { path: '/warehouse', query: { tab: 'clips', intake: '1' } }
+                        }, {
+                            default: withCtx(() => [
+                                createTextVNode(toDisplayString(j.project) + " · 入库" + toDisplayString(j.state === 'running' ? '处理中' : j.state === 'failed' ? '失败' : '排队中'), 1)
+                            ]),
+                            _: 2
+                        }, 1032, ["title"]));
+                    }), 128)),
                     (openBlock(true), createElementBlock(Fragment, null, renderList(unref(store).clipJobs, (j) => {
                         return (openBlock(), createBlock(_component_router_link, {
                             key: j.project + j.state,
@@ -17564,11 +17577,11 @@ const _sfc_main = defineComponent({
 var router = createRouter({
     history: createWebHistory("/v2/"),
     routes: [
-        { path: "/", redirect: "/workbench" },
+        { path: "/", redirect: "/warehouse" },
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-z8fFYZ9W.js'),
+            component: () => import('./DataCleaningView-x8oLkIKk.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
@@ -17580,36 +17593,36 @@ var router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-D8pbp-5t.js'),
+            component: () => import('./WarehouseView-F_3FdZVt.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-Rrb_ac_P.js'),
+            component: () => import('./AssetLibraryView-m3ww9-hq.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-DCSgOnmI.js'),
+            component: () => import('./AssetStudioView-BhZ-85eh.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-BP-OguQJ.js'),
+            component: () => import('./SystemSettingsView-Bo2kGMpT.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BoC8pZw2.js'),
+            component: () => import('./ResultView-BjAIwB22.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-D0TQoNnH.js'),
+            component: () => import('./QualityReportView-BkkBp0K2.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { openBlock as A, _sfc_main$8 as B, normalizeClass as C, normalizeStyle as D, useAssetsStore as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, vShow as J, withKeys as K, buildDefaultTaskName as L, nextTick as M, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, createTextVNode as h, withDirectives as i, renderList as j, createStaticVNode as k, vModelText as l, vModelCheckbox as m, createBlock as n, onMounted as o, withCtx as p, withModifiers as q, ref as r, useRouter as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useRoute as x, computed as y, resolveComponent as z };
+export { openBlock as A, _sfc_main$8 as B, normalizeClass as C, normalizeStyle as D, useAssetsStore as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, vShow as J, resolveDynamicComponent as K, withKeys as L, nextTick as M, buildDefaultTaskName as N, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, createTextVNode as h, withDirectives as i, renderList as j, createStaticVNode as k, vModelText as l, vModelCheckbox as m, createBlock as n, onMounted as o, withCtx as p, withModifiers as q, ref as r, useRouter as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useRoute as x, computed as y, resolveComponent as z };

@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.4.2",
+    "platform": "2.4.3",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1214,6 +1214,12 @@
       "component": "platform",
       "version": "2.4.2",
       "summary": "将数据仓库「真实数据分布」的项目/区域筛选与「仿真数据分布」的国家筛选统一改为简洁下拉选择框（select），界面更清爽规整"
+    },
+    {
+      "date": "2026-12-19T11:55:00+08:00",
+      "component": "platform",
+      "version": "2.4.3",
+      "summary": "Clip 播放器新增实时检测框（SVG BBox + 类别 + 置信度）叠加渲染与「显示检测框」开关，新增后端 /api/clip-flow/boxes 接口从 mining.db 按帧读取真实检测框，并在播放器下方展示当前帧检出目标清单"
     }
   ]
 }

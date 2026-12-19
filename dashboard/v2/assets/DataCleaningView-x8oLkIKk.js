@@ -1,5 +1,5 @@
-import { d as defineComponent, u as useUiStore, r as ref, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, t as toDisplayString, f as unref, g as createVNode, h as createTextVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, k as createStaticVNode, l as vModelText, m as vModelCheckbox, n as createBlock, p as withCtx, _ as _sfc_main$2, q as withModifiers, s as useRouter, x as useRoute, y as computed, z as resolveComponent, A as openBlock, B as _sfc_main$3, C as normalizeClass, D as normalizeStyle } from './index-DxmiFacx.js';
-import { _ as _sfc_main$1 } from './ClipFlow-DzRdEFeF.js';
+import { d as defineComponent, u as useUiStore, r as ref, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, t as toDisplayString, f as unref, g as createVNode, h as createTextVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, k as createStaticVNode, l as vModelText, m as vModelCheckbox, n as createBlock, p as withCtx, _ as _sfc_main$2, q as withModifiers, s as useRouter, x as useRoute, y as computed, z as resolveComponent, A as openBlock, B as _sfc_main$3, C as normalizeClass, D as normalizeStyle } from './index-DmRRVU8h.js';
+import { _ as _sfc_main$1 } from './ClipFlow-BPo1LJtM.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -506,19 +506,6 @@ const _sfc_main = defineComponent({
             }
             submitting.value = true;
             try {
-                if (isCustomDir) {
-                    try {
-                        const pn = rawDir.value.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "RAW";
-                        const rr = await fetch("/api/raw/register_project", {
-                            method: "POST", headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ path: rawDir.value.trim(), project: pn }),
-                        });
-                        const rd = await rr.json();
-                        if (rd.ok)
-                            ui.toast(`原始数据正在后台登记并同步到 Clip 分布（${rd.project}），同步完成后刷新查看并手动批量判定`, "success");
-                    }
-                    catch { }
-                }
                 const url = isCustomDir ? "/api/mining/analyze_dir" : "/api/mining/clean";
                 const body = isCustomDir
                     ? {
@@ -683,6 +670,18 @@ const _sfc_main = defineComponent({
                     await openPoolConfirm(pool);
                 else
                     ui.toast("未找到该清洗池，可能已被删除", "warn");
+            }
+            if (route.query.selection === "warehouse") {
+                try {
+                    const selection = JSON.parse(sessionStorage.getItem("warehouse-clip-selection") || "null");
+                    if (selection?.project && Array.isArray(selection.ids) && selection.ids.length) {
+                        useClips(selection.project, selection.ids);
+                        sessionStorage.removeItem("warehouse-clip-selection");
+                    }
+                }
+                catch (e) {
+                    ui.toast("选段读取失败，请返回仓库重新选择", "warn");
+                }
             }
             const qProj = String(route.query.project || "");
             if (qProj) {

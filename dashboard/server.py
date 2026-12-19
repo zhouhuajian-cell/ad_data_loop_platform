@@ -1384,7 +1384,7 @@ _QUOTA_TEMPLATE_DIR = "/data/avsynth/state/quota_templates"
 _TASK_CREATE_PATHS = {
     "/api/tsr/walk", "/api/tsr/prescreen", "/api/tsr/render_selected",
     "/api/tsr/detect", "/api/tsr/render", "/api/tsr/batch", "/api/tsr/replace",
-    "/api/tsr/quota_start", "/api/delivery/export_package",
+    "/api/tsr/quota_start", "/api/delivery/export_package", "/api/clip-flow/delivery",
     "/api/taskclip/batch-start", "/api/taskclip/start",
     "/api/gnd/render", "/api/gnd/run", "/api/obj/dispatch", "/api/obj/place",
     "/api/real/place", "/api/real/dispatch", "/api/hybrid/submit", "/api/run",
@@ -1743,9 +1743,13 @@ class H(BaseHTTPRequestHandler):
                 try:
                     import clip_flow
                     clip_jobs=clip_flow.queue_summary()
+                    intake_jobs=clip_flow.intake_jobs()
+                    delivery_jobs=clip_flow.delivery_jobs()
                 except Exception:
                     clip_jobs=[]
-                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs,
+                    intake_jobs=[]
+                    delivery_jobs=[]
+                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs, 'intake_jobs':intake_jobs,'delivery_jobs':delivery_jobs,
                                         'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load()})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
@@ -2019,9 +2023,15 @@ class H(BaseHTTPRequestHandler):
                                     pass
                         if not meta:
                             continue
+                        ad = os.path.join(dp, "annotations")
+                        if not os.path.isdir(ad):
+                            continue
+                        actual_frames = sum(1 for name in os.listdir(ad) if name.endswith(".json"))
+                        if not actual_frames:
+                            continue
                         cc = str(meta.get("country") or "").strip().upper() or "未知"
                         mod = str(meta.get("module") or "TSR").strip().upper()
-                        fr = int(meta.get("frames") or 0)
+                        fr = actual_frames
                         tg = int(meta.get("targets_actual") or meta.get("targets") or 0)
                         pl = int(meta.get("targets_planned") or 0)
                         gp = int(meta.get("quota_gap") or 0)
@@ -2057,6 +2067,43 @@ class H(BaseHTTPRequestHandler):
                                 cat = _tsr_cat(cname)
                                 cat_map[cat] = cat_map.get(cat, 0) + cval
 
+                native_seen = set()
+                for root in ("/data/render_hybrid", "/data/render"):
+                    if not os.path.isdir(root):
+                        continue
+                    for name in sorted(os.listdir(root)):
+                        mod = "OBJ" if name.startswith(("objtask_", "obj3d_", "obj_")) else "GND" if name.startswith(("gndtask_", "manual_gnd_", "gnd_")) else ""
+                        if not mod:
+                            continue
+                        dp = os.path.join(root, name)
+                        ad = os.path.join(dp, "annotations")
+                        real = os.path.realpath(dp)
+                        if real in native_seen or not os.path.isdir(ad):
+                            continue
+                        native_seen.add(real)
+                        meta = {}
+                        for filename in ("summary.json","task.json","config.json"):
+                            try:
+                                with open(os.path.join(dp,filename),encoding="utf-8") as f:
+                                    meta = json.load(f)
+                                if meta:
+                                    break
+                            except (OSError,ValueError):
+                                continue
+                        fr = sum(1 for x in os.listdir(ad) if x.endswith(".json"))
+                        if not fr:
+                            continue
+                        cc = str(meta.get("country") or "未知").upper()
+                        c_entry = country_map.setdefault(cc, {"name": cc, "jobs": 0, "frames": 0, "targets": 0})
+                        c_entry["jobs"] += 1
+                        c_entry["frames"] += fr
+                        if want_country and want_country != cc:
+                            continue
+                        total_jobs += 1
+                        total_frames += fr
+                        entry = module_map.setdefault(mod, {"name": mod, "jobs": 0, "frames": 0, "targets": 0})
+                        entry["jobs"] += 1
+                        entry["frames"] += fr
                 countries_list = sorted(country_map.values(), key=lambda x: (-x["targets"], -x["frames"]))
                 modules_list = sorted(module_map.values(), key=lambda x: (-x["jobs"], -x["frames"]))
                 tsr_classes = [{"name": k, "count": v} for k, v in sorted(class_map.items(), key=lambda kv: -kv[1])]
@@ -2082,8 +2129,21 @@ class H(BaseHTTPRequestHandler):
             # page. Read-only; actual export still uses the existing routes.
             try:
                 items = []
-                for name in os.listdir(TSR_OUT_DIR):
-                    dp = os.path.join(TSR_OUT_DIR, name)
+                seen = set()
+                roots = [(TSR_OUT_DIR, "TSR"), ("/data/render_hybrid", ""), ("/data/render", "")]
+                directories = []
+                for root, default_module in roots:
+                    if not os.path.isdir(root):
+                        continue
+                    for name in os.listdir(root):
+                        dp = os.path.join(root, name)
+                        if not os.path.isdir(dp):
+                            continue
+                        module = default_module or ("OBJ" if name.startswith(("objtask_", "obj3d_", "obj_")) else "GND" if name.startswith(("gndtask_", "manual_gnd_", "gnd_")) else "")
+                        if module and os.path.realpath(dp) not in seen:
+                            seen.add(os.path.realpath(dp))
+                            directories.append((name, dp, module))
+                for name, dp, module in directories:
                     ad = os.path.join(dp, "annotations")
                     if not os.path.isdir(ad):
                         continue
@@ -2123,12 +2183,14 @@ class H(BaseHTTPRequestHandler):
                         quality = "unchecked"
                     elif sm.get("training_eligible") is False:
                         quality = "pending_review"
-                    elif float(qc) >= 0.90:
+                    elif float(qc) >= 0.90 and sm.get("training_eligible") is True and ann == "complete" and rc["issue"] == 0:
                         quality = "passed"
+                    elif float(qc) >= 0.90:
+                        quality = "pending_review"
                     else:
                         quality = "failed"
                     items.append({
-                        "job": job, "dir": dp, "frames": frames, "n": n,
+                        "job": job, "module": module, "dir": dp, "frames": n, "n": n,
                         "targets": sm.get("targets"),
                         "dataset": sm.get("dataset") or "",
                         "version": sm.get("version") or sm.get("renderer") or "",
@@ -2143,6 +2205,20 @@ class H(BaseHTTPRequestHandler):
                         "created": sm.get("created") or os.path.getmtime(dp),
                     })
                 items.sort(key=lambda x: x.get("created") or 0, reverse=True)
+                if "page" in q:
+                    module = (q.get("module") or ["ALL"])[0].upper()
+                    country = (q.get("country") or [""])[0]
+                    quality = (q.get("quality") or [""])[0]
+                    query = (q.get("q") or [""])[0].strip().lower()[:120]
+                    countries = sorted({x["country"] for x in items if x.get("country")})
+                    items = [x for x in items if (module == "ALL" or x["module"] == module)
+                             and (not country or x["country"] == country)
+                             and (not quality or x["quality_status"] == quality)
+                             and (not query or query in (str(x["job"])+" "+str(x["dataset"])+" "+str(x["country"])).lower())]
+                    total = len(items)
+                    size = 30
+                    page = max(1, min(int((q.get("page") or ["1"])[0]), max(1,(total+size-1)//size)))
+                    return self._send(200, {"ok":True,"datasets":items[(page-1)*size:page*size],"total":total,"page":page,"size":size,"countries":countries})
                 return self._send(200, {"ok": True, "datasets": items})
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
@@ -2329,6 +2405,37 @@ class H(BaseHTTPRequestHandler):
                 country = m.group(1) if m else ""
                 return self._send(200, {"ok": True, "path": rp, "images": images,
                                         "country": country, "dir_name": os.path.basename(rp)})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/clip-flow/delivery":
+            try:
+                import clip_flow
+                return self._send(200,{"ok":True,"jobs":clip_flow.delivery_jobs()})
+            except Exception as exc:
+                return self._send(500,{"ok":False,"error":str(exc)[:300]})
+        if u.path == "/api/clip-flow/intake":
+            try:
+                import clip_flow
+                return self._send(200,{"ok":True,"jobs":clip_flow.intake_jobs()})
+            except Exception as exc:
+                return self._send(500,{"ok":False,"error":str(exc)[:300]})
+        if u.path == "/api/clip-flow/sensor":
+            try:
+                from clip_task_api import resolve_indexed_sensor_clip
+                module = (q.get("module") or [""])[0]
+                if module not in ("obj", "gnd"):
+                    raise ValueError("仅支持 OBJ/GND")
+                return self._send(200, resolve_indexed_sensor_clip((q.get("id") or [""])[0], module))
+            except Exception as exc:
+                return self._send(400, {"ok": False, "error": str(exc)[:300]})
+        if u.path == "/api/clip-flow/boxes":
+            try:
+                import clip_flow
+                qs = parse_qs(u.query)
+                cid = (qs.get("id", [""])[0] or "").strip()
+                if not cid:
+                    return self._send(400, {"ok": False, "error": "missing id"})
+                return self._send(200, clip_flow.frame_boxes(cid))
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path in ("/api/clip-flow", "/api/clip-flow/frame"):
@@ -2958,7 +3065,7 @@ class H(BaseHTTPRequestHandler):
                 results = []
 
                 def _job_dir(job):
-                    for root in ("/data/render_hybrid", "/data/render/tsr_v3_10"):
+                    for root in ("/data/render_hybrid", "/data/render/tsr_v3_10", "/data/render"):
                         for name in (job, "walk_" + job):
                             p = os.path.join(root, name)
                             if os.path.isdir(p):
@@ -2968,17 +3075,17 @@ class H(BaseHTTPRequestHandler):
                 # MOD-AUTO: 按任务号自动判定模块，避免用错导出器
                 def _eff_modules_any(job):
                     j = (job or '').lower()
-                    if j.startswith('objtask_'):
+                    if j.startswith(('objtask_','obj_','obj3d_')):
                         return ['obj']
-                    if j.startswith('gndtask_'):
+                    if j.startswith(('gndtask_','manual_gnd_','gnd_')):
                         return ['gnd']
                     return ['tsr']
 
                 def _eff_modules(job):
                     j = (job or '').lower()
-                    if j.startswith('objtask_'):
+                    if j.startswith(('objtask_','obj_','obj3d_')):
                         want = 'obj'
-                    elif j.startswith('gndtask_'):
+                    elif j.startswith(('gndtask_','manual_gnd_','gnd_')):
                         want = 'gnd'
                     else:
                         want = 'tsr'
@@ -3003,13 +3110,16 @@ class H(BaseHTTPRequestHandler):
                     try:
                         taskfile=os.path.join(jd,'task.json')
                         module=json.load(open(taskfile,encoding='utf-8')).get('module') if os.path.isfile(taskfile) else None
-                        module=module or ('obj' if job.startswith(('objtask_','obj_')) else 'gnd' if job.startswith('gndtask_') else 'tsr')
+                        module=module or ('obj' if job.startswith(('objtask_','obj_','obj3d_')) else 'gnd' if job.startswith(('gndtask_','manual_gnd_','gnd_')) else 'tsr')
                         command=[ALGO_PYTHON,os.path.join(TOOLS_DIR,'delivery_export.py'),
                                  '--module',module,'--job-dir',jd,'--out',out_root]
                         proc=_sp5.run(command,capture_output=True,text=True,timeout=1800,env=env)
                         lines=(proc.stdout or '').splitlines()
                         result=json.loads(lines[-1]) if lines else {'ok':False,'error':(proc.stderr or '导出器没有返回结果')[-1200:]}
                         result.setdefault('job',job);result.setdefault('module',module)
+                        if result.get('ok'):
+                            import clip_flow
+                            clip_flow.record_delivery(result, job)
                         results.append(result)
                     except Exception as exc:
                         results.append({'ok':False,'job':job,'error':str(exc)[:1000]})
@@ -7186,7 +7296,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     if os.path.basename(out_base) == job:
                         out_base = os.path.dirname(out_base)
                     cmd = [ALGO_PYTHON, os.path.join(TOOLS_DIR, "delivery_export.py"),
-                           "--module", _mod, "--job-dir", src, "--out", out_base]
+                           "--module", _mod, "--job-dir", src, "--out", out_base, "--mode", "formal" if mode == "formal" else "preview"]
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
                                           env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
                     lines = (proc.stdout or "").splitlines()
@@ -7197,6 +7307,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     if not xres.get("ok"):
                         return self._send(400, {"ok": False, "error": xres.get("error") or "标准格式导出失败",
                                                 "detail": xres.get("failures") or []})
+                    if mode == "formal" and xres.get("training_eligible") is not True:
+                        return self._send(400, {"ok": False, "error":"逐帧训练资格未通过"})
+                    import clip_flow
+                    clip_flow.record_delivery(xres, job)
                     rec = {"job": job, "mode": mode, "out": xres.get("out"), "file_count": xres.get("total") or xres.get("count") or 0,
                            "frames": xres.get("count") or 0, "target_path": target_display,
                            "format": "standard-image-xml-timestamp", "manifest": xres.get("manifest"),
@@ -7322,6 +7436,45 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
 
+        if u.path == "/api/clip-flow/delivery":
+            try:
+                import clip_flow
+                body = p or {}
+                target=normalize_net_path(str(body.get("path") or "").strip())
+                if not target or not _delivery_root_ok(os.path.realpath(target)):
+                    raise ValueError("交付路径需在 /data 或已挂载网盘 /mnt 下")
+                jobs=body.get("jobs")
+                if not isinstance(jobs,list) or not jobs or len(jobs)>100:
+                    raise ValueError("请选择 1 至 100 个数据集")
+                items=[]
+                for job in dict.fromkeys(jobs):
+                    if not isinstance(job,str) or not re.fullmatch(r"[A-Za-z0-9_.-]+",job) or ".." in job:
+                        raise ValueError("任务 ID 无效")
+                    folders=[os.path.join(root,name) for root in ("/data/render_hybrid",TSR_OUT_DIR,"/data/render")
+                             for name in (job,"walk_"+job)]
+                    path=next((d for d in folders if os.path.isdir(os.path.join(d,"annotations"))),None)
+                    if not path:raise ValueError("任务产出不存在："+job)
+                    m="obj" if job.startswith(("objtask_","obj3d_","obj_")) else "gnd" if job.startswith(("gndtask_","manual_gnd_","gnd_")) else "tsr"
+                    items.append(dict(job=job,module=m,dir=path))
+                return self._send(200,clip_flow.enqueue_delivery(target,str(body.get("mode") or "preview"),items))
+            except Exception as exc:
+                return self._send(400,{"ok":False,"error":str(exc)[:300]})
+        if u.path == "/api/clip-flow/register_sensor":
+            try:
+                from clip_task_api import inspect
+                import clip_flow
+                body = p or {}
+                module = str(body.get("module") or "")
+                if module not in ("obj", "gnd"):
+                    raise ValueError("请选择 OBJ 或 GND")
+                info = inspect(body.get("path"), module)
+                camera = os.path.join(info["path"], info["camera"])
+                frames = sorted(os.path.join(camera, name) for name in os.listdir(camera)
+                                if name.lower().endswith((".jpg", ".png")))
+                return self._send(200, clip_flow.register_sensor_clip(
+                    body.get("project") or "原始多传感器片段", info["path"], frames))
+            except Exception as exc:
+                return self._send(400, {"ok":False,"error":str(exc)[:300]})
         if u.path == "/api/clip-flow":
             try:
                 import clip_flow
@@ -7542,58 +7695,12 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
 
         if u.path == "/api/raw/register_project":
             try:
-                import re as _re
+                import clip_flow
                 body = p or {}
-                raw = normalize_net_path(str(body.get("path") or "").strip())
-                real = os.path.realpath(raw) if raw else ""
-                if not (real == "/mnt" or real.startswith("/mnt/") or real == "/data" or real.startswith("/data/")):
-                    return self._send(400, {"ok": False, "error": "仅支持 /mnt 或 /data 下的原始数据目录"})
-                if not os.path.isdir(real):
-                    return self._send(400, {"ok": False, "error": "原始数据目录不存在"})
-                project = str(body.get("project") or os.path.basename(real.rstrip("/")) or "RAW").strip()
-                safe = _re.sub(r"[^A-Za-z0-9_\-\u4e00-\u9fff]", "_", project)[:80] or "RAW"
-                store = os.path.join("/opt/ad_mining/index_store", safe)
-                os.makedirs(store, exist_ok=True)
-                status_dir = "/data/avsynth/state/raw_registry"
-                os.makedirs(status_dir, exist_ok=True)
-                status_path = os.path.join(status_dir, safe + ".json")
-                json.dump({"project": safe, "state": "syncing", "root": real, "updated": time.time()},
-                          open(status_path, "w", encoding="utf-8"), ensure_ascii=False)
-
-                def _register_bg():
-                    try:
-                        # Reuse the mature ad_mining import pipeline directly:
-                        # raw scan -> 入库/切片 -> 连续帧 Clip 构建 -> 自动判定/标签.
-                        code = ("import os,sys; sys.path.insert(0,'/opt/ad_mining'); "
-                                "os.chdir('/opt/ad_mining'); "
-                                "from app import background_full_pipeline_worker; "
-                                "background_full_pipeline_worker(sys.argv[1], sys.argv[2])")
-                        reg = subprocess.run([ALGO_PYTHON, "-c", code, safe, real],
-                                             capture_output=True, text=True, timeout=7200,
-                                             env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
-                        if reg.returncode != 0:
-                            raise RuntimeError((reg.stderr or reg.stdout or "ad_mining 导入失败")[-500:])
-                        import clip_flow
-                        clip_flow.sync()
-                        with clip_flow.db() as _cc:
-                            _n = _cc.execute("SELECT count(*) FROM clips WHERE project=? AND active=1", (safe,)).fetchone()[0]
-                        json.dump({"project": safe, "state": "pending", "root": real,
-                                   "clips": int(_n), "windowing": "ad_mining.full_pipeline", "zero_copy": True,
-                                   "updated": time.time()}, open(status_path, "w", encoding="utf-8"), ensure_ascii=False)
-                    except Exception as exc:
-                        try:
-                            json.dump({"project": safe, "state": "failed", "root": real,
-                                       "error": str(exc)[:400], "updated": time.time()},
-                                      open(status_path, "w", encoding="utf-8"), ensure_ascii=False)
-                        except Exception:
-                            pass
-
-                import threading
-                threading.Thread(target=_register_bg, daemon=True).start()
-                return self._send(200, {"ok": True, "project": safe, "state": "syncing",
-                                        "zero_copy": True, "message": "后台登记与同步中，完成后在 Clip 分布中确认并批量判定"})
+                root = normalize_net_path(str(body.get("path") or "").strip())
+                return self._send(200,clip_flow.intake_enqueue(body.get("project"),root))
             except Exception as exc:
-                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+                return self._send(400,{"ok":False,"error":str(exc)[:300]})
 
         if u.path == "/api/tsr/walk":
             try:

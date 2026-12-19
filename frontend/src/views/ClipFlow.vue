@@ -1,0 +1,300 @@
+<script setup lang="ts">
+import {ref, computed, onMounted, onUnmounted} from "vue";
+const emit = defineEmits(["pool","project"]);
+const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",APPROVED:"人工通过",AUTO_PASS:"自动通过",REJECTED:"已驳回",failed:"判定失败",running:"判定中",queued:"排队中",qc_passed:"质检通过",rendered:"已渲染",no_output:"未产出",unverified:"待核验",done:"已完成"};
+const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
+import {useRoute,useRouter} from "vue-router";
+const route=useRoute();
+const router=useRouter();
+const job=ref(String(route.query.job||""));
+const project=ref(String(route.query.project||"")), dim=ref(String(route.query.dim||"time")), val=ref(String(route.query.val||"")), status=ref(""), q=ref("");
+const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
+const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
+const playing=ref(false), playSpeed=ref(6), buffering=ref(false), bufferDone=ref(0), playMode=ref(false);
+const showBoxes=ref(true), clipBoxes=ref<Record<string,any>>({});
+const currentFrameMeta=computed(()=>clipBoxes.value[String(frame.value)]||{width:0,height:0,boxes:[]});
+const currentFrameBoxes=computed(()=>currentFrameMeta.value.boxes||[]);
+const currentFrameSummary=computed(()=>{
+  const m:Record<string,number>={};
+  for(const b of currentFrameBoxes.value){const k=String(b.label||"obj");m[k]=(m[k]||0)+1;}
+  return Object.entries(m).sort((a,b)=>b[1]-a[1]);
+});
+function boxColor(lbl:string){
+  const l=String(lbl||"").toLowerCase();
+  if(l.includes("sign")||l.includes("tsr")||l.includes("标")) return "#f59e0b";
+  if(l.includes("light")||l.includes("灯")) return "#ef4444";
+  if(l.includes("person")||l.includes("ped")||l.includes("人")) return "#ec4899";
+  if(l.includes("car")||l.includes("truck")||l.includes("bus")||l.includes("车")) return "#38bdf8";
+  return "#22c55e";
+}
+let playTimer=0;
+let playToken=0;
+const ids=computed(()=>Object.keys(selected.value));
+const ready=computed(()=>ids.value.length>0 && Object.values(selected.value).every(x=>["AUTO_PASS","APPROVED"].includes(x.status)));
+let controller: AbortController|undefined, record: AbortController|undefined;
+let timer=0, debounce=0;
+function image(id:string,i=-1,play=false) { return "/api/clip-flow/frame?id="+id+"&frame="+i+(play?"&play=1":""); }
+async function load(n=1) {
+  controller?.abort();
+  const current=controller=new AbortController();
+  void loadIntake();
+  loading.value=true;
+  window.clearTimeout(timer);
+  try {
+    const query=new URLSearchParams({job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),page:String(n)});
+    const r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
+    const x=await r.json();
+    if(current.signal.aborted)return;
+    if(!x.ok) throw new Error(x.error);
+    data.value=x; project.value=x.project; emit("project",x.project); page.value=x.page; error.value="";
+    if(x.syncing||x.jobs.running||x.jobs.queued||intakeJobs.value.some(j=>["queued","running"].includes(j.state))) timer=window.setTimeout(()=>load(page.value),3500);
+  }catch(e:any){if(!current.signal.aborted)error.value=e.message;}
+  finally{if(!current.signal.aborted) loading.value=false;}
+}
+const intakeOpen=ref(route.query.intake==="1"), intakePath=ref(""), intakeProject=ref(""), intakeJobs=ref<any[]>([]);
+const registerOpen=ref(false), nativePath=ref(""), nativeModule=ref("gnd"), nativeProject=ref("原始多传感器片段");
+async function loadIntake(){
+  try{const d=await (await fetch("/api/clip-flow/intake")).json();if(d.ok)intakeJobs.value=d.jobs;}
+  catch{}
+}
+async function submitIntake(){
+  if(!intakePath.value.trim()||!intakeProject.value.trim()||busy.value)return;
+  busy.value=true;
+  try{
+    const d=await (await fetch("/api/raw/register_project",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({path:intakePath.value.trim(),project:intakeProject.value.trim()})})).json();
+    if(!d.ok)throw new Error(d.error);
+    intakePath.value="";await loadIntake();
+  }catch(e:any){error.value=e.message;}finally{busy.value=false;}
+}
+async function registerSensor() {
+  if (!nativePath.value.trim() || busy.value) return;
+  busy.value=true;
+  try {
+    const r=await fetch("/api/clip-flow/register_sensor",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({path:nativePath.value.trim(),module:nativeModule.value,project:nativeProject.value.trim()})});
+    const d=await r.json();
+    if(!d.ok) throw new Error(d.error);
+    registerOpen.value=false;project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
+    await load();await inspect({id:d.id,n:d.frames,tags:{},name:"原始片段"});
+  }catch(e:any){error.value=e.message;}finally{busy.value=false;}
+}
+async function sensor(module: string) {
+  if (!detail.value?.id || busy.value) return;
+  busy.value = true;
+  try {
+    const result = await (await fetch("/api/clip-flow/sensor?" + new URLSearchParams({id:detail.value.id,module}))).json();
+    if (!result.ok) throw new Error(result.error);
+    router.push({path:"/workbench",query:{module,source:result.path,clip_uid:detail.value.id}});
+  } catch (e:any) { error.value=e.message; close(); }
+  finally { busy.value=false; }
+}
+function search(){window.clearTimeout(debounce); debounce=window.setTimeout(()=>load(),300);}
+function reset(){job.value="";selected.value={};val.value="";status.value="";q.value="";data.value=null;load();}
+function pick(x:any){
+  if(selected.value[x.id])delete selected.value[x.id];
+  else if(ids.value.length<100)selected.value[x.id]=x;
+  else error.value="每批最多 100 段";
+}
+async function inspect(x:any,initial=0){
+  stopPlay();
+  playMode.value=false;
+  record?.abort();
+  const current=record=new AbortController();
+  note.value="";frame.value=initial;
+  detail.value={...x};
+  clipBoxes.value={};
+  try{
+    const [d, b] = await Promise.all([
+      fetch("/api/clip-flow?id="+x.id,{signal:current.signal}).then(r=>r.json()),
+      fetch("/api/clip-flow/boxes?id="+x.id,{signal:current.signal}).then(r=>r.json()).catch(()=>({ok:false,frames:{}})),
+    ]);
+    if(!d.ok)throw new Error(d.error);
+    if(!current.signal.aborted){
+      detail.value={...x,...d};
+      if(b?.ok && b.frames) clipBoxes.value=b.frames;
+    }
+  }catch(e:any){if(!current.signal.aborted){error.value=e.message;detail.value=null;}}
+}
+function stopPlay(){
+  playToken++;
+  playing.value=false;
+  buffering.value=false;
+  if(playTimer){window.clearInterval(playTimer);playTimer=0;}
+}
+async function togglePlay(){
+  if(!detail.value)return;
+  if(playing.value){stopPlay();return;}
+  const n=Math.max(1,Number(detail.value.n)||1);
+  if(n<=1)return;
+  if(frame.value>=n-1)frame.value=0;
+  const token=++playToken, id=detail.value.id;
+  playMode.value=true;
+  buffering.value=true;
+  bufferDone.value=0;
+  for(let i=0;i<n;i++){
+    if(token!==playToken)return;
+    try{const im=new Image();im.decoding="async";im.src=image(id,i,true);await im.decode();}catch{}
+    bufferDone.value=i+1;
+  }
+  if(token!==playToken)return;
+  buffering.value=false;
+  playing.value=true;
+  playTimer=window.setInterval(()=>{
+    if(!detail.value){stopPlay();return;}
+    const total=Math.max(1,Number(detail.value.n)||1);
+    frame.value=frame.value+1>=total?0:frame.value+1;
+  }, Math.max(60,Math.round(1000/playSpeed.value)));
+}
+function close(){stopPlay();playMode.value=false;record?.abort();detail.value=null;}
+async function act(action:string,keys:string[]){
+  if(busy.value)return;
+  busy.value=true;
+  try{
+    const d=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,ids:keys,note:note.value})})).json();
+    if(!d.ok)throw new Error(d.error);
+    close(); selected.value={};await load(page.value);
+  }catch(e:any){error.value=e.message;close();}
+  finally{busy.value=false;}
+}
+function escape(e:KeyboardEvent){if(e.key==="Escape")close();}
+onMounted(async()=>{
+  window.addEventListener("keydown",escape);
+  await load();
+  if(route.query.id){
+    const uid=String(route.query.id);
+    const index=Math.max(0,Number(route.query.frame)||0);
+    await inspect({id:uid,n:index+1,name:"来源片段",tags:{}},index);
+  }
+});
+onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);controller?.abort();record?.abort();window.clearTimeout(timer);window.clearTimeout(debounce);});
+</script>
+<template>
+<div class="flow">
+  <div class="panel">
+    <div class="bar">
+      <select v-model="project" aria-label="项目" @change="reset"><option v-for="p in data?.projects" :key="p.project" :value="p.project">{{p.project}}</option></select>
+      <select v-model="dim" aria-label="分布维度" @change="val='';load()"><option v-for="(label,k) in dims" :key="k" :value="k">{{label}}</option></select>
+      <select v-model="status" aria-label="判定状态" @change="load()"><option value="">全部状态</option><option v-for="(count,key) in data?.statuses" :key="key" :value="key">{{labels[key] || key}} · {{count}}</option></select>
+      <input v-model="q" placeholder="搜索视频路径或 Clip ID" @input="search" />
+      <button class="btn secondary" @click="intakeOpen=!intakeOpen">导入原始数据</button>
+      <button class="btn secondary" @click="registerOpen=!registerOpen">登记多传感器片段</button>
+      <button class="btn secondary" :disabled="busy||data?.syncing" title="每 15 分钟自动同步一次" @click="act('sync',[])">{{data?.syncing?'同步中…':'同步索引'}}</button>
+      <select v-if="job||Object.keys(data?.jobs||{}).length" v-model="job" @change="load()" aria-label="模型任务">
+        <option value="">全部判定任务</option>
+        <option v-for="state in ['queued','running','failed','done']" :key="state" :value="state">{{labels[state]||'已判定'}} {{data?.jobs?.[state]||0}}</option>
+      </select>
+    </div>
+    <div v-if="intakeOpen" style="display:grid;gap:8px">
+      <div class="bar"><input v-model="intakePath" style="flex:1" placeholder="原始视频或图片目录" />
+        <input v-model="intakeProject" placeholder="项目名称" /><button class="btn" :disabled="busy||!intakePath||!intakeProject" @click="submitIntake">入库与抽帧</button>
+        <button class="btn secondary" @click="loadIntake">刷新任务</button></div>
+      <div v-for="j in intakeJobs" :key="j.id" class="bar"><strong>{{j.project}}</strong><span>{{labels[j.state]||j.state}}</span><small>{{j.files||0}} 个源文件 · {{j.frames||0}} 帧</small><small :title="j.current">{{j.error}}</small></div>
+    </div>
+    <div v-if="registerOpen" class="bar" style="margin-top:10px">
+      <input v-model="nativePath" placeholder="原始片段完整目录" style="flex:1" />
+      <input v-model="nativeProject" placeholder="项目名称" />
+      <select v-model="nativeModule"><option value="gnd">GND</option><option value="obj">OBJ</option></select>
+      <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
+    </div>
+    <div v-if="data" class="facets">
+      <button :class="{chosen:!val}" @click="val='';load()">全项目分布</button>
+      <button v-for="f in data.facets" :key="f.val" :class="{chosen:val===f.val}" @click="val=val===f.val?'':f.val;load()">{{f.val}} <b>{{f.n.toLocaleString()}}</b></button>
+      <small v-if="!data.facets.length">当前维度尚无标签</small>
+    </div>
+    <small class="muted">全项目标签分布 · 同一片段可有多个标签，未标注片段不计入标签数</small>
+  </div>
+  <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
+  <div class="bar">
+    <strong>{{loading?'加载中…':(data?.total||0).toLocaleString()+' 段'}}</strong>
+    <button class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
+    <button v-if="ids.length" class="btn secondary" @click="selected={}">清空已选 {{ids.length}}</button>
+    <button v-if="ids.length" class="btn secondary" :disabled="busy||!ids.length" @click="act('judge',ids)">7B 判定</button>
+    <button v-if="ids.length" class="btn" :disabled="!ready" title="仅通过的片段可建池" @click="emit('pool',project,ids)">按选段建池</button>
+    <span v-if="ids.length&&!ready" class="muted">仅自动或人工通过可建池</span>
+    <button class="btn secondary prev" :disabled="page<=1||loading" @click="load(page-1)">上一页</button>
+    <span>{{page}} / {{Math.max(1,Math.ceil((data?.total||0)/12))}}</span>
+    <button class="btn secondary" :disabled="!data||page*12>=data.total||loading" @click="load(page+1)">下一页</button>
+  </div>
+  <div v-if="data && !data.total && !loading" class="panel">当前条件没有匹配片段 <button class="btn secondary" @click="reset">清除筛选</button></div>
+  <div class="cards">
+    <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}">
+      <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @change="pick(x)" />
+        <span>{{labels[x.state]||labels[x.status]||x.status}}</span><small class="muted">{{x.n}} 帧</small>
+        <button class="btn secondary prev" @click="inspect(x)">查看 / 复核</button></div>
+      <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" @click="inspect(x)" />
+      <div :title="x.video">{{x.name}}</div>
+      <small class="muted">{{[...(x.tags.time||[]),...(x.tags.weather||[]),...(x.tags[dim]||[])].filter((v,i,a)=>a.indexOf(v)===i).join(' · ')||'暂无标签'}}</small>
+      <router-link v-if="x.sim?.length" class="btn secondary" :to="{path:'/results/'+x.sim[0].job}">仿真结果 · {{labels[x.sim[0].status]||x.sim[0].status}}</router-link>
+    </article>
+  </div>
+  <div v-if="detail" class="shade" @click.self="close">
+    <section class="panel review" role="dialog" aria-label="片段复核">
+      <div class="bar"><strong>{{detail.name}}</strong><button v-if="['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
+        <button v-if="['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
+        <button class="btn secondary prev" @click="close">关闭</button></div>
+      <small>{{detail.video}} · {{detail.start}} – {{detail.end}} 秒</small>
+      <div class="player-stage">
+        <img :src="image(detail.id,frame,playMode)" alt="源帧不可用" />
+        <svg
+          v-if="showBoxes && currentFrameMeta.width && currentFrameMeta.height && currentFrameBoxes.length"
+          class="box-overlay"
+          :viewBox="`0 0 ${currentFrameMeta.width} ${currentFrameMeta.height}`"
+          preserveAspectRatio="xMidYMid meet"
+        >
+          <g v-for="(b,bi) in currentFrameBoxes" :key="bi">
+            <rect
+              :x="b.box[0]"
+              :y="b.box[1]"
+              :width="Math.max(2, b.box[2] - b.box[0])"
+              :height="Math.max(2, b.box[3] - b.box[1])"
+              fill="none"
+              :stroke="boxColor(b.label)"
+              :stroke-width="Math.max(2, Math.round(currentFrameMeta.width / 520))"
+            />
+            <rect
+              :x="b.box[0]"
+              :y="Math.max(0, b.box[1] - Math.round(currentFrameMeta.width / 58))"
+              :width="Math.max(60, (String(b.label).length + 5) * Math.round(currentFrameMeta.width / 115))"
+              :height="Math.round(currentFrameMeta.width / 58)"
+              :fill="boxColor(b.label)"
+              fill-opacity="0.88"
+            />
+            <text
+              :x="b.box[0] + 4"
+              :y="Math.max(Math.round(currentFrameMeta.width / 72), b.box[1] - 4)"
+              fill="#0b1220"
+              :font-size="Math.max(12, Math.round(currentFrameMeta.width / 80))"
+              font-weight="700"
+            >{{ b.label }} {{ Math.round((b.confidence || 0) * 100) }}%</text>
+          </g>
+        </svg>
+      </div>
+      <div class="bar">
+        <button class="btn" :disabled="(detail.n||1)<=1" @click="togglePlay">{{ buffering ? `缓冲中 ${bufferDone}/${detail.n}` : playing ? "暂停" : "播放" }}</button>
+        <select v-model.number="playSpeed" aria-label="播放帧率">
+          <option :value="2">2 fps</option><option :value="6">6 fps</option><option :value="10">10 fps</option>
+        </select>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+          <input type="checkbox" v-model="showBoxes" /> 显示检测框 ({{ currentFrameBoxes.length }})
+        </label>
+        <input type="range" min="0" :max="Math.max(0,detail.n-1)" v-model.lazy.number="frame" style="flex:1" @input="stopPlay" /> {{frame+1}} / {{detail.n}}
+      </div>
+      <div v-if="showBoxes" class="bar" style="font-size:12px;margin-top:4px">
+        <span class="muted">当前帧检出：</span>
+        <span v-for="[lbl,cnt] in currentFrameSummary" :key="lbl" :style="{background:'rgba(255,255,255,0.06)',borderLeft:`3px solid ${boxColor(lbl)}`,padding:'2px 7px',borderRadius:'4px'}">{{lbl}} ×{{cnt}}</span>
+        <span v-if="!currentFrameSummary.length" class="muted">当前帧无检测框</span>
+      </div>
+      <p v-if="detail.error">{{detail.error}}</p>
+      <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
+        <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'7B 判定'}}</button></div>
+      <div class="facets"><span v-for="(vs,k) in detail.tags" :key="k">{{dims[k]||k}}　{{vs.join(' · ')}}</span></div>
+      <p v-for="h in detail.history" :key="h.at">{{new Date(h.at*1000).toLocaleString()}} · {{labels[h.action]}} · {{h.note}}</p>
+      <details><summary>{{detail.model}} · 判定证据与历史标签</summary><pre>{{JSON.stringify({result:detail.result,human:detail.human,final:detail.final},null,2)}}</pre></details>
+    </section>
+  </div>
+</div>
+</template>
+<style>
+.flow{display:grid;gap:14px;min-width:0}.flow .panel{padding:14px;min-width:0}.flow .bar,.flow .facets{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.flow .prev{margin-left:auto}.flow input:not([type=checkbox]),.flow select{height:34px;max-width:100%}.flow .facets{margin:14px 0;max-height:120px;overflow:auto}.flow .facets button{color:inherit;background:transparent;border:1px solid #394960;padding:6px 10px;border-radius:7px;cursor:pointer}.flow .facets b{color:#74b6ff}.flow .review .facets{max-height:none}.flow .review .facets span{background:#202e40;padding:5px 9px;border-radius:5px}.flow .chosen{border-color:#418fff;background:#162b47}.flow .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px}.flow article{content-visibility:auto;contain-intrinsic-size:auto 285px}.flow article>div:not(.bar){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flow img{display:block;width:100%;object-fit:contain;background:#090e15;margin:10px 0;aspect-ratio:16/9;cursor:pointer}.flow .shade{position:fixed;inset:0;z-index:1100;background:#050810bc;display:flex;justify-content:flex-end}.flow .review{width:min(820px,100%);overflow:auto;overflow-wrap:anywhere}.flow .review img{max-height:44vh;margin:0}.flow .player-stage{position:relative;margin:10px 0;background:#090e15}.flow .box-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.flow .review pre{white-space:pre-wrap}.flow [role=alert]{color:#ffb250}
+</style>
