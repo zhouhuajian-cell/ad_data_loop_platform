@@ -5,7 +5,7 @@ import TaskCenterView from "./views/TaskCenterView.vue";
 export default createRouter({
   history: createWebHistory("/v2/"),
   routes: [
-    { path: "/", redirect: "/workbench" },
+    { path: "/", redirect: "/warehouse" },
     {
       path: "/cleaning",
       name: "cleaning",
@@ -16,7 +16,12 @@ export default createRouter({
     {
       path: "/delivery",
       name: "delivery",
-      component: () => import("./views/DeliveryView.vue"),
+      redirect: "/warehouse",
+    },
+    {
+      path: "/warehouse",
+      name: "warehouse",
+      component: () => import("./views/WarehouseView.vue"),
     },
     {
       path: "/library",

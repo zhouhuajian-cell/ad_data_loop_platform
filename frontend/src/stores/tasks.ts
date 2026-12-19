@@ -158,7 +158,10 @@ let detailAbort: AbortController | null = null;
 export const useTasksStore = defineStore("tasks", {
   state: () => ({
     tasks: [] as TaskRow[],
-    taskMeta: {} as Record<string, { name?: string; archived?: boolean }>,
+    clipJobs: [] as {project:string;state:string;n:number}[],
+    intakeJobs: [] as {id:string;project:string;state:string;error:string}[],
+    deliveryJobs: [] as {id:string;state:string;error:string;items:any[];results:any[]}[],
+    taskMeta: {} as Record<string, { name?: string; archived?: boolean; paused?: boolean }>,
     details: {} as Record<string, TaskDetail>,
     detailLoading: false,
     loading: false,
@@ -192,7 +195,10 @@ export const useTasksStore = defineStore("tasks", {
         if (seq !== fetchSeq) return;
         const summary = await summaryRes.json();
         const tsr = await tsrRes.json();
-        const metaMap: Record<string, { name?: string; archived?: boolean }> = summary?.task_meta || this.taskMeta || {};
+        const metaMap: Record<string, { name?: string; archived?: boolean; paused?: boolean }> = summary?.task_meta || this.taskMeta || {};
+        this.clipJobs = summary?.clip_jobs || [];
+        this.intakeJobs = summary?.intake_jobs || [];
+        this.deliveryJobs = summary?.delivery_jobs || [];
         this.taskMeta = metaMap;
 
         // Build lookup of verified completed TSR output folders so stale failed status never hides real output
@@ -204,7 +210,7 @@ export const useTasksStore = defineStore("tasks", {
         }
 
         const byJob = new Map<string, TaskRow>();
-        const upsert = (row: Omit<TaskRow, "displayName" | "customName" | "archived">) => {
+        const upsert = (row: Omit<TaskRow, "displayName" | "archived">) => {
           if (!row.job) return;
           const verifiedTsr = row.module === "TSR" ? tsrOutputMap.get(row.job) : null;
           let state = row.state || "unknown";

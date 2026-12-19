@@ -59,13 +59,10 @@ def _asset_meta(country,cls,material=None):
  """Look up (shape,color_type) from asset_index for any country's material."""
  global _ASSET_INDEX
  if _ASSET_INDEX is None:
-  _ASSET_INDEX={}
-  try:
-   with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'asset_index.json'),encoding='utf-8') as f:
-    for a in json.load(f).get('assets',[]):
-     _ASSET_INDEX[str(a.get('path') or '').replace('\\','/').lower()]=(str(a.get('shape') or '').lower(),str(a.get('color_type') or '').lower())
-  except Exception:
-   _ASSET_INDEX={}
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'asset_index.json'),encoding='utf-8') as f:
+   assets=json.load(f)['assets']
+  if not assets:raise ValueError('交付素材索引为空')
+  _ASSET_INDEX={str(a['path']).replace('\\','/').lower():(str(a.get('shape') or '').lower(),str(a.get('color_type') or '').lower()) for a in assets}
  cands=[]
  if material:
   m=str(material).replace('\\','/'); cands.append(m.lower())
@@ -262,7 +259,7 @@ def export_gnd_frame(job,ann_path,out,ctx):
  return {'frame':s,'labels_complete':complete,'training_eligible':False,'synthetic_pixels':int(visible.sum())}
 
 
-def export_job(module,job_dir,out_root,limit=0):
+def export_job(module,job_dir,out_root,limit=0,mode="preview"):
  if module not in ('obj','tsr','gnd'):raise ValueError('unknown module')
  job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir)
  from task_provenance import verify_source_files
@@ -270,6 +267,18 @@ def export_job(module,job_dir,out_root,limit=0):
  task_file=os.path.join(job_dir,'task.json')
  if os.path.isfile(task_file) and read_json(task_file).get('failure'):
   raise ValueError('任务执行失败，无法导出')
+ if mode not in ("preview","formal"):raise ValueError("未知交付模式")
+ if mode=="formal":
+  if module!="tsr" or limit:raise ValueError("当前模块或抽样任务尚不具备正式交付资格")
+  summary=read_json(os.path.join(job_dir,"summary.json"))
+  if summary.get("training_eligible") is not True or float(summary.get("auto_qc_rate") or 0)<.9 or int(summary.get("quota_gap") or 0):
+   raise ValueError("正式交付要求训练资格、质量门槛及配额均已满足")
+  formal_files=sorted(glob.glob(os.path.join(job_dir,"annotations","*.json")))
+  if not formal_files:raise ValueError("正式交付无标注")
+  for file in formal_files:
+   row=read_json(file)
+   if row.get("training_eligible") is not True or row.get("quality",{}).get("passed") is not True or row.get("tsr_prelabel") is not None or row.get("fi_prelabel") is not None:
+    raise ValueError("正式交付存在未获训练资格的帧: "+os.path.basename(file))
  # NODELETE-PUBLISH: 用户给路径可能已带模块名（.../zhj_datasim/TSR），不再重复拼 TSR/TSR
  _abs=os.path.abspath(out_root)
  base=_abs if os.path.basename(_abs).upper()==module.upper() else os.path.join(_abs,module.upper())
@@ -321,7 +330,9 @@ def export_job(module,job_dir,out_root,limit=0):
     if r['frame'] in seen:raise ValueError('重复时间戳输出，拒绝覆盖同名帧')
     seen.add(r['frame']);records.append(r)
    except Exception as exc:errors.append({'frame':os.path.basename(ap),'error':str(exc)})
-  report={'schema':2,'module':module,'job':job,'complete':len(records)==len(files) and not bool(limit),'subset_export':bool(limit),'frames_expected':len(files),'frames_exported':len(records),'errors':errors,'frames':records,'training_eligible':False,'note':'Dataset export correctness does not replace annotation/appearance review. Original LiDAR contains no synthetic returns.'}
+  eligible=mode=='formal' and len(records)==len(files) and not errors and all(x.get('training_eligible') is True and x.get('labels_complete') is True for x in records)
+  if mode=='formal' and not eligible:raise ValueError('正式交付的逐帧标注校验未通过')
+  report={'schema':2,'mode':mode,'module':module,'job':job,'complete':len(records)==len(files) and not bool(limit),'subset_export':bool(limit),'frames_expected':len(files),'frames_exported':len(records),'errors':errors,'frames':records,'training_eligible':eligible,'note':'Dataset export correctness does not replace annotation/appearance review. Original LiDAR contains no synthetic returns.'}
   summary_path=os.path.join(job_dir,'summary.json')
   if os.path.isfile(summary_path):
    summary=read_json(summary_path)
@@ -335,6 +346,40 @@ def export_job(module,job_dir,out_root,limit=0):
   source_manifest_path=os.path.join(job_dir,'source_files.json')
   if os.path.isfile(source_manifest_path):
    report['source_files']=read_json(source_manifest_path)
+  if os.path.isfile(task_file):
+   lineage=read_json(task_file).get('clip_lineage')
+   if lineage:report['clip_lineage']=lineage
+  pool_path=os.path.join(job_dir,'source_pool.json')
+  if os.path.isfile(pool_path):
+   try:
+    pool=read_json(pool_path); clip_map={}
+    indexed=any(fr.get('clip_uid') for fr in pool.get('frames') or [])
+    by_path={os.path.realpath(fr['path']):fr for fr in pool.get('frames') or [] if fr.get('path')}
+    by_stem={}
+    if len(by_path)!=len(pool.get('frames') or []):raise ValueError('来源池帧路径缺失或重复')
+    for ap in files:
+     ann=read_json(ap)
+     src=ann.get('source_path')
+     if src:
+      fr=by_path.get(os.path.realpath(src))
+      if fr:
+       stem=os.path.splitext(os.path.basename(src))[0]
+       if stem in by_stem:raise ValueError('来源帧名重复')
+       by_stem[stem]=fr
+    for rec in records:
+     fr=by_stem.get(str(rec.get('frame')))
+     if fr and (not indexed or fr.get('clip_uid')):
+      rec['source_lineage']={k:fr.get(k) for k in ('path','clip_uid','clip_id','source_video','source_revision','clip_frame','frame_timestamp','clip_start','evidence_policy','evidence_source_hash','evidence_revision','verified_tags','quality_version','dimension_states')}
+      if indexed:
+       uid=fr['clip_uid']
+       c=clip_map.setdefault(uid,{k:fr.get(k) for k in ('clip_uid','clip_id','source_video','clip_start','evidence_revision','quality_version','dimension_states','verified_tags')})
+       if c['evidence_revision']!=fr.get('evidence_revision'):raise ValueError('同一 Clip 出现多个证据版本')
+       c['frame_count']=c.get('frame_count',0)+1
+     elif indexed:raise ValueError('交付帧无法匹配来源 Clip')
+    report['clips']=list(clip_map.values())
+    report['clip_lineage']={'source_pool_id':pool.get('pool_id'),'project':pool.get('project'),'zero_copy':bool(pool.get('zero_copy')),'frame_count':len(pool.get('frames') or [])}
+   except (ValueError,KeyError,TypeError,OSError) as exc:
+    raise ValueError('来源池血缘校验失败: '+str(exc)[:160]) from exc
   save_json(os.path.join(stage,'export_manifest.json'),report)
   if errors:
    fail=os.path.join(base,job+'_export_errors_'+str(time.time_ns())+'.json');save_json(fail,report)
@@ -345,13 +390,21 @@ def export_job(module,job_dir,out_root,limit=0):
    # Preserve the original optional context without modifying source content.
    video=os.path.join(source,'sensor_video_result')
    if os.path.isdir(video):shutil.copytree(video,os.path.join(packet,'sensor_video_result'))
+  from task_provenance import hash_file
+  files_index=[]
+  for payload in sorted(Path(stage).rglob('*')):
+   if payload.is_file() and payload.name!='export_manifest.json':
+    evidence=hash_file(str(payload))
+    files_index.append({'path':payload.relative_to(stage).as_posix(),'size':evidence['size'],'sha256':evidence['sha256']})
+  report['payload_files']=files_index
+  save_json(os.path.join(stage,'export_manifest.json'),report)
   if _final_target is not None:
    target=_final_target
   else:
    target=os.path.join(base,job)
    if os.path.exists(target):target+='_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns()%1000000)
    os.replace(stage,target)
-  return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':False,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
+  return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':eligible,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
  except BaseException:
   if os.path.isdir(stage):
    try:shutil.rmtree(stage)
@@ -360,8 +413,8 @@ def export_job(module,job_dir,out_root,limit=0):
 
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('--module',required=True,choices=['obj','tsr','gnd']);p.add_argument('--job-dir',required=True);p.add_argument('--out',required=True);p.add_argument('--limit',type=int,default=0);a=p.parse_args()
- try:r=export_job(a.module,a.job_dir,a.out,a.limit)
+ p=argparse.ArgumentParser();p.add_argument('--module',required=True,choices=['obj','tsr','gnd']);p.add_argument('--job-dir',required=True);p.add_argument('--out',required=True);p.add_argument('--limit',type=int,default=0);p.add_argument('--mode',choices=['preview','formal'],default='preview');a=p.parse_args()
+ try:r=export_job(a.module,a.job_dir,a.out,a.limit,a.mode)
  except Exception as e:r={'ok':False,'error':str(e),'module':a.module}
  print(json.dumps(r,ensure_ascii=False));return 0 if r.get('ok') else 1
 

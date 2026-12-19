@@ -23,6 +23,15 @@ def hash_file(path):
 
 
 def verify_source_files(out):
+    provenance_path = os.path.join(out, "provenance.json")
+    if os.path.isfile(provenance_path):
+        with open(provenance_path, encoding="utf-8") as f:
+            provenance = json.load(f)
+        pool_hash = provenance.get("source_pool_sha256")
+        if pool_hash:
+            pool_path = os.path.join(out, "source_pool.json")
+            if not os.path.isfile(pool_path) or hash_file(pool_path)["sha256"] != pool_hash:
+                raise ValueError("源清洗池快照已变更或缺失")
     path = os.path.join(out, "source_files.json")
     if not os.path.isfile(path):
         try:
@@ -45,7 +54,7 @@ def verify_source_files(out):
         current = set(glob.glob(os.path.join(directory, "*.jpg")) + glob.glob(os.path.join(directory, "*.png")))
         if current != {entry["path"] for entry in expected.get("files", [])}:
             raise ValueError("源片段图片列表已变化：" + directory)
-    for entry in expected.get("files", []):
+    for entry in expected.get("files", []) + expected.get("companions", []):
         try:
             actual = hash_file(entry["path"])
         except OSError as exc:
@@ -128,7 +137,7 @@ def load_pool_snapshot(pool_id, module, country):
     return raw, pool
 
 
-def write_provenance(out, job, module, source, config, versions, pool_id=None, pool_bytes=None, assets=None, source_paths=None, source_directory=None):
+def write_provenance(out, job, module, source, config, versions, pool_id=None, pool_bytes=None, assets=None, source_paths=None, source_directory=None, companion_paths=None):
     config_data = json.dumps(config, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     data = {"schema": 1, "job": job, "module": module.upper(), "source_path": source,
             "config_sha256": hashlib.sha256(config_data).hexdigest(), "config": config,
@@ -144,6 +153,9 @@ def write_provenance(out, job, module, source, config, versions, pool_id=None, p
         source_files = {"schema": 1, "algorithm": "sha256", "files": [hash_file(path) for path in paths]}
         if source_directory:
             source_files["source_directory"] = source_directory
+        if companion_paths:
+            source_files["companions"] = [hash_file(p) for p in sorted(set(companion_paths))]
+
         source_bytes = json.dumps(source_files, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         with open(os.path.join(out, "source_files.json"), "wb") as f:
             f.write(source_bytes)

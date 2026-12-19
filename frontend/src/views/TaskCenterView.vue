@@ -383,6 +383,14 @@ onUnmounted(() => {
   <div class="page">
     <div class="page-head">
       <h1>任务中心</h1>
+      <router-link v-for="j in store.deliveryJobs.filter(j=>j.state!=='done')" :key="j.id" class="btn secondary"
+        :title="j.error" :to="{path:'/warehouse',query:{tab:'datasets'}}">
+        交付{{j.state==='running'?'处理中':j.state==='failed'?'失败':'排队中'}} {{j.results.length}}/{{j.items.length}}
+      </router-link>
+      <router-link v-for="j in store.intakeJobs.filter(j=>j.state!=='done')" :key="j.id" class="btn secondary"
+        :title="j.error" :to="{path:'/warehouse',query:{tab:'clips',intake:'1'}}">
+        {{j.project}} · 入库{{j.state==='running'?'处理中':j.state==='failed'?'失败':'排队中'}}
+      </router-link>
       <router-link v-for="j in store.clipJobs" :key="j.project+j.state" class="btn secondary"
         :to="{path:'/warehouse',query:{tab:'clips',project:j.project,job:j.state}}">
         {{j.project}} · Clip {{j.state==='running'?'判定中':j.state==='failed'?'判定失败':'待判定'}} {{j.n}}

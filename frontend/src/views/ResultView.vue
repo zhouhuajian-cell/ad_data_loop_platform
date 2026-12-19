@@ -92,12 +92,26 @@ const DIAG_LAYERS = [
   { key: "occupancy", label: "实拍障碍物占用 · BEV", hint: "前方 60 米 · 0.5 米网格，红色为占用。" },
   { key: "drivable", label: "感知识别行驶区域 · BEV", hint: "绿色=有道路及地面证据；橙色=非机动车路面或路外区域；红色=障碍物占用。" },
 ];
+const GND_LAYERS = [
+  { key: "sim_depth", label: "仿真标线深度", hint: "按可见标线与地面平面估算相机深度。橙、黄、绿、青、紫分界为 10、20、40、80 米。" },
+  { key: "real_depth", label: "实拍 LiDAR 深度", hint: "同帧激光点投影，黑色表示没有深度回波。" },
+  { key: "alpha", label: "标线可见 Mask", hint: "白色为最终可见的仿真标线。" },
+  { key: "foreground", label: "实拍前景 Mask", hint: "白色为高出参考地面 0.22 至 2.8 米的最近回波。" },
+  { key: "occlusion", label: "遮挡复核", hint: "仅复核已绘制标线。红色为前景比标线近 0.35 米以上，绿色为未检测到遮挡，黄色为无回波。" },
+  ...DIAG_LAYERS.filter(layer => ["lidar_bev", "lidar_image", "occupancy"].includes(layer.key)),
+  { key: "drivable", label: "地面通行参考 · BEV", hint: "绿色为近地回波，红色为障碍物，灰色为证据不足。仅作几何参考，未区分道路与人行道。" },
+];
+const activeLayers = computed(() => moduleType.value === "GND" ? GND_LAYERS : DIAG_LAYERS);
 const diagLayer = ref("alpha");
 const diagImageError = ref(false);
-const diagLayerMeta = computed(() => DIAG_LAYERS.find((x) => x.key === diagLayer.value) || DIAG_LAYERS[0]);
+const diagLayerMeta = computed(() => activeLayers.value.find((x) => x.key === diagLayer.value) || activeLayers.value[0]);
 const diagLayerUrl = computed(() => {
-  if (moduleType.value !== "OBJ" || !cur.value) return "";
+  if (!cur.value) return "";
   const stem = String(cur.value.stem || "");
+  if (moduleType.value === "GND" && stem) {
+    return "/api/gnd/diagnostics?" + new URLSearchParams({ job: job.value, stem, layer: diagLayer.value });
+  }
+  if (moduleType.value !== "OBJ") return "";
   if (!stem) return "";
   const qs = new URLSearchParams({
     job: job.value,
@@ -106,17 +120,6 @@ const diagLayerUrl = computed(() => {
   if (diagLayer.value !== "alpha") qs.set("sub", "obj_diagnostics");
   return `/api/render_job_image?${qs.toString()}`;
 });
-const gndDiagError = ref(false);
-const gndSimDiagError = ref(false);
-const gndDiagUrl = computed(() => {
-  if (moduleType.value !== "GND" || !cur.value) return "";
-  return `/api/gnd/diagnostics?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(String(cur.value.stem || ""))}`;
-});
-const gndSimDiagUrl = computed(() => {
-  if (moduleType.value !== "GND" || !cur.value) return "";
-  return `/api/gnd/diagnostics?job=${encodeURIComponent(job.value)}&stem=${encodeURIComponent(String(cur.value.stem || ""))}&layer=sim_depth`;
-});
-
 const readableTitle = computed(() =>
   buildDefaultTaskName({
     job: job.value,
@@ -668,7 +671,8 @@ async function load() {
       subTab.value = wantTab as "compare" | "diag" | "annotations" | "config";
     }
     const wantLayer = String(route.query.layer || "");
-    if (wantLayer && DIAG_LAYERS.some((x) => x.key === wantLayer)) {
+    diagLayer.value = activeLayers.value[0].key;
+    if (wantLayer && activeLayers.value.some((x) => x.key === wantLayer)) {
       diagLayer.value = wantLayer;
     }
 
@@ -698,8 +702,7 @@ watch(cur, (it) => {
   loadReview(it);
   preloadNeighbors(index.value);
   diagImageError.value = false;
-  gndDiagError.value = false;
-  gndSimDiagError.value = false;
+
   if (showDiffLayer.value || subTab.value === "diag") {
     renderDiffOverlay();
   }
@@ -858,6 +861,11 @@ onUnmounted(() => {
         <!-- 诊断图层开关 (§7.2) -->
         <div class="viewer-bar-group">
           <span class="muted">诊断层：</span>
+          <select v-if="moduleType === 'GND' && subTab !== 'diag'" class="layer-select" aria-label="打开地面诊断图层"
+            value="" @change="diagLayer = ($event.target as HTMLSelectElement).value; onDiagLayerChange(); subTab = 'diag'">
+            <option disabled value="">深度图与点云</option>
+            <option v-for="layer in GND_LAYERS" :key="layer.key" :value="layer.key">{{ layer.label }}</option>
+          </select>
           <button
             v-if="moduleType === 'TSR'"
             type="button"
@@ -887,7 +895,7 @@ onUnmounted(() => {
             合成差异热力
           </button>
           <button
-            v-if="moduleType !== 'OBJ'"
+            v-if="moduleType === 'TSR'"
             type="button"
             class="chip-btn"
             disabled
@@ -897,7 +905,7 @@ onUnmounted(() => {
             Mask ({{ availLayers.mask ? "待接入" : "未生成" }})
           </button>
           <button
-            v-if="moduleType !== 'OBJ'"
+            v-if="moduleType === 'TSR'"
             type="button"
             class="chip-btn"
             disabled
@@ -907,7 +915,7 @@ onUnmounted(() => {
             深度图 (未生成)
           </button>
           <button
-            v-if="moduleType !== 'OBJ'"
+            v-if="moduleType === 'TSR'"
             type="button"
             class="chip-btn"
             disabled
@@ -1031,6 +1039,19 @@ onUnmounted(() => {
             <div class="split-handle" :style="{ left: splitPos + '%' }">
               <div class="split-knob">⇆</div>
             </div>
+            <template v-if="showBoxes && moduleType === 'TSR'">
+              <div class="split-boxes" style="position: absolute; inset: 0; pointer-events: none">
+                <div
+                  v-for="(o, i) in cur.objects || []"
+                  :key="'spl' + i"
+                  class="bbox"
+                  :class="o.source === 'real' ? 'real' : 'sim'"
+                  :style="bboxStyle(o.bbox || o.bbox2d_sim || o.bbox2d, cur)"
+                >
+                  <span>{{ o.class || o.cls || "sim" }}</span>
+                </div>
+              </div>
+            </template>
           </div>
         </figure>
 
@@ -1051,7 +1072,7 @@ onUnmounted(() => {
             <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel" @dblclick="onStageDblClick">
               <div
                 class="img-zoom"
-                :style="zoomStyle"
+                :style="[zoomStyle, { aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
@@ -1084,7 +1105,7 @@ onUnmounted(() => {
             <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel" @dblclick="onStageDblClick">
               <div
                 class="img-zoom"
-                :style="zoomStyle"
+                :style="[zoomStyle, { aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
@@ -1186,11 +1207,11 @@ onUnmounted(() => {
             </div>
           </div>
         </section>
-        <section v-if="moduleType === 'OBJ'" class="panel" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 12px">
+        <section v-if="moduleType === 'OBJ' || moduleType === 'GND'" class="panel" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 12px">
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <h2 style="margin: 0">OBJ 诊断分析</h2>
+            <h2 style="margin: 0">{{ moduleType }} 诊断分析</h2>
             <select v-model="diagLayer" class="layer-select" style="height: 32px; font-size: 12px; max-width: 280px" @change="onDiagLayerChange">
-              <option v-for="L in DIAG_LAYERS" :key="L.key" :value="L.key">{{ L.label }}</option>
+              <option v-for="L in activeLayers" :key="L.key" :value="L.key">{{ L.label }}</option>
             </select>
             <span class="muted" style="font-size: 12px">{{ diagLayerMeta.hint }}</span>
           </div>
@@ -1210,60 +1231,21 @@ onUnmounted(() => {
               </figcaption>
               <div class="img-stage" style="min-height: 220px">
                 <img
-                  v-if="diagLayerUrl && !diagImageError"
+                  v-if="diagLayerUrl && !diagImageError" :key="diagLayerUrl"
                   :src="diagLayerUrl"
                   :alt="diagLayerMeta.label"
                   style="width:100%; max-height: 76vh; object-fit: contain"
                   @error="diagImageError = true"
                 />
                 <div v-else-if="diagImageError" class="muted" style="padding: 40px 16px">
-                  此帧没有保存该图层：{{ diagLayerMeta.label }}
+                  当前帧无法加载图层：{{ diagLayerMeta.label }}
                 </div>
                 <div v-else class="muted" style="padding: 40px 16px">暂无可显示图层</div>
               </div>
             </figure>
           </div>
         </section>
-        <section v-if="moduleType === 'GND'" class="panel" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 12px">
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <h2 style="margin: 0">GND 诊断分析</h2>
-            <span class="muted" style="font-size: 12px">仿真深度 + 实拍 LiDAR 深度 · 按距离着色：&lt;10m / 10–20m / 20–40m / 40–80m / ≥80m</span>
-          </div>
-          <div class="viewer-grid diag-fit-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
-            <figure class="frame-card">
-              <figcaption><span class="fig-title mono">仿真图 · {{ shortStem(cur.composed || cur.stem) }}</span></figcaption>
-              <div class="img-stage">
-                <img :src="displaySimUrl(cur)" alt="仿真图" draggable="false" style="width:100%;max-height:76vh;object-fit:contain" />
-              </div>
-            </figure>
-            <figure class="frame-card">
-              <figcaption><span class="fig-title">仿真深度 · {{ shortStem(cur.composed || cur.stem) }}</span></figcaption>
-              <div class="img-stage" style="min-height: 220px">
-                <img
-                  v-if="gndSimDiagUrl && !gndSimDiagError"
-                  :src="gndSimDiagUrl"
-                  alt="仿真深度"
-                  style="width:100%;max-height:76vh;object-fit:contain"
-                  @error="gndSimDiagError = true"
-                />
-                <div v-else class="muted" style="padding: 40px 16px">该帧无仿真深度（需掩码/地面位姿）</div>
-              </div>
-            </figure>
-            <figure class="frame-card">
-              <figcaption><span class="fig-title">实拍 LiDAR 深度 · {{ shortStem(cur.composed || cur.stem) }}</span></figcaption>
-              <div class="img-stage" style="min-height: 220px">
-                <img
-                  v-if="gndDiagUrl && !gndDiagError"
-                  :src="gndDiagUrl"
-                  alt="实拍 LiDAR 深度"
-                  style="width:100%;max-height:76vh;object-fit:contain"
-                  @error="gndDiagError = true"
-                />
-                <div v-else class="muted" style="padding: 40px 16px">该帧 LiDAR 深度不可用（需源片段含标定与同帧 LiDAR）</div>
-              </div>
-            </figure>
-          </div>
-        </section>
+
       </div>
 
       <!-- ==================== TAB 3: 标注结构检查 ==================== -->

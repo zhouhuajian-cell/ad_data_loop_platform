@@ -491,6 +491,8 @@ def main():
 
     def reject(reason):
         match_reasons[reason] = match_reasons.get(reason, 0) + 1
+        frame_reasons.append(reason)
+    skip_rejected = 0
     summary = []
     total = len(files)
 
@@ -498,7 +500,7 @@ def main():
         if not a.jobs_progress:
             return
         d = {"phase": phase, "done": cur, "total": tot,
-             "ok": ok, "skip_no_sign": skip_no_sign,
+             "ok": ok, "skip_no_sign": skip_no_sign, "skip_rejected": skip_rejected,
              "skip_small": skip_small, "skip_color": skip_color, "fail": fail,
              "match_reasons": dict(match_reasons),
              "elapsed": round(time.time() - t0, 1)}
@@ -533,6 +535,7 @@ def main():
                 print("      颜色不一致跳过 %d 帧" % skip_color, flush=True)
 
         try:
+            frame_reasons = []
             # 先查缓存：这张图扫过就直接用，不再跑 YOLO
             dets = None
             if walk_cache is not None:
@@ -952,7 +955,9 @@ def main():
                 continue
 
             if not objects:
-                skip_no_sign += 1
+                skip_rejected += 1
+                print(json.dumps(dict(event="render_rejected",source_path=p,
+                                      reasons=frame_reasons or ["no_eligible_target"]),ensure_ascii=False),flush=True)
                 continue
 
             # 保留原有真实标牌：只标新目标、忽略原图已有目标，
@@ -1189,7 +1194,7 @@ def main():
         "root": a.images,
         "scanned_files": total,
         "limit": a.limit,
-        "ok": ok, "skip_no_sign": skip_no_sign,
+        "ok": ok, "skip_no_sign": skip_no_sign, "skip_rejected": skip_rejected,
         "skip_small": skip_small, "fail": fail,
         "elapsed_sec": round(dt, 1),
         "min_sign_px": a.min_sign,
@@ -1243,8 +1248,8 @@ def main():
 
     print("-" * 56)
     print("扫描 %d 个文件，生成 %d 张（%.0f 秒）" % (total, ok, dt))
-    print("跳过：无标牌 %d，标牌太小 %d；失败 %d"
-          % (skip_no_sign, skip_small, fail))
+    print("跳过：无标牌 %d，标牌太小 %d，未通过渲染校验 %d；失败 %d"
+          % (skip_no_sign, skip_small, skip_rejected, fail))
     if a.qc:
         if a.tune:
             print("寻优救回 %d 张" % tune_saved)

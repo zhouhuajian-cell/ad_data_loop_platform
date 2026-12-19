@@ -1,8 +1,12 @@
 """Local Clip read model. Legacy project stores are always read-only."""
 
-import os, sys, json, sqlite3, time, hashlib, zlib, subprocess
+import os, sys, json, sqlite3, time, hashlib, zlib, subprocess, math
 from pathlib import Path
 from contextlib import contextmanager, closing
+if __package__:
+    from . import clip_evidence as quality
+else:
+    import clip_evidence as quality
 
 ROOT = Path(os.environ.get("CLIP_FLOW_DIR", "/data/avsynth/state/clip_flow"))
 SOURCE = Path("/opt/ad_mining/index_store")
@@ -35,6 +39,18 @@ DIM_GROUPS = {
     "junction": ["junction"],
 }
 
+# Open-vocabulary labels are kept, with a lightweight canonical alias layer.
+LABEL_ALIASES = {
+    "小汽车": "小车", "小客车": "小车", "轿车": "小车",
+    "晴朗": "晴天", "晴": "晴天",
+    "十字交叉口": "十字路口", "行人横过道路": "行人横穿",
+    "电瓶车": "两轮车", "自行车": "两轮车", "摩托车": "两轮车",
+}
+
+
+def canonical_label(v):
+    return LABEL_ALIASES.get(str(v), str(v))
+
 
 @contextmanager
 def db():
@@ -63,6 +79,22 @@ def init():
         CREATE INDEX IF NOT EXISTS trace ON history(id,at);
         CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY,state TEXT,at REAL,error TEXT);
         CREATE TABLE IF NOT EXISTS results(id TEXT PRIMARY KEY,at REAL,result TEXT);
+        CREATE TABLE IF NOT EXISTS clip_label_settings(key TEXT PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS evidence_records(id TEXT PRIMARY KEY,policy TEXT,source_hash TEXT,confirmed TEXT,pending TEXT,evidence BLOB,context BLOB,updated REAL);
+        CREATE TABLE IF NOT EXISTS clip_quality(id TEXT,dim TEXT,state TEXT,version TEXT,src TEXT,updated REAL,payload TEXT,PRIMARY KEY(id,dim)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS quality_counts ON clip_quality(dim,state,id);
+        CREATE TABLE IF NOT EXISTS source_remaps(id TEXT PRIMARY KEY,source_hash TEXT,original_video TEXT,resolved_video TEXT,mapping BLOB,updated REAL);
+        CREATE TABLE IF NOT EXISTS source_recovery_attempts(id TEXT PRIMARY KEY,source_hash TEXT,error TEXT,updated REAL);
+        CREATE TABLE IF NOT EXISTS evidence_versions(id TEXT,revision TEXT,policy TEXT,source_hash TEXT,confirmed TEXT,pending TEXT,evidence BLOB,context BLOB,updated REAL,PRIMARY KEY(id,revision));
+        CREATE TABLE IF NOT EXISTS verified_facet(id TEXT,project TEXT,dim TEXT,val TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS verified_counts ON verified_facet(project,dim,val,id);
+        CREATE TABLE IF NOT EXISTS review_facet(id TEXT,project TEXT,dim TEXT,val TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS review_counts ON review_facet(project,dim,val,id);
+        CREATE TABLE IF NOT EXISTS clip_refresh(id TEXT PRIMARY KEY,src TEXT NOT NULL,version TEXT NOT NULL,staged BLOB,completed REAL,old_tags TEXT,old_revision TEXT,new_revision TEXT);
+        CREATE TABLE IF NOT EXISTS clip_tag_versions(id TEXT,revision TEXT,src TEXT,tags TEXT,updated REAL,PRIMARY KEY(id,revision));
+        CREATE TABLE IF NOT EXISTS evidence_queue(id TEXT PRIMARY KEY,priority INT,state TEXT,context_state TEXT,updated REAL,error TEXT);
+        CREATE INDEX IF NOT EXISTS evidence_queue_order ON evidence_queue(state,priority,updated);
+        CREATE INDEX IF NOT EXISTS evidence_context_order ON evidence_queue(context_state,priority,updated);
         CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,project TEXT,root TEXT,state TEXT,created REAL,updated REAL,error TEXT);
         CREATE TABLE IF NOT EXISTS sim_links(clip_uid TEXT,job TEXT,module TEXT,status TEXT,pool_id TEXT,updated REAL,PRIMARY KEY(clip_uid,job));
         CREATE TABLE IF NOT EXISTS production_refs(job TEXT PRIMARY KEY,stage TEXT,module TEXT,state TEXT,source TEXT,project TEXT,frames INT,updated REAL,manifest TEXT);
@@ -120,6 +152,82 @@ def index_tags(c, uid, project, tags):
 def stamp(path):
     st = path.stat()
     return f"{st.st_size}-{st.st_mtime_ns}"
+
+
+def canonical_labels_enabled(c):
+    return bool(c.execute("SELECT 1 FROM clip_label_settings WHERE key='canonical' AND value='1'").fetchone())
+
+
+def publish_verified(c,uid,project,confirmed):
+    if canonical_labels_enabled(c):return
+    labels={dim:list(values) for dim,values in confirmed.items() if dim in DIM_GROUPS}
+    c.execute("UPDATE clips SET tags=? WHERE id=?",(json.dumps(labels,ensure_ascii=False),uid))
+    index_tags(c,uid,project,labels)
+
+
+def activate_canonical_labels():
+    """Replace the production label index with current verified evidence."""
+    init()
+    with db() as c:
+        # The DB contract also covers already-running worker processes and
+        # any future callers that update the evidence table directly.
+        c.executescript("""
+        BEGIN IMMEDIATE;
+        INSERT OR REPLACE INTO clip_label_settings VALUES('canonical','1');
+        CREATE TRIGGER IF NOT EXISTS publish_evidence_insert AFTER INSERT ON evidence_records
+        WHEN NEW.policy='clip-evidence-v2' AND EXISTS(SELECT 1 FROM clip_label_settings WHERE key='canonical' AND value='1')
+        AND EXISTS(SELECT 1 FROM clips WHERE id=NEW.id AND src_hash=NEW.source_hash)
+        BEGIN
+          UPDATE clips SET tags=NEW.confirmed WHERE id=NEW.id AND src_hash=NEW.source_hash;
+          DELETE FROM facet WHERE id=NEW.id;
+          INSERT INTO facet SELECT NEW.id,c.project,j.key,v.value FROM clips c,json_each(NEW.confirmed) j,json_each(j.value) v
+          WHERE c.id=NEW.id AND c.active=1 AND j.key IN ('time','weather','scene','road_shape','road_surface','junction','traffic_sign','objects','events');
+        END;
+        CREATE TRIGGER IF NOT EXISTS publish_evidence_update AFTER UPDATE OF confirmed ON evidence_records
+        WHEN NEW.policy='clip-evidence-v2' AND EXISTS(SELECT 1 FROM clip_label_settings WHERE key='canonical' AND value='1')
+        AND EXISTS(SELECT 1 FROM clips WHERE id=NEW.id AND src_hash=NEW.source_hash)
+        BEGIN
+          UPDATE clips SET tags=NEW.confirmed WHERE id=NEW.id AND src_hash=NEW.source_hash;
+          DELETE FROM facet WHERE id=NEW.id;
+          INSERT INTO facet SELECT NEW.id,c.project,j.key,v.value FROM clips c,json_each(NEW.confirmed) j,json_each(j.value) v
+          WHERE c.id=NEW.id AND c.active=1 AND j.key IN ('time','weather','scene','road_shape','road_surface','junction','traffic_sign','objects','events');
+        END;
+        CREATE TRIGGER IF NOT EXISTS clear_evidence_delete AFTER DELETE ON evidence_records
+        WHEN EXISTS(SELECT 1 FROM clip_label_settings WHERE key='canonical' AND value='1')
+        BEGIN
+          UPDATE clips SET tags='{}' WHERE id=OLD.id AND src_hash=OLD.source_hash;
+          DELETE FROM facet WHERE id=OLD.id AND EXISTS(SELECT 1 FROM clips WHERE id=OLD.id AND src_hash=OLD.source_hash);
+        END;
+        CREATE TRIGGER IF NOT EXISTS enforce_canonical_tags AFTER UPDATE OF tags ON clips
+        WHEN EXISTS(SELECT 1 FROM clip_label_settings WHERE key='canonical' AND value='1')
+        AND NEW.tags<>COALESCE((SELECT confirmed FROM evidence_records
+              WHERE id=NEW.id AND source_hash=NEW.src_hash AND policy='clip-evidence-v2'),'{}')
+        BEGIN
+          UPDATE clips SET tags=COALESCE((SELECT confirmed FROM evidence_records
+                 WHERE id=NEW.id AND source_hash=NEW.src_hash AND policy='clip-evidence-v2'),'{}') WHERE id=NEW.id;
+          DELETE FROM facet WHERE id=NEW.id;
+          INSERT INTO facet SELECT NEW.id,NEW.project,j.key,v.value FROM evidence_records e,
+                   json_each(e.confirmed) j,json_each(j.value) v WHERE e.id=NEW.id AND e.source_hash=NEW.src_hash
+                   AND e.policy='clip-evidence-v2' AND NEW.active=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS enforce_canonical_facet AFTER INSERT ON facet
+        WHEN EXISTS(SELECT 1 FROM clip_label_settings WHERE key='canonical' AND value='1')
+        AND NOT EXISTS(SELECT 1 FROM evidence_records e JOIN clips c ON c.id=e.id,
+          json_each(e.confirmed) j,json_each(j.value) v WHERE e.id=NEW.id AND c.active=1
+          AND e.source_hash=c.src_hash AND e.policy='clip-evidence-v2' AND j.key=NEW.dim AND v.value=NEW.val)
+        BEGIN
+          DELETE FROM facet WHERE id=NEW.id AND dim=NEW.dim AND val=NEW.val;
+        END;
+        UPDATE clips SET tags=COALESCE((SELECT e.confirmed FROM evidence_records e
+                   WHERE e.id=clips.id AND e.source_hash=clips.src_hash AND e.policy='clip-evidence-v2'),'{}')
+                   WHERE active=1;
+        DELETE FROM facet;
+        INSERT INTO facet SELECT f.id,f.project,f.dim,f.val FROM verified_facet f
+                     JOIN clips c ON c.id=f.id JOIN evidence_records e ON e.id=f.id
+                     WHERE c.active=1 AND e.source_hash=c.src_hash AND e.policy='clip-evidence-v2';
+        UPDATE evidence_records SET pending='{}' WHERE pending<>'{}';
+        COMMIT;
+        """)
 
 
 def sync():
@@ -204,7 +312,16 @@ def sync():
                 c.executemany(
                     "DELETE FROM facet WHERE id=?", ((uid,) for uid in previous)
                 )
+                c.executemany("DELETE FROM verified_facet WHERE id=?", ((uid,) for uid in previous))
+                c.executemany("DELETE FROM review_facet WHERE id=?", ((uid,) for uid in previous))
+                c.executemany("DELETE FROM evidence_queue WHERE id=?", ((uid,) for uid in previous))
                 for uid, item, name, video, start, end, n, payload, digest in changes:
+                    was_scheduled=c.execute("SELECT priority FROM evidence_queue WHERE id=?",(uid,)).fetchone()
+                    c.execute("DELETE FROM verified_facet WHERE id=?",(uid,))
+                    c.execute("DELETE FROM review_facet WHERE id=?",(uid,))
+                    archive_evidence(c,uid)
+                    c.execute("DELETE FROM evidence_records WHERE id=?",(uid,))
+                    c.execute("DELETE FROM evidence_queue WHERE id=?",(uid,))
                     old = c.execute(
                         "SELECT status FROM clips WHERE id=?", (uid,)
                     ).fetchone()
@@ -227,7 +344,8 @@ def sync():
                         ).fetchone()
                     ):
                         status = old["status"]
-                    tags = tags_of({"vlm_result": vlm} if local else item)
+                    canonical=canonical_labels_enabled(c)
+                    tags = {} if canonical else tags_of({"vlm_result": vlm} if local else item)
                     c.execute(
                         "INSERT OR REPLACE INTO clips VALUES(?,?,?,?,?,?,?,?,?,?,1,?)",
                         (
@@ -248,6 +366,9 @@ def sync():
                         "INSERT OR REPLACE INTO detail VALUES(?,?)", (uid, payload)
                     )
                     index_tags(c, uid, project, tags)
+                    if was_scheduled or canonical:
+                        import clip_refresh
+                        clip_refresh.schedule_new(c,uid,digest,priority=0,force=True)
                 if stamp(path) != version:
                     raise ValueError("源数据正在更新，稍后重试")
                 c.execute(
@@ -260,111 +381,26 @@ def sync():
 
 def source(c, uid):
     row = c.execute(
-        "SELECT payload FROM detail JOIN clips USING(id) WHERE id=? AND active=1",
+        "SELECT payload,src_hash FROM detail JOIN clips USING(id) WHERE id=? AND active=1",
         (uid,),
     ).fetchone()
     if not row:
         raise ValueError("片段已变更，请刷新")
-    return json.loads(zlib.decompress(row[0]))
+    item=json.loads(zlib.decompress(row["payload"]))
+    mapping=c.execute("SELECT mapping,original_video,resolved_video FROM source_remaps WHERE id=? AND source_hash=?",(uid,row["src_hash"])).fetchone()
+    if mapping:
+        item["original_frame_paths"]=item.get("frame_paths",[])
+        item["original_video_id"]=mapping["original_video"]
+        item.update(json.loads(zlib.decompress(mapping["mapping"])))
+        item["source_mapping"]=dict(original_video=mapping["original_video"],resolved_video=mapping["resolved_video"],method="original_frame_index")
+    return item
 
 
 def judge():
-    import fcntl
-
-    with open(ROOT / "judge.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with db() as c:
-            c.execute("UPDATE queue SET state='queued' WHERE state='running'")
-            if not c.execute("SELECT 1 FROM queue WHERE state='queued'").fetchone():
-                return
-        with open("/data/render_hybrid/.objtask.lock", "a") as gpu:
-            fcntl.flock(gpu, fcntl.LOCK_EX)
-            try:
-                sys.path.insert(0, "/opt/ad_mining")
-                import torch, vlm_clip, frame_reader
-                from transformers import (
-                    AutoProcessor,
-                    BitsAndBytesConfig,
-                    Qwen2VLForConditionalGeneration,
-                )
-
-                cfg = BitsAndBytesConfig(
-                    load_in_4bit=True,
-                    bnb_4bit_compute_dtype=torch.float16,
-                    bnb_4bit_quant_type="nf4",
-                    bnb_4bit_use_double_quant=True,
-                )
-                model = Qwen2VLForConditionalGeneration.from_pretrained(
-                    MODEL,
-                    device_map={"": 0},
-                    local_files_only=True,
-                    quantization_config=cfg,
-                    torch_dtype=torch.float16,
-                ).eval()
-                processor = AutoProcessor.from_pretrained(
-                    MODEL,
-                    local_files_only=True,
-                    min_pixels=256 * 28 * 28,
-                    max_pixels=448 * 28 * 28,
-                )
-            except Exception as exc:
-                with db() as c:
-                    c.execute(
-                        "UPDATE queue SET state='failed',error=? WHERE state='queued'",
-                        (str(exc)[:250],),
-                    )
-                raise
-            # Yield the GPU lock between batches so simulation can run.
-            for _ in range(12):
-                with db() as c:
-                    row = c.execute(
-                        "SELECT id FROM queue WHERE state='queued' ORDER BY at LIMIT 1"
-                    ).fetchone()
-                    if not row:
-                        return
-                    uid = row[0]
-                    c.execute("UPDATE queue SET state='running' WHERE id=?", (uid,))
-                try:
-                    with db() as c:
-                        paths = source(c, uid)["frame_paths"]
-                    if not paths or not all(
-                        frame_reader.exists(p)
-                        for p in vlm_clip.sample_representative(paths, 8)
-                    ):
-                        raise ValueError("采样帧缺失")
-                    result, _ = vlm_clip.predict_clip(model, processor, paths)
-                    if not result or not result.get("scene"):
-                        raise ValueError("模型没有返回有效场景")
-                    tags = tags_of(dict(vlm_result=result))
-                    with db() as c:
-                        c.execute("BEGIN IMMEDIATE")
-                        rec = c.execute(
-                            "SELECT project FROM clips WHERE id=? AND active=1", (uid,)
-                        ).fetchone()
-                        if not rec:
-                            raise ValueError("片段不再可用")
-                        c.execute(
-                            "INSERT OR REPLACE INTO results VALUES(?,?,?)",
-                            (uid, time.time(), json.dumps(result, ensure_ascii=False)),
-                        )
-                        c.execute(
-                            "UPDATE clips SET judged=1,status='REVIEW',tags=? WHERE id=?",
-                            (json.dumps(tags, ensure_ascii=False), uid),
-                        )
-                        index_tags(c, uid, rec[0], tags)
-                        c.execute(
-                            "INSERT INTO history VALUES(?,?,?,?)",
-                            (uid, time.time(), "REVIEW", MODEL),
-                        )
-                        c.execute(
-                            "UPDATE queue SET state='done',error='' WHERE id=?", (uid,)
-                        )
-                except Exception as exc:
-                    with db() as c:
-                        c.execute(
-                            "UPDATE queue SET state='failed',error=? WHERE id=?",
-                            (str(exc)[:250], uid),
-                        )
+    """Compatibility entry point: new judgement uses the evidence queue."""
+    with db() as c:
+        c.execute("INSERT OR IGNORE INTO evidence_queue SELECT id,0,'queued','waiting',?,'' FROM queue WHERE state IN ('queued','running')",(time.time(),))
+        c.execute("UPDATE queue SET state='done' WHERE state IN ('queued','running')")
 
 
 def launch(action):
@@ -405,6 +441,9 @@ def register_intake_records(project, records):
                        len(frames),"PENDING",0,"{}",hashlib.sha256(payload).hexdigest()))
             c.execute("INSERT OR IGNORE INTO detail VALUES(?,?)",(uid,payload))
             c.execute("UPDATE clips SET active=1 WHERE id=?",(uid,))
+            import clip_refresh
+            source_hash=c.execute("SELECT src_hash FROM clips WHERE id=?",(uid,)).fetchone()[0]
+            clip_refresh.schedule_new(c,uid,source_hash,priority=0)
         c.execute("DELETE FROM facet WHERE project=? AND id IN (SELECT id FROM clips WHERE project=? AND active=0)",(project,project))
         c.execute("UPDATE snapshots SET updated=? WHERE project=?",(time.time(),project))
 
@@ -436,15 +475,237 @@ def register_sensor_clip(project, root, frames):
                   (uid,project,item["clip_id"],root,timestamps[0],timestamps[-1],len(frames),
                    "PENDING",0,"{}",digest))
         c.execute("INSERT OR IGNORE INTO detail VALUES(?,?)", (uid,payload))
+        import clip_refresh
+        clip_refresh.schedule_new(c,uid,digest,priority=0)
     return dict(ok=True,id=uid,project=project,frames=len(frames))
 
 
-def browse(q):
+def enqueue_evidence(ids, context=True, priority=0):
+    init()
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        for uid in ids:
+            if not c.execute("SELECT 1 FROM clips WHERE id=? AND active=1",(uid,)).fetchone():
+                continue
+            row=c.execute("SELECT state,context_state FROM evidence_queue WHERE id=?",(uid,)).fetchone()
+            if row and (row["state"]=="running" or row["context_state"]=="running"):
+                raise ValueError("Clip 正在核验")
+            if row and row["state"]=="queued":
+                old_priority=c.execute("SELECT priority FROM evidence_queue WHERE id=?",(uid,)).fetchone()[0]
+                if old_priority<=priority:
+                    raise ValueError("Clip 已在核验队列")
+            if context:
+                import clip_refresh
+                src=c.execute("SELECT src_hash FROM clips WHERE id=?",(uid,)).fetchone()[0]
+                clip_refresh.schedule_new(c,uid,src,priority=priority,force=True)
+            else:
+                c.execute("INSERT OR REPLACE INTO evidence_queue VALUES(?,?,'queued','disabled',?,'')",(uid,priority,time.time()))
+
+
+def enqueue_history(project=None):
+    """Schedule all historically judged active clips, high-risk records first."""
+    init()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        query="SELECT id,project,tags FROM clips WHERE active=1 AND judged=1"
+        args=[]
+        if project:query+=" AND project=?";args.append(project)
+        rows=list(c.execute(query,args))
+        count=0
+        for row in rows:
+            tags=json.loads(row["tags"])
+            risky=bool(set(tags.get("traffic_sign",[])) & {"红绿灯","交通信号灯"} or tags.get("events"))
+            count+=c.execute("INSERT OR IGNORE INTO evidence_queue VALUES(?,?,'queued','waiting',?,'')",
+                             (row["id"],10 if risky else 20,time.time())).rowcount
+        return dict(ok=True,queued=count)
+
+
+def evidence_revision(row):
+    return hashlib.sha256(row["evidence"]+row["confirmed"].encode()+(row["context"] or b"")).hexdigest()
+
+
+def archive_evidence(c,uid):
+    row=c.execute("SELECT * FROM evidence_records WHERE id=?",(uid,)).fetchone()
+    if row:
+        revision=evidence_revision(row)
+        c.execute("INSERT OR IGNORE INTO evidence_versions VALUES(?,?,?,?,?,?,?,?,?)",
+                  (uid,revision,row["policy"],row["source_hash"],row["confirmed"],row["pending"],row["evidence"],row["context"],row["updated"]))
+
+
+def derive_quality(row):
+    summary=json.loads(zlib.decompress(row["evidence"]))["summary"]
+    context=json.loads(zlib.decompress(row["context"])) if row["context"] else {}
+    confirmed=json.loads(row["confirmed"])
+    if row["policy"]!="clip-evidence-v2":
+        confirmed={d:v["values"] for d,v in summary.get("manual",{}).items()}
+    return quality.quality(json.loads(row["tags"]),confirmed,summary,context)
+
+
+def refresh_quality(c,uid):
+    row=c.execute("""SELECT e.*,c.tags FROM evidence_records e JOIN clips c USING(id)
+                     WHERE e.id=? AND c.active=1 AND c.src_hash=e.source_hash""",(uid,)).fetchone()
+    if not row:
+        raise ValueError("证据已失效")
+    decisions=derive_quality(row)
+    c.executemany("INSERT OR REPLACE INTO clip_quality VALUES(?,?,?,?,?,?,?)",
+                  [(uid,d,v["state"],quality.QUALITY_VERSION,row["source_hash"],row["updated"],
+                    json.dumps(v,ensure_ascii=False)) for d,v in decisions.items()])
+    return decisions
+
+
+QUALITY_JOIN=""" FROM clips c LEFT JOIN evidence_records e ON c.id=e.id AND c.src_hash=e.source_hash
+ LEFT JOIN clip_quality k ON k.id=c.id AND k.src=c.src_hash AND k.updated=e.updated
+ AND k.version=? AND k.dim=? """
+
+
+def quality_counts(c,project,dim=None):
+    total=c.execute("SELECT count(*) FROM clips WHERE active=1 AND project=?",(project,)).fetchone()[0]
+    counts={d:dict.fromkeys(quality.STATES,0) for d in ([dim] if dim else DIM_GROUPS)}
+    for entry in counts.values():
+        entry["unknown"]=total
+    sql="""SELECT k.dim,k.state,count(*) FROM clip_quality k JOIN clips c USING(id)
+           JOIN evidence_records e USING(id) WHERE c.active=1 AND c.project=? AND k.version=?
+           AND k.src=c.src_hash AND e.source_hash=k.src AND e.updated=k.updated AND k.state!='unknown'"""
+    for d,state,n in c.execute(sql+(" AND k.dim=?" if dim else "")+" GROUP BY 1,2",
+                               [project,quality.QUALITY_VERSION]+([dim] if dim else [])):
+        counts[d][state]=n
+        counts[d]["unknown"]-=n
+    return counts
+
+
+def write_evidence(uid,source_hash,result,summary):
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT project,src_hash,active FROM clips WHERE id=?",(uid,)).fetchone()
+        if not row or not row["active"] or row["src_hash"]!=source_hash:
+            raise ValueError("Clip 源索引在判定期间发生变化")
+        confirmed=dict(summary["confirmed"])
+        previous=c.execute("SELECT evidence FROM evidence_records WHERE id=? AND source_hash=?",(uid,source_hash)).fetchone()
+        if previous:
+            manual=json.loads(zlib.decompress(previous[0]))["summary"].get("manual",{})
+            summary["manual"]=manual
+            for dim,decision in manual.items():
+                confirmed[dim]=decision["values"]
+                summary["pending"][dim]=[]
+        summary["pending"]={}
+        archive_evidence(c,uid)
+        # A new detection pass invalidates stale contextual review.
+        c.execute("INSERT OR REPLACE INTO evidence_records VALUES(?,?,?,?,?,?,NULL,?)",
+                  (uid,result["policy"],source_hash,json.dumps(confirmed,ensure_ascii=False),
+                   json.dumps(summary["pending"],ensure_ascii=False),pack(dict(detection=result,summary=summary)),time.time()))
+        c.execute("DELETE FROM verified_facet WHERE id=?",(uid,))
+        c.executemany("INSERT INTO verified_facet VALUES(?,?,?,?)",
+                      ((uid,row["project"],dim,val) for dim,values in confirmed.items() for val in values))
+        c.execute("DELETE FROM review_facet WHERE id=?",(uid,))
+        c.executemany("INSERT INTO review_facet VALUES(?,?,?,?)",((uid,row["project"],dim,val) for dim,values in confirmed.items() for val in values))
+        refresh_quality(c,uid)
+        publish_verified(c,uid,row["project"],confirmed)
+        c.execute("UPDATE clips SET judged=1,status=CASE WHEN status='PENDING' THEN 'REVIEW' ELSE status END WHERE id=?",(uid,))
+        c.execute("UPDATE evidence_queue SET state='done',updated=?,error='' WHERE id=?",(time.time(),uid))
+        c.execute("UPDATE queue SET state='done',error='' WHERE id=?",(uid,))
+
+
+def publish_final_tags(c, uid, project, policy="clip-evidence-v3"):
+    """Single authoritative 9-dim Clip tag record + open dictionary, called by every write path."""
+    c.execute("CREATE TABLE IF NOT EXISTS label_dict(dim TEXT,label TEXT,source TEXT,first_seen REAL,last_seen REAL,PRIMARY KEY(dim,label))")
+    c.execute("CREATE TABLE IF NOT EXISTS clip_final_tags(id TEXT PRIMARY KEY,project TEXT,tags TEXT,policy TEXT,updated REAL)")
+    confirmed={d:[] for d in DIM_GROUPS}; observed={d:[] for d in DIM_GROUPS}
+    for _dim in DIM_GROUPS:
+        confirmed[_dim]=sorted(set(canonical_label(r[0]) for r in c.execute("SELECT val FROM verified_facet WHERE id=? AND dim=?", (uid,_dim))))
+        observed[_dim]=sorted(set(canonical_label(r[0]) for r in c.execute("SELECT val FROM review_facet WHERE id=? AND dim=?", (uid,_dim))) - set(confirmed[_dim]))
+    final_tags={}
+    for _dim in DIM_GROUPS:
+        _all=sorted(set(confirmed[_dim])|set(observed[_dim]))
+        final_tags[_dim]={"verified":confirmed[_dim],"observed":observed[_dim],
+                          "status":"verified" if confirmed[_dim] else "pending" if observed[_dim] else "unknown",
+                          "policy":policy}
+        for _lab in _all:
+            c.execute("INSERT INTO label_dict(dim,label,source,first_seen,last_seen) VALUES(?,?,?,?,?) "
+                      "ON CONFLICT(dim,label) DO UPDATE SET last_seen=excluded.last_seen, source=excluded.source",
+                      (_dim,_lab,"verified" if _lab in confirmed[_dim] else "observed",time.time(),time.time()))
+    c.execute("INSERT OR REPLACE INTO clip_final_tags VALUES(?,?,?,?,?)",
+              (uid,project,json.dumps(final_tags,ensure_ascii=False),policy,time.time()))
+    return final_tags
+
+
+def write_context(uid,source_hash,result,expected_revision=None):
+    """Keep fresh model proposals in their own distribution."""
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT e.confirmed,e.pending,e.evidence,c.project FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND e.source_hash=? AND c.src_hash=? AND c.active=1",(uid,source_hash,source_hash)).fetchone()
+        if not row:raise ValueError("检测证据版本已变更")
+        if expected_revision and hashlib.sha256(row["evidence"]).hexdigest()!=expected_revision:
+            raise ValueError("检测证据已更新，请重新复判")
+        archive_evidence(c,uid)
+        stored=json.loads(zlib.decompress(row["evidence"]))
+        confirmed=json.loads(row["confirmed"])
+        pending=json.loads(row["pending"])
+        manual=stored["summary"].get("manual",{})
+        # Luminance inside an enclosed structure cannot establish outdoor time.
+        if set(result.get("agreed",{}).get("scene",[])) & {"隧道","地下停车场"} and "time" not in manual:
+            result.setdefault("retractions",[]).append(dict(dim="time",values=confirmed.get("time",[]),reason="隧道或地下停车场内部亮度不能判定户外时段"))
+            pending["time"]=sorted(set(pending.get("time",[])+confirmed.get("time",[])))
+            confirmed["time"]=[]
+            c.execute("DELETE FROM verified_facet WHERE id=? AND dim='time'",(uid,))
+            c.execute("DELETE FROM review_facet WHERE id=? AND dim='time'",(uid,))
+        for dim,values in result.get("verified",{}).items():
+            if dim not in DIM_GROUPS or dim in manual:continue
+            confirmed[dim]=sorted(set(values))
+            pending[dim]=sorted(set(pending.get(dim,[]))-set(values))
+            c.execute("DELETE FROM verified_facet WHERE id=? AND dim=?",(uid,dim))
+            c.executemany("INSERT INTO verified_facet VALUES(?,?,?,?)",[(uid,row["project"],dim,v) for v in confirmed[dim]])
+        for dim,values in result.get("candidate",{}).items():
+            if dim not in DIM_GROUPS or dim in manual:continue
+            c.execute("DELETE FROM review_facet WHERE id=? AND dim=?",(uid,dim))
+            c.executemany("INSERT OR IGNORE INTO review_facet VALUES(?,?,?,?)",[(uid,row["project"],dim,v) for v in sorted(set(values+confirmed.get(dim,[])))])
+        _final = publish_final_tags(c, uid, row["project"], result.get("policy", "clip-evidence-v2"))
+        pending={d:list(_final[d]["observed"]) for d in DIM_GROUPS}
+        publish_verified(c,uid,row["project"],confirmed)
+        c.execute("UPDATE evidence_records SET context=?,confirmed=?,pending=?,updated=? WHERE id=?",
+                  (pack(result),json.dumps(confirmed,ensure_ascii=False),json.dumps(pending,ensure_ascii=False),time.time(),uid))
+        refresh_quality(c,uid)
+        c.execute("UPDATE evidence_queue SET context_state='done',updated=?,error='' WHERE id=?",(time.time(),uid))
+
+
+def evidence_status(project=None):
+    with db() as c:
+        where=" WHERE c.active=1";args=[]
+        if project:where+=" AND c.project=?";args.append(project)
+        detection=dict(c.execute("SELECT e.state,count(*) FROM evidence_queue e JOIN clips c USING(id)"+where+" GROUP BY e.state",args))
+        context=dict(c.execute("SELECT e.context_state,count(*) FROM evidence_queue e JOIN clips c USING(id)"+where+" GROUP BY e.context_state",args))
+        recovered=c.execute("SELECT count(*) FROM source_remaps r JOIN clips c USING(id)"+where+" AND r.source_hash=c.src_hash",args).fetchone()[0]
+        unresolved=c.execute("SELECT count(*) FROM source_recovery_attempts r JOIN clips c USING(id)"+where+" AND r.source_hash=c.src_hash",args).fetchone()[0]
+        return dict(detection=detection,context=context,recovered=recovered,unresolved_sources=unresolved)
+
+
+def evidence_detail(c,uid,revision=None):
+    row=c.execute("SELECT e.*,c.tags FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND e.source_hash=c.src_hash AND c.active=1",(uid,)).fetchone()
+    if revision and (not row or evidence_revision(row)!=revision):
+        row=c.execute("SELECT policy,source_hash,confirmed,pending,evidence,context,updated FROM evidence_versions WHERE id=? AND revision=?",(uid,revision)).fetchone()
+    if not row:return None
+    stored=json.loads(zlib.decompress(row["evidence"]))
+    summary=stored["summary"]
+    return dict(policy=row["policy"],revision=evidence_revision(row),source_hash=row["source_hash"],models=stored["detection"]["models"],source_lineage=stored["detection"].get("source_lineage"),confirmed=json.loads(row["confirmed"]),pending=json.loads(row["pending"]),
+                quality=derive_quality(row) if "tags" in row.keys() else None,quality_version=quality.QUALITY_VERSION,
+                frames=summary["frames"],object_policy=summary.get("object_policy"),proof=summary["proof"],manual=summary.get("manual",{}),motion_candidates=summary["motion_candidates"],
+                context=json.loads(zlib.decompress(row["context"])) if row["context"] else None,updated=row["updated"])
+
+
+def browse(q):
+    scope=q.get("scope") or "candidate"
+    with db() as c:
+        if canonical_labels_enabled(c) and scope not in ("verified","review"):scope="verified"
+        # Default view keeps all observed/free-form labels (pending + verified);
+        # scoped queries can still read verified_facet or review_facet only.
+        table={"verified":"verified_facet","review":"review_facet"}.get(scope,"review_facet")
         c.execute("BEGIN")
         c.execute("CREATE TABLE IF NOT EXISTS sim_links(clip_uid TEXT, job TEXT, module TEXT, status TEXT, pool_id TEXT, updated REAL, PRIMARY KEY(clip_uid,job))")
         if q.get("id"):
             uid = q["id"]
+            if q.get("revision"):
+                ev=evidence_detail(c,uid,q["revision"])
+                if not ev:raise ValueError("未找到该证据修订")
+                return dict(ok=True,id=uid,evidence=ev)
             x = source(c, uid)
             local = c.execute("SELECT * FROM results WHERE id=?", (uid,)).fetchone()
             info = dict(
@@ -454,8 +715,13 @@ def browse(q):
                 ).fetchone()
             )
             info["tags"] = json.loads(info["tags"])
+            if x.get("source_mapping"):
+                info["start"],info["end"]=x.get("start_timestamp"),x.get("end_timestamp")
             return dict(
                 **info,
+                evidence=evidence_detail(c,uid),
+                native_sensor=bool(x.get("native_sensor")),
+                source_mapping=x.get("source_mapping"),
                 ok=True,
                 model=MODEL if local else "历史判定",
                 frames=len(x.get("frame_paths") or []),
@@ -485,29 +751,35 @@ def browse(q):
             dimensions, coverage = {}, {}
             for key, members in DIM_GROUPS.items():
                 placeholders = ",".join("?" for _ in members)
-                predicate = " WHERE project=? AND dim IN (" + placeholders + ")"
-                params = [project] + list(members)
+                predicate = " WHERE id NOT IN (SELECT id FROM clips WHERE project=? AND active=0) AND project=? AND dim IN (" + placeholders + ")"
+                params = [project, project] + list(members)
                 dimensions[key] = [dict(r) for r in c.execute(
-                    "SELECT val,count(DISTINCT id) n FROM facet" + predicate + " GROUP BY val ORDER BY n DESC LIMIT 80",params
+                    "SELECT val,count(DISTINCT id) n FROM "+table + predicate + " GROUP BY val ORDER BY n DESC LIMIT 80",params
                 )]
-                coverage[key] = c.execute("SELECT count(DISTINCT id) FROM facet" + predicate,params).fetchone()[0]
+                coverage[key] = c.execute("SELECT count(DISTINCT id) FROM "+table + predicate,params).fetchone()[0]
             statuses=dict(c.execute("SELECT status,count(*) FROM clips WHERE active=1 AND project=? GROUP BY status",(project,)))
             return dict(ok=True, project=project, projects=projects, total=total,
-                        statuses=statuses, dimensions=dimensions, coverage=coverage)
+                        quality=quality_counts(c,project),
+                        statuses=statuses, dimensions=dimensions, coverage=coverage, scope=scope, evidence_status=evidence_status(project))
         args = [project]
         where = " WHERE active=1 AND project=?"
         dim = q.get("dim") or "time"
         dim_members = DIM_GROUPS.get(dim, [dim])
         dim_ph = ",".join("?" for _ in dim_members)
+        if q.get("quality"):
+            if q["quality"] not in quality.STATES or dim not in DIM_GROUPS:
+                raise ValueError("无效质量筛选")
+            where+=" AND id IN (SELECT c.id"+QUALITY_JOIN+"WHERE c.project=? AND coalesce(k.state,'unknown')=?)"
+            args.extend([quality.QUALITY_VERSION,dim,project,q["quality"]])
         if q.get("job") in ("queued", "running", "failed", "done"):
-            where += " AND id IN (SELECT id FROM queue WHERE state=?)"
+            where += " AND id IN (SELECT id FROM evidence_queue WHERE state=?)"
             args.append(q["job"])
         if q.get("status"):
             where += " AND status=?"
             args.append(q["status"])
         if q.get("val"):
             where += (
-                " AND id IN (SELECT id FROM facet WHERE project=? AND dim IN (" + dim_ph + ") AND val=?)"
+                " AND id IN (SELECT id FROM "+table+" WHERE project=? AND dim IN (" + dim_ph + ") AND val=?)"
             )
             args.extend([project] + dim_members + [q["val"]])
         if q.get("q"):
@@ -524,10 +796,20 @@ def browse(q):
         ):
             item = dict(r)
             item["tags"] = json.loads(r["tags"])
+            ev=c.execute("SELECT confirmed,pending FROM evidence_records WHERE id=? AND policy='clip-evidence-v2' AND source_hash=(SELECT src_hash FROM clips WHERE id=evidence_records.id AND active=1)",(r["id"],)).fetchone()
+            item["evidence_checked"]=bool(ev)
+            decision=c.execute("SELECT k.state"+QUALITY_JOIN+"WHERE c.id=?",(quality.QUALITY_VERSION,dim,r["id"])).fetchone()
+            item["quality"]=decision[0] or "unknown"
+            if scope=="verified":
+                item["tags"]=json.loads(ev["confirmed"]) if ev else {}
+            elif scope=="review":
+                item["tags"]={}
+                for facet in c.execute("SELECT dim,val FROM review_facet WHERE id=?",(r["id"],)):
+                    item["tags"].setdefault(facet["dim"],[]).append(facet["val"])
             item["sim"] = [dict(x) for x in c.execute(
                 "SELECT job,module,status,pool_id,updated FROM sim_links WHERE clip_uid=? ORDER BY updated DESC LIMIT 5", (r["id"],))]
             state = c.execute(
-                "SELECT state,error FROM queue WHERE id=?", (r["id"],)
+                "SELECT state,error FROM evidence_queue WHERE id=?", (r["id"],)
             ).fetchone()
             if state:
                 item.update(dict(state))
@@ -541,13 +823,13 @@ def browse(q):
         facets = [
             dict(r)
             for r in c.execute(
-                "SELECT val,count(DISTINCT id) n FROM facet WHERE project=? AND dim IN (" + dim_ph + ") GROUP BY val ORDER BY n DESC LIMIT 80",
-                [project] + dim_members,
+                "SELECT val,count(DISTINCT id) n FROM "+table+" WHERE id NOT IN (SELECT id FROM clips WHERE project=? AND active=0) AND project=? AND dim IN (" + dim_ph + ") GROUP BY val ORDER BY n DESC LIMIT 80",
+                [project, project] + dim_members,
             )
         ]
         jobs = dict(
             c.execute(
-                "SELECT state,count(*) FROM queue JOIN clips USING(id) WHERE active=1 AND project=? GROUP BY state",
+                "SELECT state,count(*) FROM evidence_queue JOIN clips USING(id) WHERE active=1 AND project=? GROUP BY state",
                 (project,),
             )
         )
@@ -561,8 +843,8 @@ def browse(q):
             page=page,
             items=items,
             statuses=statuses,
-            facets=facets,
-            jobs=jobs,
+            facets=facets, quality=quality_counts(c,project,dim)[dim],
+            jobs=jobs, scope=scope, evidence_status=evidence_status(project),
         )
 
 
@@ -576,48 +858,69 @@ def ids_checked(ids):
     return list(dict.fromkeys(ids))
 
 
+def verify_dimension(body):
+    uid=ids_checked(body.get("ids"))[0]
+    dim=body.get("dim")
+    values=body.get("values")
+    frames=body.get("frames")
+    note=str(body.get("note") or "").strip()
+    if dim not in DIM_GROUPS or not isinstance(values,list) or not all(isinstance(v,str) and 0<len(v)<=80 for v in values):
+        raise ValueError("维度或标签无效")
+    # Manual review is open-vocabulary: new observed labels are allowed.
+    if not note or not isinstance(frames,list) or not frames or not all(type(i) is int for i in frames):
+        raise ValueError("需提供实际证据帧及复核理由")
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        item=c.execute("SELECT project,n,src_hash FROM clips WHERE id=? AND active=1",(uid,)).fetchone()
+        row=c.execute("SELECT confirmed,pending,evidence FROM evidence_records WHERE id=? AND source_hash=?",(uid,item["src_hash"] if item else "")).fetchone()
+        if not row or any(i<0 or i>=item["n"] for i in frames):
+            raise ValueError("Clip 未完成逐帧核验或帧号无效")
+        if dim=="events" and values and len(set(frames))<2:
+            raise ValueError("事件需至少两帧证据")
+        if c.execute("SELECT 1 FROM evidence_queue WHERE id=? AND state IN ('queued','running')",(uid,)).fetchone():
+            raise ValueError("检测正在更新，请稍后复核")
+        archive_evidence(c,uid)
+        confirmed=json.loads(row["confirmed"])
+        pending=json.loads(row["pending"])
+        confirmed[dim]=sorted(set(values))
+        pending[dim]=sorted(set(pending.get(dim,[]))-set(values))
+        stored=json.loads(zlib.decompress(row["evidence"]))
+        stored["summary"].setdefault("manual",{})[dim]=dict(values=confirmed[dim],frames=sorted(set(frames)),note=note,at=time.time())
+        c.execute("UPDATE evidence_records SET confirmed=?,pending=?,evidence=?,updated=? WHERE id=?",(json.dumps(confirmed,ensure_ascii=False),json.dumps(pending,ensure_ascii=False),pack(stored),time.time(),uid))
+        c.execute("DELETE FROM verified_facet WHERE id=? AND dim=?",(uid,dim))
+        c.executemany("INSERT INTO verified_facet VALUES(?,?,?,?)",[(uid,item["project"],dim,v) for v in confirmed[dim]])
+        c.execute("DELETE FROM review_facet WHERE id=? AND dim=?",(uid,dim))
+        c.executemany("INSERT INTO review_facet VALUES(?,?,?,?)",[(uid,item["project"],dim,v) for v in confirmed[dim]])
+        refresh_quality(c,uid)
+        publish_final_tags(c,uid,item["project"],"manual-review-v1")
+        publish_verified(c,uid,item["project"],confirmed)
+        c.execute("INSERT INTO history VALUES(?,?,?,?)",(uid,time.time(),"verify_dimension",json.dumps(dict(dim=dim,values=values,frames=frames,note=note),ensure_ascii=False)))
+    return dict(ok=True)
+
+
 def act(body):
     action = body.get("action")
     if action == "sync":
         start_sync()
         return dict(ok=True)
+    if action=="verify_dimension":
+        return verify_dimension(body)
+    if action=="rejudge_history":
+        return enqueue_history(body.get("project"))
+    if action=="judge":
+        enqueue_evidence(ids_checked(body.get("ids")),True,0)
+        return dict(ok=True)
     ids = ids_checked(body.get("ids"))
-    if action not in ("APPROVED", "REJECTED", "REVIEW", "judge"):
+    if action not in ("APPROVED", "REJECTED", "REVIEW"):
         raise ValueError("不支持该操作")
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         for uid in ids:
-            r = c.execute(
-                "SELECT status,judged FROM clips WHERE id=? AND active=1", (uid,)
-            ).fetchone()
-            if (
-                not r
-                or c.execute(
-                    "SELECT 1 FROM queue WHERE id=? AND state IN ('queued','running')",
-                    (uid,),
-                ).fetchone()
-            ):
+            r=c.execute("SELECT status FROM clips WHERE id=? AND active=1",(uid,)).fetchone()
+            if not r or c.execute("SELECT 1 FROM evidence_queue WHERE id=? AND state IN ('queued','running')",(uid,)).fetchone():
                 raise ValueError("片段已失效或正在判定")
-            if action == "judge":
-                if r["status"] in ("APPROVED", "REJECTED"):
-                    raise ValueError("请先将已复核片段退回待复核")
-                c.execute(
-                    "INSERT OR REPLACE INTO queue VALUES(?,'queued',?,'')",
-                    (uid, time.time()),
-                )
-                c.execute("UPDATE clips SET status='REVIEW' WHERE id=?", (uid,))
-                c.execute(
-                    "INSERT INTO history VALUES(?,?,?,?)",
-                    (uid, time.time(), "REVIEW", "提交模型复判"),
-                )
-            else:
-                c.execute("UPDATE clips SET status=? WHERE id=?", (action, uid))
-                c.execute(
-                    "INSERT INTO history VALUES(?,?,?,?)",
-                    (uid, time.time(), action, str(body.get("note") or "")[:500]),
-                )
-    if action == "judge":
-        ensure_worker()
+            c.execute("UPDATE clips SET status=? WHERE id=?",(action,uid))
+            c.execute("INSERT INTO history VALUES(?,?,?,?)",(uid,time.time(),action,str(body.get("note") or "")[:500]))
     return dict(ok=True)
 
 
@@ -665,7 +968,74 @@ def ensure_worker():
         _worker.start()
 
 
-def candidates(project, ids, stride):
+def evidence_lineage(c,uid):
+    row=c.execute("SELECT e.policy,e.source_hash,e.confirmed,e.evidence,e.context,c.tags FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND c.active=1 AND e.source_hash=c.src_hash",(uid,)).fetchone()
+    if not row:return None
+    digest=evidence_revision(row)
+    return dict(evidence_policy=row["policy"],evidence_source_hash=row["source_hash"],evidence_revision=digest,
+                verified_tags=json.loads(row["confirmed"]),quality_version=quality.QUALITY_VERSION,
+                dimension_states={d:v["state"] for d,v in derive_quality(row).items()})
+
+
+def validate_source_revision(item):
+    if not item.get("source_revision"):return
+    try:st=os.stat(item["video_id"])
+    except OSError as exc:raise ValueError("Clip 原始帧不完整：源录像不可访问") from exc
+    if f"{st.st_size}:{st.st_mtime_ns}"!=item["source_revision"]:
+        raise ValueError("Clip 原始帧不完整：源数据版本已变更")
+
+
+def validate_evidence_source(c,uid,paths):
+    from clip_evidence import Detector,frame_version
+    row=c.execute("SELECT evidence FROM evidence_records WHERE id=?",(uid,)).fetchone()
+    frames=json.loads(zlib.decompress(row[0]))["detection"]["frames"] if row else []
+    if len(frames)!=len(paths):raise ValueError("Clip 证据帧数量已变更")
+    for path,frame in zip(paths,frames):
+        if path!=frame["path"] or not frame.get("source_version") or frame_version(path)!=frame["source_version"]:
+            raise ValueError("Clip 证据源帧版本已变更，请重新核验")
+        if not frame.get("source_sha256"):
+            raise ValueError("Clip 尚未完成源图片内容核验，请重新核验")
+        if "/.ad-ref-v1/" in str(path):
+            _,_,digest=Detector.read_versioned(path)
+        else:
+            sha=hashlib.sha256()
+            with open(path,"rb") as file:
+                for chunk in iter(lambda:file.read(1024*1024),b""):sha.update(chunk)
+            digest=sha.hexdigest()
+        if digest!=frame["source_sha256"] or frame_version(path)!=frame["source_version"]:
+            raise ValueError("Clip 原始帧内容已变更，请重新核验")
+
+
+def frame_times(item, project):
+    paths=item["frame_paths"]
+    if not paths or len(set(paths))!=len(paths):
+        raise ValueError("帧列表为空或重复")
+    times=item.get("frame_timestamps")
+    if not times and item.get("start_timestamp") is not None and item.get("frame_ids") and not item.get("native_sensor"):
+        with closing(sqlite3.connect("file:/opt/ad_mining/workspace/mining.db?mode=ro",uri=True)) as metadata:
+            times=[]
+            for vector,path in zip(item["frame_ids"],paths):
+                rows=metadata.execute("""SELECT a.frame_index,a.asset_metadata FROM assets a
+                    JOIN projects p ON p.id=a.project_id WHERE p.name=? AND a.vector_id=? AND a.image_path=?""",
+                    (project,vector,path)).fetchall()
+                if len(rows)!=1:
+                    raise ValueError("历史帧元数据缺失或不唯一")
+                index,raw=rows[0]
+                src=json.loads(raw or "{}").get("video_source",{})
+                if index is None or src.get("video_path")!=item["video_id"] or src.get("frame_index")!=index:
+                    raise ValueError("历史帧与源录像不匹配")
+                times.append(src.get("timestamp"))
+    if times is None:
+        return [None]*len(paths)
+    if (len(times)!=len(paths) or not all(type(t) in (int,float) and math.isfinite(t) for t in times)
+            or any(a>=b for a,b in zip(times,times[1:]))
+            or item.get("start_timestamp") is not None and times[0]<item["start_timestamp"]
+            or item.get("end_timestamp") is not None and times[-1]>item["end_timestamp"]):
+        raise ValueError("帧时间轴缺失、重复、逆序或越界")
+    return times
+
+
+def candidates(project, ids, stride, require_verified=False):
     with db() as c:
         c.execute("BEGIN")
         for uid in ids_checked(ids):
@@ -677,18 +1047,19 @@ def candidates(project, ids, stride):
                 not r
                 or r["status"] not in ("APPROVED", "AUTO_PASS")
                 or c.execute(
-                    "SELECT 1 FROM queue WHERE id=? AND state IN ('running','queued')",
+                    "SELECT 1 FROM evidence_queue WHERE id=? AND state IN ('running','queued')",
                     (uid,),
                 ).fetchone()
             ):
                 raise ValueError("片段未通过复核或项目不匹配，禁止建池")
+            lineage=evidence_lineage(c,uid)
+            if require_verified and not lineage:
+                raise ValueError("Clip 尚未完成逐帧证据核验，禁止建池")
             x = source(c, uid)
             frames = x.get("frame_paths") or []
-            if x.get("source_revision"):
-                st = os.stat(x["video_id"])
-                current = f"{st.st_size}:{st.st_mtime_ns}"
-                if current != x["source_revision"]:
-                    raise ValueError("原始数据内容版本已变更，请重新导入")
+            validate_source_revision(x)
+            if require_verified:validate_evidence_source(c,uid,frames)
+            times=frame_times(x,project) if require_verified else x.get("frame_timestamps") or [None]*len(frames)
             for i in range(0, len(frames), stride):
                 path = frames[i]
                 yield dict(
@@ -700,9 +1071,12 @@ def candidates(project, ids, stride):
                     clip_frame=i,
                     clip_status=r["status"],
                     source_video=x.get("video_id"),
+                    source_original_video=x.get("original_video_id"),
+                    source_original_frame=(x.get("original_frame_paths") or [None]*len(frames))[i],
                     clip_start=x.get("start_timestamp"),
                     source_revision=x.get("source_revision"),
-                    frame_timestamp=(x.get("frame_timestamps") or [None]*len(frames))[i],
+                    frame_timestamp=times[i],
+                    **(lineage or {}),
                 )
 
 
@@ -743,7 +1117,42 @@ _preview_mem = {}
 
 
 def frame_boxes(uid):
-    """Return per-frame detection boxes from mining.db for all frames in a clip (indexed by project_id + vector_id)."""
+    """Return evidence-backed track boxes when a fresh record exists."""
+    with db() as c:
+        row=c.execute("SELECT evidence,confirmed FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND c.active=1 AND e.source_hash=c.src_hash",(uid,)).fetchone()
+    if row:
+        data=json.loads(zlib.decompress(row[0]))
+        accepted=json.loads(row["confirmed"])
+        frames={str(f["index"]):dict(width=f.get("width",0),height=f.get("height",0),boxes=[]) for f in data["detection"]["frames"]}
+        verified_signs={}
+        for dim in ("objects","traffic_sign"):
+            for label,tracks in data["summary"]["proof"].get(dim,{}).items():
+                if label not in accepted.get(dim,[]):continue
+                for track in tracks:
+                    for i,box,score in zip(track["frames"],track["boxes"],track.get("scores",[track["max_conf"]]*len(track["frames"]))):
+                        f=frames[str(i)]
+                        if not f["width"] or not f["height"]:continue
+                        if dim=="traffic_sign":verified_signs.setdefault(i,[]).append((label,box))
+                        f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)]))
+        from clip_evidence import SIGNS,overlap
+        candidates={}
+        for observed in data["detection"]["frames"]:
+            i=observed["index"]
+            f=frames[str(i)]
+            if not f["width"] or not f["height"]:continue
+            raw=[(d,SIGNS.get(d["label"],"信号灯" if d["label"]=="signal" else "人行横道类")) for d in observed["signs"]]
+            raw.extend((d,"红绿灯") for d in observed["objects"] if d["label"]=="traffic light")
+            boxes=[]
+            for d,label in raw:
+                if any(label==confirmed_label and overlap(d["box"],box)>=.55 for confirmed_label,box in verified_signs.get(i,[])):continue
+                boxes.append(dict(label="候选·"+label,confidence=d["score"],candidate=True,
+                                  box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(d["box"])]))
+            if boxes:candidates[str(i)]=boxes
+        return dict(ok=True,frames=frames,raw_sign_frames=candidates,total_boxes=sum(len(f["boxes"]) for f in frames.values()),scope="verified")
+    with db() as c:
+        if canonical_labels_enabled(c):return dict(ok=True,frames={},raw_sign_frames={},total_boxes=0,scope="unverified")
+
+
     import sqlite3
     try:
         import mining_bridge
@@ -808,7 +1217,7 @@ def frame_boxes(uid):
 def queue_summary():
     with db() as c:
         return [dict(row) for row in c.execute("""
-        SELECT project,state,count(*) n FROM queue JOIN clips USING(id)
+        SELECT project,state,count(*) n FROM evidence_queue JOIN clips USING(id)
         WHERE active=1 AND state IN ('running','queued','failed')
         GROUP BY project,state ORDER BY project,state
     """)]
@@ -1042,6 +1451,42 @@ def reconcile_production():
 def startup():
     init()
     ensure_worker()
+    def evidence_loop(role):
+        query=(
+            "SELECT 1 FROM evidence_queue e JOIN clips c USING(id) WHERE c.active=1 AND e.state IN ('queued','running') LIMIT 1"
+            if role=="detect" else
+            "SELECT 1 FROM evidence_queue e JOIN clips c USING(id) WHERE c.active=1 AND e.state='done' AND e.context_state IN ('waiting','running') LIMIT 1"
+        )
+        log_name="evidence.log" if role=="detect" else "context.log"
+        while True:
+            try:
+                with db() as c:pending=c.execute(query).fetchone()
+                if pending:
+                    with open(ROOT/log_name,"ab") as log:
+                        subprocess.run(["/opt/ad_mining/venv/bin/python",str(Path(__file__).with_name("clip_review_worker.py")),role],
+                                       stdout=log,stderr=subprocess.STDOUT,env=dict(os.environ,HF_HUB_OFFLINE="1"))
+            except (OSError,sqlite3.Error) as exc:
+                print("Clip %s worker retry: %s" % (role,exc),flush=True)
+            time.sleep(3 if role=="detect" else 5)
+    for role in ("detect","context"):
+        threading.Thread(target=evidence_loop,args=(role,),daemon=True).start()
+
+    def recovery_loop():
+        while True:
+            try:
+                with db() as c:
+                    waiting=c.execute("""SELECT 1 FROM evidence_queue e JOIN clips c USING(id)
+                        WHERE c.active=1 AND e.state='failed' AND e.error LIKE '%原始帧不完整%'
+                        AND NOT EXISTS (SELECT 1 FROM source_recovery_attempts a WHERE a.id=e.id
+                            AND a.source_hash=c.src_hash AND a.updated>?) LIMIT 1""",(time.time()-3600,)).fetchone()
+                if waiting:
+                    with open(ROOT/"source-recovery.log","ab") as log:
+                        subprocess.run(["/opt/ad_mining/venv/bin/python",str(Path(__file__).with_name("clip_source_recovery.py"))],
+                                       stdout=log,stderr=subprocess.STDOUT,env=os.environ)
+            except (OSError,sqlite3.Error) as exc:
+                print("Clip source recovery retry:",exc,flush=True)
+            time.sleep(30)
+    threading.Thread(target=recovery_loop,daemon=True).start()
 
     def intake_loop():
         while True:

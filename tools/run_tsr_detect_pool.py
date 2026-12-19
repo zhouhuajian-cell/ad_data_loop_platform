@@ -3,12 +3,11 @@
  Tuned for 20-core / 31GB RAM / RTX 4070 Ti (12GB VRAM) over NFS (/mnt/Data_Platform):
  - Single-read in-memory pipeline: reads file bytes from NFS ONCE per uncached frame.
  - Two-stage decode: fast 1/8-scale JPEG DCT draft() for luma (day/dusk/night) & dHash
-   before doing full C++ cv2.imdecode + 1280px resize only for needed time buckets.
+   before doing full C++ cv2.imdecode + 960px resize only for needed time buckets.
  - 32 I/O + C++ worker threads (cv2.setNumThreads(1), os.nice(5) for Web UI stability).
  - Async producer-consumer prefetch queue feeding FP16 (half=True) batch=48 Tensor Core
    inference on GPU with automatic CUDA OOM backoff.
- - Preloads _tsr_det_cache.sqlite into memory so cached frames take 0ms / 0 NFS reads,
-   and supports seamless checkpoint resume of existing frames in manifest.
+ - Bounded metadata lookups and per-preset filtering of raw evidence.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -91,28 +90,21 @@ def _open_det_cache():
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
     con.execute(
-        "CREATE TABLE IF NOT EXISTS frame_cache ("
-        "path TEXT PRIMARY KEY, width INT, height INT, luma REAL, time_tag TEXT, dhash TEXT, boxes_json TEXT)"
+        "CREATE TABLE IF NOT EXISTS frame_cache_v2 ("
+        "path TEXT PRIMARY KEY, stamp TEXT, width INT, height INT, luma REAL, time_tag TEXT, dhash TEXT, boxes_json TEXT)"
     )
     return con
 
 
-def _preload_cache_map(con):
-    mp = {}
-    try:
-        for p, w, h, luma, tt, dh, bj in con.execute(
-            "SELECT path, width, height, luma, time_tag, dhash, boxes_json FROM frame_cache"
-        ):
-            mp[p] = (int(w or 0), int(h or 0), float(luma or 0.0), str(tt or ""), int(dh or 0), bj or "[]")
-    except Exception:
-        pass
-    return mp
+def _stamp(path):
+    st = os.stat(path)
+    return "%d:%d:%d:%d" % (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 QUALITY_PRESETS = {
-    "high_yield": {"min_side": 16, "min_conf": 0.22, "night_conf": 0.20, "min_sharp": 10.0, "dedup_h": 2, "dedup_win": 16},
-    "balanced":   {"min_side": 20, "min_conf": 0.30, "night_conf": 0.25, "min_sharp": 18.0, "dedup_h": 3, "dedup_win": 24},
-    "strict":     {"min_side": 36, "min_conf": 0.45, "night_conf": 0.38, "min_sharp": 45.0, "dedup_h": 5, "dedup_win": 64},
+    "high_yield": dict(min_side=20, min_conf=.30, night_conf=.25, min_sharp=15, dedup_h=2, dedup_win=16),
+    "balanced": dict(min_side=28, min_conf=.45, night_conf=.35, min_sharp=30, dedup_h=3, dedup_win=24),
+    "strict": dict(min_side=40, min_conf=.60, night_conf=.50, min_sharp=60, dedup_h=5, dedup_win=64),
 }
 
 
@@ -265,11 +257,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     run_yolo = (module == "TSR") and bool(params.get("auto_tsr_detect", True))
     q_preset_name = str(params.get("quality_preset") or "balanced").strip().lower()
     qp = QUALITY_PRESETS.get(q_preset_name, QUALITY_PRESETS["balanced"])
-    min_side_px = int(params.get("min_sign_px") or qp["min_side"])
-    min_conf_day = float(qp["min_conf"])
-    min_conf_night = float(qp["night_conf"])
-    min_sharp_val = float(qp["min_sharp"])
-
+    min_side_px = max(qp["min_side"], int(params.get("min_sign_px") or 0))
     dedup_on = bool(params.get("dedup", True))
     dedup_thresh = int(params.get("dedup_threshold") if params.get("dedup_threshold") is not None else qp["dedup_h"])
     dedup_win = int(qp["dedup_win"])
@@ -299,12 +287,20 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             data["error"] = "未找到 tsr_sign.pt 模型"
             _write_atomic(mp, data)
             return
+        import tsr_fast_gate as gate
+        country = str(data.get("country") or params.get("country") or "").strip().upper()
+        assets = gate.inventory(country)
+        from ultralytics.utils import DEFAULT_CFG_DICT
         from ultralytics import YOLO
         import torch
         if torch.cuda.is_available():
             device = 0
             use_half = True
             torch.backends.cudnn.benchmark = True
+        precision = ({"quantize": 16 if use_half else 32} if "quantize" in DEFAULT_CFG_DICT
+                     else {"half": use_half})
+        import ultralytics
+        version = "960-v3:%s:%s:%s:" % (_stamp(model_path), device, ultralytics.__version__)
         model = YOLO(model_path)
         names = getattr(model, "names", {}) or {}
 
@@ -324,11 +320,12 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         if f.get("path"):
             seen_paths.add(f["path"])
 
-    cache_con = _open_det_cache()
-    cache_map = _preload_cache_map(cache_con)
-
+    from collections import Counter
+    cache_con = _open_det_cache() if run_yolo else None
+    cache_map = {}
+    stats, reasons = Counter(), Counter()
     stop_event = threading.Event()
-    state_lock = threading.Lock()
+    errors = []
     recent_hashes = []
 
     def quotas_done():
@@ -353,11 +350,24 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         """Worker thread (32x concurrent):
         1. Single NFS read into RAM bytes.
         2. Fast 1/8 JPEG DCT draft() for luma & dHash; immediately abort if bucket already full!
-        3. Full C++ GIL-free cv2.imdecode + resize to <=1280px ONLY if needed by GPU!
+        3. Full C++ GIL-free cv2.imdecode + resize to <=960px ONLY if needed by GPU!
         """
         if stop_event.is_set():
             return None
         p = item["path"]
+        if run_yolo:
+            try:
+                item["_stamp"] = version + _stamp(p)
+            except OSError:
+                return None
+            row = cache_map.get(p)
+            if row and row[0] == item["_stamp"]:
+                _, w, h, luma, tag, dh, raw_boxes = row
+                try:
+                    return dict(item, width=w, height=h, luma=luma, time_tag=tag,
+                                dhash=int(dh), _cached_boxes=json.loads(raw_boxes))
+                except (TypeError, ValueError):
+                    pass
         try:
             with open(p, "rb") as f:
                 raw = f.read()
@@ -386,13 +396,6 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         if not bucket_needed(t_tag):
             return {"skip": "bucket_full"}
 
-        with state_lock:
-            if dedup_thresh > 0 and any(_hamming(dh, kh) <= dedup_thresh for kh in recent_hashes[-dedup_win:]):
-                return {"skip": "dedup"}
-            recent_hashes.append(dh)
-            if len(recent_hashes) > 160:
-                del recent_hashes[:-80]
-
         bgr = None
         scale_x = 1.0
         scale_y = 1.0
@@ -403,9 +406,9 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 return None
             bh, bw = bgr.shape[:2]
             orig_w, orig_h = bw, bh
-            if bw > 1280:
-                nw = 1280
-                nh = max(32, int(round(bh * (1280.0 / bw))))
+            if bw > 960:
+                nw = 960
+                nh = max(32, int(round(bh * (960.0 / bw))))
                 scale_x = bw / float(nw)
                 scale_y = bh / float(nh)
                 bgr = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
@@ -452,7 +455,18 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             "boxes": boxes_out,
             "tags": it.get("tags") or "",
         }
+        if "clip_uid" in it:
+            for key in ("clip_uid","clip_id","clip_frame","clip_status","source_video","source_original_video","source_original_frame","clip_start","source_revision","frame_timestamp","evidence_policy","evidence_source_hash","evidence_revision","verified_tags"):
+                clean_it[key] = it.get(key)
         kept.append(clean_it)
+
+    def enqueue(item):
+        while not stop_event.is_set():
+            try:
+                ready_q.put(item, timeout=.25)
+                return
+            except queue.Full:
+                continue
 
     def _producer():
         nonlocal scanned, dedup_dropped
@@ -466,70 +480,55 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 incremental=incremental,
             )
         )
+        if "clip_ids" in params:
+            import clip_flow
+            cand_iter = clip_flow.candidates(params.get("project"), params["clip_ids"], stride, require_verified=True)
         pool_exec = ThreadPoolExecutor(max_workers=IO_WORKERS)
-        last_prog_ts = 0.0
+        reader = None
+
+        def produce(chunk):
+            nonlocal scanned, dedup_dropped
+            cache_map.clear()
+            if reader:
+                keys = [c["path"] for c in chunk]
+                sql = "SELECT * FROM frame_cache_v2 WHERE path IN (%s)" % ",".join("?" * len(keys))
+                cache_map.update((row[0], row[1:]) for row in reader.execute(sql, keys))
+            for res in pool_exec.map(_read_and_decode, chunk):
+                if quotas_done():
+                    break
+                scanned += 1
+                if not res or res.get("skip") or not bucket_needed(res["time_tag"]):
+                    continue
+                dh = res["dhash"]
+                if dedup_thresh > 0 and any(_hamming(dh, kh) <= dedup_thresh for kh in recent_hashes):
+                    dedup_dropped += 1
+                    continue
+                recent_hashes.append(dh)
+                del recent_hashes[:-dedup_win]
+                enqueue(res)
+
         try:
+            reader = _open_det_cache() if run_yolo else None
             chunk = []
             for cand in cand_iter:
                 if quotas_done():
                     break
-                p = cand["path"]
-                if p in seen_paths:
+                if cand["path"] in seen_paths:
                     continue
-                seen_paths.add(p)
-
-                # Instant 0ms SQLite RAM-cache hit (skips NFS read AND GPU inference!)
-                c_hit = cache_map.get(p)
-                if c_hit is not None:
-                    scanned += 1
-                    cw, ch, cluma, ctt, cdh, cbj = c_hit
-                    if not bucket_needed(ctt):
-                        continue
-                    with state_lock:
-                        if dedup_thresh > 0 and any(_hamming(cdh, kh) <= dedup_thresh for kh in recent_hashes[-128:]):
-                            dedup_dropped += 1
-                            continue
-                        recent_hashes.append(cdh)
-                    c_it = dict(cand, width=cw, height=ch, luma=cluma, time_tag=ctt, _cached_boxes=json.loads(cbj))
-                    ready_q.put(c_it)
-                    continue
-
+                seen_paths.add(cand["path"])
                 chunk.append(cand)
-                if len(chunk) < CHUNK_SIZE:
-                    continue
-
-                scanned += len(chunk)
-                for res in pool_exec.map(_read_and_decode, chunk):
-                    if quotas_done():
-                        break
-                    if res is None:
-                        continue
-                    sk = res.get("skip")
-                    if sk == "dedup":
-                        dedup_dropped += 1
-                        continue
-                    if sk:
-                        continue
-                    ready_q.put(res)
-                chunk.clear()
-
-                now_t = time.time()
-                if now_t - last_prog_ts >= 1.5:
-                    last_prog_ts = now_t
-                    data["scanned_count"] = scanned
-                    data["dedup_dropped"] = dedup_dropped
-                    data["dedup_ratio"] = round((dedup_dropped / float(max(1, scanned))) * 100.0, 1)
-                    data["frame_count"] = len(kept)
-                    _write_atomic(mp, data)
-
+                if len(chunk) >= min(500, CHUNK_SIZE):
+                    produce(chunk)
+                    chunk = []
             if chunk and not quotas_done():
-                scanned += len(chunk)
-                for res in pool_exec.map(_read_and_decode, chunk):
-                    if res and not res.get("skip"):
-                        ready_q.put(res)
+                produce(chunk)
+        except Exception as exc:
+            errors.append(exc)
         finally:
+            if reader:
+                reader.close()
             pool_exec.shutdown(wait=False)
-            ready_q.put(SENTINEL)
+            enqueue(SENTINEL)
 
     prod_thread = threading.Thread(target=_producer, daemon=True)
     prod_thread.start()
@@ -538,6 +537,16 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     gpu_buf = []
     pending_cache_rows = []
     last_save_ts = time.time()
+
+    def save_cache():
+        try:
+            cache_con.executemany("INSERT OR REPLACE INTO frame_cache_v2 VALUES (?,?,?,?,?,?,?,?)",
+                                  pending_cache_rows)
+            cache_con.commit()
+        except sqlite3.Error:
+            cache_con.rollback()
+            stats["cache_write_failed"] += len(pending_cache_rows)
+        pending_cache_rows.clear()
 
     def _flush_gpu():
         nonlocal cur_gpu_batch, last_save_ts
@@ -548,100 +557,40 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         if not active:
             return
 
-        if model is not None:
-            imgs = [it["_bgr"] for it in active]
-            try:
-                results = model.predict(
-                    imgs,
-                    conf=min(conf, min_conf_night),
-                    imgsz=1280,
-                    half=use_half,
-                    batch=cur_gpu_batch,
-                    device=device,
-                    verbose=False,
-                )
-            except RuntimeError as e:
-                if "out of memory" in str(e).lower() and cur_gpu_batch > 8:
-                    import torch
+        misses = [it for it in active if "_cached_boxes" not in it]
+        if run_yolo and misses:
+            pos = 0
+            while pos < len(misses):
+                batch = misses[pos:pos + cur_gpu_batch]
+                try:
+                    results = model.predict([it["_bgr"] for it in batch], conf=.25, imgsz=960,
+                                            batch=len(batch), device=device, verbose=False, **precision)
+                except RuntimeError as exc:
+                    if "out of memory" not in str(exc).lower() or cur_gpu_batch <= 1:
+                        raise
+                    cur_gpu_batch //= 2
                     torch.cuda.empty_cache()
-                    cur_gpu_batch = max(8, cur_gpu_batch // 2)
-                    results = model.predict(
-                        imgs,
-                        conf=min(conf, min_conf_night),
-                        imgsz=1280,
-                        half=use_half,
-                        batch=cur_gpu_batch,
-                        device=device,
-                        verbose=False,
-                    )
-                else:
-                    raise
-
-            for it, res in zip(active, results):
-                bgr_im = it.pop("_bgr", None)
-                sx = it.pop("_sx", 1.0)
-                sy = it.pop("_sy", 1.0)
-                ow, oh = it["width"], it["height"]
-                req_cf = min_conf_night if it["time_tag"] == "夜晚" else min_conf_day
-                boxes_out = []
-                if res.boxes is not None and len(res.boxes) > 0:
-                    xyxy = res.boxes.xyxy.cpu().tolist()
-                    confs = res.boxes.conf.cpu().tolist()
-                    clss = res.boxes.cls.cpu().tolist()
-                    for bb, cf, cl in zip(xyxy, confs, clss):
-                        if cf < req_cf:
-                            continue
-                        x1 = float(bb[0]) * sx
-                        y1 = float(bb[1]) * sy
-                        x2 = float(bb[2]) * sx
-                        y2 = float(bb[3]) * sy
-                        bw_box = x2 - x1
-                        bh_box = y2 - y1
-                        if min(bw_box, bh_box) < min_side_px:
-                            continue
-                        # Reject severely border-clipped signs (<2px from frame edge)
-                        if x1 < 2 or y1 < 2 or (ow - x2) < 2 or (oh - y2) < 2:
-                            continue
-                        # Lightweight anti-blur check on resized BGR crop
-                        sharp_val = 99.0
-                        if bgr_im is not None and min_sharp_val > 0:
-                            rx1 = max(0, int(bb[0]))
-                            ry1 = max(0, int(bb[1]))
-                            rx2 = min(bgr_im.shape[1], int(bb[2]))
-                            ry2 = min(bgr_im.shape[0], int(bb[3]))
-                            if (rx2 - rx1) >= 10 and (ry2 - ry1) >= 10:
-                                roi_g = cv2.cvtColor(bgr_im[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2GRAY)
-                                sharp_val = float(cv2.Laplacian(roi_g, cv2.CV_32F).var())
-                                if sharp_val < (min_sharp_val * 0.65 if it["time_tag"] == "夜晚" else min_sharp_val):
-                                    continue
-                        lb = str(names.get(int(cl), "traffic_sign"))
-                        if not any(k in lb.lower() for k in ("sign", "tsr", "stop", "limit", "warning", "prohibition", "mandatory", "guide", "crosswalk", "标牌")):
-                            lb = "tsr_" + lb
-                        boxes_out.append({
-                            "engine": "tsr_sign",
-                            "label": lb,
-                            "confidence": round(float(cf), 3),
-                            "sharpness": round(sharp_val, 1),
-                            "box": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
-                        })
-                bj = json.dumps(boxes_out, ensure_ascii=False)
-                pending_cache_rows.append(
-                    (it["path"], it["width"], it["height"], it["luma"], it["time_tag"], str(it.get("dhash", 0)), bj)
-                )
-                _accept_cached_or_ready(it, boxes_out)
-        else:
-            for it in active:
-                it.pop("_bgr", None)
-                _accept_cached_or_ready(it, [])
-
+                    continue
+                for it, res in zip(batch, results):
+                    boxes = gate.evidence(it, res, names)
+                    it["_raw"] = boxes
+                    pending_cache_rows.append((it["path"], it["_stamp"], it["width"], it["height"],
+                                               it["luma"], it["time_tag"], str(it["dhash"]), json.dumps(boxes)))
+                pos += len(batch)
+        for it in active:
+            if not bucket_needed(it["time_tag"]):
+                continue
+            boxes = []
+            if run_yolo:
+                hit = "_cached_boxes" in it
+                stats["cache_hits" if hit else "inferred"] += 1
+                raw = it["_cached_boxes" if hit else "_raw"]
+                boxes = list(gate.select(it, raw, assets, qp, min_side_px, reasons))
+                if not boxes:
+                    stats["quality_dropped" if raw else "no_sign"] += 1
+            _accept_cached_or_ready(it, boxes)
         if len(pending_cache_rows) >= 64:
-            try:
-                cache_con.executemany("INSERT OR REPLACE INTO frame_cache VALUES (?, ?, ?, ?, ?, ?, ?)", pending_cache_rows)
-                cache_con.commit()
-            except Exception:
-                pass
-            pending_cache_rows.clear()
-
+            save_cache()
         now_t = time.time()
         if now_t - last_save_ts >= 1.5 or quotas_done():
             last_save_ts = now_t
@@ -660,9 +609,6 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         item = ready_q.get()
         if item is SENTINEL:
             break
-        if "_cached_boxes" in item:
-            _accept_cached_or_ready(item, item.pop("_cached_boxes"))
-            continue
         if not bucket_needed(item["time_tag"]):
             item.pop("_bgr", None)
             continue
@@ -675,16 +621,12 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     stop_event.set()
 
     if pending_cache_rows:
-        try:
-            cache_con.executemany("INSERT OR REPLACE INTO frame_cache VALUES (?, ?, ?, ?, ?, ?, ?)", pending_cache_rows)
-            cache_con.commit()
-        except Exception:
-            pass
-    try:
+        save_cache()
+    if cache_con:
         cache_con.close()
-    except Exception:
-        pass
-
+    if errors:
+        raise errors[0]
+    data["scanned_count"] = scanned
     if not kept:
         data["state"] = "failed"
         data["error"] = "全库扫描 %d 帧后未找到符合配额与标牌条件的图片" % scanned
@@ -718,11 +660,18 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     data["tsr_sign_total"] = total_signs
     data["tsr_frame_count"] = tsr_frames
     data["detect_elapsed_sec"] = round(time.time() - t0, 1)
+    data["quality_dropped"] = stats["quality_dropped"]
     data["quality_summary"] = {
+        "night_recovered": sum(any(d.get("night_recovered") for d in f.get("boxes", [])) for f in kept),
         "scanned_count": scanned,
         "dedup_dropped": dedup_dropped,
         "dedup_ratio": dedup_ratio,
-        "quality_dropped": 0,
+        "quality_dropped": stats["quality_dropped"],
+        "detection_stats": dict(stats),
+        "box_rejections": dict(reasons),
+        "deep_night": sum(f["time_tag"] == "夜晚" and f["luma"] < 48 for f in kept),
+        "day_missing": max(0, day_q - day_kept),
+        "night_missing": max(0, night_q - night_kept),
         "valid_count": len(kept),
         "tsr_detected": run_yolo,
         "tsr_sign_total": total_signs,

@@ -35,18 +35,18 @@ function onGlobalKey(ev: KeyboardEvent) {
 }
 
 const primaryNav = [
+  { key: "delivery", label: "数据仓库", icon: "delivery", to: "/warehouse" },
   { key: "cleaning", label: "数据清洗", icon: "filter", to: "/cleaning" },
   { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
   { key: "tasks", label: "任务中心", icon: "tasks", to: "/tasks", badge: true },
-  { key: "delivery", label: "数据交付", icon: "delivery", to: "/delivery" },
 ];
 
 const assetNav = [
-  { key: "library", label: "素材库", icon: "library", to: "/library" },
-  { key: "studio", label: "素材工坊", icon: "studio", to: "/studio" },
+  { key: "library", label: "素材管理", icon: "library", to: "/library" },
 ];
 
 function isNavActive(to: string) {
+  if (to === "/library" && route.path.startsWith("/studio")) return true;
   if (to === "/tasks" && (route.path.startsWith("/results/") || route.path.startsWith("/quality/"))) {
     return true;
   }
@@ -191,16 +191,6 @@ onUnmounted(() => {
 
         <div class="side-bottom">
           <div class="nav-divider" />
-          <router-link
-            to="/settings"
-            class="nav-item"
-            :class="{ active: isNavActive('/settings') }"
-            :title="ui.sidebarCollapsed ? '系统配置' : undefined"
-          >
-            <SvgIcon name="settings" :size="17" />
-            <span v-if="!ui.sidebarCollapsed" class="nav-label">系统配置</span>
-          </router-link>
-
           <div class="side-version-bar">
             <span v-if="!ui.sidebarCollapsed" class="mono">v{{ ui.versions.platform }}</span>
             <button

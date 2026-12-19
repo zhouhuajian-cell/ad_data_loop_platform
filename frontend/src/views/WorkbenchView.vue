@@ -1043,7 +1043,14 @@ async function submitSimulation(previewFirstFrame = false) {
   try {
     let res: Response;
     if (moduleName.value === "tsr") {
-      if (tsrMode.value === "quota") {
+      const poolId = String(route.query.pool_id || "");
+      if (poolId && String(route.query.source || "").trim() !== path.value.trim()) {
+        throw new Error("清洗池路径已改变，请重新从清洗池进入，避免误扫整个目录");
+      }
+      if (poolId && tsrMode.value === "quota" && !quotaRows.value.some(x => Number(x.quota)>0)) {
+        throw new Error("请先设置正整数配额");
+      }
+      if (tsrMode.value === "quota" && !poolId) {
         res = await fetch("/api/tsr/quota_start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1060,8 +1067,10 @@ async function submitSimulation(previewFirstFrame = false) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             root: path.value.trim(),
+            pool_id: poolId || undefined,
+            quotas: tsrMode.value === "quota" ? Object.fromEntries(quotaRows.value.filter(x => Number(x.quota) > 0).map(x => [x.class, Number(x.quota)])) : undefined,
             country: country.value.trim().toUpperCase(),
-            limit: Number(tsrLimit.value) || 500,
+            limit: tsrMode.value === "quota" ? 0 : Number(tsrLimit.value) || 500,
             conf: Number(tsrConf.value) || 0.25,
             min_sign: Number(tsrMinSign.value) || 16,
             vary_class: true,
@@ -1074,6 +1083,7 @@ async function submitSimulation(previewFirstFrame = false) {
     } else if (moduleName.value === "obj") {
       const payload: Record<string, any> = {
         module: "obj",
+        clip_uid: String(route.query.clip_uid || "") || undefined,
         path: path.value.trim(),
         country: country.value.trim().toUpperCase() || "CN",
         opacity_strength: Number(objOpacity.value) || 1.5,
@@ -1116,6 +1126,7 @@ async function submitSimulation(previewFirstFrame = false) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           module: "gnd",
+          clip_uid: String(route.query.clip_uid || "") || undefined,
           path: path.value.trim(),
           country: country.value.trim().toUpperCase() || "CN",
           marking_mode: gndMarkingMode.value,

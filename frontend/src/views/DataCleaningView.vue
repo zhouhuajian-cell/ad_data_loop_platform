@@ -357,17 +357,6 @@ async function submitClean() {
   }
   submitting.value = true;
   try {
-    if (isCustomDir) {
-      try {
-        const pn = rawDir.value.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "RAW";
-        const rr = await fetch("/api/raw/register_project", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: rawDir.value.trim(), project: pn }),
-        });
-        const rd = await rr.json();
-        if (rd.ok) ui.toast(`原始数据正在后台登记并同步到 Clip 分布（${rd.project}），同步完成后刷新查看并手动批量判定`, "success");
-      } catch {}
-    }
     const url = isCustomDir ? "/api/mining/analyze_dir" : "/api/mining/clean";
     const body = isCustomDir
       ? {
@@ -521,6 +510,15 @@ onMounted(async () => {
     const pool = pools.value.find((item) => item.pool_id === poolId);
     if (pool) await openPoolConfirm(pool);
     else ui.toast("未找到该清洗池，可能已被删除", "warn");
+  }
+  if (route.query.selection === "warehouse") {
+    try {
+      const selection = JSON.parse(sessionStorage.getItem("warehouse-clip-selection") || "null");
+      if (selection?.project && Array.isArray(selection.ids) && selection.ids.length) {
+        useClips(selection.project, selection.ids);
+        sessionStorage.removeItem("warehouse-clip-selection");
+      }
+    } catch (e) { ui.toast("选段读取失败，请返回仓库重新选择", "warn"); }
   }
   const qProj = String(route.query.project || "");
   if (qProj) {

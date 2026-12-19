@@ -50,3 +50,12 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
   except (OSError, ValueError) as e:
    with open(progress,'w',encoding='utf8') as f:json.dump({'phase':'failed','done':0,'total':cfg['frames'],'error':str(e)},f,ensure_ascii=False)
    raise
+  try:
+   import clip_flow
+   _ph=json.load(open(progress,encoding='utf-8')).get('phase')
+   _job=os.path.basename(cfg['out'])
+   if _job.startswith('walk_'): _job=_job[5:]
+   clip_flow.record_simulation(cfg.get('pool_id'),_job,'tsr',
+                               'done' if _ph=='done' else 'failed' if _ph=='failed' else 'unverified',cfg['out'])
+  except Exception as e:
+   print("Clip traceback registration failed:",str(e),flush=True)

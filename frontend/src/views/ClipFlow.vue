@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import {ref, computed, onMounted, onUnmounted} from "vue";
 const emit = defineEmits(["pool","project"]);
-const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",APPROVED:"人工通过",AUTO_PASS:"自动通过",REJECTED:"已驳回",failed:"判定失败",running:"判定中",queued:"排队中",qc_passed:"质检通过",rendered:"已渲染",no_output:"未产出",unverified:"待核验",done:"已完成"};
+const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",APPROVED:"人工通过",AUTO_PASS:"自动通过",REJECTED:"已驳回",failed:"判定失败",running:"判定中",queued:"排队中",qc_passed:"质检通过",rendered:"已渲染",no_output:"未产出",unverified:"待核验",done:"已完成",verify_dimension:"维度复核"};
 const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
+const quality=ref(String(route.query.quality||""));
+const qualityNames:Record<string,string>={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"互斥冲突",unknown:"未知"};
 const router=useRouter();
 const job=ref(String(route.query.job||""));
 const project=ref(String(route.query.project||"")), dim=ref(String(route.query.dim||"time")), val=ref(String(route.query.val||"")), status=ref(""), q=ref("");
+const scope=ref("verified"), verifyDim=ref("scene"), verifyValues=ref(""), verifyFrames=ref(""), verifyNote=ref("");
 const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
 const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
 const playing=ref(false), playSpeed=ref(6), buffering=ref(false), bufferDone=ref(0), playMode=ref(false);
-const showBoxes=ref(true), clipBoxes=ref<Record<string,any>>({});
+const showBoxes=ref(true), showRawSigns=ref(false), clipBoxes=ref<Record<string,any>>({}), rawSigns=ref<Record<string,any[]>>({});
 const currentFrameMeta=computed(()=>clipBoxes.value[String(frame.value)]||{width:0,height:0,boxes:[]});
-const currentFrameBoxes=computed(()=>currentFrameMeta.value.boxes||[]);
+const currentFrameRawSigns=computed(()=>rawSigns.value[String(frame.value)]||[]);
+const currentFrameBoxes=computed(()=>[...(currentFrameMeta.value.boxes||[]),...(showRawSigns.value?currentFrameRawSigns.value:[])]);
 const currentFrameSummary=computed(()=>{
   const m:Record<string,number>={};
   for(const b of currentFrameBoxes.value){const k=String(b.label||"obj");m[k]=(m[k]||0)+1;}
@@ -30,7 +34,7 @@ function boxColor(lbl:string){
 let playTimer=0;
 let playToken=0;
 const ids=computed(()=>Object.keys(selected.value));
-const ready=computed(()=>ids.value.length>0 && Object.values(selected.value).every(x=>["AUTO_PASS","APPROVED"].includes(x.status)));
+const ready=computed(()=>scope.value==="verified" && ids.value.length>0 && Object.values(selected.value).every(x=>x.evidence_checked&&!["queued","running","failed"].includes(x.state)&&["AUTO_PASS","APPROVED"].includes(x.status)));
 let controller: AbortController|undefined, record: AbortController|undefined;
 let timer=0, debounce=0;
 function image(id:string,i=-1,play=false) { return "/api/clip-flow/frame?id="+id+"&frame="+i+(play?"&play=1":""); }
@@ -41,7 +45,7 @@ async function load(n=1) {
   loading.value=true;
   window.clearTimeout(timer);
   try {
-    const query=new URLSearchParams({job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),page:String(n)});
+    const query=new URLSearchParams({quality:quality.value,scope:scope.value,job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),page:String(n)});
     const r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
     const x=await r.json();
     if(current.signal.aborted)return;
@@ -103,7 +107,7 @@ async function inspect(x:any,initial=0){
   const current=record=new AbortController();
   note.value="";frame.value=initial;
   detail.value={...x};
-  clipBoxes.value={};
+  clipBoxes.value={}; rawSigns.value={};
   try{
     const [d, b] = await Promise.all([
       fetch("/api/clip-flow?id="+x.id,{signal:current.signal}).then(r=>r.json()),
@@ -112,7 +116,7 @@ async function inspect(x:any,initial=0){
     if(!d.ok)throw new Error(d.error);
     if(!current.signal.aborted){
       detail.value={...x,...d};
-      if(b?.ok && b.frames) clipBoxes.value=b.frames;
+      if(b?.ok && b.frames){clipBoxes.value=b.frames;rawSigns.value=b.raw_sign_frames||{};}
     }
   }catch(e:any){if(!current.signal.aborted){error.value=e.message;detail.value=null;}}
 }
@@ -145,6 +149,10 @@ async function togglePlay(){
     const total=Math.max(1,Number(detail.value.n)||1);
     frame.value=frame.value+1>=total?0:frame.value+1;
   }, Math.max(60,Math.round(1000/playSpeed.value)));
+}
+async function verifyDimension(){
+  if(!detail.value)return; busy.value=true;
+  try{const x=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"verify_dimension",ids:[detail.value.id],dim:verifyDim.value,values:verifyValues.value.split("、").map(v=>v.trim()).filter(Boolean),frames:verifyFrames.value.split(/[,，]/).map(v=>Number(v.trim())-1),note:verifyNote.value})})).json();if(!x.ok)throw new Error(x.error);await inspect(detail.value);await load(page.value);verifyNote.value="";}catch(e:any){error.value=e.message;}finally{busy.value=false;}
 }
 function close(){stopPlay();playMode.value=false;record?.abort();detail.value=null;}
 async function act(action:string,keys:string[]){
@@ -197,21 +205,26 @@ onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);control
       <select v-model="nativeModule"><option value="gnd">GND</option><option value="obj">OBJ</option></select>
       <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
     </div>
+    <div v-if="data" class="bar"><strong>新标签</strong><small>扫描完成 {{data.evidence_status?.detection?.done||0}} 段 · 排队 {{data.evidence_status?.detection?.queued||0}} · 失败 {{data.evidence_status?.detection?.failed||0}} · 上下文候选 {{data.evidence_status?.context?.done||0}} 段 <template v-if="data.evidence_status?.recovered">· 已恢复源帧 {{data.evidence_status.recovered}} 段</template></small></div>
+    <div v-if="data?.quality" class="facets">
+      <button :class="{chosen:!quality}" @click="quality='';load()">全部状态</button>
+      <button v-for="(name,key) in qualityNames" :key="key" :class="{chosen:quality===key}" @click="quality=String(key);val='';selected={};load()">{{name}} {{data.quality[key]}}</button>
+    </div>
     <div v-if="data" class="facets">
       <button :class="{chosen:!val}" @click="val='';load()">全项目分布</button>
       <button v-for="f in data.facets" :key="f.val" :class="{chosen:val===f.val}" @click="val=val===f.val?'':f.val;load()">{{f.val}} <b>{{f.n.toLocaleString()}}</b></button>
       <small v-if="!data.facets.length">当前维度尚无标签</small>
     </div>
-    <small class="muted">全项目标签分布 · 同一片段可有多个标签，未标注片段不计入标签数</small>
+    <small class="muted">{{'新标签分布'}} · 同一片段可有多个标签</small>
   </div>
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div class="bar">
     <strong>{{loading?'加载中…':(data?.total||0).toLocaleString()+' 段'}}</strong>
     <button class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
     <button v-if="ids.length" class="btn secondary" @click="selected={}">清空已选 {{ids.length}}</button>
-    <button v-if="ids.length" class="btn secondary" :disabled="busy||!ids.length" @click="act('judge',ids)">7B 判定</button>
+    <button v-if="ids.length" class="btn secondary" :disabled="busy||!ids.length" @click="act('judge',ids)">逐帧核验</button>
     <button v-if="ids.length" class="btn" :disabled="!ready" title="仅通过的片段可建池" @click="emit('pool',project,ids)">按选段建池</button>
-    <span v-if="ids.length&&!ready" class="muted">仅自动或人工通过可建池</span>
+    <span v-if="ids.length&&!ready" class="muted">需逐帧核验并通过复核</span>
     <button class="btn secondary prev" :disabled="page<=1||loading" @click="load(page-1)">上一页</button>
     <span>{{page}} / {{Math.max(1,Math.ceil((data?.total||0)/12))}}</span>
     <button class="btn secondary" :disabled="!data||page*12>=data.total||loading" @click="load(page+1)">下一页</button>
@@ -220,7 +233,7 @@ onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);control
   <div class="cards">
     <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}">
       <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @change="pick(x)" />
-        <span>{{labels[x.state]||labels[x.status]||x.status}}</span><small class="muted">{{x.n}} 帧</small>
+        <span>{{labels[x.state]||labels[x.status]||x.status}} · {{dims[dim]}} {{qualityNames[x.quality]||"未知"}}</span><small class="muted">{{x.n}} 帧</small>
         <button class="btn secondary prev" @click="inspect(x)">查看 / 复核</button></div>
       <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" @click="inspect(x)" />
       <div :title="x.video">{{x.name}}</div>
@@ -230,10 +243,10 @@ onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);control
   </div>
   <div v-if="detail" class="shade" @click.self="close">
     <section class="panel review" role="dialog" aria-label="片段复核">
-      <div class="bar"><strong>{{detail.name}}</strong><button v-if="['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
-        <button v-if="['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
+      <div class="bar"><strong>{{detail.name}}</strong><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
+        <button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
         <button class="btn secondary prev" @click="close">关闭</button></div>
-      <small>{{detail.video}} · {{detail.start}} – {{detail.end}} 秒</small>
+      <small>{{detail.source_mapping?.resolved_video||detail.video}} · {{detail.start||detail.end?`${detail.start} – ${detail.end} 秒`:'时间未记录'}}</small>
       <div class="player-stage">
         <img :src="image(detail.id,frame,playMode)" alt="源帧不可用" />
         <svg
@@ -249,7 +262,7 @@ onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);control
               :width="Math.max(2, b.box[2] - b.box[0])"
               :height="Math.max(2, b.box[3] - b.box[1])"
               fill="none"
-              :stroke="boxColor(b.label)"
+              :stroke="b.candidate?'#f59e0b':boxColor(b.label)" :stroke-dasharray="b.candidate?'7 4':undefined"
               :stroke-width="Math.max(2, Math.round(currentFrameMeta.width / 520))"
             />
             <rect
@@ -276,8 +289,9 @@ onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);control
           <option :value="2">2 fps</option><option :value="6">6 fps</option><option :value="10">10 fps</option>
         </select>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
-          <input type="checkbox" v-model="showBoxes" /> 显示检测框 ({{ currentFrameBoxes.length }})
+          <input type="checkbox" v-model="showBoxes" /> 已核验轨迹框 ({{currentFrameMeta.boxes?.length||0}})
         </label>
+        <button v-if="detail.evidence" class="btn secondary" @click="showRawSigns=!showRawSigns;showBoxes=true">{{showRawSigns?'隐藏':'显示'}}TSR候选 {{currentFrameRawSigns.length}}</button>
         <input type="range" min="0" :max="Math.max(0,detail.n-1)" v-model.lazy.number="frame" style="flex:1" @input="stopPlay" /> {{frame+1}} / {{detail.n}}
       </div>
       <div v-if="showBoxes" class="bar" style="font-size:12px;margin-top:4px">
@@ -285,12 +299,23 @@ onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);control
         <span v-for="[lbl,cnt] in currentFrameSummary" :key="lbl" :style="{background:'rgba(255,255,255,0.06)',borderLeft:`3px solid ${boxColor(lbl)}`,padding:'2px 7px',borderRadius:'4px'}">{{lbl}} ×{{cnt}}</span>
         <span v-if="!currentFrameSummary.length" class="muted">当前帧无检测框</span>
       </div>
-      <p v-if="detail.error">{{detail.error}}</p>
+      <p v-if="detail.error||error" role="alert">{{error||detail.error}}</p>
       <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
-        <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'7B 判定'}}</button></div>
-      <div class="facets"><span v-for="(vs,k) in detail.tags" :key="k">{{dims[k]||k}}　{{vs.join(' · ')}}</span></div>
+        <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
+      <div v-if="detail.evidence" class="panel">
+        <strong>九维证据核验</strong>
+        <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
+          <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span>{{detail.evidence.confirmed[k]?.join(' · ')||(detail.evidence.manual?.[k]?'无（已核验）':!detail.evidence.context&&['weather','scene','road_shape','road_surface','junction'].includes(k)?'待判定':'未确认')}}</span>
+          
+          
+          <button class="btn secondary" @click="verifyDim=k;verifyValues=(detail.evidence.confirmed[k]||[]).join('、');verifyFrames=String(frame+1)">复核</button>
+        </div>
+        <div class="bar"><strong>{{dims[verifyDim]}}</strong><input v-model="verifyValues" placeholder="标签（用顿号分隔）"/><input v-model="verifyFrames" placeholder="证据帧号（逗号分隔）"/><button class="btn secondary" @click="verifyFrames=[...new Set([...verifyFrames.split(/[,，]/).filter(Boolean),String(frame+1)])].join(',')">引用当前帧</button><input v-model="verifyNote" placeholder="复核理由" /><button class="btn" :disabled="busy||!verifyNote.trim()||!verifyFrames" @click="verifyDimension">保存复核</button></div>
+        <details><summary>逐帧检测、轨迹及复核证据</summary><pre>{{JSON.stringify({policy:detail.evidence.policy,object_policy:detail.evidence.object_policy,models:detail.evidence.models,source_hash:detail.evidence.source_hash,source_lineage:detail.evidence.source_lineage,source_mapping:detail.source_mapping,proof:detail.evidence.proof,manual:detail.evidence.manual,context:detail.evidence.context},null,2)}}</pre></details>
+      </div>
+      <div v-else class="facets"><span>待逐帧核验</span></div>
       <p v-for="h in detail.history" :key="h.at">{{new Date(h.at*1000).toLocaleString()}} · {{labels[h.action]}} · {{h.note}}</p>
-      <details><summary>{{detail.model}} · 判定证据与历史标签</summary><pre>{{JSON.stringify({result:detail.result,human:detail.human,final:detail.final},null,2)}}</pre></details>
+
     </section>
   </div>
 </div>

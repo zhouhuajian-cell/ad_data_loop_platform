@@ -241,9 +241,65 @@ def build_obj_setup(body):
     return dict(body=body,placements=placements,selected=selected,asset=asset,uid=uid,opacity_strength=opacity_strength,mode=mode,specs=specs)
 
 
+def sensor_companions(root, module):
+    """Freeze exactly the calibration, labels and LiDAR inputs alongside image hashes."""
+    paths = []
+    for name in os.listdir(root):
+        directory = os.path.join(root, name)
+        if not os.path.isdir(directory):
+            continue
+        if name == "parameter_yaml":
+            paths.extend(p for p in glob.glob(directory+"/**/*", recursive=True)
+                         if os.path.isfile(p) and p.lower().endswith((".yaml",".yml")))
+        elif name.startswith("label_lidar") and not name.endswith("_align"):
+            paths.extend(glob.glob(directory+"/*.xml"))
+        elif name == "lidar_hs_pandar128_topmiddle":
+            paths.extend(glob.glob(directory+("/*.las" if module=="gnd" else "/*.bin")))
+        elif "rtk" in name.lower() or "imu" in name.lower():
+            paths.extend(p for p in glob.glob(directory+"/**/*",recursive=True) if os.path.isfile(p))
+    return paths
+
+
+def resolve_indexed_sensor_clip(uid, module):
+    """Resolve only complete original sensor sequences; never widen a selected interval."""
+    import clip_flow
+    with clip_flow.db() as c:
+        row = c.execute("SELECT status,project FROM clips WHERE id=? AND active=1", (uid,)).fetchone()
+        if not row or row["status"] not in ("APPROVED", "AUTO_PASS"):
+            raise ValueError("请选择已经通过复核的片段")
+        lineage=clip_flow.evidence_lineage(c,uid)
+        if not lineage or c.execute("SELECT 1 FROM evidence_queue WHERE id=? AND state IN ('queued','running')",(uid,)).fetchone():
+            raise ValueError("Clip 尚未完成逐帧证据核验")
+        item = clip_flow.source(c, uid)
+        clip_flow.validate_source_revision(item)
+        clip_flow.validate_evidence_source(c,uid,item.get("frame_paths") or [])
+    frames = item.get("frame_paths") or []
+    if not frames:
+        raise ValueError("片段缺少原始帧")
+    cameras = {os.path.dirname(os.path.realpath(p)) for p in frames}
+    if len(cameras) != 1:
+        raise ValueError("片段涉及多个相机目录")
+    camera = cameras.pop()
+    if os.path.basename(camera) not in CAMS:
+        raise ValueError("此片段是普通抽帧，缺少原始多传感器目录")
+    root = os.path.dirname(camera)
+    info = inspect(root, module)
+    complete = {os.path.realpath(os.path.join(camera, p)) for p in os.listdir(camera)
+                if p.lower().endswith((".jpg", ".png"))}
+    if complete != {os.path.realpath(p) for p in frames}:
+        raise ValueError("选段与完整多传感器序列范围不一致，请登记完整原始传感器片段")
+    return dict(info, clip_uid=uid, project=row["project"], source_video=item.get("video_id"), **lineage)
+
+
 def start(body, defer=False):
     body=dict(body);body['country']=country_code(body.get('country'))
-    source=inspect(body.get('path'), body.get('module') or 'obj')
+    module = str(body.get("module") or "obj").lower()
+    indexed = body.get("clip_uid")
+    source = resolve_indexed_sensor_clip(indexed, module) if indexed else inspect(body.get("path"), module)
+    if indexed and resolve(body.get("path")) != source["path"]:
+        raise ValueError("所选片段与工作台路径不匹配")
+    if indexed:
+        body["clip_lineage"] = {k: source[k] for k in ("clip_uid", "project", "source_video", "evidence_policy", "evidence_source_hash", "evidence_revision", "verified_tags", "quality_version", "dimension_states")}
     # START-GND-BRANCH: GND 走独立分支
     if str(body.get('module') or 'obj').lower()=='gnd':
         return _start_gnd(body,source)
@@ -275,7 +331,8 @@ def start(body, defer=False):
     source_images = sorted(glob.glob(os.path.join(camera_dir, '*.jpg')) + glob.glob(os.path.join(camera_dir, '*.png')))
     if not source_images: raise ValueError('片段没有可校验的源图片')
     write_provenance(out, job, 'obj', source_path, cfg, meta['versions'],
-                     assets=[{'uid': a['uid'], 'model_sha256': a.get('model_revision')} for a in selected], source_paths=source_images, source_directory=camera_dir)
+                     assets=[{'uid': a['uid'], 'model_sha256': a.get('model_revision')} for a in selected], source_paths=source_images, source_directory=camera_dir, companion_paths=sensor_companions(source_path,'obj'))
+    if body.get('clip_lineage'): meta['clip_lineage'] = body['clip_lineage']
     _write_json(os.path.join(out,'task.json'),meta)
     if preview:
         meta['preview_first_frame'] = True
@@ -320,7 +377,8 @@ def _start_gnd(body,source):
     source_images = sorted(glob.glob(os.path.join(camera_dir, '*.jpg')) + glob.glob(os.path.join(camera_dir, '*.png')))
     if not source_images: raise ValueError('片段没有可校验的源图片')
     write_provenance(out, job, 'gnd', source_path, cfg, meta['versions'],
-                     assets=[{'material': mat, 'texture_sha256': texture_sha256}], source_paths=source_images, source_directory=camera_dir)
+                     assets=[{'material': mat, 'texture_sha256': texture_sha256}], source_paths=source_images, source_directory=camera_dir, companion_paths=sensor_companions(source_path,'gnd'))
+    if body.get('clip_lineage'): meta['clip_lineage'] = body['clip_lineage']
     _write_json(os.path.join(out,'task.json'),meta)
     env=dict(os.environ,PYTHONPATH='/opt/ue5_synth/tools',
              HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
@@ -384,6 +442,7 @@ def start_tsr(body, source_path):
             _pf=len(source_images)
     except OSError: pass
     cfg={'quotas':quotas,'images':images,'source':source_path,'country':country,'signs_dir':library,'out':out,'progress':progress,
+         'pool_id':pool_id,
          'frames':_pf,'limit':int(body.get('limit') or 0),'min_sign':min_sign,   # LIMIT-UNLIMITED: 0=按扫描结果全部渲染
          'conf':conf,'pin_class':str(body.get('pin_class') or ''),
          'pin_material':str(body.get('pin_material') or '')}

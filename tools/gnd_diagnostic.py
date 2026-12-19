@@ -7,81 +7,98 @@ import sys
 import cv2
 import numpy as np
 
+
+
+from pathlib import Path
+import tempfile
+
+from obj_bev_diagnostics import write_bev_diagnostics
+from obj_depth_diagnostics import depth_preview
+from lidar_depth_core import project_points
 from gnd_clip_world import calibration, files_for_clip, read_cloud
 
 
-COLORS = np.array([[0, 175, 255], [84, 225, 244], [133, 210, 52],
-                   [207, 188, 38], [248, 121, 124]], dtype=np.uint8)
+def save_layer(out, stem, layer, image):
+    target = Path(out) / f"{stem}_{layer}.png"
+    with tempfile.NamedTemporaryFile(dir=out, suffix=".png", delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        if not cv2.imwrite(str(path), image):
+            raise OSError(f"写入诊断图失败 {layer}")
+        path.replace(target)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def main(job_dir, stem, out):
-    cfg = json.load(open(os.path.join(job_dir, "config.json"), encoding="utf-8"))
-    src = cfg["source"]
-    K, _, Tcb = calibration(src)
+    cv2.setNumThreads(1)
+    job = Path(job_dir)
+    target = Path(out).parent
+    target.mkdir(parents=True, exist_ok=True)
+    src = json.loads((job / "config.json").read_text())["source"]
+    K, D, Tcb = calibration(src)
     imgs, clouds, _ = files_for_clip(src)
-    idx = None
-    ad = os.path.join(job_dir, "annotations", stem + ".json")
-    if os.path.isfile(ad):
-        idx = json.load(open(ad, encoding="utf-8")).get("index")
-    if not isinstance(idx, int) or not (0 <= idx < len(imgs)):
-        for i, im in enumerate(imgs):
-            if os.path.splitext(os.path.basename(im))[0] == stem:
-                idx = i
-                break
-    if not isinstance(idx, int) or not (0 <= idx < len(clouds)):
-        raise ValueError("找不到该帧对应 LiDAR")
+    idx = next((i for i, p in enumerate(imgs) if Path(p).stem == stem), None)
+    if idx is None:
+        raise ValueError("无法匹配同帧相机与 LiDAR")
     xyz = read_cloud(clouds[idx])[:, :3]
-    pc = np.c_[xyz, np.ones(len(xyz))] @ np.linalg.inv(Tcb).T
-    z = pc[:, 2]
-    m = z > 0.5
-    pc, z = pc[m], z[m]
-    uv = (pc[:, :3] @ K.T)
-    uv = uv[:, :2] / uv[:, 2:3]
-    img = cv2.imread(os.path.join(job_dir, stem + "_gnd.jpg"))
-    if img is None:
-        raise ValueError("GND 仿真帧不存在")
-    h, w = img.shape[:2]
-    u = np.rint(uv[:, 0]).astype(np.int64)
-    v = np.rint(uv[:, 1]).astype(np.int64)
-    ok = (u >= 0) & (u < w) & (v >= 0) & (v < h)
-    u, v, z = u[ok], v[ok], z[ok]
-    canvas = np.zeros((h, w, 3), dtype=np.uint8)
-    if len(z):
-        cols = COLORS[np.digitize(z, [10, 20, 40, 80])]
-        # far-to-near so near LiDAR points win on overlap
-        order = np.argsort(-z)
-        canvas[v[order], u[order]] = cols[order]
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    if not cv2.imwrite(out, canvas):
-        raise OSError("写入深度图失败")
-    # Simulated depth: only visible synthetic-marking pixels, depth from the
-    # road ground plane intersected with each camera ray (world-fixed pose).
-    sim_path = out.replace("_real_depth.png", "_sim_depth.png")
-    sm = cv2.imread(os.path.join(job_dir, "synthetic_masks", stem + ".png"), 0)
-    try:
-        if sm is not None and sm.shape == (h, w):
-            manifest = json.load(open(os.path.join(job_dir, "trajectory_manifest.json"), encoding="utf-8"))
-            ground = float(manifest["ground_z"])
-            ys, xs = np.where(sm > 0)
-            rays = np.linalg.inv(K) @ np.vstack([xs + 0.5, ys + 0.5, np.ones(len(xs))])
-            d_body = Tcb[:3, :3] @ rays
-            # Ground plane is expressed in the current body/LiDAR frame;
-            # KISS-ICP poses are not required for a road-surface ray cast.
-            C_w = Tcb[:3, 3]
-            d_w = d_body
-            with np.errstate(divide="ignore", invalid="ignore"):
-                s = (ground - C_w[2]) / d_w[2]
-                # d_cam ray has z=1, so the ray parameter s is camera depth.
-                depth = s
-            ok2 = (s > 0) & np.isfinite(depth) & (depth > 0.05)
-            sim = np.zeros((h, w, 3), dtype=np.uint8)
-            if ok2.any():
-                sim[ys[ok2], xs[ok2]] = COLORS[np.digitize(depth[ok2], [10, 20, 40, 80])]
-            cv2.imwrite(sim_path, sim)
-    except Exception:
-        # Simulated depth is optional when pose/ground/mask is unavailable.
-        pass
-    return len(z)
+    image = cv2.imread(str(imgs[idx]))
+    if image is None:
+        raise ValueError("原始相机图不可读")
+    if len(D):
+        image = cv2.undistort(image, K, D)
+    h, w = image.shape[:2]
+    Tbc = np.linalg.inv(Tcb)
+    R, t = Tbc[:3, :3], Tbc[:3, 3]
+    uv, z, valid = project_points(xyz, K, R, t)
+    ok = valid & (z > .5) & (uv[:, 0] >= 0) & (uv[:, 0] < w-.5) & (uv[:, 1] >= 0) & (uv[:, 1] < h-.5)
+    if not ok.any():
+        raise ValueError("当前帧无有效投影点")
+    u, v = np.rint(uv[ok]).astype(int).T
+    real = np.full((h, w), np.inf, np.float32)
+    np.minimum.at(real, (v, u), z[ok])
+    save_layer(target, stem, "real_depth", depth_preview(real, np.isfinite(real)))
+    mask = cv2.imread(str(job / "synthetic_masks" / (stem + ".png")), 0)
+    if mask is not None and mask.shape == (h, w):
+        save_layer(target, stem, "alpha", mask)
+    else:
+        mask = None
+
+    manifest = json.loads((job / "trajectory_manifest.json").read_text())
+    ground = float(manifest["ground_z"])
+    if not np.isfinite(ground):
+        raise ValueError("缺少有效地面高度")
+    height = xyz[ok, 2] - ground
+    closest = z[ok] <= real[v, u] + .01
+    fg = np.zeros((h, w), np.uint8)
+    elevated = closest & (height > .22) & (height < 2.8)
+    fg[v[elevated], u[elevated]] = 255
+    save_layer(target, stem, "foreground", fg)
+
+    # Flat ground returns are evidence, not a semantic road classification.
+    surface = np.zeros_like(fg)
+    flat = closest & (np.abs(height) < .18)
+    surface[v[flat], u[flat]] = 1
+    write_bev_diagnostics(target, stem, image, xyz, dict(normal=[0, 0, 1], offset=-ground),
+                          K, R, t, [], surface, fg, save_diagnostic=save_layer)
+    if mask is not None:
+        ys, xs = np.where(mask > 0)
+        rays = np.linalg.inv(K) @ np.vstack([xs + .5, ys + .5, np.ones(len(xs))])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            depth = (ground - Tcb[2, 3]) / (Tcb[2, :3] @ rays)
+        keep = np.isfinite(depth) & (depth > .05) & (depth < 200)
+        sim = np.zeros_like(real)
+        sim[ys[keep], xs[keep]] = depth[keep]
+        visible = sim > 0
+        decision = np.zeros_like(image)
+        known = visible & np.isfinite(real)
+        decision[visible & ~known] = (71, 206, 250)
+        decision[known] = (128, 210, 52)
+        # Paint is coplanar with ground. Only nearer elevated returns obstruct it.
+        decision[known & (fg > 0) & (real + .35 < sim)] = (100, 100, 244)
+        save_layer(target, stem, "occlusion", decision)
+        save_layer(target, stem, "sim_depth", depth_preview(sim, visible))
+    return len(u)
 
 
 if __name__ == "__main__":

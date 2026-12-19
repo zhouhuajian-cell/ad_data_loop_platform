@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useUiStore } from "../stores/ui";
 import SvgIcon from "../components/SvgIcon.vue";
@@ -20,7 +20,7 @@ const cleanPoolsCount = ref(0);
 const cleanPoolsFrames = ref(0);
 
 const CLIP_DIMS = [
-  { key: "time", label: "时段 / 光照" },
+  { key: "time", label: "时段" },
   { key: "weather", label: "天气" },
   { key: "scene", label: "道路场景" },
   { key: "traffic_sign", label: "交通标志" },
@@ -35,6 +35,12 @@ const clipProjects = ref<any[]>([]);
 const clipProject = ref("");
 const clipTotal = ref(0);
 const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
+const clipCoverage = ref<Record<string, number>>({});
+const clipQuality = ref<Record<string,Record<string,number>>>({});
+const qualityNames={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"冲突",unknown:"未知"};
+const clipEvidence = ref<any>({});
+const clipScope = ref("verified");
+let clipRequest: AbortController | undefined;
 const clipLoading = ref(false);
 
 // Simulation data state (TSR classes, quota, country, OBJ classes)
@@ -43,6 +49,9 @@ const simStats = ref<any>(null);
 const simLoading = ref(false);
 const assets = ref<any>(null);
 const datasets = ref<any[]>([]);
+const datasetTotal=ref(0), datasetPage=ref(1), datasetCountries=ref<string[]>([]);
+let datasetTimer=0;
+let datasetRequest:AbortController|undefined;
 
 // Dataset table filters & export (aligned with TaskCenterView)
 const query = ref("");
@@ -52,6 +61,8 @@ const moduleFilter = ref("ALL");
 const selectedJobs = ref<Record<string, boolean>>({});
 const exportPath = ref("/mnt/Data_Platform/delivery");
 const exporting = ref(false);
+const deliveryJobs=ref<any[]>([]);
+let deliveryTimer=0;
 
 const palette = ["#3b82f6", "#10b981", "#f59e0b", "#a855f7", "#ec4899", "#06b6d4", "#f97316", "#84cc16"];
 
@@ -76,10 +87,10 @@ function makeConicDonut(items: { name: string; count: number }[]) {
 
 function cleanFacets(list: { val: string; n: number }[], limit = 6) {
   const arr = (list || [])
-    .filter((x) => x.val && !/^[a-z_]+$/i.test(x.val) && x.val !== "无标识")
+    .filter((x) => x.val)
     .slice(0, limit);
-  const max = Math.max(1, ...arr.map((x) => x.n));
-  return arr.map((x) => ({ name: x.val, count: x.n, pct: Math.round((x.n / max) * 100) }));
+  const max = Math.max(1, clipTotal.value);
+  return arr.map((x) => ({ name: x.val, count: x.n, pct: (x.n / max) * 100 }));
 }
 
 const realClipProjects = computed(() => {
@@ -147,7 +158,7 @@ const selectedJobList = computed(() => datasetsFiltered.value.filter((d: any) =>
 const allFilteredSelected = computed(
   () => datasetsFiltered.value.length > 0 && datasetsFiltered.value.every((d: any) => selectedJobs.value[d.job]),
 );
-const countries = computed(() => [...new Set(datasets.value.map((d: any) => d.country).filter(Boolean))]);
+const countries = computed(()=>datasetCountries.value);
 
 function fmtCompact(n: number) {
   if (!n) return "0";
@@ -189,6 +200,10 @@ function toggleAllFiltered(checked: boolean) {
   selectedJobs.value = next;
 }
 
+async function loadDeliveryJobs() {
+  try {const result=await (await fetch("/api/clip-flow/delivery")).json(); if(result.ok)deliveryJobs.value=result.jobs||[];}
+  catch {}
+}
 async function exportDatasets(list: any[]) {
   if (!list.length) return ui.toast("请先勾选要导出的数据集", "warn");
   const target = exportPath.value.trim();
@@ -197,14 +212,15 @@ async function exportDatasets(list: any[]) {
   try {
     const mods = [...new Set(list.map((d: any) => String(d.module || "TSR").toLowerCase()))];
     const jobs = list.map((d: any) => d.job);
-    const r = await fetch("/api/delivery/export", {
+    const r = await fetch("/api/clip-flow/delivery", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modules: mods, path: target, jobs }),
+      body: JSON.stringify({ modules: mods, path: target, jobs, mode:"preview" }),
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "导出失败");
-    ui.toast(`导出完成：${d.succeeded ?? jobs.length}/${d.total ?? jobs.length} → ${d.win || d.path || target}`, "success");
+    ui.toast("交付任务已提交至任务中心", "success");
+    selectedJobs.value={};await loadDeliveryJobs();
   } catch (e: any) {
     ui.toast(String(e?.message || e || "导出失败"), "error");
   } finally {
@@ -213,23 +229,26 @@ async function exportDatasets(list: any[]) {
 }
 
 async function loadClipDims() {
+  clipRequest?.abort();
+  const request = clipRequest = new AbortController();
   clipLoading.value = true;
   try {
     const p = clipProject.value ? `&project=${encodeURIComponent(clipProject.value)}` : "";
-    const responses = await Promise.all(
-      CLIP_DIMS.map((d) => fetch(`/api/clip-flow?dim=${d.key}${p}`).then((r) => r.json())),
-    );
-    const first = responses[0] || {};
-    clipProjects.value = first.projects || clipProjects.value;
-    if (!clipProject.value) clipProject.value = first.project || clipProjects.value[0]?.project || "";
-    clipTotal.value = Number(first.total || 0);
-    const next: Record<string, { val: string; n: number }[]> = {};
-    CLIP_DIMS.forEach((d, idx) => {
-      next[d.key] = responses[idx]?.facets || [];
-    });
-    clipDimMap.value = next;
+    const response = await fetch(`/api/clip-flow?all_dims=1&scope=${clipScope.value}${p}`,{signal:request.signal});
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || "分布加载失败");
+    clipProjects.value = result.projects || [];
+    clipProject.value = result.project;
+    clipTotal.value = result.total;
+    if(request.signal.aborted) return;
+    clipDimMap.value = result.dimensions || {};
+    clipCoverage.value = result.coverage || {};
+    clipQuality.value = result.quality || {};
+    clipEvidence.value = result.evidence_status || {};
+  } catch(e:any) {
+    if(!request.signal.aborted) error.value=e.message;
   } finally {
-    clipLoading.value = false;
+    if(!request.signal.aborted) clipLoading.value = false;
   }
 }
 
@@ -244,25 +263,43 @@ async function loadSimStats() {
   }
 }
 
+async function loadDatasets(page=1) {
+  datasetRequest?.abort();
+  const request=datasetRequest=new AbortController();
+  try {
+    const params=new URLSearchParams({page:String(page),module:moduleFilter.value,country:country.value,quality:quality.value,q:query.value});
+    const d=await (await fetch("/api/delivery/datasets?"+params,{signal:request.signal})).json();
+    if(request.signal.aborted)return;
+    if(!d.ok)throw new Error(d.error||"数据集加载失败");
+    selectedJobs.value={};datasets.value=d.datasets||[];datasetTotal.value=d.total||0;
+    datasetPage.value=d.page;datasetCountries.value=d.countries||[];
+  }catch(e:any){if(!request.signal.aborted)error.value=e.message;}
+}
+watch([query,country,quality,moduleFilter],()=>{
+  window.clearTimeout(datasetTimer);
+  datasetTimer=window.setTimeout(()=>{if(tab.value==="datasets")void loadDatasets();},250);
+});
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [dr, ar, mr, pr] = await Promise.all([
-      fetch("/api/delivery/datasets"),
-      fetch("/api/assets/distribution"),
-      fetch("/api/mining/projects"),
-      fetch("/api/mining/pools"),
-    ]);
-    const [dd, ad, md, pd] = await Promise.all([dr.json(), ar.json(), mr.json(), pr.json()]);
-    datasets.value = dd.datasets || [];
-    assets.value = ad;
-    miningTotalFrames.value = Number(md.total_assets || 0);
-    miningProjectCount.value = (md.projects || []).length;
-    const pools = pd.pools || [];
-    cleanPoolsCount.value = pools.length;
-    cleanPoolsFrames.value = pools.reduce((s: number, p: any) => s + Number(p.frame_count || 0), 0);
-    await Promise.all([loadClipDims(), loadSimStats()]);
+    if (tab.value === "real") {
+      const [md, pd] = await Promise.all([
+        fetch("/api/mining/projects").then(r => r.json()),
+        fetch("/api/mining/pools").then(r => r.json()),
+      ]);
+      miningTotalFrames.value = Number(md.total_assets || 0);
+      miningProjectCount.value = (md.projects || []).length;
+      const pools = (pd.pools || []).filter((p: any) => p.state === "done");
+      cleanPoolsCount.value = pools.length;
+      cleanPoolsFrames.value = pools.reduce((sum: number, p: any) => sum + Number(p.frame_count || 0), 0);
+      await loadClipDims();
+    } else if (tab.value === "sim") {
+      assets.value = await fetch("/api/assets/distribution").then(r => r.json());
+      await loadSimStats();
+    } else if (tab.value === "datasets") {
+      await Promise.all([loadDatasets(datasetPage.value),loadDeliveryJobs()]);
+    }
   } catch (e: any) {
     error.value = e?.message || String(e);
   } finally {
@@ -270,11 +307,22 @@ async function load() {
   }
 }
 
+function sendSelection(project: string, ids: string[]) {
+  sessionStorage.setItem("warehouse-clip-selection", JSON.stringify({project, ids}));
+  router.push({path:"/cleaning", query:{selection:"warehouse"}});
+}
+function openFacet(dim: string, val: string) {
+  router.push({path:"/warehouse", query:{tab:"clips",project:clipProject.value,dim,val,scope:clipScope.value}});
+  tab.value = "clips";
+}
+watch(tab, () => void load());
 onMounted(() => {
   const qt = String(route.query.tab || "");
   if (qt === "sim" || qt === "datasets" || qt === "clips" || qt === "real") tab.value = qt;
   load();
+  deliveryTimer=window.setInterval(()=>{if(tab.value==="datasets"&&!document.hidden)void loadDeliveryJobs();},5000);
 });
+onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(datasetTimer);datasetRequest?.abort();clipRequest?.abort();});
 </script>
 
 <template>
@@ -291,7 +339,7 @@ onMounted(() => {
             仿真数据分布
           </button>
           <button type="button" :class="{ active: tab === 'datasets' }" @click="tab = 'datasets'">
-            数据集管理 <small>{{ datasets.length }}</small>
+            数据集管理
           </button>
           <button type="button" :class="{ active: tab === 'clips' }" @click="tab = 'clips'">
             Clip 分布与判定
@@ -315,7 +363,7 @@ onMounted(() => {
     <template v-if="tab === 'real'">
       <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="wh-kpi blue">
-          <span class="wh-kpi-lbl">原始采集总量</span>
+          <span class="wh-kpi-lbl">已索引原始帧</span>
           <strong class="wh-kpi-val">{{ fmtCompact(miningTotalFrames) }}</strong>
           <span class="wh-kpi-sub">{{ miningProjectCount }} 个区域项目</span>
         </div>
@@ -325,14 +373,14 @@ onMounted(() => {
           <span class="wh-kpi-sub">{{ clipProject || "—" }}</span>
         </div>
         <div class="wh-kpi emerald">
-          <span class="wh-kpi-lbl">清洗池交付</span>
+          <span class="wh-kpi-lbl">已完成清洗帧</span>
           <strong class="wh-kpi-val">{{ cleanPoolsFrames.toLocaleString() }}</strong>
           <span class="wh-kpi-sub">{{ cleanPoolsCount }} 个清洗池</span>
         </div>
         <div class="wh-kpi purple">
           <span class="wh-kpi-lbl">已接入 Clip 项目</span>
           <strong class="wh-kpi-val">{{ clipProjects.length }}</strong>
-          <span class="wh-kpi-sub">9 维全量标签汇总</span>
+          <span class="wh-kpi-sub">九维数据分布</span>
         </div>
       </div>
 
@@ -348,8 +396,9 @@ onMounted(() => {
             {{ p.project }}
           </option>
         </select>
+        <strong class="muted">新标签分布</strong>
         <span class="muted mono" style="margin-left:auto;font-size:12px">
-          {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段 Clip` }}
+          {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段 Clip · 检测 ${(clipEvidence.detection?.done||0).toLocaleString()} 段 · 上下文 ${(clipEvidence.context?.done||0).toLocaleString()} 段` }}
         </span>
       </div>
 
@@ -358,24 +407,18 @@ onMounted(() => {
         <section v-for="card in clip9Cards" :key="card.key" class="panel wh-card">
           <div class="wh-sec-head">
             <strong>{{ card.label }}</strong>
-            <span class="muted mono">{{ card.bars.length ? card.bars.reduce((s, x) => s + x.count, 0).toLocaleString() : "0" }}</span>
+            <span class="muted mono">有标签 {{ (clipCoverage[card.key]||0).toLocaleString() + "/" + clipTotal.toLocaleString() }}</span>
           </div>
-          <div v-if="card.bars.length" class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: card.donut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ card.donut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ card.donut.legend[0]?.name || "—" }}</span>
-              </div>
-            </div>
-            <div class="wh-leg-col">
-              <div v-for="x in card.donut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span :title="x.name">{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
-              </div>
-            </div>
+          <div v-if="clipQuality[card.key]" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px">
+            <button v-for="(label,key) in qualityNames" :key="key" class="btn secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
           </div>
-          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无标签</div>
+          <div v-if="card.bars.length" style="display:grid;gap:8px;padding:12px">
+            <button v-for="x in card.bars" :key="x.name" class="btn secondary" style="display:grid;grid-template-columns: 1fr 80px 54px;gap:8px;text-align:left" @click="openFacet(card.key,x.name)">
+              <span>{{ x.name }}</span><span>{{ x.count.toLocaleString() }}</span><span>{{x.pct<.01?'<0.01':x.pct.toFixed(x.pct<1?2:1)}}%</span>
+              <span style="grid-column:1/-1;background:#263649;height:4px"><span :style="{display:'block',height:'4px',background:'#5696ff',width:Math.min(100,x.pct)+'%'}"></span></span>
+            </button>
+          </div>
+          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无新标签</div>
         </section>
       </div>
     </template>
@@ -394,7 +437,7 @@ onMounted(() => {
           <span class="wh-kpi-sub">TSR / OBJ / GND</span>
         </div>
         <div class="wh-kpi emerald">
-          <span class="wh-kpi-lbl">仿真目标总数</span>
+          <span class="wh-kpi-lbl">TSR 标牌目标数</span>
           <strong class="wh-kpi-val">{{ (simStats?.total_targets || 0).toLocaleString() }}</strong>
           <span class="wh-kpi-sub">{{ (simStats?.tsr_classes || []).length }} 种 TSR 标牌</span>
         </div>
@@ -452,7 +495,7 @@ onMounted(() => {
 
         <section class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>仿真国家产出分布</strong>
+            <strong>按国家统计标牌目标</strong>
             <span class="muted mono">{{ (simStats?.countries || []).length }} 国</span>
           </div>
           <div v-if="simCountryDonut.legend.length" class="wh-donut-body">
@@ -474,7 +517,7 @@ onMounted(() => {
 
         <section class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>OBJ 障碍物资产类别</strong>
+            <strong>OBJ 可用素材类别</strong>
             <span class="muted mono">{{ assets?.obj?.total || 0 }} 个</span>
           </div>
           <div v-if="objClassDonut.legend.length" class="wh-donut-body">
@@ -547,7 +590,7 @@ onMounted(() => {
 
       <div class="wh-export-bar">
         <span class="muted" style="font-size:12px">
-          已筛选 <b style="color:var(--text)">{{ datasetsFiltered.length }}</b> 个数据集
+          已筛选 <b style="color:var(--text)">{{ datasetTotal }}</b> 个数据集
           <template v-if="selectedJobList.length"> · 已勾选 <b style="color:#60a5fa">{{ selectedJobList.length }}</b> 个</template>
         </span>
         <div style="display:flex;gap:8px;align-items:center">
@@ -562,11 +605,22 @@ onMounted(() => {
             :disabled="exporting || !selectedJobList.length"
             @click="exportDatasets(selectedJobList)"
           >
-            {{ exporting ? "导出中…" : `批量导出选中 (${selectedJobList.length})` }}
+            {{ exporting ? "导出中…" : `导出预览包选中 (${selectedJobList.length})` }}
           </button>
         </div>
       </div>
 
+      <div v-if="deliveryJobs.length" class="panel" style="padding:12px">
+        <details :open="deliveryJobs.some(x=>x.state==='running'||x.state==='queued')">
+          <summary>交付任务（{{deliveryJobs.length}}）</summary>
+          <div v-for="job in deliveryJobs.slice(0,10)" :key="job.id" style="padding:8px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+            <span>{{job.state==='done'?'已完成':job.state==='failed'?'失败':job.state==='running'?'导出中':'排队中'}}</span>
+            <span>{{job.results.length}} / {{job.items.length}}</span>
+            <small>{{job.target}}/delivery_{{job.id}}</small>
+            <small v-if="job.error" style="color:var(--danger)">{{job.error}}</small>
+          </div>
+        </details>
+      </div>
       <div class="table-wrap">
         <table class="data-table">
           <colgroup>
@@ -629,7 +683,7 @@ onMounted(() => {
               <td class="col-sticky-right">
                 <div style="display:flex;gap:6px;align-items:center">
                   <button type="button" class="btn sm secondary" @click="router.push(`/results/${encodeURIComponent(d.job)}`)">查看</button>
-                  <button type="button" class="btn sm" :disabled="exporting" @click="exportDatasets([d])">导出</button>
+                  <button type="button" class="btn sm" :disabled="exporting" @click="exportDatasets([d])">导出预览包</button>
                 </div>
               </td>
             </tr>
@@ -639,11 +693,16 @@ onMounted(() => {
           </tbody>
         </table>
       </div>
+      <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px">
+        <button class="btn secondary" :disabled="datasetPage<=1" @click="loadDatasets(datasetPage-1)">上一页</button>
+        <span>{{datasetPage}} / {{Math.max(1,Math.ceil(datasetTotal/30))}}</span>
+        <button class="btn secondary" :disabled="datasetPage*30>=datasetTotal" @click="loadDatasets(datasetPage+1)">下一页</button>
+      </div>
     </template>
 
     <!-- ==================== TAB 4: Clip 分布与判定 ==================== -->
     <template v-else>
-      <ClipFlow />
+      <ClipFlow :key="String(route.fullPath)" @pool="sendSelection" />
     </template>
   </div>
 </template>

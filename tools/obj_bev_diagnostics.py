@@ -114,7 +114,7 @@ def occupied_cells(real_actors):
     return occupied.astype(bool)
 
 
-def write_bev_diagnostics(out, stem, image, xyz, plane, K, R, t, labels, surface, foreground, synthetic=()):
+def write_bev_diagnostics(out, stem, image, xyz, plane, K, R, t, labels, surface, foreground, synthetic=(), save_diagnostic=save_diagnostic):
     if xyz is None:
         return
     local = np.isfinite(xyz).all(axis=1) & (xyz[:, 0] > 0) & (xyz[:, 0] < FORWARD) & (np.abs(xyz[:, 1]) < LATERAL)

@@ -38,6 +38,13 @@ const gndColorFilter = ref("ALL");
 const gndPatternFilter = ref("ALL");
 
 const openCardMenu = ref("");
+const assetDist = ref<any>(null);
+onMounted(async () => {
+  try {
+    const r = await fetch("/api/assets/distribution", { cache: "no-store" });
+    if (r.ok) assetDist.value = await r.json();
+  } catch {}
+});
 
 const LIFECYCLE_LABEL: Record<string, string> = {
   unrated: "未评级",
@@ -235,10 +242,14 @@ onUnmounted(() => {
 <template>
   <div class="page">
     <div class="page-head">
-      <h1>素材库</h1>
-      <div class="head-actions">
-        <router-link class="btn secondary" to="/studio">素材工坊</router-link>
+      <div style="display:flex;align-items:center;gap:12px">
+        <h1>素材管理</h1>
+        <div class="tabs">
+          <router-link class="btn secondary" aria-current="page" to="/library">素材库</router-link>
+          <router-link class="btn secondary" to="/studio">素材工坊</router-link>
+        </div>
       </div>
+
     </div>
 
     <div class="module-bar">
@@ -254,6 +265,26 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+
+    <section v-if="assetDist?.ok" class="panel" style="margin-bottom: 12px">
+      <div class="panel-head-row"><h2 style="margin:0">资产分布</h2><span class="muted" style="font-size:11px">按当前库数据实时统计</span></div>
+      <div v-if="activeTab === 'tsr'" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px">
+        <span class="badge info">TSR {{ assetDist.tsr.total }} 个素材</span>
+        <span v-for="(n, k) in assetDist.tsr.shapes" :key="'sh'+k" class="tag-pill">{{ SHAPE_LABEL[k] || k }} {{ n }}</span>
+        <span v-for="(n, k) in assetDist.tsr.countries" :key="'cc'+k" v-show="Number(n) >= 50" class="tag-pill">{{ k }} {{ n }}</span>
+        <span v-for="(n, k) in assetDist.lifecycle" :key="'lc'+k" class="tag-pill">{{ LIFECYCLE_LABEL[k] || k }} {{ n }}</span>
+      </div>
+      <div v-else-if="activeTab === 'obj'" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px">
+        <span class="badge info">OBJ {{ assetDist.obj.total }} 个模型</span>
+        <span v-for="(n, k) in assetDist.obj.motion" :key="'m'+k" class="tag-pill">{{ k === 'static' ? '静态' : '动态' }} {{ n }}</span>
+        <span class="tag-pill">轮转 {{ assetDist.obj.wheel }}</span>
+        <span class="tag-pill">步态 {{ assetDist.obj.gait }}</span>
+        <span v-for="(n, k) in assetDist.obj.classes" :key="'cls'+k" class="tag-pill">{{ k }} {{ n }}</span>
+      </div>
+      <div v-else style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px">
+        <span class="badge info">GND {{ assetDist.gnd.total }} 个标线素材</span>
+      </div>
+    </section>
 
     <!-- ==================== TSR 素材库 (§10.2 / §10.3) ==================== -->
     <template v-if="activeTab === 'tsr'">

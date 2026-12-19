@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
+import StudioIngest from "../components/StudioIngest.vue";
 import { useRoute, useRouter } from "vue-router";
 import { readableObjGroup, useAssetsStore } from "../stores/assets";
 import { useUiStore } from "../stores/ui";
@@ -11,14 +12,20 @@ const router = useRouter();
 const assetsStore = useAssetsStore();
 const ui = useUiStore();
 
-const studioTab = ref<"ingest" | "calibrate" | "verify">("calibrate");
+const studioTab = ref<"ingest" | "calibrate">("ingest");
+const ingest = ref<InstanceType<typeof StudioIngest> | null>(null);
 const selectedUid = ref("");
-const studioCounts = ref<any>(null);
 const savingLifecycle = ref(false);
 
 const selectedAsset = computed(
   () => assetsStore.objFlatAssets.find((a) => a.uid === selectedUid.value) || assetsStore.objFlatAssets[0] || null
 );
+const selectedGlbUrl = computed(() => {
+  const a = selectedAsset.value;
+  if (!a) return "";
+  const key = String(a.key || ("CANON/" + (a.class || "car")));
+  return `/api/assets/image?module=obj&kind=canon3d&key=${encodeURIComponent(key)}&file=${encodeURIComponent(String(a.uid || "") + ".glb")}`;
+});
 
 const capabilitySpec = computed(() => {
   const a = selectedAsset.value;
@@ -37,8 +44,8 @@ const capabilitySpec = computed(() => {
       world_locked: a.motion_group === "static",
     },
     verification: {
-      orientation: "verified",
-      ground_contact: "verified",
+      orientation: a.lifecycle === "production" || a.lifecycle === "verified" ? "verified" : "pending",
+      ground_contact: a.lifecycle === "production" || a.lifecycle === "verified" ? "verified" : "pending",
       appearance: a.lifecycle === "production" || a.lifecycle === "verified" ? "verified" : "pending",
     },
   };
@@ -82,20 +89,24 @@ onMounted(async () => {
   await assetsStore.ensureObjAssets();
   if (route.query.uid) {
     selectedUid.value = String(route.query.uid);
+    await nextTick();
+    await ingest.value?.startEdit(selectedUid.value);
   } else if (assetsStore.objFlatAssets.length) {
     selectedUid.value = assetsStore.objFlatAssets[0].uid;
   }
-  try {
-    const r = await fetch("/api/studio/v2/image3d-counts", { cache: "no-store" });
-    if (r.ok) studioCounts.value = await r.json();
-  } catch {}
 });
 </script>
 
 <template>
   <div class="page">
     <div class="page-head">
-      <h1>素材工坊</h1>
+      <div style="display:flex;align-items:center;gap:12px">
+        <h1>素材管理</h1>
+        <div class="tabs">
+          <router-link class="btn secondary" to="/library">素材库</router-link>
+          <router-link class="btn secondary" aria-current="page" to="/studio">素材工坊</router-link>
+        </div>
+      </div>
       <div class="head-actions">
         <a class="btn ghost" href="/obj" target="_blank">
           3D 网格编辑器 <SvgIcon name="external" :size="13" />
@@ -103,68 +114,13 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="module-bar">
-      <div class="tabs">
-        <button type="button" :class="{ active: studioTab === 'ingest' }" @click="studioTab = 'ingest'">
-          制作与导入
-        </button>
-        <button type="button" :class="{ active: studioTab === 'calibrate' }" @click="studioTab = 'calibrate'">
-          素材校正与能力约束
-        </button>
-        <button type="button" :class="{ active: studioTab === 'verify' }" @click="studioTab = 'verify'">
-          入库标准场景验证
-        </button>
-      </div>
-    </div>
-
-    <!-- ==================== 1. 制作与导入 (§11.1) ==================== -->
-    <div v-if="studioTab === 'ingest'" class="qr-grid">
-      <section class="panel">
-        <h2>三维模型与二维标牌/标线导入通道</h2>
-        <div style="display: flex; flex-direction: column; gap: 10px">
-          <div class="strategy-card" style="cursor: default">
-            <strong>1. GLB 规范化三维模型导入</strong>
-            <span>支持车辆、行人、骑行者及静态锥桶/水马 GLB 模型上传，自动校验长轴朝向（禁止长轴在 Y 轴异常入库）并生成不可变 SHA-256 修订号。</span>
-          </div>
-          <div class="strategy-card" style="cursor: default">
-            <strong>2. BlendKit 在线资产检索与原生材质保留</strong>
-            <span>支持在线检索下载，保留原生 Blender 材质用于 Cycles/OptiX 正式渲染，自动导出轻量化 GLB 供网页预览。</span>
-          </div>
-          <div class="strategy-card" style="cursor: default">
-            <strong>3. 单张照片生成 3D (Image-to-3D)</strong>
-            <span>支持透明边缘保留预处理与后台 GPU 队列生成，完成后转入「素材校正」定尺接地。</span>
-          </div>
-        </div>
-        <div style="margin-top: 14px; display: flex; gap: 10px">
-          <router-link class="btn secondary" to="/library">浏览现有素材库</router-link>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2>工坊处理队列与资产统计</h2>
-        <div class="kv-grid">
-          <div class="kv-item">
-            <span>已入库 OBJ 3D 模型</span>
-            <b class="mono">{{ assetsStore.objFlatAssets.length }} 个</b>
-          </div>
-          <div class="kv-item">
-            <span>全球 TSR 标牌国家库</span>
-            <b class="mono">{{ assetsStore.tsrCountries.length || 86 }} 个国家</b>
-          </div>
-          <div class="kv-item">
-            <span>图生 3D 任务统计</span>
-            <b class="mono">{{ studioCounts ? JSON.stringify(studioCounts) : "后台空闲" }}</b>
-          </div>
-          <div class="kv-item">
-            <span>生命周期状态存储</span>
-            <b class="mono">/data/avsynth/state/asset_lifecycle.json</b>
-          </div>
-        </div>
-      </section>
-    </div>
+    <StudioIngest ref="ingest" :review="studioTab==='calibrate'"
+      @show-review="studioTab='calibrate'"
+      @show-ingest="studioTab='ingest'"
+      @published="assetsStore.ensureObjAssets(true)" />
 
     <!-- ==================== 2. 素材校正与运动能力约束 (§11.2 / §4.3) ==================== -->
-    <div v-else-if="studioTab === 'calibrate'" class="wb-layout">
+    <div v-if="studioTab === 'calibrate'" class="wb-layout">
       <div class="wb-main">
         <section class="panel">
           <div class="panel-head-row">
@@ -179,7 +135,7 @@ onMounted(async () => {
           <div v-if="selectedAsset" style="display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: start">
             <div class="panel" style="padding: 10px; background: #0A0F16">
               <div style="height: 140px">
-                <SafeThumb :src="`/api/obj/asset_thumb?uid=${encodeURIComponent(selectedAsset.uid)}`" :label="selectedAsset.uid" />
+                <SafeThumb :src="selectedGlbUrl" :label="selectedAsset.uid" />
               </div>
             </div>
 
@@ -200,7 +156,7 @@ onMounted(async () => {
                 </div>
                 <div class="kv-item">
                   <span>前后朝向与接地基准</span>
-                  <b>+X 前向 · Z=0 底部接地已对齐</b>
+                  <b>规范为 +X 前向 · Z=0 接地</b>
                 </div>
                 <div v-if="selectedAsset.motion_group !== 'static'" class="kv-item">
                   <span>轮轴识别 / 骨骼步态</span>
@@ -227,6 +183,8 @@ onMounted(async () => {
               </div>
 
               <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px">
+                <button type="button" class="btn sm" @click="router.push('/workbench?module=obj&uid='+encodeURIComponent(selectedAsset!.uid))">实景验证</button>
+                <button class="btn sm secondary" type="button" @click="studioTab='ingest'; ingest?.startEdit(selectedAsset!.uid)">3D 查看 / 重新校正</button>
                 <button
                   type="button"
                   class="btn sm secondary"
@@ -268,7 +226,7 @@ onMounted(async () => {
       <aside class="wb-rail">
         <section class="panel">
           <div class="panel-head-row">
-            <h2>能力约束元数据 (§4.3)</h2>
+            <h2>素材能力</h2>
             <button
               type="button"
               class="link-btn"
@@ -277,44 +235,16 @@ onMounted(async () => {
               复制 JSON
             </button>
           </div>
-          <pre
+          <details><summary>查看能力 JSON</summary><pre
             class="mono"
             style="margin: 0; padding: 10px; background: var(--input); border: 1px solid var(--border); border-radius: 6px; font-size: 11.5px; overflow-x: auto; color: #93C5FD"
-          >{{ JSON.stringify(capabilitySpec, null, 2) }}</pre>
+          >{{ JSON.stringify(capabilitySpec, null, 2) }}</pre></details>
+          <details style="margin-top:12px"><summary>场景验证标准</summary>
+            <div v-for="v in verifyMatrix" :key="v.cond" style="margin:10px 0"><strong>{{v.cond}}</strong><p class="muted">{{v.spec}}</p></div>
+          </details>
         </section>
       </aside>
     </div>
 
-    <!-- ==================== 3. 入库前实际场景验证 (§11.3) ==================== -->
-    <section v-else class="panel">
-      <div class="panel-head-row">
-        <h2>入库前标准实景渲染验证矩阵</h2>
-        <button
-          v-if="selectedAsset"
-          type="button"
-          class="btn sm"
-          @click="router.push(`/workbench?module=obj&uid=${encodeURIComponent(selectedAsset.uid)}`)"
-        >
-          带入工作台执行首帧实景验证 →
-        </button>
-      </div>
-
-      <table class="quota-table">
-        <thead>
-          <tr>
-            <th style="width: 180px">验证维度</th>
-            <th>标准验证条件与检查标准</th>
-            <th style="width: 150px">适用要求</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="v in verifyMatrix" :key="v.cond">
-            <td><strong>{{ v.cond }}</strong></td>
-            <td>{{ v.spec }}</td>
-            <td><span class="badge info">{{ v.req }}</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
   </div>
 </template>
