@@ -743,7 +743,7 @@ _preview_mem = {}
 
 
 def frame_boxes(uid):
-    """Return per-frame detection boxes from mining.db for all frames in a clip."""
+    """Return per-frame detection boxes from mining.db for all frames in a clip (indexed by assets.id)."""
     import sqlite3
     try:
         import mining_bridge
@@ -751,30 +751,30 @@ def frame_boxes(uid):
         mining_bridge = None
 
     with db() as c:
-        paths = source(c, uid).get("frame_paths") or []
-    if not paths:
+        src = source(c, uid)
+        fids = src.get("frame_ids") or []
+    if not fids:
         return {"ok": True, "frames": {}, "total_boxes": 0}
 
     db_path = getattr(mining_bridge, "MINING_DB", "/opt/ad_mining/workspace/mining.db")
     if not os.path.isfile(db_path):
         return {"ok": True, "frames": {}, "total_boxes": 0}
 
-    path_to_idx = {str(p): i for i, p in enumerate(paths)}
+    id_to_idx = {int(fid): i for i, fid in enumerate(fids) if fid is not None}
     frames_out = {}
     total_boxes = 0
     mc = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
     try:
-        # Query in chunks of 400 to stay well under SQLite variable limits
-        str_paths = list(path_to_idx.keys())
-        for start in range(0, len(str_paths), 400):
-            chunk = str_paths[start:start + 400]
+        int_ids = list(id_to_idx.keys())
+        for start in range(0, len(int_ids), 400):
+            chunk = int_ids[start:start + 400]
             ph = ",".join("?" * len(chunk))
             rows = mc.execute(
-                f"SELECT image_path, width, height, detections FROM assets WHERE image_path IN ({ph})",
+                f"SELECT id, width, height, detections FROM assets WHERE id IN ({ph})",
                 chunk,
             ).fetchall()
-            for img_path, w, h, det_raw in rows:
-                idx = path_to_idx.get(str(img_path))
+            for aid, w, h, det_raw in rows:
+                idx = id_to_idx.get(int(aid))
                 if idx is None:
                     continue
                 boxes = mining_bridge._parse_boxes(det_raw) if mining_bridge else []
