@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.4.3",
+    "platform": "2.4.4",
     "tsr": "1.9.2",
     "obj": "1.12.2",
     "gnd": "1.0.10"
@@ -1220,6 +1220,12 @@
       "component": "platform",
       "version": "2.4.3",
       "summary": "Clip 播放器新增实时检测框（SVG BBox + 类别 + 置信度）叠加渲染与「显示检测框」开关，新增后端 /api/clip-flow/boxes 接口从 mining.db 按帧读取真实检测框，并在播放器下方展示当前帧检出目标清单"
+    },
+    {
+      "date": "2026-12-19T12:08:00+08:00",
+      "component": "platform",
+      "version": "2.4.4",
+      "summary": "修复 Clip 播放器检测框错位问题：/api/clip-flow/boxes 改为按 mining.db 联合索引 (project_id, vector_id) 精确匹配原帧检测框"
     }
   ]
 }

@@ -743,7 +743,7 @@ _preview_mem = {}
 
 
 def frame_boxes(uid):
-    """Return per-frame detection boxes from mining.db for all frames in a clip (indexed by assets.id)."""
+    """Return per-frame detection boxes from mining.db for all frames in a clip (indexed by project_id + vector_id)."""
     import sqlite3
     try:
         import mining_bridge
@@ -751,6 +751,8 @@ def frame_boxes(uid):
         mining_bridge = None
 
     with db() as c:
+        row = c.execute("SELECT project FROM clips WHERE id=? AND active=1", (uid,)).fetchone()
+        proj_name = row["project"] if row else ""
         src = source(c, uid)
         fids = src.get("frame_ids") or []
     if not fids:
@@ -760,21 +762,35 @@ def frame_boxes(uid):
     if not os.path.isfile(db_path):
         return {"ok": True, "frames": {}, "total_boxes": 0}
 
-    id_to_idx = {int(fid): i for i, fid in enumerate(fids) if fid is not None}
+    vid_to_idx = {int(fid): i for i, fid in enumerate(fids) if fid is not None}
     frames_out = {}
     total_boxes = 0
     mc = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
     try:
-        int_ids = list(id_to_idx.keys())
-        for start in range(0, len(int_ids), 400):
-            chunk = int_ids[start:start + 400]
+        pid = None
+        if proj_name:
+            pr = mc.execute(
+                "SELECT id FROM projects WHERE name=? OR display_name=? LIMIT 1",
+                (proj_name, proj_name),
+            ).fetchone()
+            if pr:
+                pid = int(pr[0])
+        int_vids = list(vid_to_idx.keys())
+        for start in range(0, len(int_vids), 400):
+            chunk = int_vids[start:start + 400]
             ph = ",".join("?" * len(chunk))
-            rows = mc.execute(
-                f"SELECT id, width, height, detections FROM assets WHERE id IN ({ph})",
-                chunk,
-            ).fetchall()
-            for aid, w, h, det_raw in rows:
-                idx = id_to_idx.get(int(aid))
+            if pid is not None:
+                rows = mc.execute(
+                    f"SELECT vector_id, width, height, detections FROM assets WHERE project_id=? AND vector_id IN ({ph})",
+                    [pid] + chunk,
+                ).fetchall()
+            else:
+                rows = mc.execute(
+                    f"SELECT vector_id, width, height, detections FROM assets WHERE vector_id IN ({ph})",
+                    chunk,
+                ).fetchall()
+            for vid, w, h, det_raw in rows:
+                idx = vid_to_idx.get(int(vid))
                 if idx is None:
                     continue
                 boxes = mining_bridge._parse_boxes(det_raw) if mining_bridge else []
