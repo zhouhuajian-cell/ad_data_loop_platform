@@ -305,7 +305,9 @@ def sign_detections(frame):
         label=d["label"]
         if label=="signal":
             # A generic signal from one detector alone is insufficient.
-            if d["score"]>=.40 and any(x["label"]=="traffic light" and x["score"]>=.45 and overlap(x["box"],d["box"])>=.25 for x in coco):
+            # A real lamp must show a localized coloured light inside a darker
+            # housing; a blue overhead lane sign is not a traffic light.
+            if d.get("lamp") and d["score"]>=.40 and any(x["label"]=="traffic light" and x["score"]>=.45 and overlap(x["box"],d["box"])>=.25 for x in coco):
                 good.append(dict(d,label="红绿灯"))
         elif label in SIGNS and d["score"]>=.45:
             if not any(x["label"]=="traffic light" and x["score"]>=.50 and overlap(x["box"],d["box"])>=.3 for x in coco):
@@ -313,7 +315,7 @@ def sign_detections(frame):
     # Distant signals may be missed by the specialized sign detector. A
     # repeated, high-confidence COCO signal track can support presence alone.
     for d in coco:
-        if d["label"]!="traffic light" or d["score"]<.55:
+        if d["label"]!="traffic light" or d["score"]<.55 or not d.get("lamp"):
             continue
         if any(overlap(d["box"],x["box"])>=.25 for x in good):
             continue
@@ -343,10 +345,10 @@ def raw_sign_evidence(frames):
             label = d.get("label")
             if label in RAW_SIGN_LABEL and score >= .45:
                 dets.append((RAW_SIGN_LABEL[label], score, d.get("box")))
-            elif label == "signal" and score >= .40:
+            elif label == "signal" and score >= .40 and d.get("lamp"):
                 dets.append(("红绿灯", score, d.get("box")))
         for d in frame.get("objects", []) or []:
-            if d.get("label") == "traffic light" and float(d.get("score") or 0) >= .55:
+            if d.get("label") == "traffic light" and float(d.get("score") or 0) >= .55 and d.get("lamp"):
                 dets.append(("红绿灯", float(d.get("score") or 0), d.get("box")))
         for label, score, box in dets:
             if not box or len(box) != 4:
