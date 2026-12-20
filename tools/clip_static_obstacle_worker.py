@@ -60,9 +60,11 @@ PROMPTS = [
     ("roadblock", "路障"),
     ("construction vehicle", "施工机械"),
     ("construction sign", "施工牌"),
+    ("road sign", "指路标志"),
 ]
 LABEL_BY_PROMPT = dict(PROMPTS)
 PARTICIPANT_LABELS = {"施工机械"}
+SIGN_FALLBACK_LABELS = {"指路标志"}
 
 
 def split_participant_observations(observations):
@@ -129,6 +131,8 @@ def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
     static_obstacle_observations into the context record (for Clip playback).
     """
     observations, participant_obs = split_participant_observations(observations)
+    sign_obs = [o for o in observations if o.get("label") in SIGN_FALLBACK_LABELS]
+    observations = [o for o in observations if o.get("label") not in SIGN_FALLBACK_LABELS]
     labels = sorted(set(o["label"] for o in observations))
     confirmed = summary.setdefault("confirmed", {})
     old = set(confirmed.get("static_obstacles") or [])
@@ -149,6 +153,22 @@ def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
         objects = summary.setdefault("proof", {}).setdefault("objects", {})
         for label, tracks in participant_tracks(participant_obs).items():
             objects.setdefault(label, []).extend(tracks)
+    # Open-vocabulary fallback for overhead guide boards the TSR classifier misses.
+    # Only a high-confidence, large road-sign detection can add 指路标志, and only
+    # when TSR did not already confirm a guide/mandatory sign.
+    def sign_width(o):
+        widths = [(b.get("box_norm") or [0, 0, 0, 0])[2] - (b.get("box_norm") or [0, 0, 0, 0])[0]
+                  for b in (o.get("boxes") or []) if len(b.get("box_norm") or []) == 4]
+        return max(widths) if widths else 0.0
+
+    strong_signs = [o for o in sign_obs if (o.get("score") or 0) >= .50 and sign_width(o) >= .05]
+    if strong_signs:
+        existing_signs = set(confirmed.get("traffic_sign") or [])
+        if not existing_signs & {"指路标志", "指示标志"}:
+            confirmed["traffic_sign"] = sorted(existing_signs | {"指路标志"})
+            sign_tracks = participant_tracks(strong_signs).get("指路标志", [])
+            if sign_tracks:
+                summary.setdefault("proof", {}).setdefault("traffic_sign", {}).setdefault("指路标志", []).extend(sign_tracks)
     return summary
 
 
