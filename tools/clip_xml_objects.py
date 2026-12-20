@@ -57,16 +57,23 @@ def _box(obj, cal, width, height):
            max(0.0, min(1.0, x2 / w)), max(0.0, min(1.0, y2 / h))]
     if box[2] - box[0] < .002 or box[3] - box[1] < .002:
         return None
+    # A close object can legitimately be large, but boxes occupying >12% of
+    # the frame (or >65% of its height) are projection artifacts from a corner
+    # crossing the camera near plane and look like empty boxes in the UI.
+    if (box[2] - box[0]) > .45 or (box[3] - box[1]) > .60 or \
+       (box[2] - box[0]) * (box[3] - box[1]) > .12:
+        return None
     return box
 
 
 def evidence(source, detection_frames=None):
     data = clip_lidar_evidence.read_lidar_evidence(source)
     frames = data.get("frames") or []
+    # The detection stage records model-input size (e.g. 1280x720), while the
+    # calibration/projected pixels are in the original source image space
+    # (e.g. 1920x1080 for RU). Normalizing by detection width/height scales
+    # XML boxes by 1.5x and makes them look like empty boxes off the object.
     sizes = {}
-    for f in detection_frames or []:
-        if f.get("index") is not None and f.get("width") and f.get("height"):
-            sizes[f["index"]] = (f["width"], f["height"])
     tracks = {}
     for frame in frames:
         cal = frame["calibration"]
@@ -79,11 +86,12 @@ def evidence(source, detection_frames=None):
             # XML inVisible=0 are hidden/ghost tracks; do not turn them into labels.
             if str(obj.get("in_visible") or "1").strip().lower() in ("0", "false"):
                 continue
-            width, height = sizes.get(frame["index"], (frame.get("width"), frame.get("height")))
+            width, height = sizes.get(frame["index"], (None, None))
             if not width or not height:
                 from PIL import Image
                 with Image.open(frame["image"]) as probe:
                     width, height = probe.size
+                sizes[frame["index"]] = (width, height)
             box = _box(obj, cal, width, height)
             if box is None:
                 continue
