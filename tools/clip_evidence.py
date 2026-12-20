@@ -431,8 +431,9 @@ def observed_crossing_label(proof):
     if not subject:return None
     start,end=positions[0],positions[-1]
     if (start<=.15 and end>=.85) or (start>=.85 and end<=.15):return subject+"横穿"
-    # Pedestrian entering / leaving the lane is the same crossing event family.
+    # Entering / leaving the lane is the same crossing event family as a full crossing.
     if raw=="person":return "行人横穿"
+    if raw=="bicycle":return "非机动车横穿"
     if raw=="motorcycle":return None
     if (start<=.12 and end>=.42) or (start>=.88 and end<=.58):return subject+"进入车道"
     if (end<=.12 and start>=.42) or (end>=.88 and start<=.58):return subject+"离开车道"
