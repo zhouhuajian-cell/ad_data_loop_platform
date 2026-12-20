@@ -310,7 +310,7 @@ def sign_detections(frame):
             if d.get("lamp") and d["score"]>=.40 and any(x["label"]=="traffic light" and x["score"]>=.45 and overlap(x["box"],d["box"])>=.25 for x in coco):
                 good.append(dict(d,label="红绿灯"))
         elif label in SIGNS and d["score"]>=.45:
-            if not any(x["label"]=="traffic light" and x["score"]>=.50 and overlap(x["box"],d["box"])>=.3 for x in coco):
+            if not any(x["label"]=="traffic light" and x["score"]>=.50 and x.get("lamp") and overlap(x["box"],d["box"])>=.3 for x in coco):
                 good.append(dict(d,label=SIGNS[label]))
     # Distant signals may be missed by the specialized sign detector. A
     # repeated, high-confidence COCO signal track can support presence alone.
