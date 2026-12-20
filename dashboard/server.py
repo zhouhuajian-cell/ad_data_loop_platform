@@ -2489,13 +2489,17 @@ class H(BaseHTTPRequestHandler):
                 _q = parse_qs(u.query)
                 fp = (_q.get("path", [""])[0] or "").strip()
                 max_w = max(120, min(1600, int((_q.get("max", ["640"])[0] or "640"))))
-                rp = os.path.realpath(fp)
+                if TOOLS_DIR not in sys.path:
+                    sys.path.insert(0,TOOLS_DIR)
+                import source_frames as _source_frames
+                original = _source_frames.reader().source_path(fp) if _source_frames.is_reference(fp) else fp
+                rp = os.path.realpath(original)
                 allowed = ("/mnt/", "/data/", "/opt/ad_mining/")
-                if not fp or not any(rp.startswith(a) for a in allowed) or not os.path.isfile(rp):
+                if not fp or not any(rp.startswith(a) for a in allowed) or not _source_frames.exists(fp):
                     return self._send(404, {"ok": False, "error": "image not found"})
-                from PIL import Image as _PILImage
                 import io as _io
-                with _PILImage.open(rp) as im:
+                from PIL import Image as _PILImage
+                with _source_frames.image(fp if _source_frames.is_reference(fp) else rp) as im:
                     im = im.convert("RGB")
                     if im.width > max_w:
                         nh = max(1, int(round(im.height * (max_w / float(im.width)))))
