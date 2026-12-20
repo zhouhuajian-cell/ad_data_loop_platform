@@ -12,6 +12,7 @@ import clip_flow as flow
 import clip_evidence as evidence
 import clip_refresh as refresh
 import clip_static_obstacle_worker as static_obstacles
+import clip_xml_objects
 
 _detector = None
 _verifier = None
@@ -57,6 +58,12 @@ def detect(rows):
             try:
                 observations,raw_count,yolo_seconds=static_obstacles.predict_clip(static_model,static_names,result["frames"])
                 summary=static_obstacles.merge_into_summary(summary,observations,raw_count=raw_count,yolo_seconds=yolo_seconds)
+            except Exception:
+                traceback.print_exc()
+        if source.get("sensor_root"):
+            try:
+                xml_evidence=clip_xml_objects.evidence(source,detection_frames=result["frames"])
+                summary=clip_xml_objects.merge_into_summary(summary,xml_evidence)
             except Exception:
                 traceback.print_exc()
         if not refresh.stage(row["id"],row["src_hash"],result,summary):

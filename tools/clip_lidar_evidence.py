@@ -50,8 +50,14 @@ def read_lidar_evidence(source):
             try:
                 position=[float(obj.findtext(k)) for k in ('objWx','objWy','objWz')]
                 if not all(math.isfinite(x) for x in position):continue
+                def opt_float(k, default=0.0):
+                    try:return float(obj.findtext(k) or default)
+                    except (TypeError,ValueError):return default
                 objects.append(dict(track_id=obj.get('tracking_id'),kind=obj.get('kind'),position=position,
-                                    points=int(obj.findtext('lidarPtsCnt') or 0)))
+                                    points=int(obj.findtext('lidarPtsCnt') or 0),
+                                    length=opt_float('objLength'),width=opt_float('objWidth'),height=opt_float('objHeight'),
+                                    yaw=opt_float('objYaw'),roll=opt_float('objRoll'),pitch=opt_float('objPitch'),
+                                    in_visible=(obj.findtext('inVisible') or '').strip(),certainty=opt_float('objCertainty',1.0)))
             except (TypeError,ValueError):continue
         xe=xml.stat();ce=cloud.stat()
         if (xs.st_size,xs.st_mtime_ns)!=(xe.st_size,xe.st_mtime_ns) or (cs.st_size,cs.st_mtime_ns)!=(ce.st_size,ce.st_mtime_ns):
