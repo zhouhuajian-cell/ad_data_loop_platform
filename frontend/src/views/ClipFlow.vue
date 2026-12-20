@@ -13,6 +13,18 @@ const project=ref(String(route.query.project||"")), dim=ref(String(route.query.d
 const scope=ref("verified"), verifyDim=ref("scene"), verifyValues=ref(""), verifyFrames=ref(""), verifyNote=ref("");
 const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
 const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
+function dimensionValue(k:string) {
+  const ev=detail.value?.evidence;
+  const confirmed=ev?.confirmed?.[k]||[];
+  if(confirmed.length) return confirmed.join(" · ");
+  if(ev?.manual?.[k]) return "无（已人工核验）";
+  if(!ev?.context && ["weather","scene","road_shape","road_surface","junction"].includes(k)) return "待判定";
+  return "尚无确认标签";
+}
+function dimensionCandidates(k:string) {
+  const q=detail.value?.evidence?.quality?.[k];
+  return (q?.pending||[]).join(" · ");
+}
 const playing=ref(false), playSpeed=ref(6), buffering=ref(false), bufferDone=ref(0), playMode=ref(false);
 const showBoxes=ref(true), clipBoxes=ref<Record<string,any>>({});
 const currentFrameMeta=computed(()=>clipBoxes.value[String(frame.value)]||{width:0,height:0,boxes:[]});
@@ -60,8 +72,9 @@ async function load(n=1) {
   }catch(e:any){if(!current.signal.aborted)error.value=e.message;}
   finally{if(!current.signal.aborted) loading.value=false;}
 }
-const intakeOpen=ref(route.query.intake==="1"), intakePath=ref(""), intakeProject=ref(""), intakeJobs=ref<any[]>([]);
-const registerOpen=ref(false), nativePath=ref(""), nativeModule=ref("gnd"), nativeProject=ref("原始多传感器片段");
+const intakeOpen=ref(route.query.intake==="1"), intakePath=ref(""), intakeProject=ref(""), intakeStep=ref(1), intakeJobs=ref<any[]>([]);
+const intakeEvent=ref(false), intakeSampleEvery=ref(10), intakeWindowSeconds=ref(15), intakeStrideSeconds=ref(7.5);
+const registerOpen=ref(false), nativePath=ref(""), nativeModule=ref("gnd"), nativeProject=ref("原始多传感器片段"), nativeStep=ref(1);
 async function loadIntake(){
   try{const d=await (await fetch("/api/clip-flow/intake")).json();if(d.ok)intakeJobs.value=d.jobs;}
   catch{}
@@ -71,7 +84,7 @@ async function submitIntake(){
   busy.value=true;
   try{
     const d=await (await fetch("/api/raw/register_project",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({path:intakePath.value.trim(),project:intakeProject.value.trim()})})).json();
+      body:JSON.stringify({path:intakePath.value.trim(),project:intakeProject.value.trim(),step:Math.max(1,Math.min(100,Number(intakeStep.value)||1)),event_window:intakeEvent.value,sample_every:Math.max(1,Number(intakeSampleEvery.value)||10),window_seconds:Number(intakeWindowSeconds.value)||15,stride_seconds:Number(intakeStrideSeconds.value)||7.5})})).json();
     if(!d.ok)throw new Error(d.error);
     intakePath.value="";await loadIntake();
   }catch(e:any){error.value=e.message;}finally{busy.value=false;}
@@ -81,7 +94,7 @@ async function registerSensor() {
   busy.value=true;
   try {
     const r=await fetch("/api/clip-flow/register_sensor",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({path:nativePath.value.trim(),module:nativeModule.value,project:nativeProject.value.trim()})});
+      body:JSON.stringify({path:nativePath.value.trim(),module:nativeModule.value,project:nativeProject.value.trim(),step:Math.max(1,Math.min(100,Number(nativeStep.value)||1))})});
     const d=await r.json();
     if(!d.ok) throw new Error(d.error);
     registerOpen.value=false;project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
@@ -170,13 +183,31 @@ async function act(action:string,keys:string[]){
   }catch(e:any){error.value=e.message;close();}
   finally{busy.value=false;}
 }
-function escape(e:KeyboardEvent){if(e.key==="Escape")close();}
+function isTypingTarget(el:EventTarget|null){
+  const node=el as HTMLElement|null;
+  if(!node)return false;
+  return node.tagName==="INPUT"||node.tagName==="TEXTAREA"||node.tagName==="SELECT"||!!node.isContentEditable;
+}
+function keydown(e:KeyboardEvent){
+  if(e.key==="Escape"){close();return;}
+  if(!detail.value||isTypingTarget(e.target))return;
+  const n=Math.max(1,Number(detail.value.n)||1);
+  if(e.code==="Space"||e.key===" "){
+    e.preventDefault();
+    if(n<=1)return;
+    if(buffering.value)stopPlay(); else void togglePlay();
+  }else if(e.key==="ArrowLeft"){
+    e.preventDefault(); stopPlay(); frame.value=Math.max(0,frame.value-1);
+  }else if(e.key==="ArrowRight"){
+    e.preventDefault(); stopPlay(); frame.value=Math.min(n-1,frame.value+1);
+  }
+}
 function onVisibilityChange(){
   if(document.hidden) window.clearTimeout(timer);
   else void load(page.value);
 }
 onMounted(async()=>{
-  window.addEventListener("keydown",escape);
+  window.addEventListener("keydown",keydown);
   document.addEventListener("visibilitychange",onVisibilityChange);
   await load();
   if(route.query.id){
@@ -185,7 +216,7 @@ onMounted(async()=>{
     await inspect({id:uid,n:index+1,name:"来源片段",tags:{}},index);
   }
 });
-onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVisibilityChange);window.removeEventListener("keydown",escape);controller?.abort();record?.abort();window.clearTimeout(timer);window.clearTimeout(debounce);});
+onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVisibilityChange);window.removeEventListener("keydown",keydown);controller?.abort();record?.abort();window.clearTimeout(timer);window.clearTimeout(debounce);});
 </script>
 <template>
 <div class="flow">
@@ -204,15 +235,24 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       </select>
     </div>
     <div v-if="intakeOpen" style="display:grid;gap:8px">
-      <div class="bar"><input v-model="intakePath" style="flex:1" placeholder="原始视频或图片目录" />
-        <input v-model="intakeProject" placeholder="项目名称" /><button class="btn" :disabled="busy||!intakePath||!intakeProject" @click="submitIntake">入库与抽帧</button>
+      <div class="bar"><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="原始视频或图片目录" />
+        <input v-model="intakeProject" placeholder="项目名称" />
+        <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全收/default 0.5s sampling"><template v-if="!intakeEvent">抽帧 <input v-model.number="intakeStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1</template><template v-else>事件窗口</template></label>
+        <button class="btn" :disabled="busy||!intakePath||!intakeProject" @click="submitIntake">入库与抽帧</button>
         <button class="btn secondary" @click="loadIntake">刷新任务</button></div>
+      <div v-if="intakeEvent" class="bar" style="margin-top:-2px">
+        <label class="muted">每 <input v-model.number="intakeSampleEvery" type="number" min="1" max="100" style="width:56px" /> 帧取 1</label>
+        <label class="muted">窗口 <input v-model.number="intakeWindowSeconds" type="number" min="1" step="0.5" style="width:64px" /> 秒</label>
+        <label class="muted">步长 <input v-model.number="intakeStrideSeconds" type="number" min="0.2" step="0.5" style="width:64px" /> 秒</label>
+        <small class="muted">事件窗口：10抽1 + 15秒窗口 + 7.5秒步长 = 50%重叠</small>
+      </div>
       <div v-for="j in intakeJobs" :key="j.id" class="bar"><strong>{{j.project}}</strong><span>{{labels[j.state]||j.state}}</span><small>{{j.files||0}} 个源文件 · {{j.frames||0}} 帧</small><small :title="j.current">{{j.error}}</small></div>
     </div>
     <div v-if="registerOpen" class="bar" style="margin-top:10px">
       <input v-model="nativePath" placeholder="原始片段完整目录" style="flex:1" />
       <input v-model="nativeProject" placeholder="项目名称" />
       <select v-model="nativeModule"><option value="gnd">GND</option><option value="obj">OBJ</option></select>
+      <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全帧">抽帧 <input v-model.number="nativeStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1（1=全帧）</label>
       <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
     </div>
     <div v-if="data" class="bar"><strong>新标签</strong><small>扫描完成 {{data.evidence_status?.detection?.done||0}} 段 · 排队 {{data.evidence_status?.detection?.queued||0}} · 失败 {{data.evidence_status?.detection?.failed||0}} · 上下文候选 {{data.evidence_status?.context?.done||0}} 段 <template v-if="data.evidence_status?.recovered">· 已恢复源帧 {{data.evidence_status.recovered}} 段</template></small></div>
@@ -241,19 +281,20 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
   </div>
   <div v-if="data && !data.total && !loading" class="panel">当前条件没有匹配片段 <button class="btn secondary" @click="reset">清除筛选</button></div>
   <div class="cards">
-    <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}">
-      <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @change="pick(x)" />
+    <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}" style="cursor:pointer" @click="inspect(x)">
+      <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @click.stop @change="pick(x)" />
         <span>{{labels[x.state]||labels[x.status]||x.status}} · {{dims[dim]}} {{qualityNames[x.quality]||"未知"}}</span><small class="muted">{{x.n}} 帧</small>
-        <button class="btn secondary prev" @click="inspect(x)">查看 / 复核</button></div>
-      <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" @click="inspect(x)" />
+        <span v-if="x.has_lidar" title="含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">含雷达</span>
+      </div>
+      <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" />
       <div :title="x.video">{{x.name}}</div>
       <small class="muted">{{[...(x.tags.time||[]),...(x.tags.weather||[]),...(x.tags[dim]||[])].filter((v,i,a)=>a.indexOf(v)===i).join(' · ')||'暂无标签'}}</small>
-      <router-link v-if="x.sim?.length" class="btn secondary" :to="{path:'/results/'+x.sim[0].job}">仿真结果 · {{labels[x.sim[0].status]||x.sim[0].status}}</router-link>
+      <router-link v-if="x.sim?.length" class="btn secondary" :to="{path:'/results/'+x.sim[0].job}" @click.stop>仿真结果 · {{labels[x.sim[0].status]||x.sim[0].status}}</router-link>
     </article>
   </div>
   <div v-if="detail" class="shade" @click.self="close">
     <section class="panel review" role="dialog" aria-label="片段复核">
-      <div class="bar"><strong>{{detail.name}}</strong><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
+      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.has_lidar" title="含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">含雷达</span><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
         <button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
         <button class="btn secondary prev" @click="close">关闭</button></div>
       <small>{{detail.source_mapping?.resolved_video||detail.video}} · {{detail.start||detail.end?`${detail.start} – ${detail.end} 秒`:'时间未记录'}}</small>
@@ -303,6 +344,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
         </label>
         <input type="range" min="0" :max="Math.max(0,detail.n-1)" v-model.lazy.number="frame" style="flex:1" @input="stopPlay" /> {{frame+1}} / {{detail.n}}
       </div>
+      <div class="bar" style="font-size:11px;margin-top:-2px"><span class="muted">快捷键：空格 播放/暂停 · ← / → 上一帧 / 下一帧</span></div>
       <div v-if="showBoxes" class="bar" style="font-size:12px;margin-top:4px">
         <span class="muted">当前帧检出：</span>
         <span v-for="[lbl,cnt] in currentFrameSummary" :key="lbl" :style="{background:'rgba(255,255,255,0.06)',borderLeft:`3px solid ${boxColor(lbl)}`,padding:'2px 7px',borderRadius:'4px'}">{{lbl}} ×{{cnt}}</span>
@@ -314,7 +356,11 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       <div v-if="detail.evidence" class="panel">
         <strong>十维证据核验</strong>
         <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
-          <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span>{{detail.evidence.confirmed[k]?.join(' · ')||(detail.evidence.manual?.[k]?'无（已核验）':!detail.evidence.context&&['weather','scene','road_shape','road_surface','junction'].includes(k)?'待判定':'未确认')}}</span>
+          <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span>{{dimensionValue(k)}}</span>
+          <span v-if="dimensionCandidates(k)" class="muted">候选：{{dimensionCandidates(k)}}（尚未确认）</span>
+          <span v-for="(why,name) in detail.evidence.context?.ten_checks?.[k]?.review" :key="name" class="muted">建议复核 {{name}} · {{why}}</span>
+          <span v-if="k==='events'" class="muted">当前自动事件主要覆盖横穿，空白不代表不存在其他事件</span>
+          <span v-if="k==='static_obstacles' && !detail.evidence.context?.static_obstacle_observations" class="muted">暂无静态障碍物专项检测记录</span>
           
           
           <button class="btn secondary" @click="verifyDim=k;verifyValues=(detail.evidence.confirmed[k]||[]).join('、');verifyFrames=String(frame+1)">复核</button>

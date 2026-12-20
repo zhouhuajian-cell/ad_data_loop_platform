@@ -326,25 +326,47 @@ def sign_detections(frame):
 RAW_SIGN_LABEL = dict(SIGNS, crosswalk="人行横道类")
 
 
-def raw_sign_labels(frames):
-    """Every traffic-sign label that was actually detected (no multi-frame gate).
+def raw_sign_evidence(frames):
+    """Detection-threshold TSR labels plus their boxes (no multi-frame gate).
 
-    Operator decision 2026-12-20: detections are written straight into the
-    traffic_sign tag list; the separate TSR candidate tier is removed.
+    Keep the "detected -> tag" rule, but a detection must pass the same minimum
+    score as the TSR detector uses (0.45 for a sign; 0.55 for a COCO traffic
+    light).  Earlier we promoted every raw candidate including 0.3x single-frame
+    noise: tags appeared for clips with no visible sign and no proof boxes.
     """
-    labels = set()
+    by_label = {}
     for frame in frames:
+        fi = frame.get("index")
+        dets = []
         for d in frame.get("signs", []) or []:
+            score = float(d.get("score") or 0)
             label = d.get("label")
-            if label in RAW_SIGN_LABEL:
-                labels.add(RAW_SIGN_LABEL[label])
-            elif label == "signal":
-                labels.add("红绿灯")
-        if any(d.get("label") == "traffic light" for d in frame.get("objects", []) or []):
-            labels.add("红绿灯")
-    if labels & set(SIGNS.values()):
-        labels.add("交通标识牌")
-    return sorted(labels)
+            if label in RAW_SIGN_LABEL and score >= .45:
+                dets.append((RAW_SIGN_LABEL[label], score, d.get("box")))
+            elif label == "signal" and score >= .40:
+                dets.append(("红绿灯", score, d.get("box")))
+        for d in frame.get("objects", []) or []:
+            if d.get("label") == "traffic light" and float(d.get("score") or 0) >= .55:
+                dets.append(("红绿灯", float(d.get("score") or 0), d.get("box")))
+        for label, score, box in dets:
+            if not box or len(box) != 4:
+                continue
+            per = by_label.setdefault(label, {})
+            best = per.get(fi)
+            if best is None or score > best[0]:
+                per[fi] = (score, box)
+    labels = set(by_label)
+    proof = {}
+    for label, per in by_label.items():
+        idx = sorted(per)
+        scores = [per[i][0] for i in idx]
+        proof[label] = [dict(frames=idx, boxes=[per[i][1] for i in idx], scores=scores,
+                             max_conf=max(scores), class_votes={label: len(idx)})]
+    return sorted(labels), proof
+
+
+def raw_sign_labels(frames):
+    return raw_sign_evidence(frames)[0]
 
 
 def time_label(frames):
@@ -498,8 +520,6 @@ def sign_evidence(frames):
                       scores=[d["score"] for d in track],class_votes=dict(Counter(d["label"] for d in track)),
                       boxes=[d["box"] for d in track]))
     confirmed=sorted(proof)
-    if any(k in SIGNS.values() for k in confirmed):
-        confirmed.append("交通标识牌")
     return confirmed,proof
 
 
@@ -529,8 +549,12 @@ def summarize(evidence, proposed=None, road_verifier=None):
     confirmed["objects"]=sorted(set(object_proof)-static_labels)
     if object_proof:proof["objects"]=object_proof
     confirmed["traffic_sign"],sign_proof=sign_evidence(frames)
-    confirmed["traffic_sign"]=sorted(set(confirmed["traffic_sign"])|set(raw_sign_labels(frames)))
-    if sign_proof:proof["traffic_sign"]=sign_proof
+    raw_labels,raw_sign_proof=raw_sign_evidence(frames)
+    confirmed["traffic_sign"]=sorted(set(confirmed["traffic_sign"])|set(raw_labels))
+    if sign_proof or raw_sign_proof:
+        proof["traffic_sign"]=sign_proof
+        for label,raw_tracks in raw_sign_proof.items():
+            proof["traffic_sign"].setdefault(label,raw_tracks)
     # Image-plane motion cannot establish a pedestrian crossing a road without
     # road boundaries and ego-motion compensation. Preserve candidates for review.
     motion=[]
@@ -811,6 +835,8 @@ def road_observation(image, mask, ids):
                 boundary_left=side_left,boundary_right=side_right, building=float((mask==ids["building"]).mean()),
                 vegetation=float((mask==ids.get("vegetation",-1)).mean()),
                 parking=float((mask==ids.get("parking",-1)).mean()),
+                guardrail_fraction=float((mask==ids.get("guard rail",-1)).mean()),
+                barrier_fraction=float((mask==ids.get("barrier",-1)).mean()),
                 road=float(road.mean()), road_luma=float(np.median(gray[near])) if near.any() else None,wiper=wiper,sky_value=float(np.median(hsv[:,:,2][sky])) if sky.any() else None,
                 sky_blue=float((sky & (hsv[:,:,0]>=85) & (hsv[:,:,0]<=130) &
                     (hsv[:,:,1]>=60) & (hsv[:,:,2]>=100)).sum()/max(1,sky.sum())),

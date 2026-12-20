@@ -5,7 +5,7 @@ export interface TaskRow {
   displayName: string;
   customName?: string;
   archived?: boolean;
-  module: "TSR" | "OBJ" | "GND" | "CLEAN";
+  module: "TSR" | "OBJ" | "GND" | "CLEAN" | "CLIP";
   state: string;
   created: number;
   elapsed?: number | null;
@@ -134,6 +134,7 @@ export function buildDefaultTaskName(row: Partial<TaskRow>): string {
 }
 
 export function moduleFeatureSummary(t: TaskRow): string {
+  if (t.module === "CLIP") return t.source || "Clip 自动判定";
   if (t.module === "TSR") {
     if (t.dataset) return `配额模板 · ${t.dataset}`;
     if (t.pin_class) return `指定 · ${t.pin_class}`;
@@ -366,6 +367,22 @@ export const useTasksStore = defineStore("tasks", {
         }
 
         this.tasks = Array.from(byJob.values()).sort((a, b) => (b.created || 0) - (a.created || 0));
+        // Unified backend registry (CLIP/CLEAN/TSR/OBJ/GND) is authoritative for
+        // non-CLIP rows; legacy-only fallback rows from task directories are kept.
+        const unified = Array.isArray(summary?.unified_tasks) ? summary.unified_tasks : [];
+        if (unified.length) {
+          const registryJobs = new Set(unified.map((t: any) => t.job));
+          const legacyOnly = this.tasks.filter((t) => !registryJobs.has(t.job));
+          const old = new Map<string, TaskRow>(this.tasks.map((t) => [t.job, t]));
+          const mapped = unified.map((t: any) => {
+            const m: TaskRow = { ...(old.get(t.job) || {}), ...t } as TaskRow;
+            m.archived = Boolean(metaMap[t.job]?.archived);
+            m.customName = metaMap[t.job]?.name || "";
+            m.displayName = m.customName || m.displayName || buildDefaultTaskName(m);
+            return m;
+          });
+          this.tasks = [...legacyOnly, ...mapped].sort((a, b) => (b.created || 0) - (a.created || 0));
+        }
         this.lastSync = Date.now();
         this.initialized = true;
       } catch (e) {

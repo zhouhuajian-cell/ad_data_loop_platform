@@ -8,6 +8,7 @@ from urllib.parse import unquote
 ROOT='/data/test_data/real_clips'
 OUT='/data/render_hybrid'
 ALLOWED={'192.168.20.206/done_data_new':'/mnt/done_data_new',
+         'sensor_views':'/data/avsynth/state/clip_sensor_views',
          '192.168.20.206/data_platform':'/mnt/Data_Platform',
          '192.168.20.88/done_data':'/mnt/done_data',
          '192.168.20.88/to_label':'/mnt/to_label',
@@ -67,6 +68,13 @@ def inspect(raw, module='obj'):
         frames=sorted(glob.glob(os.path.join(p,cams[0],'*.jpg'))+glob.glob(os.path.join(p,cams[0],'*.png')))
         if not frames: raise ValueError('相机目录没有图像')
         roots=glob.glob(os.path.join(p,'parameter_yaml','*','intrinsic','camera-1.yaml'))
+        if not roots:
+            from clip_sensor_manifest import manifest
+            native=[os.path.realpath(x) for x in frames]
+            root=os.path.dirname(os.path.dirname(native[0]))
+            info=manifest(dict(sensor_root=root,frame_paths=native,
+                               frame_timestamps=[float(os.path.splitext(os.path.basename(x))[0]) for x in native]))
+            return {'ok':True,'path':p,'camera':cams[0],'frames':len(info['frames']),'first':os.path.splitext(os.path.basename(frames[0]))[0], 'calibration':'XML','max_time_offset_ms':0.0,'module':'gnd'}
         if len(roots)!=1: raise ValueError('缺少或存在多个相机标定，请检查 parameter_yaml')
         calroot=os.path.dirname(os.path.dirname(roots[0])); exts=glob.glob(os.path.join(calroot,'extrinsic','camera-1_to_body-*.yaml'))
         if len(exts)!=1: raise ValueError('缺少或存在多个相机外参')
@@ -254,7 +262,8 @@ def sensor_companions(root, module):
         elif name.startswith("label_lidar") and not name.endswith("_align"):
             paths.extend(glob.glob(directory+"/*.xml"))
         elif name == "lidar_hs_pandar128_topmiddle":
-            paths.extend(glob.glob(directory+("/*.las" if module=="gnd" else "/*.bin")))
+            paths.extend(glob.glob(directory+'/*.bin'))
+            if module=='gnd':paths.extend(glob.glob(directory+'/*.las'))
         elif "rtk" in name.lower() or "imu" in name.lower():
             paths.extend(p for p in glob.glob(directory+"/**/*",recursive=True) if os.path.isfile(p))
     return paths
@@ -283,12 +292,15 @@ def resolve_indexed_sensor_clip(uid, module):
     if os.path.basename(camera) not in CAMS:
         raise ValueError("此片段是普通抽帧，缺少原始多传感器目录")
     root = os.path.dirname(camera)
-    info = inspect(root, module)
     complete = {os.path.realpath(os.path.join(camera, p)) for p in os.listdir(camera)
                 if p.lower().endswith((".jpg", ".png"))}
     if complete != {os.path.realpath(p) for p in frames}:
-        raise ValueError("选段与完整多传感器序列范围不一致，请登记完整原始传感器片段")
-    return dict(info, clip_uid=uid, project=row["project"], source_video=item.get("video_id"), **lineage)
+        from clip_sensor_stage import create
+        selected=create(uid,item)
+    else:
+        selected=root
+    info = inspect(selected, module)
+    return dict(info, original_path=root, clip_uid=uid, project=row["project"], source_video=item.get("video_id"), **lineage)
 
 
 def start(body, defer=False):
@@ -296,10 +308,10 @@ def start(body, defer=False):
     module = str(body.get("module") or "obj").lower()
     indexed = body.get("clip_uid")
     source = resolve_indexed_sensor_clip(indexed, module) if indexed else inspect(body.get("path"), module)
-    if indexed and resolve(body.get("path")) != source["path"]:
+    if indexed and resolve(body.get("path")) not in (source["original_path"],source["path"]):
         raise ValueError("所选片段与工作台路径不匹配")
     if indexed:
-        body["clip_lineage"] = {k: source[k] for k in ("clip_uid", "project", "source_video", "evidence_policy", "evidence_source_hash", "evidence_revision", "verified_tags", "quality_version", "dimension_states")}
+        body["clip_lineage"] = {k: source[k] for k in ("clip_uid", "project", "source_video", "evidence_policy", "evidence_source_hash", "evidence_revision", "verified_tags")}
     # START-GND-BRANCH: GND 走独立分支
     if str(body.get('module') or 'obj').lower()=='gnd':
         return _start_gnd(body,source)

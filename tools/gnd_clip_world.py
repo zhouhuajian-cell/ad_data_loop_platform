@@ -25,7 +25,8 @@ def files_for_clip(src):
     if len(dirs)!=1: raise ValueError('expected one front camera directory')
     imgs=sorted(glob.glob(os.path.join(dirs[0],'*.jpg'))+glob.glob(os.path.join(dirs[0],'*.png')))
     clouds=sorted(glob.glob(os.path.join(src,'lidar_hs_pandar128_topmiddle','*.las')))
-    if len(imgs)<2 or len(clouds)<2: raise ValueError('need >=2 JPEG frames and timestamped LAS scans')
+    if not clouds:clouds=sorted(glob.glob(os.path.join(src,'lidar_hs_pandar128_topmiddle','*.bin')))
+    if len(imgs)<2 or len(clouds)<2: raise ValueError('need >=2 JPEG frames and timestamped LAS/BIN scans')
     ct=timestamps(clouds); it=timestamps(imgs); inds=np.abs(it[:,None]-ct[None,:]).argmin(axis=1)
     offsets=np.abs(it-ct[inds]);
     if offsets.max()>0.05 or len(set(inds))!=len(imgs): raise ValueError('camera/LiDAR synchronization exceeds 50 ms or scan pairing is ambiguous')
@@ -33,6 +34,18 @@ def files_for_clip(src):
 
 def calibration(src):
     ips=glob.glob(os.path.join(src,'parameter_yaml','*','intrinsic','camera-1.yaml'))
+    if not ips:
+        from done_data_labels import parse_xml
+        files=sorted(glob.glob(os.path.join(src,'label_lidar*','*.xml')))
+        if not files:raise ValueError('missing XML calibration')
+        cams=[x for x in CAMS if os.path.isdir(os.path.join(src,x))]
+        if len(cams)!=1:raise ValueError('ambiguous camera')
+        cam=parse_xml(files[0])['cameras'][cams[0]]
+        K=np.asarray(cam['K'],dtype=np.float64);R=np.asarray(cam['R'],dtype=np.float64);t=np.asarray(cam['t'],dtype=np.float64).reshape(3)
+        T=np.eye(4);T[:3,:3]=R;T[:3,3]=t
+        D=np.asarray(cam.get('distortion') or [],dtype=np.float64).ravel()
+        if K.shape!=(3,3) or R.shape!=(3,3) or not np.isfinite(T).all() or not np.allclose(R.T@R,np.eye(3),atol=.001) or not np.isclose(np.linalg.det(R),1,atol=.001):raise ValueError('invalid XML calibration')
+        return K,D,np.linalg.inv(T)
     if len(ips)!=1: raise ValueError('expected one camera calibration')
     root=os.path.dirname(os.path.dirname(ips[0])); ex=glob.glob(os.path.join(root,'extrinsic','camera-1_to_body-*.yaml'))
     if len(ex)!=1: raise ValueError('expected one camera to body calibration')
@@ -45,7 +58,11 @@ def calibration(src):
     return K,D,T
 
 def read_cloud(path):
-    a=laspy.read(path); xyz=np.column_stack((a.x,a.y,a.z)).astype(np.float64)
+    if path.lower().endswith('.bin'):
+        from lidar_depth_core import load_points
+        xyz=load_points(path)[:,:3].astype(np.float64)
+    else:
+        a=laspy.read(path); xyz=np.column_stack((a.x,a.y,a.z)).astype(np.float64)
     xyz=xyz[np.isfinite(xyz).all(axis=1)]
     if len(xyz)<5000: raise ValueError('insufficient LiDAR points: '+path)
     return xyz
@@ -62,7 +79,10 @@ def odometry(paths):
         icp.register_frame(xyz,np.empty(0,dtype=np.float64))
         pose=np.array(icp.last_pose)
         if not np.isfinite(pose).all(): raise ValueError('nonfinite odometry')
-        if poses and np.linalg.norm(pose[:3,3]-poses[-1][:3,3])>8: raise ValueError('odometry jump greater than 8m per frame')
+        if poses:
+            dt=float(Path(paths[i]).stem)-float(Path(paths[i-1]).stem)
+            if dt<=0 or np.linalg.norm(pose[:3,3]-poses[-1][:3,3])/dt>70:
+                raise ValueError('odometry speed exceeds 70m/s or timestamps invalid')
         poses.append(pose)
         if i%20==0: print('ODOMETRY %d/%d'%(i+1,len(paths)),flush=True)
     return poses, ground
@@ -132,13 +152,17 @@ def warp_quad(rgb,alpha,tex,pts,semantic=None,class_id=0):
         alpha[mask]=wa[mask];rgb[mask]=wr[mask]
         if semantic is not None:semantic[mask]=class_id
 
-def build_reference_path(poses, ground):
+def build_reference_path(poses, ground, frame_times=None):
     p=np.array([q[:3,3] for q in poses],dtype=np.float64)
     ds=np.linalg.norm(np.diff(p[:,:2],axis=0),axis=1)
     steps=np.r_[0.,np.cumsum(ds)]
     keep=np.r_[True,np.diff(steps)>0.01]; p=p[keep];steps=steps[keep]
     if len(steps)<3 or steps[-1]<2: raise ValueError('not enough ego motion to construct a road-aligned preview')
-    if np.any(ds>8.):raise ValueError('trajectory discontinuity')
+    if frame_times is None:
+        if np.any(ds>8.):raise ValueError('trajectory discontinuity')
+    else:
+        dt=np.diff(np.asarray(frame_times,dtype=np.float64))
+        if len(dt)!=len(ds) or np.any(dt<=0) or np.any(ds/dt>70):raise ValueError('trajectory discontinuity')
     # Estimate tangent from a symmetric 10m baseline, reducing frame-to-frame yaw noise.
     def raw_at(s):
         return np.array([np.interp(s,steps,p[:,k]) for k in range(3)])
@@ -225,7 +249,7 @@ def main():
     tex=prepare_texture(tex,float(pp.get('wear',.35)),float(pp.get('dirt',.25)),str(pp['mat']))
     os.makedirs(out,exist_ok=True); ad=os.path.join(out,'annotations');os.makedirs(ad,exist_ok=True)
     poses,ground=odometry(clouds)
-    pose_info={'source':'KISS-ICP on LAS; assumes LAS is body coordinates','pixel_alignment_verified':False}
+    pose_info={'source':'KISS-ICP on LiDAR; assumes point cloud is body coordinates','pixel_alignment_verified':False}
     pose_source=pp.get('pose_source','auto')
     if pose_source in ('auto','rtk_checked'):
         from gnd_rtk_pose import load_body_poses
@@ -237,8 +261,8 @@ def main():
             print('RTK fallback:',str(exc)[:300],flush=True)
     elif pose_source != 'kiss_icp':
         raise ValueError('invalid pose source')
-    path,smax=build_reference_path(poses,ground)
-    with open(os.path.join(out,'ego_trajectory.json'),'w') as f:json.dump({**pose_info,'poses':[p.tolist() for p in poses],'training_eligible':False},f)
+    path,smax=build_reference_path(poses,ground,timestamps(imgs))
+    with open(os.path.join(out,'ego_trajectory.json'),'w') as f:json.dump({**pose_info,'poses':[p.tolist() for p in poses],'frame_timestamps':timestamps(imgs).tolist(),'training_eligible':False},f)
     mode=str(pp.get('marking_mode') or 'add');
     if mode not in ('add','replace'):raise ValueError('invalid marking mode')
     seg=Segmenter(); inpainter=(Cv2Inpainter() if pp.get('gnd_mode')=='legacy' else RoadInpainter()) if mode=='replace' else None; n=0; painted=0

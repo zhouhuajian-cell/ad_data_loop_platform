@@ -1,0 +1,281 @@
+[
+  {
+    "id": "5623e1ae022eeef76411a3c0d7685ce1c006a452950569c716fda3c27c8ba2bb",
+    "frames": [
+      0,
+      6,
+      12,
+      17,
+      23,
+      29
+    ],
+    "targets": {
+      "time": {
+        "夜晚": true
+      },
+      "scene": {
+        "城市道路": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  },
+  {
+    "id": "9e9e696dac4ea8d8cecc5307d0d212664ede74956c6e6112015947c226bd465e",
+    "frames": [
+      0,
+      6,
+      12,
+      17,
+      23,
+      29
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "scene": {
+        "城市道路": true
+      },
+      "objects": {
+        "小车": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  },
+  {
+    "id": "c1149601a396adfb359c71e41213e41e49eab22fae4c8cdbb65cf553ec09ec52",
+    "frames": [
+      0,
+      6,
+      12,
+      17,
+      23,
+      29
+    ],
+    "targets": {
+      "time": {
+        "夜晚": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  },
+  {
+    "id": "4bc2c0b1e049064ecad7fc9211b07b0b6d4552edfc8f839bd13044a635d2b82f",
+    "frames": [
+      0,
+      6,
+      12,
+      17,
+      23,
+      29
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "scene": {
+        "城市道路": true
+      },
+      "objects": {
+        "小车": true
+      },
+      "traffic_sign": {
+        "红绿灯": true
+      },
+      "road_surface": {
+        "干燥路面": true
+      },
+      "junction": {
+        "路口": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  },
+  {
+    "id": "d6af90b05dea8adf5f2d7002f0be93d033e524a1a880ab4995425697a938f2c8",
+    "frames": [
+      0,
+      7,
+      13,
+      20,
+      26,
+      33
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "road_shape": {
+        "直路": true
+      },
+      "road_surface": {
+        "干燥路面": true
+      },
+      "static_obstacles": {
+        "护栏": true
+      }
+    },
+    "visible": {
+      "护栏": [
+        13,
+        20,
+        26
+      ]
+    },
+    "interval": null
+  },
+  {
+    "id": "014fd83762eeda0ada7f4e3357cc136e8da9761c2c8505316237a06729825d4c",
+    "frames": [
+      0,
+      7,
+      13,
+      20,
+      26,
+      33
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "road_shape": {
+        "直路": true
+      },
+      "road_surface": {
+        "干燥路面": true
+      },
+      "weather": {
+        "阴天": true
+      },
+      "static_obstacles": {
+        "隔离墩": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  },
+  {
+    "id": "be2fc3f97b4d3bdc79c3a46cf3f1b15b813e5159b0981106d84a8858f29ede23",
+    "frames": [
+      0,
+      6,
+      12,
+      17,
+      23,
+      29
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "scene": {
+        "城市道路": true
+      },
+      "objects": {
+        "小车": true
+      },
+      "events": {
+        "行人横穿": true
+      }
+    },
+    "visible": {},
+    "interval": [
+      0,
+      29
+    ]
+  },
+  {
+    "id": "837fec69923461f681e3d80acbe8b143489ff9778644c306bdd24f68f2e4f0b2",
+    "frames": [
+      0,
+      8,
+      16,
+      23,
+      31,
+      39
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "scene": {
+        "城市道路": true
+      },
+      "objects": {
+        "小车": true
+      },
+      "traffic_sign": {
+        "禁令标志": true
+      },
+      "road_surface": {
+        "干燥路面": true
+      },
+      "junction": {
+        "路口": true
+      },
+      "weather": {
+        "晴天": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  },
+  {
+    "id": "4536da05d67a8b8a2a1697069c1901d6182509934fbba63c6edcfa34362da85a",
+    "frames": [
+      0,
+      5,
+      9,
+      14,
+      18,
+      23
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "scene": {
+        "城市道路": true
+      },
+      "objects": {
+        "小车": true
+      },
+      "junction": {
+        "路口": true
+      },
+      "events": {
+        "行人横穿": true
+      }
+    },
+    "visible": {},
+    "interval": [
+      0,
+      14
+    ]
+  },
+  {
+    "id": "389537e045e817483edd4ad03ac3e9496a829ced8d646c3df80a5bad9a66440d",
+    "frames": [
+      0,
+      7,
+      13,
+      20,
+      26,
+      33
+    ],
+    "targets": {
+      "time": {
+        "白天": true
+      },
+      "road_shape": {
+        "直路": true
+      }
+    },
+    "visible": {},
+    "interval": null
+  }
+]

@@ -131,7 +131,7 @@ def queue_congestion(evidence, counts, flow_metric):
     return out
 
 
-def overtaking(evidence):
+def overtaking(evidence, frame_timestamps=None):
     import clip_evidence as E
     ts = E.tracks(evidence["frames"], E.object_detections)
     out = []
@@ -143,10 +143,16 @@ def overtaking(evidence):
         cxs = [(d["box"][0] + d["box"][2]) / 2 for d in tr]
         bys = [d["box"][3] for d in tr]
         best = None
+        if not frame_timestamps or len(frame_timestamps) != len(evidence['frames']):
+            continue
         for a in range(len(tr)):
             for b in range(a + THRESHOLDS["overtake_min_seconds"], min(len(tr), a + 30)):
-                df = tr[b]["frame"] - tr[a]["frame"]
-                if df < THRESHOLDS["overtake_min_seconds"] or df > THRESHOLDS["overtake_max_seconds"]:
+                start, end = tr[a]['frame'], tr[b]['frame']
+                try:
+                    elapsed = float(frame_timestamps[end]) - float(frame_timestamps[start])
+                except (IndexError, TypeError, ValueError):
+                    continue
+                if not THRESHOLDS["overtake_min_seconds"] <= elapsed <= THRESHOLDS["overtake_max_seconds"]:
                     continue
                 if hs[a] < THRESHOLDS["overtake_min_start_height"]:
                     continue
@@ -172,6 +178,7 @@ def overtaking(evidence):
                         rule="shrink_upward_toward_centre",
                         proof=dict(track_index=ti, track_label=lab, track_length=len(tr),
                                    start_frame=tr[a]["frame"], end_frame=tr[b]["frame"],
+                                   elapsed_seconds=round(float(frame_timestamps[tr[b]['frame']])-float(frame_timestamps[tr[a]['frame']]),3),
                                    height_ratio=ratio,
                                    start_cx=round(cxs[a], 3), end_cx=round(cxs[b], 3),
                                    start_bottom=round(bys[a], 3), end_bottom=round(bys[b], 3),

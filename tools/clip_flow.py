@@ -43,7 +43,7 @@ DIM_GROUPS = {
 
 STATIC_OBSTACLE_LABELS = {
     "锥桶", "交通锥", "雪糕筒", "水马", "路桩", "防撞桶", "隔离墩",
-    "施工围挡", "警示柱", "护栏", "停车挡车器", "路障", "施工机械",
+    "施工围挡", "警示柱", "护栏", "停车挡车器", "路障",
     "施工牌", "路侧固定设施", "静态障碍物", "cone", "traffic cone",
     "barrier", "water barrier", "bollard", "roadblock",
 }
@@ -106,12 +106,19 @@ def init():
         CREATE TABLE IF NOT EXISTS evidence_queue(id TEXT PRIMARY KEY,priority INT,state TEXT,context_state TEXT,updated REAL,error TEXT);
         CREATE INDEX IF NOT EXISTS evidence_queue_order ON evidence_queue(state,priority,updated);
         CREATE INDEX IF NOT EXISTS evidence_context_order ON evidence_queue(context_state,priority,updated);
+        CREATE TABLE IF NOT EXISTS clip_task_controls(project TEXT PRIMARY KEY,paused INT DEFAULT 0,updated REAL);
         CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,project TEXT,root TEXT,state TEXT,created REAL,updated REAL,error TEXT);
         CREATE TABLE IF NOT EXISTS sim_links(clip_uid TEXT,job TEXT,module TEXT,status TEXT,pool_id TEXT,updated REAL,PRIMARY KEY(clip_uid,job));
         CREATE TABLE IF NOT EXISTS production_refs(job TEXT PRIMARY KEY,stage TEXT,module TEXT,state TEXT,source TEXT,project TEXT,frames INT,updated REAL,manifest TEXT);
         CREATE TABLE IF NOT EXISTS intake_progress(id TEXT PRIMARY KEY,files INT,frames INT,current TEXT,updated REAL);
         CREATE TABLE IF NOT EXISTS delivery_queue(id TEXT PRIMARY KEY,state TEXT,created REAL,updated REAL,target TEXT,mode TEXT,items TEXT,results TEXT,error TEXT);
         """)
+        intake_cols = [r[1] for r in c.execute("PRAGMA table_info(intake)")]
+        for col, ddl in (("step", "INT DEFAULT 1"), ("event_window", "INT DEFAULT 0"),
+                         ("sample_every", "INT DEFAULT 10"), ("window_seconds", "REAL DEFAULT 15"),
+                         ("window_stride", "REAL DEFAULT 7.5")):
+            if col not in intake_cols:
+                c.execute("ALTER TABLE intake ADD COLUMN " + col + " " + ddl)
 
 
 def pack(x):
@@ -469,6 +476,8 @@ def register_sensor_clip(project, root, frames):
     """Register a native sequence with stable source identity and no frame copies."""
     if not frames or len(frames) != len(set(frames)):
         raise ValueError("原始片段帧列表为空或重复")
+    if len(frames) < 30:
+        raise ValueError("至少需要 30 帧才能登记为一个 Clip")
     project = str(project).strip()
     if not project or len(project) > 80:
         raise ValueError("请输入有效项目名")
@@ -760,6 +769,7 @@ def _browse_uncached(q):
                 **info,
                 evidence=evidence_detail(c,uid),
                 native_sensor=bool(x.get("native_sensor")),
+                has_lidar=bool(x.get("sensor_root")),
                 source_mapping=x.get("source_mapping"),
                 ok=True,
                 model=MODEL if local else "历史判定",
@@ -865,6 +875,13 @@ def _browse_uncached(q):
         ):
             item = dict(r)
             item["tags"] = json.loads(r["tags"])
+            detail_row=c.execute("SELECT payload FROM detail WHERE id=?",(r["id"],)).fetchone()
+            try:
+                source_meta=json.loads(zlib.decompress(detail_row["payload"])) if detail_row else {}
+            except Exception:
+                source_meta={}
+            item["native_sensor"]=bool(source_meta.get("native_sensor"))
+            item["has_lidar"]=bool(source_meta.get("sensor_root"))
             ev=c.execute("SELECT confirmed,pending FROM evidence_records WHERE id=? AND policy='clip-evidence-v2' AND source_hash=(SELECT src_hash FROM clips WHERE id=evidence_records.id AND active=1)",(r["id"],)).fetchone()
             item["evidence_checked"]=bool(ev)
             decision=c.execute("SELECT k.state"+QUALITY_JOIN+"WHERE c.id=?",(quality.QUALITY_VERSION,dim,r["id"])).fetchone()
@@ -1303,6 +1320,7 @@ def queue_summary():
 
 def clip_progress():
     """Per-project real progress for Task Center (detect + context stages)."""
+    init()
     with db() as c:
         return [dict(r) for r in c.execute("""
             SELECT c.project,
@@ -1314,10 +1332,26 @@ def clip_progress():
               sum(CASE WHEN q.context_state='done' THEN 1 ELSE 0 END) context_done,
               sum(CASE WHEN q.context_state='running' THEN 1 ELSE 0 END) context_running,
               sum(CASE WHEN q.context_state='waiting' THEN 1 ELSE 0 END) context_waiting,
-              sum(CASE WHEN q.context_state='failed' THEN 1 ELSE 0 END) context_failed
+              sum(CASE WHEN q.context_state='failed' THEN 1 ELSE 0 END) context_failed,
+              CASE WHEN EXISTS(SELECT 1 FROM clip_task_controls t
+                               WHERE t.project=c.project AND t.paused=1) THEN 1 ELSE 0 END paused
             FROM evidence_queue q JOIN clips c ON c.id=q.id
             WHERE c.active=1 GROUP BY c.project ORDER BY total DESC
         """)]
+
+
+def clip_task_set_paused(project, paused):
+    """Pause/resume new detect/context batches for one CLIP project task."""
+    project=str(project or '').strip()
+    if not project:
+        raise ValueError('缺少 Clip 项目')
+    init()
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        c.execute("""INSERT INTO clip_task_controls(project,paused,updated) VALUES(?,?,?)
+                     ON CONFLICT(project) DO UPDATE SET paused=excluded.paused,updated=excluded.updated""",
+                  (project,1 if paused else 0,time.time()))
+    return dict(project=project,paused=bool(paused))
 
 
 def record_simulation(pool_id, job, module="tsr", status="done", job_dir=None):
@@ -1350,10 +1384,27 @@ def record_simulation(pool_id, job, module="tsr", status="done", job_dir=None):
     return len(set(sources.values()))
 
 
-def intake_enqueue(project, root):
+def intake_enqueue(project, root, step=1, event_window=False, sample_every=10,
+                   window_seconds=15, stride_seconds=7.5):
     project = str(project or "").strip()
     if not project or len(project) > 80:
         raise ValueError("请输入项目名")
+    try:
+        step=int(step or 1)
+    except (TypeError,ValueError):
+        raise ValueError("抽帧步长无效")
+    if not 1<=step<=100:
+        raise ValueError("抽帧步长需在 1-100 之间（1=全收/默认）")
+    try:
+        sample_every=int(sample_every or 10)
+        window_seconds=float(window_seconds or 15)
+        stride_seconds=float(stride_seconds or 7.5)
+    except (TypeError,ValueError):
+        raise ValueError("事件窗口参数无效")
+    if not 1<=sample_every<=100:
+        raise ValueError("事件采样倍率需在 1-100 之间")
+    if window_seconds<=0 or stride_seconds<=0 or stride_seconds>window_seconds:
+        raise ValueError("窗口步长需大于 0 且不超过窗口秒数")
     root = os.path.realpath(root)
     if not os.path.isdir(root) or not any(root.startswith(p + "/") for p in ("/mnt", "/data")):
         raise ValueError("请选择已挂载网盘或数据目录")
@@ -1367,11 +1418,16 @@ def intake_enqueue(project, root):
         old = c.execute("SELECT project,root,state FROM intake WHERE project=?", (project,)).fetchone()
         if old and old["root"] != root:
             raise ValueError("该项目已关联其他原始目录")
-        c.execute("INSERT OR IGNORE INTO intake VALUES(?,?,?,'queued',?,?,'')",
-                  (uid,project,root,time.time(),time.time()))
+        c.execute("""INSERT OR IGNORE INTO intake
+            (id,project,root,state,created,updated,error,step,event_window,sample_every,window_seconds,window_stride)
+            VALUES(?,?,?,'queued',?,?,'',?,?,?,?,?)""",
+                  (uid,project,root,time.time(),time.time(),step,int(bool(event_window)),sample_every,window_seconds,stride_seconds))
         if old and old["state"] in ("failed","done"):
-            c.execute("UPDATE intake SET state='queued',updated=?,error='' WHERE id=?", (time.time(),uid))
-    return dict(ok=True, id=uid, project=project)
+            c.execute("""UPDATE intake SET state='queued',updated=?,error='',step=?,event_window=?,
+                         sample_every=?,window_seconds=?,window_stride=? WHERE id=?""",
+                      (time.time(),step,int(bool(event_window)),sample_every,window_seconds,stride_seconds,uid))
+    return dict(ok=True, id=uid, project=project, step=step, event_window=bool(event_window),
+                sample_every=sample_every, window_seconds=window_seconds, stride_seconds=stride_seconds)
 
 
 def intake_work():
@@ -1395,7 +1451,12 @@ def intake_work():
                     proc=subprocess.run(["/opt/ad_mining/venv/bin/python",
                                          str(Path(__file__).with_name("raw_intake.py")),
                                          row["project"],row["root"]],
-                                         stdout=log,stderr=subprocess.STDOUT,timeout=7200,env=dict(os.environ,RAW_INTAKE_ID=row["id"]))
+                                         stdout=log,stderr=subprocess.STDOUT,timeout=7200,
+                                         env=dict(os.environ,RAW_INTAKE_ID=row["id"],RAW_INTAKE_STEP=str(row.get("step") or 1),
+                                                  RAW_EVENT_WINDOW="1" if row.get("event_window") else "0",
+                                                  RAW_SAMPLE_EVERY=str(row.get("sample_every") or 10),
+                                                  RAW_WINDOW_SECONDS=str(row.get("window_seconds") or 15),
+                                                  RAW_WINDOW_STRIDE=str(row.get("window_stride") or 7.5)))
                 if proc.returncode:
                     raise RuntimeError("原始导入失败，请查看导入记录")
                 with db() as c:

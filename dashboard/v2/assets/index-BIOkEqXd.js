@@ -11236,6 +11236,8 @@ function buildDefaultTaskName(row) {
     return row.job || "未命名仿真任务";
 }
 function moduleFeatureSummary(t) {
+    if (t.module === "CLIP")
+        return t.source || "Clip 自动判定";
     if (t.module === "TSR") {
         if (t.dataset)
             return `配额模板 · ${t.dataset}`;
@@ -11466,6 +11468,22 @@ const useTasksStore = defineStore("tasks", {
                     });
                 }
                 this.tasks = Array.from(byJob.values()).sort((a, b) => (b.created || 0) - (a.created || 0));
+                // Unified backend registry (CLIP/CLEAN/TSR/OBJ/GND) is authoritative for
+                // non-CLIP rows; legacy-only fallback rows from task directories are kept.
+                const unified = Array.isArray(summary?.unified_tasks) ? summary.unified_tasks : [];
+                if (unified.length) {
+                    const registryJobs = new Set(unified.map((t) => t.job));
+                    const legacyOnly = this.tasks.filter((t) => !registryJobs.has(t.job));
+                    const old = new Map(this.tasks.map((t) => [t.job, t]));
+                    const mapped = unified.map((t) => {
+                        const m = { ...(old.get(t.job) || {}), ...t };
+                        m.archived = Boolean(metaMap[t.job]?.archived);
+                        m.customName = metaMap[t.job]?.name || "";
+                        m.displayName = m.customName || m.displayName || buildDefaultTaskName(m);
+                        return m;
+                    });
+                    this.tasks = [...legacyOnly, ...mapped].sort((a, b) => (b.created || 0) - (a.created || 0));
+                }
                 this.lastSync = Date.now();
                 this.initialized = true;
             }
@@ -16369,31 +16387,30 @@ const _sfc_main = defineComponent({
     setup(__props) {
         const router = useRouter();
         const store = useTasksStore();
-        const allTasks = computed(() => [
-            ...store.tasks,
-            ...(store.clipProgress?.length ? store.clipProgress : store.clipJobs.map((j) => ({
-                project: j.project, total: j.n, context_done: 0,
-                detect_running: j.state === "running" ? j.n : 0,
-                detect_queued: j.state === "queued" ? j.n : 0,
-                context_running: 0, context_waiting: 0, detect_failed: 0, context_failed: j.state === "failed" ? j.n : 0,
-            }))).map((j) => {
-                const running = Number(j.detect_running || 0) + Number(j.context_running || 0);
-                const waiting = Number(j.detect_queued || 0) + Number(j.context_waiting || 0);
-                const failed = Number(j.detect_failed || 0) + Number(j.context_failed || 0);
-                const stage = Number(j.context_running || 0) > 0 ? "Context 推理中"
-                    : Number(j.detect_running || 0) > 0 ? "Detect 推理中"
-                        : Number(j.context_waiting || 0) > 0 ? "等待 Context"
-                            : Number(j.detect_queued || 0) > 0 ? "等待 Detect"
-                                : failed > 0 ? "有失败任务" : "已完成";
-                return {
-                    job: `clip:${j.project}`, displayName: `${j.project} · Clip 标签重判`,
-                    module: "CLIP", source: `Clip 自动判定 · ${stage}`, country: "",
-                    state: running > 0 ? "running" : waiting > 0 ? "queued" : failed > 0 ? "failed" : "done",
-                    frames: Number(j.total || 0), n: Number(j.total || 0), done: Number(j.context_done || 0), created: 0,
-                    params: { project: j.project, progress: j },
-                };
-            }),
-        ]);
+        const clipFallbackTasks = computed(() => (store.clipProgress?.length ? store.clipProgress : store.clipJobs.map((j) => ({
+            project: j.project, total: j.n, context_done: 0,
+            detect_running: j.state === "running" ? j.n : 0,
+            detect_queued: j.state === "queued" ? j.n : 0,
+            context_running: 0, context_waiting: 0, detect_failed: 0, context_failed: j.state === "failed" ? j.n : 0,
+        }))).map((j) => {
+            const running = Number(j.detect_running || 0) + Number(j.context_running || 0);
+            const waiting = Number(j.detect_queued || 0) + Number(j.context_waiting || 0);
+            const failed = Number(j.detect_failed || 0) + Number(j.context_failed || 0);
+            const stage = Number(j.context_running || 0) > 0 ? "Context 推理中"
+                : Number(j.detect_running || 0) > 0 ? "Detect 推理中"
+                    : Number(j.context_waiting || 0) > 0 ? "等待 Context"
+                        : Number(j.detect_queued || 0) > 0 ? "等待 Detect"
+                            : failed > 0 ? "有失败任务" : "已完成";
+            return {
+                job: `clip:${j.project}`, displayName: `${j.project} · Clip 标签重判`,
+                module: "CLIP", source: `Clip 自动判定 · ${stage}`, country: "",
+                state: j.paused ? "paused" : running > 0 ? "running" : waiting > 0 ? "queued" : failed > 0 ? "failed" : "done",
+                frames: Number(j.total || 0), n: Number(j.total || 0), done: Number(j.context_done || 0), created: 0,
+                params: { project: j.project, progress: j },
+            };
+        })
+            .filter((t) => !store.tasks.some((s) => s.job === t.job)));
+        const allTasks = computed(() => [...store.tasks, ...clipFallbackTasks.value]);
         const ui = useUiStore();
         const activeTab = ref("ALL");
         const activeModule = ref("ALL");
@@ -16663,6 +16680,10 @@ const _sfc_main = defineComponent({
             store.fetchDetail(t.job);
         }
         function openResult(t) {
+            if (t.module === "CLIP") {
+                router.push({ path: "/warehouse", query: { tab: "clips", project: t.params?.project } });
+                return;
+            }
             router.push(`/results/${encodeURIComponent(t.job)}`);
         }
         async function saveCustomName() {
@@ -16999,7 +17020,7 @@ const _sfc_main = defineComponent({
                             "onUpdate:modelValue": _cache[16] || (_cache[16] = ($event) => ((activeModule).value = $event)),
                             title: "按感知模块筛选"
                         }, [...(_cache[51] || (_cache[51] = [
-                                createStaticVNode("<option value=\"ALL\">模块：全部</option><option value=\"CLEAN\">数据清洗 CLEAN</option><option value=\"TSR\">交通标牌 TSR</option><option value=\"OBJ\">目标障碍物 OBJ</option><option value=\"GND\">道路标线 GND</option>", 5)
+                                createStaticVNode("<option value=\"ALL\">模块：全部</option><option value=\"CLIP\">Clip 自动判定 CLIP</option><option value=\"CLEAN\">数据清洗 CLEAN</option><option value=\"TSR\">交通标牌 TSR</option><option value=\"OBJ\">目标障碍物 OBJ</option><option value=\"GND\">道路标线 GND</option>", 6)
                             ]))], 512), [
                             [vModelSelect, activeModule.value]
                         ]),
@@ -17330,7 +17351,7 @@ const _sfc_main = defineComponent({
                                                             type: "button",
                                                             onClick: ($event) => (toggleArchive(t))
                                                         }, toDisplayString(t.archived ? "取消归档" : "归档"), 9, _hoisted_51),
-                                                        (t.state !== 'running' && t.state !== 'paused' && t.state !== 'queued')
+                                                        (t.module !== 'CLIP' && t.state !== 'running' && t.state !== 'paused' && t.state !== 'queued')
                                                             ? (openBlock(), createElementBlock("button", {
                                                                 key: 6,
                                                                 type: "button",
@@ -17605,7 +17626,7 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-CNdb5-m6.js'),
+            component: () => import('./DataCleaningView-fEDBAfAY.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
@@ -17617,32 +17638,32 @@ var router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-DCRuVBXH.js'),
+            component: () => import('./WarehouseView-BYi6yd2S.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-CM59Ftof.js'),
+            component: () => import('./AssetLibraryView-1R-ZPH_Y.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-C3BLJNno.js'),
+            component: () => import('./AssetStudioView-DeGdfodL.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-C6I0Zgbm.js'),
+            component: () => import('./SystemSettingsView-UnRPZslP.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-D6lqUhF7.js'),
+            component: () => import('./ResultView-D6wI5bFo.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-3TFFRUSC.js'),
+            component: () => import('./QualityReportView-C2UlAWv5.js'),
         },
     ],
 });

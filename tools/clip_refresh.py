@@ -7,7 +7,8 @@ import zlib
 import clip_evidence as evidence
 import clip_flow as flow
 
-VERSION = "clip-nine-refresh-v1"
+import clip_ten_rules
+VERSION = clip_ten_rules.VERSION
 
 
 def init(c):
@@ -23,7 +24,7 @@ def init(c):
 def schedule_new(c,uid,src,priority=0,force=False):
     """Enqueue a new source revision in the same atomic nine-dimensional flow."""
     row=c.execute("SELECT src,version FROM clip_refresh WHERE id=?",(uid,)).fetchone()
-    if row and row["src"]==src and row["version"]==VERSION and not force:return False
+    if row and row["src"]==src and not force:return False
     c.execute("INSERT OR REPLACE INTO clip_refresh(id,src,version) VALUES(?,?,?)",(uid,src,VERSION))
     c.execute("INSERT OR REPLACE INTO evidence_queue VALUES(?,?,'queued','waiting',?,'')",(uid,priority,time.time()))
     return True
@@ -38,7 +39,7 @@ def schedule(c, ids=None):
     else:
         c.execute("INSERT INTO targets SELECT id FROM clips WHERE active=1")
     c.execute("""DELETE FROM targets WHERE EXISTS (SELECT 1 FROM clip_refresh r JOIN clips c USING(id)
-                 WHERE r.id=targets.id AND r.src=c.src_hash AND r.version=?)""",(VERSION,))
+                 WHERE r.id=targets.id AND r.src=c.src_hash)""")
     if c.execute("""SELECT 1 FROM targets JOIN evidence_queue USING(id)
                     WHERE state='running' OR context_state='running' LIMIT 1""").fetchone():
         raise ValueError("等待当前判定批次结束再切换")
@@ -46,10 +47,10 @@ def schedule(c, ids=None):
         SELECT id,src_hash,? FROM clips JOIN targets USING(id) WHERE active=1""",(VERSION,)).rowcount
     c.execute("""INSERT OR REPLACE INTO evidence_queue
         SELECT c.id,coalesce(q.priority,30),
-          CASE WHEN e.policy=? AND e.source_hash=c.src_hash AND q.state='done' THEN 'done' ELSE 'queued' END,
+          'queued',
           'waiting',?,'' FROM clips c JOIN targets USING(id)
-          LEFT JOIN evidence_queue q USING(id) LEFT JOIN evidence_records e USING(id)
-          WHERE c.active=1""",(evidence.POLICY,time.time()))
+          LEFT JOIN evidence_queue q USING(id)
+          WHERE c.active=1""",(time.time(),))
     c.execute("DROP TABLE targets")
     return count
 
@@ -126,6 +127,37 @@ def publish(uid,src,payload,context,completed_revision=None):
                     summary["confirmed"][dim]=verified[dim]
                 else:
                     verified[dim]=values
+        for dim,decision in manual.items():
+            verified[dim]=decision["values"]
+        if static_marker is not None:
+            context["static_obstacle_observations"]=static_marker
+        verified,checks=clip_ten_rules.decide(summary,context,verified)
+        context["ten_checks"]=checks
+        lidar_events=context.get('lidar_events') or {}
+        if lidar_events.get('metadata_candidates'):
+            import clip_lidar_events as lidar_rules
+        for dim,labels in (lidar_events.get('metadata_candidates') or {}).items():
+            if dim in manual:continue
+            candidates=context.setdefault('candidate',{}).setdefault(dim,[])
+            for label in labels:
+                method=lidar_rules.metadata_support(dim,label,lidar_events,context,verified)
+                if not verified.get(dim) and method:
+                    verified[dim]=[label]
+                    context.setdefault('verified',{})[dim]=[label]
+                    context.setdefault('proof',{})[dim]=dict(
+                        method=method,
+                        annotation_sources=lidar_events['metadata_sources'],
+                        model_policy=context.get('policy'))
+                if label not in candidates:candidates.append(label)
+        if 'events' not in manual:
+            candidates=context.setdefault('candidate',{}).setdefault('events',[])
+            for event in lidar_events.get('events',[]):
+                if event.get('status')=='observed' and event.get('label') and event['label'] not in candidates:
+                    candidates.append(event['label'])
+        for dim,check in checks.items():
+            if "label" in check:
+                context["verified"][dim]=verified[dim]
+                context["proof"][dim]=check
         pending_tags={}
         for dim in evidence.DIMENSIONS:
             candidates=set(context["candidate"].get(dim,[])) | set(context["geometry"]["proposals"].get(dim,[]))
@@ -166,8 +198,8 @@ def publish(uid,src,payload,context,completed_revision=None):
         prior=flow.evidence_revision(prev) if prev else None
         c.execute("INSERT OR IGNORE INTO clip_tag_versions VALUES(?,?,?,?,?)",
                   (uid,prior or "legacy:"+src,src,clip["tags"],now))
-        c.execute("UPDATE clip_refresh SET staged=NULL,completed=?,old_tags=?,old_revision=?,new_revision=? WHERE id=?",
-                  (now,clip["tags"],prior,revision,uid))
+        c.execute("UPDATE clip_refresh SET staged=NULL,completed=?,old_tags=?,old_revision=?,new_revision=?,version=? WHERE id=?",
+                  (now,clip["tags"],prior,revision,VERSION,uid))
         c.execute("UPDATE evidence_queue SET context_state='done',updated=?,error='' WHERE id=?",(now,uid))
         c.execute("UPDATE queue SET state='done',error='' WHERE id=?",(uid,))
         if hasattr(flow,"refresh_quality"):

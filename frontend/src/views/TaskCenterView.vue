@@ -13,9 +13,8 @@ import SvgIcon from "../components/SvgIcon.vue";
 
 const router = useRouter();
 const store = useTasksStore();
-const allTasks = computed<any[]>(() => [
-  ...store.tasks,
-  ...(store.clipProgress?.length ? store.clipProgress : store.clipJobs.map((j: any) => ({
+const clipFallbackTasks = computed<any[]>(() =>
+  (store.clipProgress?.length ? store.clipProgress : store.clipJobs.map((j: any) => ({
     project: j.project, total: j.n, context_done: 0,
     detect_running: j.state === "running" ? j.n : 0,
     detect_queued: j.state === "queued" ? j.n : 0,
@@ -32,12 +31,14 @@ const allTasks = computed<any[]>(() => [
     return {
       job: `clip:${j.project}`, displayName: `${j.project} · Clip 标签重判`,
       module: "CLIP", source: `Clip 自动判定 · ${stage}`, country: "",
-      state: running > 0 ? "running" : waiting > 0 ? "queued" : failed > 0 ? "failed" : "done",
+      state: j.paused ? "paused" : running > 0 ? "running" : waiting > 0 ? "queued" : failed > 0 ? "failed" : "done",
       frames: Number(j.total || 0), n: Number(j.total || 0), done: Number(j.context_done || 0), created: 0,
       params: { project: j.project, progress: j },
     };
-  }),
-]);
+  })
+  .filter((t: any) => !store.tasks.some((s: any) => s.job === t.job))
+);
+const allTasks = computed<any[]>(() => [...store.tasks, ...clipFallbackTasks.value]);
 const ui = useUiStore();
 
 const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
@@ -305,6 +306,10 @@ function openTaskDetail(t: TaskRow) {
 }
 
 function openResult(t: TaskRow) {
+  if (t.module === "CLIP") {
+    router.push({ path: "/warehouse", query: { tab: "clips", project: (t as any).params?.project } });
+    return;
+  }
   router.push(`/results/${encodeURIComponent(t.job)}`);
 }
 
@@ -572,6 +577,7 @@ onUnmounted(() => {
       <div class="filter-right">
         <select v-model="activeModule" title="按感知模块筛选">
           <option value="ALL">模块：全部</option>
+          <option value="CLIP">Clip 自动判定 CLIP</option>
           <option value="CLEAN">数据清洗 CLEAN</option>
           <option value="TSR">交通标牌 TSR</option>
           <option value="OBJ">目标障碍物 OBJ</option>
@@ -817,7 +823,7 @@ onUnmounted(() => {
                       {{ t.archived ? "取消归档" : "归档" }}
                     </button>
                     <button
-                      v-if="t.state !== 'running' && t.state !== 'paused' && t.state !== 'queued'"
+                      v-if="t.module !== 'CLIP' && t.state !== 'running' && t.state !== 'paused' && t.state !== 'queued'"
                       type="button"
                       style="color: var(--danger)"
                       @click="deleteSelectedTasks([t.job])"

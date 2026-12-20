@@ -135,6 +135,12 @@ def context(rows):
                             frames_cache,mask_cache,geometry_workers)
             result["geometry"]=geometry
             evidence.merge_context_geometry(result,geometry,summary)
+            if source_item.get('sensor_root'):
+                try:
+                    import clip_lidar_events
+                    result['lidar_events']=clip_lidar_events.analyze(source_item,source)
+                except Exception as exc:
+                    result['lidar_events']=dict(policy='lidar-vision-event-candidates-v3',state='error',error=str(exc)[:300],events=[])
             refresh.publish(row["id"],row["src_hash"],record[0],result)
         else:
             flow.write_context(row["id"],row["src_hash"],result)
@@ -233,15 +239,22 @@ def main(role):
                 c.execute("BEGIN IMMEDIATE")
                 c.execute(f"UPDATE evidence_queue SET {column}=? WHERE {column}='running'", (pending,))
                 extra = "" if role == "detect" else " AND e.state='done'"
+                project_filter=flow.ROOT / 'evidence.project'
+                project=project_filter.read_text(encoding='utf8').strip() if project_filter.exists() else ''
+                project_args=[]
+                if project:
+                    extra += ' AND c.project=?'
+                    project_args.append(project)
+                extra += ' AND c.project NOT IN (SELECT project FROM clip_task_controls WHERE paused=1)'
                 if role=="detect":
                     backlog=c.execute("SELECT count(*) FROM evidence_queue WHERE state='done' AND context_state IN ('waiting','running')").fetchone()[0]
-                    if backlog>512:extra+=" AND e.priority=0"
+                    if backlog>512 and not project:extra+=" AND e.priority=0"
                 rows = list(c.execute(f"""SELECT id,tags,src_hash,n FROM (
                     SELECT c.id,c.tags,c.src_hash,c.n,e.priority,e.updated,
                            row_number() OVER(PARTITION BY c.project,e.priority ORDER BY c.n,e.updated) AS fair_rank
                     FROM evidence_queue e JOIN clips c USING(id)
                     WHERE c.active=1 AND e.{column}=? {extra})
-                    ORDER BY priority,fair_rank,n,updated LIMIT ?""", (pending, 64)))
+                    ORDER BY priority,fair_rank,n,updated LIMIT ?""", (pending, *project_args, 64)))
                 if role=="detect":
                     bounded=[]
                     frames=0

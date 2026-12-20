@@ -1751,8 +1751,14 @@ class H(BaseHTTPRequestHandler):
                     clip_progress=[]
                     intake_jobs=[]
                     delivery_jobs=[]
+                try:
+                    import task_registry
+                    unified_tasks=task_registry.build_registry(manual,clip,quota,cleaning,clip_progress,_task_meta_load())
+                except Exception:
+                    unified_tasks=[]
                 return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs, 'clip_progress':clip_progress, 'intake_jobs':intake_jobs,'delivery_jobs':delivery_jobs,
-                                        'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load()})
+                                        'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load(),
+                                        'unified_tasks': unified_tasks})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})
         if u.path == "/api/v2/task_meta":
@@ -7389,6 +7395,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 body = self._body() if not isinstance(p, dict) else p
                 job = str((body or {}).get("job") or "").strip()
                 pause = bool((body or {}).get("pause", True))
+                if job.startswith("clip:"):
+                    import clip_flow
+                    clip_flow.clip_task_set_paused(job[5:], pause)
+                    return self._send(200, {"ok": True, "job": job, "paused": pause, "pids": []})
                 if not _JOB_ID_RE.fullmatch(job):
                     return self._send(400, {"ok": False, "error": "invalid job"})
                 pids = _set_job_pause_tree(job, pause=pause)
@@ -7477,6 +7487,12 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 camera = os.path.join(info["path"], info["camera"])
                 frames = sorted(os.path.join(camera, name) for name in os.listdir(camera)
                                 if name.lower().endswith((".jpg", ".png")))
+                step = int(body.get("step") or 1)
+                if not 1 <= step <= 100:
+                    raise ValueError("抽帧步长需在 1-100 之间（1=全帧）")
+                frames = frames[::step]
+                if len(frames) < 30:
+                    raise ValueError("抽帧后不足 30 帧，不能登记为一个 Clip")
                 return self._send(200, clip_flow.register_sensor_clip(
                     body.get("project") or "原始多传感器片段", info["path"], frames))
             except Exception as exc:
@@ -7704,7 +7720,12 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 import clip_flow
                 body = p or {}
                 root = normalize_net_path(str(body.get("path") or "").strip())
-                return self._send(200,clip_flow.intake_enqueue(body.get("project"),root))
+                return self._send(200,clip_flow.intake_enqueue(
+                    body.get("project"), root, body.get("step") or 1,
+                    event_window=bool(body.get("event_window")),
+                    sample_every=body.get("sample_every") or 10,
+                    window_seconds=body.get("window_seconds") or 15,
+                    stride_seconds=body.get("stride_seconds") or 7.5))
             except Exception as exc:
                 return self._send(400,{"ok":False,"error":str(exc)[:300]})
 

@@ -62,6 +62,39 @@ PROMPTS = [
     ("construction sign", "施工牌"),
 ]
 LABEL_BY_PROMPT = dict(PROMPTS)
+PARTICIPANT_LABELS = {"施工机械"}
+
+
+def split_participant_observations(observations):
+    """施工机械 belongs to traffic participants (objects), not static obstacles."""
+    static_obs, participant_obs = [], []
+    for obs in observations or []:
+        if obs.get("label") in PARTICIPANT_LABELS:
+            participant_obs.append(obs)
+        else:
+            static_obs.append(obs)
+    return static_obs, participant_obs
+
+
+def participant_tracks(participants):
+    """Convert participant observations into the proof.objects track shape."""
+    result = {}
+    for obs in participants:
+        best = {}
+        for b in obs.get("boxes") or []:
+            fi = b.get("frame_index")
+            if fi is None:
+                continue
+            if fi not in best or (b.get("score") or 0) > (best[fi].get("score") or 0):
+                best[fi] = b
+        if not best:
+            continue
+        frames = sorted(best)
+        scores = [best[i].get("score", 0) for i in frames]
+        result.setdefault(obs.get("label"), []).append(dict(
+            frames=frames, boxes=[best[i].get("box_norm") for i in frames],
+            scores=scores, max_conf=max(scores), class_votes={obs.get("label"): len(frames)}))
+    return result
 
 
 def log(*a):
@@ -95,11 +128,14 @@ def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
     clip_refresh.publish() path then promotes these labels to verified and carries
     static_obstacle_observations into the context record (for Clip playback).
     """
+    observations, participant_obs = split_participant_observations(observations)
     labels = sorted(set(o["label"] for o in observations))
     confirmed = summary.setdefault("confirmed", {})
     old = set(confirmed.get("static_obstacles") or [])
     if labels:
         confirmed["static_obstacles"] = sorted(old | set(labels))
+    if participant_obs:
+        confirmed["objects"] = sorted(set(confirmed.get("objects") or []) | {o["label"] for o in participant_obs})
     marker = dict(policy=POLICY, model=MODEL_NAME, weight=WEIGHT, threshold=OBS_CONF, raw_conf=RAW_CONF,
                   k=K, labels=labels, observations=observations, updated=time.time(),
                   verified=True, review_status="verified", promotion="merged-detect",
@@ -109,6 +145,10 @@ def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
         summary.setdefault("proof", {})["static_obstacles"] = dict(
             method="YOLO-World v2-l open-vocabulary on 8 representative frames (merged in detect)",
             model=MODEL_NAME, labels=labels, observations=observations)
+    if participant_obs:
+        objects = summary.setdefault("proof", {}).setdefault("objects", {})
+        for label, tracks in participant_tracks(participant_obs).items():
+            objects.setdefault(label, []).extend(tracks)
     return summary
 
 
@@ -118,6 +158,7 @@ def mark_pipeline_done(uid, src_hash, evidence_updated, evidence_revision, obser
     Prevents the separate backfill worker from running YOLO-World a second time for new clips.
     """
     sc = init_state()
+    observations, _participants = split_participant_observations(observations)
     labels = sorted(set(o["label"] for o in observations))
     scores = [o.get("score") for o in observations if o.get("score") is not None]
     sc.execute("""INSERT OR REPLACE INTO static_passes
@@ -245,16 +286,17 @@ def predict_clip(model, names, frames):
         best = max(dets, key=lambda x: x["score"])
         if best["score"] < OBS_CONF:
             continue
+        accepted = [d for d in dets if d["score"] >= OBS_CONF]
         observations.append(dict(
             label=label, score=round(float(best["score"]), 4),
-            evidence_frames=sorted(set(d["frame_pos"] for d in dets)),
-            actual_frame_indices=sorted(set(d["frame_index"] for d in dets)),
+            evidence_frames=sorted(set(d["frame_pos"] for d in accepted)),
+            actual_frame_indices=sorted(set(d["frame_index"] for d in accepted)),
             best_frame_pos=best["frame_pos"], best_frame_index=best["frame_index"],
-            best_box_norm=best["box_norm"], detections=len(dets),
+            best_box_norm=best["box_norm"], detections=len(accepted), raw_detections=len(dets),
             # Every above-threshold box (for Clip playback overlays and review).
             boxes=[dict(frame_pos=d["frame_pos"], frame_index=d["frame_index"],
                         score=d["score"], box_norm=d["box_norm"])
-                   for d in sorted(dets, key=lambda x: -x["score"]) if d["score"] >= OBS_CONF],
+                   for d in sorted(accepted, key=lambda x: -x["score"])],
             per_frame_max={str(p): round(max([x["score"] for x in dets if x["frame_pos"] == p] or [0]), 4)
                            for p in sorted(set(x["frame_pos"] for x in dets))},
         ))
@@ -264,6 +306,8 @@ def predict_clip(model, names, frames):
 def attach_observed(uid, src_hash, observations):
     """Write YOLO-World static-obstacle labels directly into verified (confirmed)."""
     import clip_flow as flow
+    observations, participant_obs = split_participant_observations(observations)
+    participant_labels = sorted(set(o["label"] for o in participant_obs))
     labels = sorted(set(o["label"] for o in observations))
     result = dict(added=[], updated=None, revision=None)
     with flow.db() as c:
@@ -278,6 +322,8 @@ def attach_observed(uid, src_hash, observations):
         new_labels = [l for l in labels if l not in old_verified]
         all_verified = sorted(old_verified | set(labels))
         confirmed["static_obstacles"] = all_verified
+        if participant_labels:
+            confirmed["objects"] = sorted(set(confirmed.get("objects") or []) | set(participant_labels))
         ctx = json.loads(zlib.decompress(row["context"])) if row["context"] else {}
         if not isinstance(ctx, dict):
             ctx = {}
@@ -287,11 +333,14 @@ def attach_observed(uid, src_hash, observations):
             ctx["candidate"] = candidate
         old_cand = set(candidate.get("static_obstacles") or [])
         candidate["static_obstacles"] = sorted(old_cand | set(labels))
-        ctx["static_obstacle_observations"] = dict(
-            policy=POLICY, model=MODEL_NAME, weight=WEIGHT, threshold=OBS_CONF, raw_conf=RAW_CONF,
-            k=K, labels=labels, observations=observations, updated=time.time(),
-            verified=True, review_status="verified", promotion="operator-approved-20261220",
-        )
+        if observations or not ctx.get("static_obstacle_observations"):
+            ctx["static_obstacle_observations"] = dict(
+                policy=POLICY, model=MODEL_NAME, weight=WEIGHT, threshold=OBS_CONF, raw_conf=RAW_CONF,
+                k=K, labels=labels, observations=observations, updated=time.time(),
+                verified=True, review_status="verified", promotion="operator-approved-20261220",
+            )
+        if participant_labels:
+            candidate["objects"] = sorted(set(candidate.get("objects") or []) | set(participant_labels))
         old_pending = set(pending.get("static_obstacles") or [])
         pending["static_obstacles"] = sorted(old_pending - set(labels))
         now = time.time()
@@ -307,6 +356,13 @@ def attach_observed(uid, src_hash, observations):
                           [(uid, row["project"], "static_obstacles", l) for l in all_verified])
             c.executemany("INSERT OR IGNORE INTO facet VALUES(?,?,?,?)",
                           [(uid, row["project"], "static_obstacles", l) for l in all_verified])
+        if participant_labels:
+            c.executemany("INSERT OR IGNORE INTO verified_facet VALUES(?,?,?,?)",
+                          [(uid, row["project"], "objects", l) for l in participant_labels])
+            c.executemany("INSERT OR IGNORE INTO review_facet VALUES(?,?,?,?)",
+                          [(uid, row["project"], "objects", l) for l in participant_labels])
+            c.executemany("INSERT OR IGNORE INTO facet VALUES(?,?,?,?)",
+                          [(uid, row["project"], "objects", l) for l in participant_labels])
         flow.publish_final_tags(c, uid, row["project"], "clip-refresh-v3")
         flow.refresh_quality(c, uid)
         rev = flow.evidence_revision(c.execute("SELECT evidence,confirmed,context FROM evidence_records WHERE id=?", (uid,)).fetchone())
@@ -336,6 +392,7 @@ def run_batch(todo, state_conn):
             try:
                 row, frames = load_evidence(uid)
                 observations, raw_count, yola = predict_clip(model, names, frames)
+                static_observations, _participants = split_participant_observations(observations)
                 if observations:
                     out = attach_observed(uid, src, observations)
                     added = out["added"]
@@ -349,9 +406,9 @@ def run_batch(todo, state_conn):
                     added = []
                     new_updated = row["updated"]
                     revision = None
-                max_score = max((o["score"] for o in observations), default=None)
-                record_state(state_conn, uid, src, "done", new_updated, revision, [o["label"] for o in observations],
-                             max_score, raw_count, yola, observations=observations)
+                max_score = max((o["score"] for o in static_observations), default=None)
+                record_state(state_conn, uid, src, "done", new_updated, revision, [o["label"] for o in static_observations],
+                             max_score, raw_count, yola, observations=static_observations)
                 stats["done"] += 1
                 if stats["done"] % 10 == 0 or observations:
                     log("done", stats["done"], "/", len(todo), uid[:12], r.get("project") or row["project"],

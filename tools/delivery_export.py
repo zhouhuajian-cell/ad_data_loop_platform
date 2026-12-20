@@ -204,8 +204,8 @@ def _gnd_context(job):
  from gnd_clip_world import calibration,build_reference_path
  from gnd_asset_render import load_asset_tex,load_asset_meta
  from gnd_world_style import prepare_texture
- cfg=read_json(os.path.join(job,'config.json'));source=cfg['source'];pp=cfg['params'];manifest=read_json(os.path.join(job,'trajectory_manifest.json'));poses=read_json(os.path.join(job,'ego_trajectory.json'))['poses'];K,D,Tcb=calibration(source)
- path,smax=build_reference_path([np.asarray(p) for p in poses],manifest['ground_z']);key=pp['mat'];texkey=key.replace('lane_dashed_','lane_solid_') if key in ('lane_dashed_white','lane_dashed_yellow') else key
+ cfg=read_json(os.path.join(job,'config.json'));source=cfg['source'];pp=cfg['params'];manifest=read_json(os.path.join(job,'trajectory_manifest.json'));trajectory=read_json(os.path.join(job,'ego_trajectory.json'));poses=trajectory['poses'];K,D,Tcb=calibration(source)
+ path,smax=build_reference_path([np.asarray(p) for p in poses],manifest['ground_z'],trajectory.get('frame_timestamps'));key=pp['mat'];texkey=key.replace('lane_dashed_','lane_solid_') if key in ('lane_dashed_white','lane_dashed_yellow') else key
  tex=load_asset_tex(texkey);meta=load_asset_meta(key)
  if tex is None or meta is None:raise ValueError('原渲染素材已缺失')
  tex=prepare_texture(tex,float(pp.get('wear',.35)),float(pp.get('dirt',.25)),key)
@@ -251,8 +251,12 @@ def export_gnd_frame(job,ann_path,out,ctx):
  frame_et(rawpath,os.path.join(packet,'img_rec',s+'.jpg'))
  if not cv2.imwrite(os.path.join(packet,'seg_lane',s+'.png'),seg):raise IOError('GND seg write failed')
  yaml_source=os.path.join(source,'parameter_yaml')
- if not os.path.isdir(yaml_source):raise ValueError('GND 原始标定缺失')
- shutil.copytree(yaml_source,os.path.join(packet,'parameter_yaml'))
+ if os.path.isdir(yaml_source):
+  shutil.copytree(yaml_source,os.path.join(packet,'parameter_yaml'))
+ else:
+  xmls=glob.glob(os.path.join(source,'label_lidar*',s+'.xml'))
+  if len(xmls)!=1:raise ValueError('GND 原始标定缺失或不唯一')
+  copy_file(xmls[0],os.path.join(packet,'calibration.xml'))
  complete=False  # Existing GND jobs have labels_complete=false; do not lie.
  meta={'frame':s,'source_image':rawpath,'image_space':'original_distorted','calibration_preserved':True,'mask_source':'same-placement world projection, intersected with original visible mask','palette_rgb':{'background':[0,0,0],'edge':[0,255,0],'dash_or_marking':[244,35,232]},'labels_complete':complete,'training_eligible':False,'training_blockers':['original_ground_truth_not_merged'],'original_pose_info':ctx['manifest'].get('pose_info')}
  save_json(os.path.join(packet,'export_metadata.json'),meta)
