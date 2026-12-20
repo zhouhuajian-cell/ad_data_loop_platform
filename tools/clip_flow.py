@@ -1194,7 +1194,6 @@ def frame_boxes(uid):
         data=json.loads(zlib.decompress(row[0]))
         accepted=json.loads(row["confirmed"])
         frames={str(f["index"]):dict(width=f.get("width",0),height=f.get("height",0),boxes=[]) for f in data["detection"]["frames"]}
-        verified_signs={}
         for dim in ("objects","traffic_sign"):
             for label,tracks in data["summary"]["proof"].get(dim,{}).items():
                 if label not in accepted.get(dim,[]):continue
@@ -1202,7 +1201,6 @@ def frame_boxes(uid):
                     for i,box,score in zip(track["frames"],track["boxes"],track.get("scores",[track["max_conf"]]*len(track["frames"]))):
                         f=frames[str(i)]
                         if not f["width"] or not f["height"]:continue
-                        if dim=="traffic_sign":verified_signs.setdefault(i,[]).append((label,box))
                         f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)]))
         # YOLO-World static-obstacle boxes (verified). Stored on the context record; newer
         # records carry every above-threshold box per label, older ones only the best box.
@@ -1226,21 +1224,9 @@ def frame_boxes(uid):
                 f["boxes"].append(dict(label=label,confidence=b.get("score",obs.get("score",0)) or 0,
                                        box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(bn)],
                                        static_obstacle=True))
-        from clip_evidence import SIGNS,overlap
-        candidates={}
-        for observed in data["detection"]["frames"]:
-            i=observed["index"]
-            f=frames[str(i)]
-            if not f["width"] or not f["height"]:continue
-            raw=[(d,SIGNS.get(d["label"],"信号灯" if d["label"]=="signal" else "人行横道类")) for d in observed["signs"]]
-            raw.extend((d,"红绿灯") for d in observed["objects"] if d["label"]=="traffic light")
-            boxes=[]
-            for d,label in raw:
-                if any(label==confirmed_label and overlap(d["box"],box)>=.55 for confirmed_label,box in verified_signs.get(i,[])):continue
-                boxes.append(dict(label="候选·"+label,confidence=d["score"],candidate=True,
-                                  box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(d["box"])]))
-            if boxes:candidates[str(i)]=boxes
-        return dict(ok=True,frames=frames,raw_sign_frames=candidates,total_boxes=sum(len(f["boxes"]) for f in frames.values()),scope="verified")
+        # TSR candidates are no longer a separate tier: detections are written into
+        # the traffic_sign tag list directly (see clip_evidence.raw_sign_labels).
+        return dict(ok=True,frames=frames,raw_sign_frames={},total_boxes=sum(len(f["boxes"]) for f in frames.values()),scope="verified")
     with db() as c:
         if canonical_labels_enabled(c):return dict(ok=True,frames={},raw_sign_frames={},total_boxes=0,scope="unverified")
 

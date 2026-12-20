@@ -14,10 +14,9 @@ const scope=ref("verified"), verifyDim=ref("scene"), verifyValues=ref(""), verif
 const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
 const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
 const playing=ref(false), playSpeed=ref(6), buffering=ref(false), bufferDone=ref(0), playMode=ref(false);
-const showBoxes=ref(true), showRawSigns=ref(false), clipBoxes=ref<Record<string,any>>({}), rawSigns=ref<Record<string,any[]>>({});
+const showBoxes=ref(true), clipBoxes=ref<Record<string,any>>({});
 const currentFrameMeta=computed(()=>clipBoxes.value[String(frame.value)]||{width:0,height:0,boxes:[]});
-const currentFrameRawSigns=computed(()=>rawSigns.value[String(frame.value)]||[]);
-const currentFrameBoxes=computed(()=>[...(currentFrameMeta.value.boxes||[]),...(showRawSigns.value?currentFrameRawSigns.value:[])]);
+const currentFrameBoxes=computed(()=>currentFrameMeta.value.boxes||[]);
 const currentFrameSummary=computed(()=>{
   const m:Record<string,number>={};
   for(const b of currentFrameBoxes.value){const k=String(b.label||"obj");m[k]=(m[k]||0)+1;}
@@ -113,7 +112,7 @@ async function inspect(x:any,initial=0){
   const current=record=new AbortController();
   note.value="";frame.value=initial;
   detail.value={...x};
-  clipBoxes.value={}; rawSigns.value={};
+  clipBoxes.value={};
   try{
     const [d, b] = await Promise.all([
       fetch("/api/clip-flow?id="+x.id,{signal:current.signal}).then(r=>r.json()),
@@ -122,7 +121,7 @@ async function inspect(x:any,initial=0){
     if(!d.ok)throw new Error(d.error);
     if(!current.signal.aborted){
       detail.value={...x,...d};
-      if(b?.ok && b.frames){clipBoxes.value=b.frames;rawSigns.value=b.raw_sign_frames||{};}
+      if(b?.ok && b.frames){clipBoxes.value=b.frames;}
     }
   }catch(e:any){if(!current.signal.aborted){error.value=e.message;detail.value=null;}}
 }
@@ -273,7 +272,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
               :width="Math.max(2, b.box[2] - b.box[0])"
               :height="Math.max(2, b.box[3] - b.box[1])"
               fill="none"
-              :stroke="b.candidate?'#f59e0b':boxColor(b.label)" :stroke-dasharray="b.candidate?'7 4':undefined"
+              :stroke="boxColor(b.label)"
               :stroke-width="Math.max(2, Math.round(currentFrameMeta.width / 520))"
             />
             <rect
@@ -302,7 +301,6 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" v-model="showBoxes" /> 已核验轨迹框 ({{currentFrameMeta.boxes?.length||0}})
         </label>
-        <button v-if="detail.evidence" class="btn secondary" @click="showRawSigns=!showRawSigns;showBoxes=true">{{showRawSigns?'隐藏':'显示'}}TSR候选 {{currentFrameRawSigns.length}}</button>
         <input type="range" min="0" :max="Math.max(0,detail.n-1)" v-model.lazy.number="frame" style="flex:1" @input="stopPlay" /> {{frame+1}} / {{detail.n}}
       </div>
       <div v-if="showBoxes" class="bar" style="font-size:12px;margin-top:4px">
@@ -314,7 +312,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
-        <strong>九维证据核验</strong>
+        <strong>十维证据核验</strong>
         <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
           <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span>{{detail.evidence.confirmed[k]?.join(' · ')||(detail.evidence.manual?.[k]?'无（已核验）':!detail.evidence.context&&['weather','scene','road_shape','road_surface','junction'].includes(k)?'待判定':'未确认')}}</span>
           
@@ -332,5 +330,5 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
 </div>
 </template>
 <style>
-.flow{display:grid;gap:14px;min-width:0}.flow .panel{padding:14px;min-width:0}.flow .bar,.flow .facets{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.flow .prev{margin-left:auto}.flow input:not([type=checkbox]),.flow select{height:34px;max-width:100%}.flow .facets{margin:14px 0;max-height:120px;overflow:auto}.flow .facets button{color:inherit;background:transparent;border:1px solid #394960;padding:6px 10px;border-radius:7px;cursor:pointer}.flow .facets b{color:#74b6ff}.flow .review .facets{max-height:none}.flow .review .facets span{background:#202e40;padding:5px 9px;border-radius:5px}.flow .chosen{border-color:#418fff;background:#162b47}.flow .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px}.flow article{content-visibility:auto;contain-intrinsic-size:auto 285px}.flow article>div:not(.bar){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flow img{display:block;width:100%;object-fit:contain;background:#090e15;margin:10px 0;aspect-ratio:16/9;cursor:pointer}.flow .shade{position:fixed;inset:0;z-index:1100;background:#050810bc;display:flex;justify-content:flex-end}.flow .review{width:min(820px,100%);overflow:auto;overflow-wrap:anywhere}.flow .review img{max-height:44vh;margin:0}.flow .player-stage{position:relative;margin:10px 0;background:#090e15}.flow .box-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.flow .review pre{white-space:pre-wrap}.flow [role=alert]{color:#ffb250}
+.flow{display:grid;gap:14px;min-width:0}.flow .panel{padding:14px;min-width:0}.flow .bar,.flow .facets{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.flow .prev{margin-left:auto}.flow input:not([type=checkbox]),.flow select{height:34px;max-width:100%}.flow .facets{margin:14px 0;max-height:120px;overflow:auto}.flow .facets button{color:inherit;background:transparent;border:1px solid #394960;padding:6px 10px;border-radius:7px;cursor:pointer}.flow .facets b{color:#74b6ff}.flow .review .facets{max-height:none}.flow .review .facets span{background:#202e40;padding:5px 9px;border-radius:5px}.flow .chosen{border-color:#418fff;background:#162b47}.flow .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px}.flow article{content-visibility:auto;contain-intrinsic-size:auto 285px}.flow article>div:not(.bar){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flow img{display:block;width:100%;object-fit:contain;background:#090e15;margin:10px 0;aspect-ratio:16/9;cursor:pointer}.flow .shade{position:fixed;inset:0;z-index:1100;background:#050810f2;display:flex;justify-content:center;align-items:stretch;overflow:hidden}.flow .review{width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0;border:none;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box;padding:20px 26px 36px}.flow .review img{width:100%;max-height:calc(100vh - 270px);margin:0;object-fit:contain}.flow .player-stage{position:relative;margin:10px 0;background:#090e15}.flow .box-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.flow .review pre{white-space:pre-wrap}.flow [role=alert]{color:#ffb250}
 </style>

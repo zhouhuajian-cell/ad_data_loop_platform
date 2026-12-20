@@ -153,6 +153,11 @@ def publish(uid,src,payload,context,completed_revision=None):
             c.execute("DELETE FROM "+table+" WHERE id=?",(uid,))
             c.executemany("INSERT INTO "+table+" VALUES(?,?,?,?)",
                 [(uid,clip["project"],dim,v) for dim in evidence.DIMENSIONS for v in values[dim]])
+        # Canonical mode skips publish_verified(); keep the canonical facet copy in
+        # sync for every newly published Clip as well.
+        c.execute("DELETE FROM facet WHERE id=?",(uid,))
+        c.executemany("INSERT OR IGNORE INTO facet VALUES(?,?,?,?)",
+            [(uid,clip["project"],dim,v) for dim in evidence.DIMENSIONS for v in verified[dim]])
         flow.publish_final_tags(c,uid,clip["project"],"clip-refresh-v3")
         flow.publish_verified(c,uid,clip["project"],verified)
         c.execute("""UPDATE clips SET judged=1,status=CASE WHEN status='PENDING' THEN 'REVIEW'

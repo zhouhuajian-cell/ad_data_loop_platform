@@ -323,6 +323,30 @@ def sign_detections(frame):
     return good
 
 
+RAW_SIGN_LABEL = dict(SIGNS, crosswalk="人行横道类")
+
+
+def raw_sign_labels(frames):
+    """Every traffic-sign label that was actually detected (no multi-frame gate).
+
+    Operator decision 2026-12-20: detections are written straight into the
+    traffic_sign tag list; the separate TSR candidate tier is removed.
+    """
+    labels = set()
+    for frame in frames:
+        for d in frame.get("signs", []) or []:
+            label = d.get("label")
+            if label in RAW_SIGN_LABEL:
+                labels.add(RAW_SIGN_LABEL[label])
+            elif label == "signal":
+                labels.add("红绿灯")
+        if any(d.get("label") == "traffic light" for d in frame.get("objects", []) or []):
+            labels.add("红绿灯")
+    if labels & set(SIGNS.values()):
+        labels.add("交通标识牌")
+    return sorted(labels)
+
+
 def time_label(frames):
     valid=[f for f in frames if "luma" in f and "sky" in f]
     if len(valid)!=len(frames):return None
@@ -505,6 +529,7 @@ def summarize(evidence, proposed=None, road_verifier=None):
     confirmed["objects"]=sorted(set(object_proof)-static_labels)
     if object_proof:proof["objects"]=object_proof
     confirmed["traffic_sign"],sign_proof=sign_evidence(frames)
+    confirmed["traffic_sign"]=sorted(set(confirmed["traffic_sign"])|set(raw_sign_labels(frames)))
     if sign_proof:proof["traffic_sign"]=sign_proof
     # Image-plane motion cannot establish a pedestrian crossing a road without
     # road boundaries and ego-motion compensation. Preserve candidates for review.

@@ -1,5 +1,5 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, g as createVNode, t as toDisplayString, F as Fragment, i as withDirectives, v as vModelSelect, j as renderList, D as normalizeStyle, h as createTextVNode, k as createStaticVNode, l as vModelText, n as createBlock, f as unref, x as useRoute, r as ref, y as computed, s as useRouter, A as openBlock, B as _sfc_main$2, m as vModelCheckbox } from './index-PGV0Uzeo.js';
-import { _ as _sfc_main$1 } from './ClipFlow-fj3zEA7C.js';
+import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, g as createVNode, t as toDisplayString, F as Fragment, i as withDirectives, v as vModelSelect, j as renderList, D as normalizeStyle, h as createTextVNode, k as createStaticVNode, l as vModelText, n as createBlock, f as unref, x as useRoute, r as ref, y as computed, s as useRouter, A as openBlock, B as _sfc_main$2, m as vModelCheckbox } from './index--bhZJ-DY.js';
+import { _ as _sfc_main$1 } from './ClipFlow-CCTVIYHX.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -454,13 +454,13 @@ const _sfc_main = defineComponent({
                     const [md, pd] = await Promise.all([
                         fetch("/api/mining/projects").then(r => r.json()),
                         fetch("/api/mining/pools").then(r => r.json()),
+                        loadClipDims(),
                     ]);
                     miningTotalFrames.value = Number(md.total_assets || 0);
                     miningProjectCount.value = (md.projects || []).length;
                     const pools = (pd.pools || []).filter((p) => p.state === "done");
                     cleanPoolsCount.value = pools.length;
                     cleanPoolsFrames.value = pools.reduce((sum, p) => sum + Number(p.frame_count || 0), 0);
-                    await loadClipDims();
                 }
                 else if (tab.value === "sim") {
                     assets.value = await fetch("/api/assets/distribution").then(r => r.json());

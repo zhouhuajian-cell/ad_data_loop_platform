@@ -1,4 +1,4 @@
-import { d as defineComponent, r as ref, o as onMounted, a as onUnmounted, A as openBlock, c as createElementBlock, e as createBaseVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, t as toDisplayString, l as vModelText, b as createCommentVNode, h as createTextVNode, C as normalizeClass, n as createBlock, p as withCtx, q as withModifiers, m as vModelCheckbox, D as normalizeStyle, x as useRoute, y as computed, z as resolveComponent, s as useRouter } from './index-PGV0Uzeo.js';
+import { d as defineComponent, r as ref, o as onMounted, a as onUnmounted, A as openBlock, c as createElementBlock, e as createBaseVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, t as toDisplayString, l as vModelText, b as createCommentVNode, h as createTextVNode, C as normalizeClass, n as createBlock, p as withCtx, q as withModifiers, m as vModelCheckbox, D as normalizeStyle, x as useRoute, y as computed, z as resolveComponent, s as useRouter } from './index--bhZJ-DY.js';
 
 const _hoisted_1 = { class: "flow" };
 const _hoisted_2 = { class: "panel" };
@@ -73,7 +73,7 @@ const _hoisted_41 = ["disabled"];
 const _hoisted_42 = { class: "player-stage" };
 const _hoisted_43 = ["src"];
 const _hoisted_44 = ["viewBox"];
-const _hoisted_45 = ["x", "y", "width", "height", "stroke", "stroke-dasharray", "stroke-width"];
+const _hoisted_45 = ["x", "y", "width", "height", "stroke", "stroke-width"];
 const _hoisted_46 = ["x", "y", "width", "height", "fill"];
 const _hoisted_47 = ["x", "y", "font-size"];
 const _hoisted_48 = { class: "bar" };
@@ -123,10 +123,9 @@ const _sfc_main = defineComponent({
         const page = ref(1), data = ref(null), selected = ref({});
         const detail = ref(null), frame = ref(0), note = ref(""), error = ref(""), busy = ref(false), loading = ref(false);
         const playing = ref(false), playSpeed = ref(6), buffering = ref(false), bufferDone = ref(0), playMode = ref(false);
-        const showBoxes = ref(true), showRawSigns = ref(false), clipBoxes = ref({}), rawSigns = ref({});
+        const showBoxes = ref(true), clipBoxes = ref({});
         const currentFrameMeta = computed(() => clipBoxes.value[String(frame.value)] || { width: 0, height: 0, boxes: [] });
-        const currentFrameRawSigns = computed(() => rawSigns.value[String(frame.value)] || []);
-        const currentFrameBoxes = computed(() => [...(currentFrameMeta.value.boxes || []), ...(showRawSigns.value ? currentFrameRawSigns.value : [])]);
+        const currentFrameBoxes = computed(() => currentFrameMeta.value.boxes || []);
         const currentFrameSummary = computed(() => {
             const m = {};
             for (const b of currentFrameBoxes.value) {
@@ -153,6 +152,8 @@ const _sfc_main = defineComponent({
         const ready = computed(() => scope.value === "verified" && ids.value.length > 0 && Object.values(selected.value).every(x => x.evidence_checked && !["queued", "running", "failed"].includes(x.state) && ["AUTO_PASS", "APPROVED"].includes(x.status)));
         let controller, record;
         let timer = 0, debounce = 0;
+        const pageCursors = {};
+        let cursorFilters = "";
         function image(id, i = -1, play = false) { return "/api/clip-flow/frame?id=" + id + "&frame=" + i + (play ? "&play=1" : ""); }
         async function load(n = 1) {
             controller?.abort();
@@ -162,6 +163,14 @@ const _sfc_main = defineComponent({
             window.clearTimeout(timer);
             try {
                 const query = new URLSearchParams({ quality: quality.value, scope: scope.value, job: job.value, project: project.value, dim: dim.value, val: val.value, status: status.value, q: q.value.trim(), page: String(n) });
+                const filters = JSON.stringify([quality.value, scope.value, job.value, project.value, dim.value, val.value, status.value, q.value.trim()]);
+                if (filters !== cursorFilters) {
+                    for (const key of Object.keys(pageCursors))
+                        delete pageCursors[Number(key)];
+                    cursorFilters = filters;
+                }
+                if (pageCursors[n])
+                    query.set("after", pageCursors[n]);
                 const r = await fetch("/api/clip-flow?" + query, { signal: current.signal });
                 const x = await r.json();
                 if (current.signal.aborted)
@@ -173,8 +182,10 @@ const _sfc_main = defineComponent({
                 emit("project", x.project);
                 page.value = x.page;
                 error.value = "";
-                if (x.syncing || x.jobs.running || x.jobs.queued || intakeJobs.value.some(j => ["queued", "running"].includes(j.state)))
-                    timer = window.setTimeout(() => load(page.value), 3500);
+                if (x.items?.length)
+                    pageCursors[x.page + 1] = x.items[x.items.length - 1].id;
+                if (!document.hidden && (x.syncing || x.jobs.running || x.jobs.queued || intakeJobs.value.some(j => ["queued", "running"].includes(j.state))))
+                    timer = window.setTimeout(() => load(page.value), 10000);
             }
             catch (e) {
                 if (!current.signal.aborted)
@@ -277,7 +288,6 @@ const _sfc_main = defineComponent({
             frame.value = initial;
             detail.value = { ...x };
             clipBoxes.value = {};
-            rawSigns.value = {};
             try {
                 const [d, b] = await Promise.all([
                     fetch("/api/clip-flow?id=" + x.id, { signal: current.signal }).then(r => r.json()),
@@ -289,7 +299,6 @@ const _sfc_main = defineComponent({
                     detail.value = { ...x, ...d };
                     if (b?.ok && b.frames) {
                         clipBoxes.value = b.frames;
-                        rawSigns.value = b.raw_sign_frames || {};
                     }
                 }
             }
@@ -392,8 +401,15 @@ const _sfc_main = defineComponent({
         }
         function escape(e) { if (e.key === "Escape")
             close(); }
+        function onVisibilityChange() {
+            if (document.hidden)
+                window.clearTimeout(timer);
+            else
+                void load(page.value);
+        }
         onMounted(async () => {
             window.addEventListener("keydown", escape);
+            document.addEventListener("visibilitychange", onVisibilityChange);
             await load();
             if (route.query.id) {
                 const uid = String(route.query.id);
@@ -401,7 +417,7 @@ const _sfc_main = defineComponent({
                 await inspect({ id: uid, n: index + 1, name: "来源片段", tags: {} }, index);
             }
         });
-        onUnmounted(() => { stopPlay(); window.removeEventListener("keydown", escape); controller?.abort(); record?.abort(); window.clearTimeout(timer); window.clearTimeout(debounce); });
+        onUnmounted(() => { stopPlay(); document.removeEventListener("visibilitychange", onVisibilityChange); window.removeEventListener("keydown", escape); controller?.abort(); record?.abort(); window.clearTimeout(timer); window.clearTimeout(debounce); });
         return (_ctx, _cache) => {
             const _component_router_link = resolveComponent("router-link");
             return (openBlock(), createElementBlock("div", _hoisted_1, [
@@ -440,7 +456,7 @@ const _sfc_main = defineComponent({
                             "aria-label": "判定状态",
                             onChange: _cache[4] || (_cache[4] = ($event) => (load()))
                         }, [
-                            _cache[36] || (_cache[36] = createBaseVNode("option", { value: "" }, "全部状态", -1)),
+                            _cache[35] || (_cache[35] = createBaseVNode("option", { value: "" }, "全部状态", -1)),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(data.value?.statuses, (count, key) => {
                                 return (openBlock(), createElementBlock("option", {
                                     key: key,
@@ -478,7 +494,7 @@ const _sfc_main = defineComponent({
                                 onChange: _cache[10] || (_cache[10] = ($event) => (load())),
                                 "aria-label": "模型任务"
                             }, [
-                                _cache[37] || (_cache[37] = createBaseVNode("option", { value: "" }, "全部判定任务", -1)),
+                                _cache[36] || (_cache[36] = createBaseVNode("option", { value: "" }, "全部判定任务", -1)),
                                 (openBlock(), createElementBlock(Fragment, null, renderList(['queued', 'running', 'failed', 'done'], (state) => {
                                     return createBaseVNode("option", {
                                         key: state,
@@ -548,7 +564,7 @@ const _sfc_main = defineComponent({
                             ]),
                             withDirectives(createBaseVNode("select", {
                                 "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((nativeModule).value = $event))
-                            }, [...(_cache[38] || (_cache[38] = [
+                            }, [...(_cache[37] || (_cache[37] = [
                                     createBaseVNode("option", { value: "gnd" }, "GND", -1),
                                     createBaseVNode("option", { value: "obj" }, "OBJ", -1)
                                 ]))], 512), [
@@ -563,7 +579,7 @@ const _sfc_main = defineComponent({
                         : createCommentVNode("v-if", true),
                     (data.value)
                         ? (openBlock(), createElementBlock("div", _hoisted_15, [
-                            _cache[39] || (_cache[39] = createBaseVNode("strong", null, "新标签", -1)),
+                            _cache[38] || (_cache[38] = createBaseVNode("strong", null, "新标签", -1)),
                             createBaseVNode("small", null, [
                                 createTextVNode("扫描完成 " + toDisplayString(data.value.evidence_status?.detection?.done || 0) + " 段 · 排队 " + toDisplayString(data.value.evidence_status?.detection?.queued || 0) + " · 失败 " + toDisplayString(data.value.evidence_status?.detection?.failed || 0) + " · 上下文候选 " + toDisplayString(data.value.evidence_status?.context?.done || 0) + " 段 ", 1),
                                 (data.value.evidence_status?.recovered)
@@ -610,7 +626,7 @@ const _sfc_main = defineComponent({
                                 : createCommentVNode("v-if", true)
                         ]))
                         : createCommentVNode("v-if", true),
-                    _cache[40] || (_cache[40] = createBaseVNode("small", { class: "muted" }, toDisplayString('新标签分布') + " · 同一片段可有多个标签", -1))
+                    _cache[39] || (_cache[39] = createBaseVNode("small", { class: "muted" }, toDisplayString('新标签分布') + " · 同一片段可有多个标签", -1))
                 ]),
                 (error.value || data.value?.sync_error)
                     ? (openBlock(), createElementBlock("div", _hoisted_21, [
@@ -670,7 +686,7 @@ const _sfc_main = defineComponent({
                 ]),
                 (data.value && !data.value.total && !loading.value)
                     ? (openBlock(), createElementBlock("div", _hoisted_29, [
-                        _cache[41] || (_cache[41] = createTextVNode("当前条件没有匹配片段 ", -1)),
+                        _cache[40] || (_cache[40] = createTextVNode("当前条件没有匹配片段 ", -1)),
                         createBaseVNode("button", {
                             class: "btn secondary",
                             onClick: reset
@@ -774,8 +790,7 @@ const _sfc_main = defineComponent({
                                                     width: Math.max(2, b.box[2] - b.box[0]),
                                                     height: Math.max(2, b.box[3] - b.box[1]),
                                                     fill: "none",
-                                                    stroke: b.candidate ? '#f59e0b' : boxColor(b.label),
-                                                    "stroke-dasharray": b.candidate ? '7 4' : undefined,
+                                                    stroke: boxColor(b.label),
                                                     "stroke-width": Math.max(2, Math.round(currentFrameMeta.value.width / 520))
                                                 }, null, 8, _hoisted_45),
                                                 createBaseVNode("rect", {
@@ -807,7 +822,7 @@ const _sfc_main = defineComponent({
                                 withDirectives(createBaseVNode("select", {
                                     "onUpdate:modelValue": _cache[27] || (_cache[27] = ($event) => ((playSpeed).value = $event)),
                                     "aria-label": "播放帧率"
-                                }, [...(_cache[42] || (_cache[42] = [
+                                }, [...(_cache[41] || (_cache[41] = [
                                         createBaseVNode("option", { value: 2 }, "2 fps", -1),
                                         createBaseVNode("option", { value: 6 }, "6 fps", -1),
                                         createBaseVNode("option", { value: 10 }, "10 fps", -1)
@@ -828,18 +843,11 @@ const _sfc_main = defineComponent({
                                     ]),
                                     createTextVNode(" 已核验轨迹框 (" + toDisplayString(currentFrameMeta.value.boxes?.length || 0) + ") ", 1)
                                 ]),
-                                (detail.value.evidence)
-                                    ? (openBlock(), createElementBlock("button", {
-                                        key: 0,
-                                        class: "btn secondary",
-                                        onClick: _cache[29] || (_cache[29] = ($event) => { showRawSigns.value = !showRawSigns.value; showBoxes.value = true; })
-                                    }, toDisplayString(showRawSigns.value ? '隐藏' : '显示') + "TSR候选 " + toDisplayString(currentFrameRawSigns.value.length), 1))
-                                    : createCommentVNode("v-if", true),
                                 withDirectives(createBaseVNode("input", {
                                     type: "range",
                                     min: "0",
                                     max: Math.max(0, detail.value.n - 1),
-                                    "onUpdate:modelValue": _cache[30] || (_cache[30] = ($event) => ((frame).value = $event)),
+                                    "onUpdate:modelValue": _cache[29] || (_cache[29] = ($event) => ((frame).value = $event)),
                                     style: { "flex": "1" },
                                     onInput: stopPlay
                                 }, null, 40, _hoisted_51), [
@@ -857,7 +865,7 @@ const _sfc_main = defineComponent({
                             ]),
                             (showBoxes.value)
                                 ? (openBlock(), createElementBlock("div", _hoisted_52, [
-                                    _cache[43] || (_cache[43] = createBaseVNode("span", { class: "muted" }, "当前帧检出：", -1)),
+                                    _cache[42] || (_cache[42] = createBaseVNode("span", { class: "muted" }, "当前帧检出：", -1)),
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(currentFrameSummary.value, ([lbl, cnt]) => {
                                         return (openBlock(), createElementBlock("span", {
                                             key: lbl,
@@ -874,7 +882,7 @@ const _sfc_main = defineComponent({
                                 : createCommentVNode("v-if", true),
                             createBaseVNode("div", _hoisted_55, [
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[31] || (_cache[31] = ($event) => ((note).value = $event)),
+                                    "onUpdate:modelValue": _cache[30] || (_cache[30] = ($event) => ((note).value = $event)),
                                     placeholder: "复核意见（可选）",
                                     maxlength: "500"
                                 }, null, 512), [
@@ -891,7 +899,7 @@ const _sfc_main = defineComponent({
                             ]),
                             (detail.value.evidence)
                                 ? (openBlock(), createElementBlock("div", _hoisted_57, [
-                                    _cache[45] || (_cache[45] = createBaseVNode("strong", null, "九维证据核验", -1)),
+                                    _cache[44] || (_cache[44] = createBaseVNode("strong", null, "十维证据核验", -1)),
                                     (openBlock(), createElementBlock(Fragment, null, renderList(dims, (label, k) => {
                                         return createBaseVNode("div", {
                                             key: k,
@@ -909,23 +917,23 @@ const _sfc_main = defineComponent({
                                     createBaseVNode("div", _hoisted_59, [
                                         createBaseVNode("strong", null, toDisplayString(dims[verifyDim.value]), 1),
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[32] || (_cache[32] = ($event) => ((verifyValues).value = $event)),
+                                            "onUpdate:modelValue": _cache[31] || (_cache[31] = ($event) => ((verifyValues).value = $event)),
                                             placeholder: "标签（用顿号分隔）"
                                         }, null, 512), [
                                             [vModelText, verifyValues.value]
                                         ]),
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[33] || (_cache[33] = ($event) => ((verifyFrames).value = $event)),
+                                            "onUpdate:modelValue": _cache[32] || (_cache[32] = ($event) => ((verifyFrames).value = $event)),
                                             placeholder: "证据帧号（逗号分隔）"
                                         }, null, 512), [
                                             [vModelText, verifyFrames.value]
                                         ]),
                                         createBaseVNode("button", {
                                             class: "btn secondary",
-                                            onClick: _cache[34] || (_cache[34] = ($event) => (verifyFrames.value = [...new Set([...verifyFrames.value.split(/[,，]/).filter(Boolean), String(frame.value + 1)])].join(',')))
+                                            onClick: _cache[33] || (_cache[33] = ($event) => (verifyFrames.value = [...new Set([...verifyFrames.value.split(/[,，]/).filter(Boolean), String(frame.value + 1)])].join(',')))
                                         }, "引用当前帧"),
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[35] || (_cache[35] = ($event) => ((verifyNote).value = $event)),
+                                            "onUpdate:modelValue": _cache[34] || (_cache[34] = ($event) => ((verifyNote).value = $event)),
                                             placeholder: "复核理由"
                                         }, null, 512), [
                                             [vModelText, verifyNote.value]
@@ -937,11 +945,11 @@ const _sfc_main = defineComponent({
                                         }, "保存复核", 8, _hoisted_60)
                                     ]),
                                     createBaseVNode("details", null, [
-                                        _cache[44] || (_cache[44] = createBaseVNode("summary", null, "逐帧检测、轨迹及复核证据", -1)),
+                                        _cache[43] || (_cache[43] = createBaseVNode("summary", null, "逐帧检测、轨迹及复核证据", -1)),
                                         createBaseVNode("pre", null, toDisplayString(JSON.stringify({ policy: detail.value.evidence.policy, object_policy: detail.value.evidence.object_policy, models: detail.value.evidence.models, source_hash: detail.value.evidence.source_hash, source_lineage: detail.value.evidence.source_lineage, source_mapping: detail.value.source_mapping, proof: detail.value.evidence.proof, manual: detail.value.evidence.manual, context: detail.value.evidence.context }, null, 2)), 1)
                                     ])
                                 ]))
-                                : (openBlock(), createElementBlock("div", _hoisted_61, [...(_cache[46] || (_cache[46] = [
+                                : (openBlock(), createElementBlock("div", _hoisted_61, [...(_cache[45] || (_cache[45] = [
                                         createBaseVNode("span", null, "待逐帧核验", -1)
                                     ]))])),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.history, (h) => {
