@@ -1218,7 +1218,8 @@ def frame_boxes(uid):
                     for i,box,score in zip(track["frames"],track["boxes"],track.get("scores",[track["max_conf"]]*len(track["frames"]))):
                         f=frames[str(i)]
                         if not f["width"] or not f["height"]:continue
-                        f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)]))
+                        f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)],
+                                               _source=track.get("source") or "vision", _dim=dim))
         # YOLO-World static-obstacle boxes (verified). Stored on the context record; newer
         # records carry every above-threshold box per label, older ones only the best box.
         static_accepted=set(accepted.get("static_obstacles") or [])
@@ -1240,7 +1241,25 @@ def frame_boxes(uid):
                 static_seen.add(key)
                 f["boxes"].append(dict(label=label,confidence=b.get("score",obs.get("score",0)) or 0,
                                        box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(bn)],
-                                       static_obstacle=True))
+                                       static_obstacle=True,_source="static",_dim="static_obstacles"))
+        # XML annotations are the first source for cars/trucks/buses. Vision
+        # vehicle boxes that duplicate an XML box are hidden; XML-less frames
+        # and non-vehicle classes (pedestrian/two-wheeler/construction) still
+        # use the normal vision pipeline.
+        vehicle_labels={"小车","大车","公交车"}
+        def overlap(a,b):
+            ix=max(0.0,min(a[2],b[2])-max(a[0],b[0])); iy=max(0.0,min(a[3],b[3])-max(a[1],b[1]))
+            inter=ix*iy; aa=max(0.0,(a[2]-a[0])*(a[3]-a[1])); ab=max(0.0,(b[2]-b[0])*(b[3]-b[1]))
+            if inter<=0 or min(aa,ab)<=0:return False
+            return inter/min(aa,ab)>=.55 or inter/(aa+ab-inter)>=.25
+        for f in frames.values():
+            xml_boxes=[b for b in f["boxes"] if b.get("_dim")=="objects" and b.get("_source")=="xml_annotation" and b.get("label") in vehicle_labels]
+            if xml_boxes:
+                f["boxes"]=[b for b in f["boxes"] if not (
+                    b.get("_dim")=="objects" and b.get("_source")!="xml_annotation" and b.get("label") in vehicle_labels
+                    and any(overlap(b["box"],x["box"]) for x in xml_boxes))]
+            for b in f["boxes"]:
+                b.pop("_source",None); b.pop("_dim",None)
         # TSR candidates are no longer a separate tier: detections are written into
         # the traffic_sign tag list directly (see clip_evidence.raw_sign_labels).
         return dict(ok=True,frames=frames,raw_sign_frames={},total_boxes=sum(len(f["boxes"]) for f in frames.values()),scope="verified")
