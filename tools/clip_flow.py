@@ -1,6 +1,6 @@
 """Local Clip read model. Legacy project stores are always read-only."""
 
-import os, sys, json, sqlite3, time, hashlib, zlib, subprocess, math
+import os, sys, json, sqlite3, time, hashlib, zlib, subprocess, math, threading
 from pathlib import Path
 from contextlib import contextmanager, closing
 if __package__:
@@ -23,6 +23,7 @@ DIMS = (
     "traffic_sign",
     "events",
     "objects",
+    "static_obstacles",
 )
 MODEL = "Qwen/Qwen2-VL-7B-Instruct"
 
@@ -37,6 +38,14 @@ DIM_GROUPS = {
     "road_shape": ["road_shape"],
     "road_surface": ["road_surface"],
     "junction": ["junction"],
+    "static_obstacles": ["static_obstacles"],
+}
+
+STATIC_OBSTACLE_LABELS = {
+    "锥桶", "交通锥", "雪糕筒", "水马", "路桩", "防撞桶", "隔离墩",
+    "施工围挡", "警示柱", "护栏", "停车挡车器", "路障", "施工机械",
+    "施工牌", "路侧固定设施", "静态障碍物", "cone", "traffic cone",
+    "barrier", "water barrier", "bollard", "roadblock",
 }
 
 # Open-vocabulary labels are kept, with a lightweight canonical alias layer.
@@ -44,6 +53,7 @@ LABEL_ALIASES = {
     "小汽车": "小车", "小客车": "小车", "轿车": "小车",
     "晴朗": "晴天", "晴": "晴天",
     "十字交叉口": "十字路口", "行人横过道路": "行人横穿",
+    "行人进入车道": "行人横穿", "行人离开车道": "行人横穿",
     "电瓶车": "两轮车", "自行车": "两轮车", "摩托车": "两轮车",
 }
 
@@ -138,6 +148,11 @@ def tags_of(item):
             if tags:
                 result[dim] = list(dict.fromkeys(tags))
                 break
+    if result.get("objects"):
+        moved = [v for v in result["objects"] if v in STATIC_OBSTACLE_LABELS]
+        if moved:
+            result["static_obstacles"] = list(dict.fromkeys(result.get("static_obstacles", []) + moved))
+            result["objects"] = [v for v in result["objects"] if v not in STATIC_OBSTACLE_LABELS]
     return result
 
 
@@ -150,7 +165,8 @@ def index_tags(c, uid, project, tags):
 
 
 def stamp(path):
-    st = path.stat()
+    import source_frames
+    st = source_frames.stat(path)
     return f"{st.st_size}-{st.st_mtime_ns}"
 
 
@@ -657,7 +673,9 @@ def write_context(uid,source_hash,result,expected_revision=None):
         for dim,values in result.get("candidate",{}).items():
             if dim not in DIM_GROUPS or dim in manual:continue
             c.execute("DELETE FROM review_facet WHERE id=? AND dim=?",(uid,dim))
-            c.executemany("INSERT OR IGNORE INTO review_facet VALUES(?,?,?,?)",[(uid,row["project"],dim,v) for v in sorted(set(values+confirmed.get(dim,[])))])
+            # Keep free-form historical/observed labels (e.g. 加塞/急减速) as observed;
+            # never discard them just because the current rule did not confirm them.
+            c.executemany("INSERT OR IGNORE INTO review_facet VALUES(?,?,?,?)",[(uid,row["project"],dim,v) for v in sorted(set(values)|set(confirmed.get(dim,[]))|set(pending.get(dim,[])))])
         _final = publish_final_tags(c, uid, row["project"], result.get("policy", "clip-evidence-v2"))
         pending={d:list(_final[d]["observed"]) for d in DIM_GROUPS}
         publish_verified(c,uid,row["project"],confirmed)
@@ -691,7 +709,27 @@ def evidence_detail(c,uid,revision=None):
                 context=json.loads(zlib.decompress(row["context"])) if row["context"] else None,updated=row["updated"])
 
 
+_browse_cache = {}
+_browse_cache_lock = threading.Lock()
+
+
 def browse(q):
+    if q.get("id"):
+        return _browse_uncached(q)
+    key = tuple(sorted(q.items()))
+    with _browse_cache_lock:
+        cached = _browse_cache.get(key)
+        if cached and time.monotonic() - cached[0] < 3:
+            return cached[1]
+    result = _browse_uncached(q)
+    with _browse_cache_lock:
+        if len(_browse_cache) >= 128:
+            _browse_cache.clear()
+        _browse_cache[key] = (time.monotonic(), result)
+    return result
+
+
+def _browse_uncached(q):
     scope=q.get("scope") or "candidate"
     with db() as c:
         if canonical_labels_enabled(c) and scope not in ("verified","review"):scope="verified"
@@ -748,15 +786,25 @@ def browse(q):
         )
         if q.get("all_dims") == "1":
             total = c.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
-            dimensions, coverage = {}, {}
-            for key, members in DIM_GROUPS.items():
-                placeholders = ",".join("?" for _ in members)
-                predicate = " WHERE id NOT IN (SELECT id FROM clips WHERE project=? AND active=0) AND project=? AND dim IN (" + placeholders + ")"
-                params = [project, project] + list(members)
-                dimensions[key] = [dict(r) for r in c.execute(
-                    "SELECT val,count(DISTINCT id) n FROM "+table + predicate + " GROUP BY val ORDER BY n DESC LIMIT 80",params
-                )]
-                coverage[key] = c.execute("SELECT count(DISTINCT id) FROM "+table + predicate,params).fetchone()[0]
+            # Only use the shadow when its committed watermark exactly matches
+            # this SQLite snapshot. Any lag or outage uses the canonical query.
+            try:
+                import clip_pg_business_read
+                shadow=clip_pg_business_read.distribution(c,project,table,DIM_GROUPS)
+            except ImportError:
+                shadow=None
+            if shadow is not None:
+                dimensions,coverage=shadow
+            else:
+                dimensions,coverage={},{}
+                for key, members in DIM_GROUPS.items():
+                    placeholders = ",".join("?" for _ in members)
+                    predicate = " WHERE id NOT IN (SELECT id FROM clips WHERE project=? AND active=0) AND project=? AND dim IN (" + placeholders + ")"
+                    params = [project, project] + list(members)
+                    dimensions[key] = [dict(r) for r in c.execute(
+                        "SELECT val,count(DISTINCT id) n FROM "+table + predicate + " GROUP BY val ORDER BY n DESC LIMIT 80",params
+                    )]
+                    coverage[key] = c.execute("SELECT count(DISTINCT id) FROM "+table + predicate,params).fetchone()[0]
             statuses=dict(c.execute("SELECT status,count(*) FROM clips WHERE active=1 AND project=? GROUP BY status",(project,)))
             return dict(ok=True, project=project, projects=projects, total=total,
                         quality=quality_counts(c,project),
@@ -785,14 +833,34 @@ def browse(q):
         if q.get("q"):
             where += " AND (instr(name,?) OR instr(video,?))"
             args.extend([q["q"][:120]] * 2)
-        total = c.execute("SELECT count(*) FROM clips" + where, args).fetchone()[0]
-        page = max(1, min(int(q.get("page", 1)), (total + 11) // 12))
+        cursor = q.get("after", "")
+        if cursor and (len(cursor) != 64 or any(ch not in "0123456789abcdef" for ch in cursor)):
+            raise ValueError("无效分页游标")
+        indexed=None
+        if q.get("q") and not q.get("quality") and q.get("job") not in ("queued","running","failed","done"):
+            try:
+                import clip_pg_business_read
+                indexed=clip_pg_business_read.search_page(c,project,table,dim_members,q.get("val") or "",
+                    q.get("status") or "",q["q"][:120],q.get("page",1),cursor)
+            except ImportError:
+                indexed=None
+        if indexed is None:
+            total = c.execute("SELECT count(*) FROM clips" + where, args).fetchone()[0]
+            page = max(1, min(int(q.get("page", 1)), (total + 11) // 12))
+            page_where=where+(" AND id>?" if cursor else "")
+            page_args=args+([cursor] if cursor else [])
+            offset=0 if cursor else (page-1)*12
+        else:
+            total,page,matched=indexed
+            page_where=where+(" AND id IN ("+",".join("?" for _ in matched)+")" if matched else " AND 0")
+            page_args=args+matched
+            offset=0
         items = []
         for r in c.execute(
             "SELECT id,name,video,start,end,n,status,tags FROM clips"
-            + where
+            + page_where
             + " ORDER BY id LIMIT 12 OFFSET ?",
-            args + [(page - 1) * 12],
+            page_args + [offset],
         ):
             item = dict(r)
             item["tags"] = json.loads(r["tags"])
@@ -1101,7 +1169,8 @@ def thumbnail(uid, index, size=None):
     if cached is not None:
         return cached
     with _thumb_slots:
-        with Image.open(path) as im:
+        import source_frames
+        with source_frames.image(path) as im:
             im.draft("RGB", size)
             im.thumbnail(size)
             buf = io.BytesIO()
@@ -1119,7 +1188,7 @@ _preview_mem = {}
 def frame_boxes(uid):
     """Return evidence-backed track boxes when a fresh record exists."""
     with db() as c:
-        row=c.execute("SELECT evidence,confirmed FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND c.active=1 AND e.source_hash=c.src_hash",(uid,)).fetchone()
+        row=c.execute("SELECT evidence,confirmed,context FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND c.active=1 AND e.source_hash=c.src_hash",(uid,)).fetchone()
     if row:
         data=json.loads(zlib.decompress(row[0]))
         accepted=json.loads(row["confirmed"])
@@ -1134,6 +1203,28 @@ def frame_boxes(uid):
                         if not f["width"] or not f["height"]:continue
                         if dim=="traffic_sign":verified_signs.setdefault(i,[]).append((label,box))
                         f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)]))
+        # YOLO-World static-obstacle boxes (verified). Stored on the context record; newer
+        # records carry every above-threshold box per label, older ones only the best box.
+        static_accepted=set(accepted.get("static_obstacles") or [])
+        context_data=json.loads(zlib.decompress(row["context"])) if row["context"] else {}
+        static_obs=(context_data.get("static_obstacle_observations") or {}).get("observations") or []
+        static_seen=set()
+        for obs in static_obs:
+            label=obs.get("label")
+            if label not in static_accepted:continue
+            obs_boxes=obs.get("boxes") or []
+            if not obs_boxes and obs.get("best_box_norm") is not None and obs.get("best_frame_index") is not None:
+                obs_boxes=[dict(frame_index=obs["best_frame_index"],score=obs.get("score"),box_norm=obs["best_box_norm"])]
+            for b in obs_boxes:
+                f=frames.get(str(b.get("frame_index")))
+                bn=b.get("box_norm")
+                if not f or not bn or not f["width"] or not f["height"]:continue
+                key=(label,b.get("frame_index"),tuple(bn))
+                if key in static_seen:continue
+                static_seen.add(key)
+                f["boxes"].append(dict(label=label,confidence=b.get("score",obs.get("score",0)) or 0,
+                                       box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(bn)],
+                                       static_obstacle=True))
         from clip_evidence import SIGNS,overlap
         candidates={}
         for observed in data["detection"]["frames"]:
@@ -1221,6 +1312,25 @@ def queue_summary():
         WHERE active=1 AND state IN ('running','queued','failed')
         GROUP BY project,state ORDER BY project,state
     """)]
+
+
+def clip_progress():
+    """Per-project real progress for Task Center (detect + context stages)."""
+    with db() as c:
+        return [dict(r) for r in c.execute("""
+            SELECT c.project,
+              count(*) total,
+              sum(CASE WHEN q.state='done' THEN 1 ELSE 0 END) detect_done,
+              sum(CASE WHEN q.state='running' THEN 1 ELSE 0 END) detect_running,
+              sum(CASE WHEN q.state='queued' THEN 1 ELSE 0 END) detect_queued,
+              sum(CASE WHEN q.state='failed' THEN 1 ELSE 0 END) detect_failed,
+              sum(CASE WHEN q.context_state='done' THEN 1 ELSE 0 END) context_done,
+              sum(CASE WHEN q.context_state='running' THEN 1 ELSE 0 END) context_running,
+              sum(CASE WHEN q.context_state='waiting' THEN 1 ELSE 0 END) context_waiting,
+              sum(CASE WHEN q.context_state='failed' THEN 1 ELSE 0 END) context_failed
+            FROM evidence_queue q JOIN clips c ON c.id=q.id
+            WHERE c.active=1 GROUP BY c.project ORDER BY total DESC
+        """)]
 
 
 def record_simulation(pool_id, job, module="tsr", status="done", job_dir=None):
@@ -1448,9 +1558,21 @@ def reconcile_production():
         c.executemany("INSERT OR REPLACE INTO sim_links VALUES(?,?,?,?,?,?)",links)
 
 
+def evidence_paused():
+    """Operator switch: ROOT/evidence.pause stops new detect/context batches without losing queue state."""
+    return (ROOT / "evidence.pause").exists()
+
+
 def startup():
     init()
     ensure_worker()
+    def warm_shadow_driver():
+        try:
+            import clip_pg_business_read
+            clip_pg_business_read.prepare()
+        except (ImportError,OSError):
+            pass
+    threading.Thread(target=warm_shadow_driver,daemon=True).start()
     def evidence_loop(role):
         query=(
             "SELECT 1 FROM evidence_queue e JOIN clips c USING(id) WHERE c.active=1 AND e.state IN ('queued','running') LIMIT 1"
@@ -1460,6 +1582,9 @@ def startup():
         log_name="evidence.log" if role=="detect" else "context.log"
         while True:
             try:
+                if evidence_paused():
+                    time.sleep(5)
+                    continue
                 with db() as c:pending=c.execute(query).fetchone()
                 if pending:
                     with open(ROOT/log_name,"ab") as log:

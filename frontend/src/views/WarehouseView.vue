@@ -25,6 +25,7 @@ const CLIP_DIMS = [
   { key: "scene", label: "道路场景" },
   { key: "traffic_sign", label: "交通标志" },
   { key: "objects", label: "交通参与者" },
+  { key: "static_obstacles", label: "静态障碍物" },
   { key: "road_shape", label: "道路形态" },
   { key: "road_surface", label: "路面状况" },
   { key: "junction", label: "路口形态" },
@@ -287,13 +288,13 @@ async function load() {
       const [md, pd] = await Promise.all([
         fetch("/api/mining/projects").then(r => r.json()),
         fetch("/api/mining/pools").then(r => r.json()),
+        loadClipDims(),
       ]);
       miningTotalFrames.value = Number(md.total_assets || 0);
       miningProjectCount.value = (md.projects || []).length;
       const pools = (pd.pools || []).filter((p: any) => p.state === "done");
       cleanPoolsCount.value = pools.length;
       cleanPoolsFrames.value = pools.reduce((sum: number, p: any) => sum + Number(p.frame_count || 0), 0);
-      await loadClipDims();
     } else if (tab.value === "sim") {
       assets.value = await fetch("/api/assets/distribution").then(r => r.json());
       await loadSimStats();

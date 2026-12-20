@@ -159,6 +159,7 @@ export const useTasksStore = defineStore("tasks", {
   state: () => ({
     tasks: [] as TaskRow[],
     clipJobs: [] as {project:string;state:string;n:number}[],
+    clipProgress: [] as any[],
     intakeJobs: [] as {id:string;project:string;state:string;error:string}[],
     deliveryJobs: [] as {id:string;state:string;error:string;items:any[];results:any[]}[],
     taskMeta: {} as Record<string, { name?: string; archived?: boolean; paused?: boolean }>,
@@ -197,6 +198,7 @@ export const useTasksStore = defineStore("tasks", {
         const tsr = await tsrRes.json();
         const metaMap: Record<string, { name?: string; archived?: boolean; paused?: boolean }> = summary?.task_meta || this.taskMeta || {};
         this.clipJobs = summary?.clip_jobs || [];
+        this.clipProgress = summary?.clip_progress || [];
         this.intakeJobs = summary?.intake_jobs || [];
         this.deliveryJobs = summary?.delivery_jobs || [];
         this.taskMeta = metaMap;

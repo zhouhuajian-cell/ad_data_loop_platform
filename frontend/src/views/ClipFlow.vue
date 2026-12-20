@@ -2,7 +2,7 @@
 import {ref, computed, onMounted, onUnmounted} from "vue";
 const emit = defineEmits(["pool","project"]);
 const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",APPROVED:"人工通过",AUTO_PASS:"自动通过",REJECTED:"已驳回",failed:"判定失败",running:"判定中",queued:"排队中",qc_passed:"质检通过",rendered:"已渲染",no_output:"未产出",unverified:"待核验",done:"已完成",verify_dimension:"维度复核"};
-const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
+const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",static_obstacles:"静态障碍物",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
 const quality=ref(String(route.query.quality||""));
@@ -37,6 +37,8 @@ const ids=computed(()=>Object.keys(selected.value));
 const ready=computed(()=>scope.value==="verified" && ids.value.length>0 && Object.values(selected.value).every(x=>x.evidence_checked&&!["queued","running","failed"].includes(x.state)&&["AUTO_PASS","APPROVED"].includes(x.status)));
 let controller: AbortController|undefined, record: AbortController|undefined;
 let timer=0, debounce=0;
+const pageCursors: Record<number,string> = {};
+let cursorFilters="";
 function image(id:string,i=-1,play=false) { return "/api/clip-flow/frame?id="+id+"&frame="+i+(play?"&play=1":""); }
 async function load(n=1) {
   controller?.abort();
@@ -46,12 +48,16 @@ async function load(n=1) {
   window.clearTimeout(timer);
   try {
     const query=new URLSearchParams({quality:quality.value,scope:scope.value,job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),page:String(n)});
+    const filters=JSON.stringify([quality.value,scope.value,job.value,project.value,dim.value,val.value,status.value,q.value.trim()]);
+    if(filters!==cursorFilters){ for(const key of Object.keys(pageCursors)) delete pageCursors[Number(key)]; cursorFilters=filters; }
+    if(pageCursors[n]) query.set("after",pageCursors[n]);
     const r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
     const x=await r.json();
     if(current.signal.aborted)return;
     if(!x.ok) throw new Error(x.error);
     data.value=x; project.value=x.project; emit("project",x.project); page.value=x.page; error.value="";
-    if(x.syncing||x.jobs.running||x.jobs.queued||intakeJobs.value.some(j=>["queued","running"].includes(j.state))) timer=window.setTimeout(()=>load(page.value),3500);
+    if(x.items?.length) pageCursors[x.page+1]=x.items[x.items.length-1].id;
+    if(!document.hidden && (x.syncing||x.jobs.running||x.jobs.queued||intakeJobs.value.some(j=>["queued","running"].includes(j.state)))) timer=window.setTimeout(()=>load(page.value),10000);
   }catch(e:any){if(!current.signal.aborted)error.value=e.message;}
   finally{if(!current.signal.aborted) loading.value=false;}
 }
@@ -166,8 +172,13 @@ async function act(action:string,keys:string[]){
   finally{busy.value=false;}
 }
 function escape(e:KeyboardEvent){if(e.key==="Escape")close();}
+function onVisibilityChange(){
+  if(document.hidden) window.clearTimeout(timer);
+  else void load(page.value);
+}
 onMounted(async()=>{
   window.addEventListener("keydown",escape);
+  document.addEventListener("visibilitychange",onVisibilityChange);
   await load();
   if(route.query.id){
     const uid=String(route.query.id);
@@ -175,7 +186,7 @@ onMounted(async()=>{
     await inspect({id:uid,n:index+1,name:"来源片段",tags:{}},index);
   }
 });
-onUnmounted(()=>{stopPlay();window.removeEventListener("keydown",escape);controller?.abort();record?.abort();window.clearTimeout(timer);window.clearTimeout(debounce);});
+onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVisibilityChange);window.removeEventListener("keydown",escape);controller?.abort();record?.abort();window.clearTimeout(timer);window.clearTimeout(debounce);});
 </script>
 <template>
 <div class="flow">

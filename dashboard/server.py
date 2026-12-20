@@ -1743,13 +1743,15 @@ class H(BaseHTTPRequestHandler):
                 try:
                     import clip_flow
                     clip_jobs=clip_flow.queue_summary()
+                    clip_progress=clip_flow.clip_progress()
                     intake_jobs=clip_flow.intake_jobs()
                     delivery_jobs=clip_flow.delivery_jobs()
                 except Exception:
                     clip_jobs=[]
+                    clip_progress=[]
                     intake_jobs=[]
                     delivery_jobs=[]
-                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs, 'intake_jobs':intake_jobs,'delivery_jobs':delivery_jobs,
+                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs, 'clip_progress':clip_progress, 'intake_jobs':intake_jobs,'delivery_jobs':delivery_jobs,
                                         'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load()})
             except Exception as exc:
                 return self._send(500, {'ok': False, 'error': str(exc)[:300]})

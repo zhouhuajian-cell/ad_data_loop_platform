@@ -1,6 +1,7 @@
 """Decode actual video frames into immutable, source-linked Clip records."""
 import hashlib
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -9,8 +10,9 @@ import cv2
 from PIL import Image
 
 import clip_flow
+import source_frames
 
-VIDEO_EXTS = {".avi", ".mp4", ".mkv", ".mov"}
+VIDEO_EXTS = {".avi", ".mp4", ".mkv", ".mov", ".vin"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 
 
@@ -19,55 +21,52 @@ def revision(path):
     return f"{st.st_size}:{st.st_mtime_ns}"
 
 
-def records(path, version, frames, times, fps):
+def records(path, version, frames, times, fps, indices, basis):
     for start in range(0, len(frames), 20):
         stop = min(start + 20, len(frames))
         yield dict(clip_id=f"{path.stem}-{start:08d}", video_id=str(path),
                    source_revision=version, fps=fps,
                    start_timestamp=times[start], end_timestamp=times[stop - 1],
-                   frame_paths=frames[start:stop], frame_timestamps=times[start:stop],timestamp_basis="frame_index/fps")
+                   frame_paths=frames[start:stop], frame_timestamps=times[start:stop],
+                   source_frame_indices=indices[start:stop], timestamp_basis=basis)
 
 
 def decode_video(path):
-    version = revision(path)
-    key = hashlib.sha256((str(path) + "|" + version).encode()).hexdigest()
-    folder = clip_flow.ROOT / "extracted" / key
-    folder.mkdir(parents=True, exist_ok=True)
-    manifest = folder / "manifest.json"
-    if manifest.exists():
-        data = json.loads(manifest.read_text())
-        if all(Path(f).is_file() for f in data["frames"]):
-            return list(records(path, version, data["frames"], data["times"], data["fps"]))
-    cap = cv2.VideoCapture(str(path))
+    """Index source frame positions; image bytes are decoded when consumed."""
+    path=Path(os.path.abspath(str(path)))
+    version=revision(path)
+    ref=source_frames.reader()
+    stamp=ref.version(str(path))
+    key=hashlib.sha256((str(path)+'|'+version).encode()).hexdigest()[:16]
+    cap=ref.capture(str(path))
     try:
-        fps = float(cap.get(cv2.CAP_PROP_FPS))
-        if not cap.isOpened() or not 0 < fps < 1000:
-            raise ValueError(f"无法读取视频 FPS {path}")
-        expected = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        frames, times = [], []
-        index = 0
-        last = -1.0
-        while True:
-            ok, image = cap.read()
-            if not ok:
-                break
-            timestamp = index / fps
-            if timestamp >= last + .5 - 1e-7:
-                output = folder / f"{index:010d}.png"
-                if not cv2.imwrite(str(output), image):
-                    raise OSError(f"抽帧写入失败 {output}")
-                frames.append(str(output))
-                times.append(timestamp)
-                last = timestamp
-            index += 1
-        if expected > 0 and index < expected - 1:
-            raise ValueError(f"视频解码提前结束 {path}: {index}/{expected}")
-        if not frames or revision(path) != version:
-            raise ValueError(f"视频为空或抽帧期间发生变化 {path}")
-        tmp = manifest.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(frames=frames,times=times,fps=fps)),encoding="utf8")
-        tmp.replace(manifest)
-        return list(records(path, version, frames, times, fps))
+        fps=float(cap.get(cv2.CAP_PROP_FPS))
+        count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if not cap.isOpened() or not math.isfinite(fps) or not 0<fps<1000 or count<1:
+            raise ValueError(f"无法读取视频帧数或 FPS {path}")
+        if ref.is_vin(str(path)):
+            from vin_reader import index as vin_index
+            native=vin_index(str(path),stamp)
+            first=native[0].ns
+            indices=[]
+            times=[]
+            last=-1.0
+            for i,frame in enumerate(native):
+                timestamp=(frame.ns-first)/1e9
+                if timestamp>=last+.5-1e-7:
+                    indices.append(i)
+                    times.append(timestamp)
+                    last=timestamp
+            basis='vin_timestamp_relative'
+        else:
+            step=max(1,math.ceil((.5-1e-7)*fps))
+            indices=list(range(0,count,step))
+            times=[i/fps for i in indices]
+            basis='frame_index/fps'
+        if not indices or revision(path)!=version or ref.version(str(path))!=stamp:
+            raise ValueError(f"视频为空或索引期间发生变化 {path}")
+        frames=[ref.video_ref(str(path),stamp,i,f'{key}_{i:010d}.jpg') for i in indices]
+        return list(records(path,version,frames,times,fps,indices,basis))
     finally:
         cap.release()
 

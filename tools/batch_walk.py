@@ -142,7 +142,8 @@ def load_manifest_images(manifest, max_scan):
         pool = json.load(mf)
     entries = pool.get("frames") if "frames" in pool else pool.get("files", [])
     files = list(dict.fromkeys(f["path"] for f in entries if isinstance(f, dict) and isinstance(f.get("path"), str)))
-    if not files or any(not os.path.isabs(p) or not os.path.isfile(p) for p in files):
+    import source_frames
+    if not files or any(not os.path.isabs(p) or not source_frames.exists(p) for p in files):
         raise ValueError("清洗池快照存在缺失或无效图片")
     return files[:max_scan]
 
@@ -546,7 +547,9 @@ def main():
                 except Exception:
                     dets = None
             if dets is None:
-                dets = detect_signs(p, a.conf)
+                import source_frames
+                detection_input = source_frames.bgr(p) if source_frames.is_reference(p) else p
+                dets = detect_signs(detection_input, a.conf) if detection_input is not None else []
                 if walk_cache is not None:
                     try:
                         walk_cache.put_scan(p, dets, conf=a.conf, detector=detector_key)
@@ -578,7 +581,8 @@ def main():
                     chosen.append(det)
             dets = chosen
 
-            im = cv2.imread(p)
+            import source_frames
+            im = source_frames.bgr(p)
             if im is None:
                 fail += 1
                 continue

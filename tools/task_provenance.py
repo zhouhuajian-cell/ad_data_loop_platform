@@ -8,7 +8,15 @@ import time
 
 
 def hash_file(path):
+    import source_frames
     digest = hashlib.sha256()
+    if source_frames.is_reference(path):
+        before=source_frames.stat(path)
+        raw=source_frames.read_bytes(path)
+        after=source_frames.stat(path)
+        if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+            raise ValueError("源文件在计算摘要时发生变化：" + path)
+        return {"path":path,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
     with open(path, "rb") as f:
         before = os.fstat(f.fileno())
         while True:

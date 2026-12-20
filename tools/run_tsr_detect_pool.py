@@ -97,7 +97,8 @@ def _open_det_cache():
 
 
 def _stamp(path):
-    st = os.stat(path)
+    import source_frames
+    st = source_frames.stat(path)
     return "%d:%d:%d:%d" % (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
@@ -369,8 +370,8 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 except (TypeError, ValueError):
                     pass
         try:
-            with open(p, "rb") as f:
-                raw = f.read()
+            import source_frames
+            raw = source_frames.read_bytes(p)
         except Exception:
             return None
         if len(raw) < 512:
@@ -480,10 +481,18 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 incremental=incremental,
             )
         )
+        io_workers=IO_WORKERS
         if "clip_ids" in params:
             import clip_flow
+            import source_frames
             cand_iter = clip_flow.candidates(params.get("project"), params["clip_ids"], stride, require_verified=True)
-        pool_exec = ThreadPoolExecutor(max_workers=IO_WORKERS)
+            with clip_flow.db() as connection:
+                for uid in params["clip_ids"]:
+                    paths=clip_flow.source(connection,uid).get("frame_paths") or []
+                    if any(source_frames.is_reference(path) for path in paths):
+                        io_workers=min(io_workers,4)
+                        break
+        pool_exec = ThreadPoolExecutor(max_workers=io_workers)
         reader = None
 
         def produce(chunk):
@@ -642,10 +651,15 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             rk = "%dx%d" % (fr["width"], fr["height"])
             res_dist[rk] = res_dist.get(rk, 0) + 1
 
+    import source_frames
+    def source_directory(path):
+        if source_frames.is_reference(path):
+            path=source_frames.reader().source_path(path)
+        return os.path.dirname(path)
     try:
-        common_dir = os.path.commonpath([os.path.dirname(f["path"]) for f in kept[:200]])
-    except Exception:
-        common_dir = os.path.dirname(kept[0]["path"])
+        common_dir = os.path.commonpath([source_directory(f["path"]) for f in kept[:200]])
+    except (ValueError,OSError):
+        common_dir = source_directory(kept[0]["path"])
 
     dedup_ratio = round((dedup_dropped / float(max(1, scanned))) * 100.0, 1)
     data["frames"] = kept

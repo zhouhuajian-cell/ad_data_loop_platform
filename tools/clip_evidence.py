@@ -10,10 +10,11 @@ COCO_MODEL = "/opt/ad_mining/yolov8x.pt"
 SIGN_MODEL = "/opt/ad_mining/tsr_sign.pt"
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
-           "dog": "犬", "cat": "猫", "horse": "马", "sheep": "羊", "cow": "牛", "bird": "鸟"}
+           "dog": "犬", "cat": "猫", "horse": "马", "sheep": "羊", "cow": "牛", "bird": "鸟",
+           "traffic cone": "锥桶", "fire hydrant": "路桩", "bench": "路侧固定设施"}
 SIGNS = {"speed_limit": "限速", "prohibition": "禁令标志", "warning": "警告标志",
          "mandatory": "指示标志", "guide": "指路标志"}
-DIMENSIONS = ("time","weather","scene","road_shape","road_surface","junction","traffic_sign","objects","events")
+DIMENSIONS = ("time","weather","scene","road_shape","road_surface","junction","traffic_sign","objects","static_obstacles","events")
 EVENT_DIMENSIONS = ("traffic_sign", "objects", "events")
 POLICY = "clip-evidence-v2"
 
@@ -430,6 +431,8 @@ def observed_crossing_label(proof):
     if not subject:return None
     start,end=positions[0],positions[-1]
     if (start<=.15 and end>=.85) or (start>=.85 and end<=.15):return subject+"横穿"
+    # Pedestrian entering / leaving the lane is the same crossing event family.
+    if raw=="person":return "行人横穿"
     if raw=="motorcycle":return None
     if (start<=.12 and end>=.42) or (start>=.88 and end<=.58):return subject+"进入车道"
     if (end<=.12 and start>=.42) or (end>=.88 and start<=.58):return subject+"离开车道"
@@ -496,7 +499,9 @@ def summarize(evidence, proposed=None, road_verifier=None):
         object_proof.setdefault(label,[]).append(dict(frames=[d["frame"] for d in selected],
                            max_conf=max(d["score"] for d in selected),scores=[d["score"] for d in selected],
                            class_votes=class_votes,boxes=[d["box"] for d in selected]))
-    confirmed["objects"]=sorted(object_proof)
+    static_labels={"锥桶","路桩","路侧固定设施"}
+    confirmed["static_obstacles"]=sorted(set(object_proof)&static_labels)
+    confirmed["objects"]=sorted(set(object_proof)-static_labels)
     if object_proof:proof["objects"]=object_proof
     confirmed["traffic_sign"],sign_proof=sign_evidence(frames)
     if sign_proof:proof["traffic_sign"]=sign_proof

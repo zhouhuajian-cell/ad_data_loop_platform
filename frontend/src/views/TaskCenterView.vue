@@ -13,6 +13,31 @@ import SvgIcon from "../components/SvgIcon.vue";
 
 const router = useRouter();
 const store = useTasksStore();
+const allTasks = computed<any[]>(() => [
+  ...store.tasks,
+  ...(store.clipProgress?.length ? store.clipProgress : store.clipJobs.map((j: any) => ({
+    project: j.project, total: j.n, context_done: 0,
+    detect_running: j.state === "running" ? j.n : 0,
+    detect_queued: j.state === "queued" ? j.n : 0,
+    context_running: 0, context_waiting: 0, detect_failed: 0, context_failed: j.state === "failed" ? j.n : 0,
+  }))).map((j: any) => {
+    const running = Number(j.detect_running || 0) + Number(j.context_running || 0);
+    const waiting = Number(j.detect_queued || 0) + Number(j.context_waiting || 0);
+    const failed = Number(j.detect_failed || 0) + Number(j.context_failed || 0);
+    const stage = Number(j.context_running || 0) > 0 ? "Context 推理中"
+      : Number(j.detect_running || 0) > 0 ? "Detect 推理中"
+      : Number(j.context_waiting || 0) > 0 ? "等待 Context"
+      : Number(j.detect_queued || 0) > 0 ? "等待 Detect"
+      : failed > 0 ? "有失败任务" : "已完成";
+    return {
+      job: `clip:${j.project}`, displayName: `${j.project} · Clip 标签重判`,
+      module: "CLIP", source: `Clip 自动判定 · ${stage}`, country: "",
+      state: running > 0 ? "running" : waiting > 0 ? "queued" : failed > 0 ? "failed" : "done",
+      frames: Number(j.total || 0), n: Number(j.total || 0), done: Number(j.context_done || 0), created: 0,
+      params: { project: j.project, progress: j },
+    };
+  }),
+]);
 const ui = useUiStore();
 
 const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
@@ -72,7 +97,7 @@ function isFailed(t: TaskRow): boolean {
 
 const availableCountries = computed(() => {
   const s = new Set<string>();
-  for (const t of store.tasks) {
+  for (const t of allTasks.value) {
     if (t.country) s.add(t.country);
   }
   return Array.from(s).sort();
@@ -90,7 +115,7 @@ const tabCounts = computed(() => {
     failed: 0,
     archived: 0,
   };
-  for (const t of store.tasks) {
+  for (const t of allTasks.value) {
     if (t.archived) {
       c.archived++;
       continue;
@@ -117,7 +142,7 @@ const filtered = computed(() => {
       ? nowSec - 7 * 86400
       : 0;
 
-  return store.tasks.filter((t) => {
+  return allTasks.value.filter((t) => {
     if (activeTab.value === "archived") {
       if (!t.archived) return false;
     } else if (t.archived) {
@@ -188,6 +213,7 @@ function rowProgressPct(t: TaskRow): number {
 }
 
 function rowProgressLabel(t: TaskRow): string {
+  if (t.module === "CLIP") return `${t.done || 0}/${t.frames || 0} 已完成`;
   if (t.state === "done") return "100.00%";
   if (t.frames > 0) {
     const pct = Math.min(100, Math.max(0, (t.done / t.frames) * 100));
@@ -267,6 +293,11 @@ function pct(v?: number | null): string {
 }
 
 function openTaskDetail(t: TaskRow) {
+  if (t.module === "CLIP") {
+    const p = (t as any).params || {};
+    router.push({ path: "/warehouse", query: { tab: "clips", project: p.project } });
+    return;
+  }
   selectedJob.value = t.job;
   editingName.value = t.customName || t.displayName;
   openMenuJob.value = "";
@@ -391,10 +422,6 @@ onUnmounted(() => {
         :title="j.error" :to="{path:'/warehouse',query:{tab:'clips',intake:'1'}}">
         {{j.project}} · 入库{{j.state==='running'?'处理中':j.state==='failed'?'失败':'排队中'}}
       </router-link>
-      <router-link v-for="j in store.clipJobs" :key="j.project+j.state" class="btn secondary"
-        :to="{path:'/warehouse',query:{tab:'clips',project:j.project,job:j.state}}">
-        {{j.project}} · Clip {{j.state==='running'?'判定中':j.state==='failed'?'判定失败':'待判定'}} {{j.n}}
-      </router-link>
       <div class="head-actions">
         <button
           v-if="pickedDeleteIds.length"
@@ -437,6 +464,43 @@ onUnmounted(() => {
       </div>
       <button type="button" class="link-btn" @click="ui.queueDrawerOpen = true">查看完整队列 →</button>
     </div>
+
+    <!-- Clip 自动判定任务：与生产任务统一的列表样式 -->
+    <section v-if="false" class="panel" style="margin-bottom: 14px">
+      <div class="panel-head-row">
+        <h2 style="margin: 0">Clip 判定任务</h2>
+        <span class="muted" style="font-size: 12px">
+          {{ store.clipJobs.length }} 个项目队列 · 共 {{ store.clipJobs.reduce((s, j) => s + Number(j.n || 0), 0) }} 段
+        </span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>项目</th><th>任务类型</th><th>阶段</th><th>状态</th><th>数量</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="j in store.clipJobs" :key="j.project + j.state">
+              <td><strong class="mono">{{ j.project }}</strong></td>
+              <td>Clip 标签重判</td>
+              <td>Detect / Context</td>
+              <td>
+                <span class="status-pill" :class="j.state === 'running' ? 'running' : j.state === 'failed' ? 'failed' : 'queued'">
+                  <i class="status-dot" />{{ j.state === 'running' ? '判定中' : j.state === 'failed' ? '判定失败' : '待判定' }}
+                </span>
+              </td>
+              <td class="mono">{{ Number(j.n || 0).toLocaleString() }} 段</td>
+              <td>
+                <router-link class="btn sm secondary" :to="{ path: '/warehouse', query: { tab: 'clips', project: j.project, job: j.state } }">
+                  查看队列
+                </router-link>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <!-- 生产概览指标卡（点击快捷筛选） -->
     <div class="stat-row">

@@ -1,6 +1,7 @@
 """Atomic Clip refresh. Stage detections separately until both passes succeed."""
 import json
 import time
+import traceback
 import zlib
 
 import clip_evidence as evidence
@@ -75,6 +76,7 @@ def publish(uid,src,payload,context,completed_revision=None):
     stored=json.loads(zlib.decompress(payload))
     detection,summary=stored["detection"],stored["summary"]
     frames=detection["frames"]
+    static_marker=summary.get("static_obstacle_observations")
     evidence.refine_event_proof(summary)
     if summary.get("sign_policy")!=evidence.SIGN_POLICY:
         labels,proof=evidence.sign_evidence(frames)
@@ -130,8 +132,16 @@ def publish(uid,src,payload,context,completed_revision=None):
             if dim in manual:
                 verified[dim]=manual[dim]["values"]
                 candidates.clear()
-            pending_tags[dim]=sorted(candidates-set(verified[dim]))
-            tags[dim]=sorted(set(verified[dim])|candidates)
+            pending_tags[dim]=sorted((candidates|set(old.get(dim,[])))-set(verified[dim]))
+            tags[dim]=sorted(set(verified[dim])|candidates|set(old.get(dim,[])))
+        if static_marker is not None:
+            # Keep static obstacles in the same context verified/proof standard as every other dim.
+            context.setdefault("verified",{})["static_obstacles"]=list(verified.get("static_obstacles",[]))
+            context.setdefault("proof",{})["static_obstacles"]=dict(
+                method="YOLO-World v2-l open-vocabulary on 8 representative frames (merged in detect)",
+                model=static_marker.get("model"),labels=list(static_marker.get("labels") or []),
+                observations=list(static_marker.get("observations") or []))
+            context["static_obstacle_observations"]=static_marker
         context["refresh_policy"]=VERSION
         context["quality"]=evidence.quality(old,verified,summary,context)
         now=time.time()
@@ -157,4 +167,12 @@ def publish(uid,src,payload,context,completed_revision=None):
         c.execute("UPDATE queue SET state='done',error='' WHERE id=?",(uid,))
         if hasattr(flow,"refresh_quality"):
             flow.refresh_quality(c,uid)
+    if static_marker is not None:
+        try:
+            import clip_static_obstacle_worker as static_obstacles
+            static_obstacles.mark_pipeline_done(uid,src,now,revision,static_marker.get("observations") or [],
+                                                raw_count=static_marker.get("raw_count",0),
+                                                yolo_seconds=static_marker.get("yolo_seconds",0.0))
+        except Exception:
+            traceback.print_exc()
     return verified

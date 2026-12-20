@@ -11,10 +11,24 @@ from pathlib import Path
 import clip_flow as flow
 import clip_evidence as evidence
 import clip_refresh as refresh
+import clip_static_obstacle_worker as static_obstacles
+
+_detector = None
+_verifier = None
 
 
 def detect(rows):
-    detector=evidence.Detector(batch=24)
+    global _detector
+    detector=_detector
+    if detector is None:
+        detector=evidence.Detector(batch=24)
+        _detector=detector
+    static_model=None
+    static_names=None
+    try:
+        static_model,static_names=static_obstacles.load_static_model()
+    except Exception:
+        traceback.print_exc()
     road=None
 
     def run(paths):
@@ -39,6 +53,12 @@ def detect(rows):
         if any(x["label"] in ("行人","两轮车") for x in summary["motion_candidates"]):
             if road is None:road=evidence.RoadVerifier()
             summary=evidence.summarize(result,proposed,road)
+        if static_model is not None:
+            try:
+                observations,raw_count,yolo_seconds=static_obstacles.predict_clip(static_model,static_names,result["frames"])
+                summary=static_obstacles.merge_into_summary(summary,observations,raw_count=raw_count,yolo_seconds=yolo_seconds)
+            except Exception:
+                traceback.print_exc()
         if not refresh.stage(row["id"],row["src_hash"],result,summary):
             flow.write_evidence(row["id"],row["src_hash"],result,summary)
         print(row["id"],summary["confirmed"],flush=True)
@@ -81,12 +101,13 @@ def detect(rows):
             size+=len(paths)
         if group:process(group)
     finally:
-        detector.close()
+        pass
 
 
 def context(rows):
     from concurrent.futures import ThreadPoolExecutor
-    verifier=None
+    global _verifier
+    verifier=_verifier
     road=None
     geometry_workers=ThreadPoolExecutor(max_workers=12)
 
@@ -95,6 +116,7 @@ def context(rows):
         if verifier is None:
             verifier=evidence.ContextVerifier()
             verifier.segmenter=road
+            globals()["_verifier"]=verifier
         return verifier
 
     def publish(entry,result_data):
@@ -189,6 +211,8 @@ def fail(uid, column, source_hash):
 
 
 def main(role):
+    if flow.evidence_paused():
+        return
     column = "state" if role == "detect" else "context_state"
     pending = "queued" if role == "detect" else "waiting"
     with open(flow.ROOT / (role + ".lock"), "a") as own:
@@ -197,9 +221,11 @@ def main(role):
         except BlockingIOError:
             return
         with open("/data/render_hybrid/.objtask.lock", "a") as gpu:
-            try:
-                fcntl.flock(gpu, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+            # Wait for the shared GPU lock instead of returning immediately. With both
+            # supervisors polling, a non-blocking context worker could otherwise be
+            # starved by detect and never publish its merged static obstacles.
+            fcntl.flock(gpu, fcntl.LOCK_EX)
+            if flow.evidence_paused():
                 return
             flow.init()
             with flow.db() as c:
