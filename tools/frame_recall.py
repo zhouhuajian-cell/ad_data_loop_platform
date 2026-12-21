@@ -66,6 +66,58 @@ def windows(w,h):
     return [(0,0,w,h)]+[(x,y,x+w//2,y+h//2) for y in (h//4,h//2) for x in (0,w//4,w//2)]
 
 
+def verify_context(m,images,hits,retry):
+    import numpy as np
+    pending=[]
+    for (i,k),hit in retry.items():
+        if any(h["label"]==hit["label"] for h in hits[i]):continue
+        x,y,u,v=hit["box"]
+        pad=.8*max(u-x,v-y)
+        w,h=images[i].size
+        box=(max(0,x-pad),max(0,y-pad),min(w,u+pad),min(h,v+pad))
+        pending.append((i,k,hit,box))
+    for start in range(0,len(pending),12):
+        batch=pending[start:start+12]
+        visual=m.features([images[i].crop(box) for i,_,_,box in batch])
+        raw=(visual@m.text.T).cpu().numpy()
+        concepts=(visual@m.concepts.T).cpu().numpy()
+        for j,(i,k,hit,_) in enumerate(batch):
+            a,b=evidence(raw[j:j+1],concepts[j:j+1],k)
+            if a[0]>=.01 and b[0]>=.018:
+                hits[i].append(dict(hit,priority=False,expanded=True,scale="context",
+                                    verification_margin=round(float(min(a[0],b[0])),5)))
+
+
+def supported_region(primary, secondary, k):
+    """Same acceptance rule at both scales. Never promote an ambiguous crop."""
+    import numpy as np
+    a,b=evidence(primary,secondary,k)
+    valid=(a>=.015)&(b>=.018)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
+    if not valid.any():return None
+    j=int(np.argmax(np.where(valid,a+b,-np.inf)))
+    return j,round(float(min(primary[j,k],secondary[j,k])),5),round(float(min(a[j],b[j])),5)
+
+
+def road_windows(w,h):
+    # Smaller overlapping views across the driving corridor and both curbs.
+    return [(round(w*x/10),round(.43*h),round(w*(x+3)/10),round(.785*h))
+            for x in (0,2,4,6,7)]
+
+
+def refine_classes(primary, names, missing):
+    import numpy as np
+    # Reserve extra crops for repeated support at the same primary margin
+    # used by supported_region. A single weak winner does not justify a pass.
+    return [k for k,name in enumerate(names) if name in missing and
+            np.count_nonzero(primary[:,k]-np.delete(primary,k,axis=1).max(axis=1)>=.015)>=2]
+
+
+def append_region(row,regions,label,result,scale):
+    j,score,margin=result
+    row.append(dict(label=label,score=score,box=regions[j],region=True,expanded=True,
+                    priority=False,verification_margin=margin,scale=scale))
+
+
 def supplement(m,images,hits):
     import numpy as np
     # Encode two sets of seven regions per pass, with a small bounded batch.
@@ -76,24 +128,38 @@ def supplement(m,images,hits):
             missing=set(m.cfg["labels"])-{h["label"] for h in row}
             if not missing:continue
             regions=windows(*im.size)
-            work.append((len(crops),regions,row,missing))
+            work.append((len(crops),regions,row,missing,im))
             crops.extend(im.crop(box) for box in regions)
         if not work:continue
         features=m.features(crops)
         raw=(features@m.text.T).cpu().numpy()
         concepts=(features@m.concepts.T).cpu().numpy()
-        for offset,regions,row,missing in work:
+        fine=[]
+        retry=[]
+        for offset,regions,row,missing,im in work:
             primary=raw[offset:offset+len(regions)]
             secondary=concepts[offset:offset+len(regions)]
             for k,label in enumerate(m.names):
                 if label not in missing:continue
-                a,b=evidence(primary,secondary,k)
-                valid=(a>=.015)&(b>=.018)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
-                if not valid.any():continue
-                j=int(np.argmax(np.where(valid,a+b,-np.inf)))
-                row.append(dict(label=label,score=round(float(min(primary[j,k],secondary[j,k])),5),
-                                box=regions[j],region=True,expanded=True,priority=False,
-                                verification_margin=round(float(min(a[j],b[j])),5)))
+                result=supported_region(primary,secondary,k)
+                if result:
+                    append_region(row,regions,label,result,"wide")
+                    missing.remove(label)
+            # One shared pass for unresolved small targets, independent of label count.
+            keys=refine_classes(primary,m.names,missing)
+            if keys:
+                boxes=road_windows(*im.size)
+                retry.append((len(fine),boxes,keys,row))
+                fine.extend(im.crop(box) for box in boxes)
+        if fine:
+            features=m.features(fine)
+            local=(features@m.text.T).cpu().numpy()
+            context=(features@m.concepts.T).cpu().numpy()
+            for offset,boxes,keys,row in retry:
+                part=slice(offset,offset+len(boxes))
+                for k in keys:
+                    result=supported_region(local[part],context[part],k)
+                    if result:append_region(row,boxes,m.names[k],result,"road")
 
 
 def condition_bank(m,description):

@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.7"
+POLICY="frame-screen-1.8"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -362,14 +362,28 @@ class Matcher:
                 gray=np.asarray(im.crop((x,y,u,v)).convert("L"))
                 if np.std(gray)<14 or cv2.Laplacian(gray,cv2.CV_64F).var()<18:continue
                 crops.append((crop,i,int(k),dict(label=label,score=round(conf,4),box=[round(n) for n in (x,y,u,v)])))
+        retry={}
         for start in range(0,len(crops),12):
             batch=crops[start:start+12]
-            scores=(self.features([row[0] for row in batch])@self.text.T).cpu().numpy()
-            for (_,i,k,hit),row in zip(batch,scores):
+            visual=self.features([row[0] for row in batch])
+            scores=(visual@self.text.T).cpu().numpy()
+            concepts=(visual@self.concepts.T).cpu().numpy() if self.expand else None
+            for j,((_,i,k,hit),row) in enumerate(zip(batch,scores)):
+                if concepts is not None and hit["label"]=="路桩":
+                    # Striped work-zone drums often win the generic bollard prompt.
+                    rival=max(concepts[j,self.names.index(name)] for name in ("锥桶","防撞桶"))
+                    if rival-concepts[j,k]>=.018:continue
                 margin=float(row[k]-np.max(np.delete(row,k)))
-                if margin>=.005:hits[i].append(dict(hit,verification_margin=round(margin,5)))
+                if margin>=.005:
+                    hits[i].append(dict(hit,verification_margin=round(margin,5)))
+                elif self.expand:
+                    # Preserve detector, size and quality gates. Verify one best
+                    # missed box per category with surrounding ground and neighbors.
+                    if (i,k) not in retry or retry[i,k]["score"]<hit["score"]:
+                        retry[i,k]=hit
         if self.expand:
-            from frame_recall import supplement
+            from frame_recall import supplement,verify_context
+            verify_context(self,images,hits,retry)
             supplement(self,images,hits)
         return hits
 
