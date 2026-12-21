@@ -3,12 +3,12 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.8.2",
-    "tsr": "1.11.0",
-    "obj": "1.14.0",
-    "gnd": "1.2.0",
+    "platform": "2.9.0",
+    "tsr": "1.12.0",
+    "obj": "1.14.1",
+    "gnd": "1.2.1",
     "perception": "2026.12.21-v4.4",
-    "production_perception": "1.0.1"
+    "production_perception": "1.1.0"
   },
   "changes": [
     {
@@ -1369,6 +1369,36 @@
       "version": "2.8.2",
       "summary": "Show quota shortfall, validate integer production quotas, retain sensor frame timestamp and preview dimensions",
       "release_bundle": "releases/platform-v2.8.2"
+    },
+    {
+      "date": "2026-12-21",
+      "component": "platform",
+      "version": "2.9.0",
+      "summary": "逐帧验收与交付质量报告"
+    },
+    {
+      "date": "2026-12-21",
+      "component": "production_perception",
+      "version": "1.1.0",
+      "summary": "感知框校验与畸变边缘保护"
+    },
+    {
+      "date": "2026-12-21",
+      "component": "tsr",
+      "version": "1.12.0",
+      "summary": "目标感知去重及候选框检查"
+    },
+    {
+      "date": "2026-12-21",
+      "component": "obj",
+      "version": "1.14.1",
+      "summary": "畸变校正后的真实目标边界保护"
+    },
+    {
+      "date": "2026-12-21",
+      "component": "gnd",
+      "version": "1.2.1",
+      "summary": "合成后恢复受保护区域及掩码校验"
     }
   ]
 }

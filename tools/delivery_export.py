@@ -2,6 +2,7 @@
 import argparse,copy,glob,hashlib,json,math,os,re,shutil,tempfile,time
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from PIL import Image
 import cv2
 import numpy as np
 
@@ -39,6 +40,15 @@ def export_obj_frame(job,ann_path,packet):
   xml,count=export_annotation(ann_path,temp,image_space='original')
   for suffix in ['.xml','_ctrl.txt','_export.json']:copy_file(os.path.join(temp,stem+suffix),os.path.join(label_sim,stem+suffix))
   jpg=os.path.join(camera_sim,stem+'.jpg');copy_file(os.path.join(temp,stem+'.jpg'),jpg)
+  with Image.open(jpg) as im:
+   im.load()
+   with Image.open(os.path.join(source,camera,stem+'.jpg')) as original:
+    if im.size != original.size or im.size != (ann.get('width',original.width),ann.get('height',original.height)):
+     raise ValueError('OBJ 尺寸与源图或标注不一致')
+    width,height=original.size
+  for item in ann.get('objects',[]):
+   if item.get('source')=='synthetic' and item.get('bbox2d_sim') is not None:
+    assert_bbox(item['bbox2d_sim'],width,height)
   has_et=frame_et(os.path.join(source,camera,stem+'.jpg'),jpg)
  # Byte-preserved original data beside _sim directories.
  copy_file(os.path.join(source,camera,stem+'.jpg'),os.path.join(packet,camera,stem+'.jpg'))
@@ -169,7 +179,10 @@ def export_tsr_frame(job,ann_path,out):
  if not image or os.path.basename(image)!=image or not source:raise ValueError('TSR 缺少同帧来源/输出图像')
  sim=os.path.join(job,image);img=cv2.imread(sim)
  if img is None:raise ValueError('TSR 仿真图不存在')
+ with Image.open(sim) as decoded:decoded.load()
  h,w=img.shape[:2]
+ if not ann.get('objects'):raise ValueError('TSR 缺少目标')
+ for target in ann['objects']:assert_bbox(target.get('bbox'),w,h)
  if (w,h)!=(ann.get('width'),ann.get('height')):raise ValueError('TSR 图像/标注尺寸不一致')
  task_path=os.path.join(job,'task.json');country=read_json(task_path).get('country') if os.path.isfile(task_path) else ann.get('country')
  stem=os.path.splitext(os.path.basename(source))[0];original_xml=ann.get('source_xml') or os.path.splitext(source)[0]+'.xml'
@@ -230,7 +243,11 @@ def export_gnd_frame(job,ann_path,out,ctx):
  else:
   _,_,labels=paint(np.zeros_like(sim),ctx['K'],ctx['Tcb'],np.asarray(ctx['poses'][i]),ctx['tex'],ctx['meta'],ctx['pp'],ctx['path'],ctx['smax'],return_semantics=True)
  visible=mask>0
- if visible.any():
+ if ann.get("synthetic_pixels",int(visible.sum())) != int(visible.sum()):
+  raise ValueError("GND 可见像素数与标注不符")
+ if semantic_path and not np.array_equal(visible,labels>0):
+  raise ValueError("GND 可见掩码与语义掩码不一致")
+ if visible.any() and not semantic_path:
   if not labels.any():raise ValueError('GND 渲染标签重建失败')
   dist,indices=distance_transform_edt(labels==0,return_indices=True)
   if np.any(visible & (dist>4.)):raise ValueError('GND 标签投影与原可见掩码不匹配，素材或管线可能已变化')
@@ -277,10 +294,13 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
  if mode=="formal":
   if module!="tsr" or limit:raise ValueError("当前模块或抽样任务尚不具备正式交付资格")
   summary=read_json(os.path.join(job_dir,"summary.json"))
-  if summary.get("training_eligible") is not True or float(summary.get("auto_qc_rate") or 0)<.9 or int(summary.get("quota_gap") or 0):
+  rate=float(summary.get("auto_qc_rate") or 0)
+  if not .9<=rate<=1:raise ValueError("自动质检率无效或不足")
+  if summary.get("training_eligible") is not True or int(summary.get("quota_gap") or 0):
    raise ValueError("正式交付要求训练资格、质量门槛及配额均已满足")
   formal_files=sorted(glob.glob(os.path.join(job_dir,"annotations","*.json")))
   if not formal_files:raise ValueError("正式交付无标注")
+  if int(summary.get('frames',summary.get('ok',0)))!=len(formal_files):raise ValueError('正式交付帧数与任务汇总不一致')
   for file in formal_files:
    row=read_json(file)
    if row.get("training_eligible") is not True or row.get("quality",{}).get("passed") is not True or row.get("tsr_prelabel") is not None or row.get("fi_prelabel") is not None:
@@ -333,6 +353,24 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
     if module=='obj':r=export_obj_frame(job_dir,ap,packet)
     elif module=='tsr':r=export_tsr_frame(job_dir,ap,stage)
     else:r=export_gnd_frame(job_dir,ap,stage,ctx)
+    ann=read_json(ap)
+    flags=[]
+    if module=='obj':
+     tracks=set()
+     for item in ann.get('objects',[]):
+      if item.get('source')!='synthetic':continue
+      tid=item.get('track_id')
+      if tid and tid in tracks:raise ValueError('OBJ 重复轨迹 ID')
+      if tid:tracks.add(tid)
+      if item.get('footprint_warning'):flags.append('footprint_warning')
+     occ=ann.get('occlusion') or {}
+     if occ.get('occlusion_verified') is not True:flags.append('occlusion_unverified')
+     if occ.get('perception_unresolved_pixels',0):flags.append('unresolved_overlap')
+    elif module=='gnd':
+     if not r['synthetic_pixels']:flags.append('empty_marking')
+    elif (ann.get('quality') or {}).get('passed') is not True:flags.append('visual_qc_unconfirmed')
+    if r.get('labels_complete') is not True:flags.append('labels_incomplete')
+    r['review_reasons']=sorted(set(flags))
     if r['frame'] in seen:raise ValueError('重复时间戳输出，拒绝覆盖同名帧')
     seen.add(r['frame']);records.append(r)
    except Exception as exc:errors.append({'frame':os.path.basename(ap),'error':str(exc)})
@@ -399,6 +437,12 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
    # Preserve the original optional context without modifying source content.
    video=os.path.join(source,'sensor_video_result')
    if os.path.isdir(video):shutil.copytree(video,os.path.join(packet,'sensor_video_result'))
+  from collections import Counter
+  counts=Counter(flag for row in records for flag in row['review_reasons'])
+  report['quality']={'schema':1,'structural_pass':True,'review_frames':sum(bool(row['review_reasons']) for row in records),
+                     'reasons':dict(counts),'training_eligible':eligible,'mode':mode,'module':module,
+                     'frames':len(records),'scope':'exported_frames_only','job':job}
+  save_json(os.path.join(stage,'quality_report.json'),report['quality'])
   from task_provenance import hash_file
   files_index=[]
   for payload in sorted(Path(stage).rglob('*')):
@@ -413,7 +457,7 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
    target=os.path.join(base,job)
    if os.path.exists(target):target+='_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns()%1000000)
    os.replace(stage,target)
-  return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':eligible,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
+  return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'quality':report['quality'],'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':eligible,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
  except BaseException:
   if os.path.isdir(stage):
    try:shutil.rmtree(stage)

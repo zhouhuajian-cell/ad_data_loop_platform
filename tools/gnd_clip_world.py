@@ -316,6 +316,10 @@ def main():
         if inpainter:
             clean[hood]=und[hood]
         sim,a=composite(clean,rgb,a,road,opacity=pp.get('opacity',.82),reflectivity=pp.get('reflectivity',1.95),optical_blur=pp.get('optical_blur',1.2),occlusion=bool(pp.get('occlusion',True)),hood=hood)
+        # Blurred alpha and the inpainting pass must not bleed onto real objects.
+        keep = hood.astype(bool) | visual_protection
+        sim[keep] = und[keep]
+        a[keep] = 0
         stem=Path(im).stem; mask=(a>0.05).astype(np.uint8)*255
         if not cv2.imwrite(os.path.join(out,stem+'_gnd.jpg'),sim):raise RuntimeError('failed writing output')
         from scipy.ndimage import distance_transform_edt
@@ -328,7 +332,7 @@ def main():
         os.makedirs(os.path.join(out,'semantic_masks'),exist_ok=True)
         if not cv2.imwrite(os.path.join(out,'semantic_masks',stem+'.png'),semantic):raise IOError('semantic label write failed')
         os.makedirs(os.path.join(out,'synthetic_masks'),exist_ok=True)
-        cv2.imwrite(os.path.join(out,'synthetic_masks',stem+'.png'),mask)
+        if not cv2.imwrite(os.path.join(out,'synthetic_masks',stem+'.png'),mask):raise IOError('synthetic mask write failed')
         if inpainter:
             os.makedirs(os.path.join(out,'erase_masks'),exist_ok=True)
             cv2.imwrite(os.path.join(out,'erase_masks',stem+'.png'),erase)

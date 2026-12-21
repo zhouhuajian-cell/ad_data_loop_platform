@@ -15,7 +15,7 @@ import zlib
 
 from perception_pipeline import RELEASE, OBJECT_MODEL, SIGN_MODEL, release_record
 
-INTEGRATION_RELEASE = "1.0.1"
+INTEGRATION_RELEASE = "1.1.0"
 
 
 def source_release():
@@ -412,6 +412,12 @@ def frame_evidence_lookup(out):
 
 def sign_candidates(detections, item, width, height, min_side=16):
     """Keep the TSR geometry gate, but exclude positively identified signal heads."""
+    import math
+    def valid(box, w, h):
+        return (isinstance(box, (tuple,list)) and len(box)==4
+                and all(isinstance(v,(int,float)) and math.isfinite(v) for v in box)
+                and 0 <= box[0] < box[2] <= w and 0 <= box[1] < box[3] <= h)
+    detections = [d for d in detections if valid(list(d["bbox"]), width, height)]
     if not item:
         return detections
     from clip_evidence import overlap
@@ -423,6 +429,8 @@ def sign_candidates(detections, item, width, height, min_side=16):
     labels = {"限速":"speed_limit", "禁令标志":"prohibition", "警告标志":"warning", "指示标志":"mandatory", "指路标志":"guide"}
     for sign in item.get("sign_tracks", []):
         if sign.get("label") not in labels or sign.get("score",0)<.55:
+            continue
+        if not valid(sign.get("box"), 1, 1) or not math.isfinite(sign["score"]):
             continue
         x1,y1,x2,y2 = sign["box"]
         box = [x1*width,y1*height,x2*width,y2*height]
@@ -449,11 +457,20 @@ def protected_regions(item, image_shape, K=None, D=None):
         supported = det.get("track_support",0)>=3 and det.get("score",0)>=.45
         if det.get("label") not in labels or (det.get("score", 0) < .8 and not supported):
             continue
-        x1, y1, x2, y2 = det["box"]
+        box = np.asarray(det.get("box"), dtype=float)
+        if box.shape != (4,) or not np.isfinite(box).all() or not np.isfinite(det.get("score",0)):
+            continue
+        x1, y1, x2, y2 = np.clip(box, 0, 1)
+        if x2 <= x1 or y2 <= y1 or det.get("visual_rejection"):
+            continue
         corners = np.array([[x1*width, y1*height], [x2*width, y1*height], [x2*width, y2*height], [x1*width, y2*height]], dtype=np.float32)
         if K is not None and D is not None and len(D):
+            # Sample curved edges as well as corners under radial distortion.
+            edge = np.roll(corners, -1, axis=0) - corners
+            corners = np.concatenate([corners + t*edge for t in (0., .25, .5, .75)])
             corners = cv2.undistortPoints(corners.reshape(-1, 1, 2), K, D, P=K).reshape(-1, 2)
-        cv2.fillConvexPoly(result, np.rint(corners).astype(np.int32), 1)
+        if np.isfinite(corners).all():
+            cv2.fillConvexPoly(result, cv2.convexHull(np.rint(corners).astype(np.int32)), 1)
     return result.astype(bool)
 
 

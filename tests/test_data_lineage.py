@@ -137,7 +137,18 @@ class DataLineageTests(unittest.TestCase):
             ann = job / "annotations" / "frame.json"
             ann.write_text(json.dumps({"image": "frame.jpg", "width": 10, "height": 10,
                                        "objects": [{"bbox": [1, 1, 5, 5]}]}), encoding="utf-8")
+            self.assertFalse(delivery_precheck("FI_TEST", tmp)[1]["pass"])
+            from PIL import Image
+            Image.new("RGB",(10,10)).save(job / "frame.jpg")
             self.assertTrue(delivery_precheck("FI_TEST", tmp)[1]["pass"])
+            row = json.loads(ann.read_text())
+            for box in ([0,0,float("nan"),5], [2,1,11,7], [1,1,1,3]):
+                row["objects"] = [{"bbox": box}]
+                ann.write_text(json.dumps(row),encoding="utf8")
+                self.assertFalse(delivery_precheck("FI_TEST", tmp)[1]["pass"])
+            row["objects"] = [{"bbox":[1,1,4,4],"id":0}]*2
+            ann.write_text(json.dumps(row),encoding="utf8")
+            self.assertFalse(delivery_precheck("FI_TEST", tmp)[1]["pass"])
             ann.write_text(json.dumps({"width": 10, "height": 10, "objects": []}), encoding="utf-8")
             self.assertFalse(delivery_precheck("FI_TEST", tmp)[1]["pass"])
             self.assertEqual(delivery_precheck("../invalid", tmp)[0], 400)

@@ -31,6 +31,7 @@ def delivery_precheck(job, tsr_out_dir):
     add("标注文件", "PASS" if anns else "FAIL", "annotations: %d" % len(anns))
     missing_img = bad_img = bad_bbox = dup_ids = bad_json = 0
     total_targets = 0
+    images = set()
     stems = set()
     for fn in anns:
         fp = os.path.join(ad, fn)
@@ -40,14 +41,22 @@ def delivery_precheck(job, tsr_out_dir):
         except Exception:
             bad_json += 1
             continue
+        if not isinstance(a, dict) or not isinstance(a.get("objects"), list) or not a["objects"] or not all(isinstance(o,dict) for o in a["objects"]):
+            bad_json += 1
+            continue
         stem = fn[:-5]
         if stem in stems:
             dup_ids += 1
         stems.add(stem)
-        w = float(a.get("width") or 0)
-        h = float(a.get("height") or 0)
+        try:
+            w,h = float(a["width"]),float(a["height"])
+            if not (w.is_integer() and h.is_integer() and min(w,h)>0):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, OverflowError):
+            bad_img += 1
+            continue
         imgs = []
-        if a.get("image"):
+        if isinstance(a.get("image"),str) and a["image"]:
             imgs.append(a["image"])
         else:
             missing_img += 1
@@ -56,21 +65,30 @@ def delivery_precheck(job, tsr_out_dir):
             if os.path.commonpath([os.path.realpath(dp), os.path.realpath(ip)]) != os.path.realpath(dp):
                 missing_img += 1
                 continue
+            if os.path.realpath(ip) in images:
+                dup_ids += 1
+            images.add(os.path.realpath(ip))
             if not os.path.isfile(ip) or os.path.getsize(ip) < 512:
                 missing_img += 1
                 continue
             try:
-                with open(ip, "rb") as f:
-                    head = f.read(8)
-                if not (head.startswith(b"\xff\xd8") or head.startswith(b"\x89PNG")):
-                    bad_img += 1
-            except OSError:
-                missing_img += 1
+                from PIL import Image
+                with Image.open(ip) as decoded:
+                    if decoded.format not in ("JPEG","PNG") or decoded.size != (w,h):
+                        raise ValueError
+                    decoded.load()
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                bad_img += 1
         seen = set()
         for o in (a.get("objects") or []):
             total_targets += 1
-            oid = o.get("id") or o.get("instance_id")
-            if oid:
+            oid = o.get("id")
+            if oid is None:
+                oid = o.get("instance_id")
+            if oid is not None:
+                if not isinstance(oid, (str,int)):
+                    dup_ids += 1
+                    continue
                 if oid in seen:
                     dup_ids += 1
                 seen.add(oid)
@@ -83,14 +101,14 @@ def delivery_precheck(job, tsr_out_dir):
             except Exception:
                 bad_bbox += 1
                 continue
-            if x2 <= x1 or y2 <= y1 or (w and (x1 < -1 or y1 < -1 or x2 > w + 1 or y2 > h + 1)):
+            if not (0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h):
                 bad_bbox += 1
     add("标注 JSON 可读", "PASS" if not bad_json else "FAIL",
         "bad_json: %d / %d" % (bad_json, len(anns)))
     add("图片存在", "PASS" if not missing_img else "FAIL",
         "missing/small: %d" % missing_img)
-    add("图片头可识别", "PASS" if not bad_img else "FAIL",
-        "bad_header: %d" % bad_img)
+    add("图片完整解码与尺寸一致", "PASS" if not bad_img else "FAIL",
+        "bad_image: %d" % bad_img)
     add("标注越界/非法框", "PASS" if not bad_bbox else "FAIL",
         "bad_bbox: %d / targets: %d" % (bad_bbox, total_targets))
     add("对象 ID 重复", "PASS" if not dup_ids else "FAIL",
@@ -123,8 +141,12 @@ def delivery_precheck(job, tsr_out_dir):
             except Exception:
                 pass
     if sm:
-        add("summary 帧数一致", "PASS" if int(sm.get("frames") or len(anns)) == len(anns) else "WARN",
-            "summary frames=%s annotations=%d" % (sm.get("frames"), len(anns)))
+        expected = sm.get("frames", sm.get("ok"))
+        if type(expected) is int:
+            add("summary 帧数一致", "PASS" if expected == len(anns) else "FAIL",
+                "summary frames=%s annotations=%d" % (expected, len(anns)))
+        if sm.get("training_eligible") is not True:
+            add("训练资格", "WARN", "未获得训练资格，仅供预览或复核")
     passed = all(c["status"] != "FAIL" for c in checks)
     return 200, {"ok": True, "job": job, "pass": passed,
             "checks": checks}

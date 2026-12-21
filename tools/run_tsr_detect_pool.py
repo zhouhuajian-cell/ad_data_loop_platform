@@ -238,6 +238,17 @@ def _iter_raw_dir_candidates(raw_dir, stride):
             }
 
 
+def target_signature(item, boxes):
+    """Do not suppress a new class, location or scale on a similar background."""
+    w, h = item["width"], item["height"]
+    targets = []
+    for det in boxes:
+        x,y,r,b = det["box"]
+        targets.append((det["label"], det.get("observed"), round(6*(x+r)/w),
+                        round(6*(y+b)/h), round(32*(r-x)/w), round(32*(b-y)/h)))
+    return item["time_tag"], tuple(sorted(targets))
+
+
 def run_streaming_pipeline(mp, data, conf, batch_size):
     try:
         os.nice(5)
@@ -327,6 +338,32 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     stop_event = threading.Event()
     errors = []
     recent_hashes = []
+    recent_targets = []
+    crop_classifier = None
+
+    def verify_recovery(it, boxes):
+        # Only spend secondary inference on frames previously rejected by dHash.
+        nonlocal crop_classifier
+        import source_frames
+        if crop_classifier is None:
+            from clip_ru_crop_semantics import Classifier
+            crop_classifier = Classifier()
+        img = source_frames.bgr(it["path"])
+        crops = []
+        for det in boxes:
+            x,y,r,b = map(int,det["box"])
+            pad = max(4, int(.24*max(r-x,b-y)))
+            crops.append(Image.fromarray(cv2.cvtColor(
+                img[max(0,y-pad):b+pad,max(0,x-pad):r+pad],cv2.COLOR_BGR2RGB)))
+        accepted = []
+        signs = {"speed_limit":"限速","prohibition":"禁令标志","mandatory":"指示标志",
+                 "warning":"警告标志","guide":"指路标志","crosswalk":"人行横道类"}
+        for det,votes in zip(boxes,crop_classifier.score("sign",crops)):
+            if len({v["model"] for v in votes})>=2 and all(v["label"] == signs.get(det["label"]) for v in votes):
+                accepted.append(dict(det,recovery_votes=votes))
+            else:
+                reasons["recovery_not_supported"] += 1
+        return accepted
 
     def quotas_done():
         if stop_event.is_set() or os.path.isfile(mp + ".stop"):
@@ -514,7 +551,11 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                     continue
                 dh = res["dhash"]
                 if dedup_thresh > 0 and any(_hamming(dh, kh) <= dedup_thresh for kh in recent_hashes):
-                    dedup_dropped += 1
+                    if run_yolo and require_tsr:
+                        res["_similar_scene"] = True
+                        enqueue(res)
+                    else:
+                        dedup_dropped += 1
                     continue
                 recent_hashes.append(dh)
                 del recent_hashes[:-dedup_win]
@@ -601,6 +642,19 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 boxes = list(gate.select(it, raw, assets, qp, min_side_px, reasons))
                 if not boxes:
                     stats["quality_dropped" if raw else "no_sign"] += 1
+                if boxes and dedup_thresh > 0 and require_tsr:
+                    key = target_signature(it, boxes)
+                    if it.get("_similar_scene"):
+                        if any(key == prev and _hamming(it["dhash"], dh) <= dedup_thresh
+                               for prev, dh in recent_targets):
+                            stats["repeat_target"] += 1
+                            continue
+                        boxes = verify_recovery(it, boxes)
+                        if not boxes:
+                            continue
+                        stats["recovered_frames"] += 1
+                    recent_targets.append((target_signature(it,boxes), it["dhash"]))
+                    del recent_targets[:-dedup_win]
             _accept_cached_or_ready(it, boxes)
         if len(pending_cache_rows) >= 64:
             save_cache()
@@ -665,6 +719,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     except (ValueError,OSError):
         common_dir = source_directory(kept[0]["path"])
 
+    dedup_dropped += stats["repeat_target"]
     dedup_ratio = round((dedup_dropped / float(max(1, scanned))) * 100.0, 1)
     data["frames"] = kept
     data["frame_count"] = len(kept)
@@ -682,6 +737,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     data["detect_elapsed_sec"] = round(time.time() - t0, 1)
     data["quality_dropped"] = stats["quality_dropped"]
     data["quality_summary"] = {
+        "dedup_policy": "target_layout_v1" if run_yolo else "scene_v1",
         "night_recovered": sum(any(d.get("night_recovered") for d in f.get("boxes", [])) for f in kept),
         "scanned_count": scanned,
         "dedup_dropped": dedup_dropped,
