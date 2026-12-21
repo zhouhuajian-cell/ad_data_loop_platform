@@ -6,7 +6,7 @@ import os
 
 # Audited image content, independent of potentially misleading material names.
 VERIFIED_SPEED = {("DE","08e5405f36e15ebbb898e7783c7f3f59eb4693f9032171cad39783a90ae3c610"):70}
-MISLABELED = {"2b5b7b0dfb7aeb4820da2c4d202828954246f21152f281c2e97ba2bcdb807d04"}
+MISLABELED = {"5fb32d2cefbc991f5a597f466af86fbf2f0574f444b189150b697a8f13d95413","2b5b7b0dfb7aeb4820da2c4d202828954246f21152f281c2e97ba2bcdb807d04"}
 
 def allowed_material(path):
     import hashlib

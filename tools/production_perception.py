@@ -15,7 +15,7 @@ import zlib
 
 from perception_pipeline import RELEASE, OBJECT_MODEL, SIGN_MODEL, release_record
 
-INTEGRATION_RELEASE = "1.1.0"
+INTEGRATION_RELEASE = "1.2.0"
 
 
 def source_release():
@@ -100,7 +100,7 @@ def load_indexed_evidence(lineages, paths):
             context = json.loads(zlib.decompress(row["context"]))
             origin = context.get("perception_release") or {"release":context.get("ru_focus_revision") or context.get("context_fusion_policy") or row["policy"]}
             reviewed = origin.get("release") == "ru-focus-reviewed-v1" and context.get("weak_review_policy") == "reviewed-weak-evidence-v2"
-            if origin.get("release") not in (RELEASE,"perception-2026.12.21-v4.3") and not reviewed:
+            if origin.get("release") not in (RELEASE,"perception-2026.12.21-v4.4","perception-2026.12.21-v4.3") and not reviewed:
                 continue
             storage = json.loads(zlib.decompress(row["evidence"]))
             frames = [f for f in storage["detection"]["frames"] if os.path.realpath(f["path"]) in wanted]
@@ -337,7 +337,16 @@ def cleaning_evidence(manifest):
                 confirmed=record["confirmed"], weak_tags=context.get("weak_tags", {}), no_label=context.get("no_label", {}),
                 temporal_assessed=record.get("temporal_assessed", record["summary"].get("unique_frames", 0)>=5),
                 origin_release=record.get("origin_release",context.get("perception_release")))
+    keyframes={}
+    for record in evidence:
+        paths_by_index={f["index"]:os.path.realpath(f["path"]) for f in record["frames"]}
+        for category,observations in record["summary"].get("keyframes",{}).items():
+            for observation in observations:
+                path=paths_by_index.get(observation["frame"])
+                if path:
+                    keyframes.setdefault(path,[]).append(dict(observation,category=category))
     for frame in pool["frames"]:
+        frame["representative_targets"]=keyframes.get(os.path.realpath(frame["path"]),[])
         frame["source_perception"] = references[os.path.realpath(frame["path"])]
     pool["production_perception"] = dict(file=str(output), sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
                                          frame_count=len(paths), release=RELEASE)
@@ -427,7 +436,10 @@ def sign_candidates(detections, item, width, height, min_side=16):
                                                        d["bbox"][2]/width, d["bbox"][3]/height], light) >= .5
                                           for light in lights)]
     labels = {"限速":"speed_limit", "禁令标志":"prohibition", "警告标志":"warning", "指示标志":"mandatory", "指路标志":"guide"}
-    for sign in item.get("sign_tracks", []):
+    from perception_pipeline import resolve_overlaps
+    fused=resolve_overlaps(item.get("sign_tracks", []),overlap,exclusive=True)
+    for sign in fused:
+        if sign.get("ambiguous"):continue
         if sign.get("label") not in labels or sign.get("score",0)<.55:
             continue
         if not valid(sign.get("box"), 1, 1) or not math.isfinite(sign["score"]):

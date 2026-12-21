@@ -1120,6 +1120,12 @@ def main():
 
             qstatus, quality_records = check_frame(im, delivered, objects)
 
+            import re as pattern
+            if a.pin_material and pattern.fullmatch(r"speed_limit_[0-9]+[.]png",os.path.basename(a.pin_material)):
+                from tsr_engine import confirmed_speed, compatible_speed_source
+                if (len(objects)!=len(quality_records) or not all(map(confirmed_speed,quality_records))
+                        or not compatible_speed_source(p,objects)):
+                    qstatus="failed"
             if qstatus == "failed":
                 qc_reject += 1
                 print(json.dumps({"source": p,

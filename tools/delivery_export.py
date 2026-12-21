@@ -482,7 +482,6 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview",camera=False):
     report['clip_lineage']={'source_pool_id':pool.get('pool_id'),'project':pool.get('project'),'zero_copy':bool(pool.get('zero_copy')),'frame_count':len(pool.get('frames') or [])}
    except (ValueError,KeyError,TypeError,OSError) as exc:
     raise ValueError('来源池血缘校验失败: '+str(exc)[:160]) from exc
-  save_json(os.path.join(stage,'export_manifest.json'),report)
   if errors:
    fail=os.path.join(base,job+'_export_errors_'+str(time.time_ns())+'.json');save_json(fail,report)
    try:shutil.rmtree(stage)
@@ -499,6 +498,10 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview",camera=False):
                      'frames':len(records),'scope':'exported_frames_only','job':job}
   if camera:
    verify_source_files(job_dir)
+   from delivery_readback import verify
+   audit=verify(Path(stage),Path(job_dir),report)
+   save_json(os.path.join(stage,'pixel_audit.json'),audit)
+   report['quality']['pixel_readback']=audit['policy']
    report['training_scope']=SCOPES[module]
    report['quality'].update(training_scope=SCOPES[module],sensor_fusion_eligible=False)
   save_json(os.path.join(stage,'quality_report.json'),report['quality'])

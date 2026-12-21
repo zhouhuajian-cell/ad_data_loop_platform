@@ -22,7 +22,7 @@ import sys
 import cv2
 import numpy as np
 
-sys.path.insert(0, "/opt/ue5_synth/tools")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from asset_lib import OBJ_ROOT, pick, refresh
 from obj_render_fixes import (crop_sprite_by_alpha, solidify_alpha,
                              contact_shadow)
@@ -280,6 +280,11 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     from obj_harmonize import ForegroundHarmonizer
     harmonizer = ForegroundHarmonizer() if pp.get('harmonize', True) else None
     asset_specs=asset_specs or [{'sprite':sp,'class':cls}]
+    from task_provenance import hash_file
+    for spec in asset_specs:
+        model_path=spec["sprite"].get("path")
+        if model_path and hash_file(model_path)["sha256"]=="ad36bdfd8218f386f241cef999ae70d3d7cafc304eed021fec5324be404ede53":
+            raise ValueError("asset audit rejected empty GLB")
     count=len(asset_specs)
     os.makedirs(out, exist_ok=True)
 
@@ -1145,6 +1150,21 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     print("canonical 产出 %d 帧, 轨迹模式=%s" % (n, trajectory_mode))
 
 
+def bound_frames(available, out, limit):
+    """Honor the signed input selection, preserving camera time order."""
+    manifest=os.path.join(out,"source_files.json")
+    if not os.path.isfile(manifest):
+        return available[:limit] if limit>0 else available
+    with open(manifest,encoding="utf8") as src:
+        items=json.load(src)["files"]
+    selected={os.path.realpath(item["path"]) for item in items}
+    frames=[pair for pair in available if os.path.realpath(pair[0]) in selected]
+    if (not selected or len(selected)!=len(items) or len(frames)!=len(selected)
+            or (limit>0 and len(frames)!=limit)):
+        raise ValueError("OBJ frame selection disagrees with source manifest")
+    return frames
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -1190,7 +1210,7 @@ def main():
         _nf_lim = int(_nf_lim) if _nf_lim not in (None, "", 0) else 0
     except Exception:
         _nf_lim = 0
-    frames = _all_frames[:_nf_lim] if _nf_lim > 0 else _all_frames
+    frames = bound_frames(_all_frames,out,_nf_lim)
     print("渲染整 clip: %d 帧" % len(frames))
     if not frames:
         raise SystemExit("无帧")

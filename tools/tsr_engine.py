@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-VERSION="1.9.2"
+VERSION="1.10.0"
 FAMILY = dict(
     rect="rect_or_square",
     rectangle="rect_or_square",
@@ -552,6 +552,35 @@ def composite(out,plan,neighbors,occupied=None):
         occupied[y:y+h,x:x+w]|=changed
     out[y:y+h,x:x+w][changed]=patch[changed]
     return True
+
+
+def compatible_speed_source(image_path, objects):
+    """An annotated source must agree with the replacement. No XML stays preview-only."""
+    from pathlib import Path
+    import xml.etree.ElementTree as ET
+    from tsr_xml_review import resolve
+    path=Path(image_path).with_suffix(".xml")
+    if not path.exists():
+        return True
+    try:
+        group=ET.parse(path).find("LabelInfo/TrafficSign")
+        if group is None or int(group.get("Amount",-1))!=len(group.findall("Object")):
+            return False
+        seen=set()
+        for obj in objects:
+            node=resolve(obj["source_bbox"],group.findall("Object"))
+            if node is None or node in seen or tuple(node.get(k) for k in ("shape","LimitType","type","isCovered"))!=("CIRCLE","SPEED","MAXSPEED","Level0"):
+                return False
+            seen.add(node)
+        return bool(seen)
+    except (ET.ParseError,ValueError,KeyError,OSError):
+        return False
+
+
+def confirmed_speed(check):
+    model=check.get("model_check") or check.get("full_frame_check") or {}
+    return (check.get("pixel_check",{}).get("passed") is True and model.get("class_id")==0
+            and model.get("iou",0)>=.5 and model.get("confidence",0)>=.5)
 
 
 def check_frame(original, delivered, objects):

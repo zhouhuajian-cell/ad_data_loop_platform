@@ -238,6 +238,26 @@ def _iter_raw_dir_candidates(raw_dir, stride):
             }
 
 
+def candidate_quality(boxes):
+    """Within-batch preference only. Do not demote night scenes for low global luma."""
+    import math
+    scores=[]
+    for d in boxes:
+        x,y,r,b=d["box"]
+        signals=dict(confidence=min(1,max(0,float(d["confidence"]))),
+                     detail=min(1,math.log1p(max(0,d["sharpness"]))/math.log(801)),
+                     contrast=min(1,d["contrast"]/42),
+                     resolution=min(1,min(r-x,b-y)/48),
+                     shape=0 if d.get("shape_review") else 1)
+        score=round(sum(signals[k]*w for k,w in zip(signals,(40,20,15,15,10))),2)
+        scores.append((score,signals))
+    if not scores:
+        return dict(policy="tsr-rank-v1",score=0,grade="D",reason="no_eligible_target")
+    score,signals=max(scores,key=lambda x:x[0])
+    return dict(policy="tsr-rank-v1",score=score,signals=signals,
+                grade="A" if score>=85 else "B" if score>=70 else "C" if score>=50 else "D")
+
+
 def target_signature(item, boxes):
     """Do not suppress a new class, location or scale on a similar background."""
     w, h = item["width"], item["height"]
@@ -490,6 +510,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             "time_tag": tt,
             "weather_tag": it.get("weather_tag") or "原图直读",
             "boxes": boxes_out,
+            "selection_quality":it.get("_selection_quality"),
             "tags": it.get("tags") or "",
         }
         if "clip_uid" in it:
@@ -631,6 +652,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                     pending_cache_rows.append((it["path"], it["_stamp"], it["width"], it["height"],
                                                it["luma"], it["time_tag"], str(it["dhash"]), json.dumps(boxes)))
                 pos += len(batch)
+        ranked=[]
         for it in active:
             if not bucket_needed(it["time_tag"]):
                 continue
@@ -655,6 +677,12 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                         stats["recovered_frames"] += 1
                     recent_targets.append((target_signature(it,boxes), it["dhash"]))
                     del recent_targets[:-dedup_win]
+            if run_yolo:
+                it["_selection_quality"]=candidate_quality(boxes)
+            ranked.append((it,boxes))
+        if run_yolo and params.get("smart_rank",True):
+            ranked.sort(key=lambda pair:-pair[0]["_selection_quality"]["score"])
+        for it,boxes in ranked:
             _accept_cached_or_ready(it, boxes)
         if len(pending_cache_rows) >= 64:
             save_cache()
@@ -737,6 +765,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     data["detect_elapsed_sec"] = round(time.time() - t0, 1)
     data["quality_dropped"] = stats["quality_dropped"]
     data["quality_summary"] = {
+        "selection_grades":dict(Counter((r.get("selection_quality") or {}).get("grade","unrated") for r in kept)),
         "dedup_policy": "target_layout_v1" if run_yolo else "scene_v1",
         "night_recovered": sum(any(d.get("night_recovered") for d in f.get("boxes", [])) for f in kept),
         "scanned_count": scanned,

@@ -7,9 +7,9 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
-    from .perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity
+    from .perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
 else:
-    from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity
+    from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
            "dog": "犬", "cat": "猫", "horse": "马", "sheep": "羊", "cow": "牛", "bird": "鸟",
@@ -276,7 +276,7 @@ def tracks(frames, selector):
 
 
 def object_detections(frame):
-    objects=frame["objects"]
+    objects=list(filter(valid_detection,frame["objects"]))
     riders=[x for x in objects if x["label"] in ("bicycle","motorcycle") and x["score"]>=.35]
     good=[]
     for d in sorted(objects,key=lambda item:item["score"],reverse=True):
@@ -293,7 +293,7 @@ def object_detections(frame):
         # mixed track; the 70% class purity gate then returned None and silently
         # dropped both multi-frame vehicles (Southeast Asia objects-unknown bug).
         good.append(dict(d,label=label,raw_label=d["label"],track_group=label,vehicle=vehicle))
-    return good
+    return resolve_overlaps(good,overlap)
 
 
 OBJECT_POLICY="vehicle-track-observed-v3-fusion"
@@ -312,7 +312,7 @@ def track_label(track):
 
 def sign_detections(frame):
     good=[]
-    coco=frame["objects"]
+    coco=list(filter(valid_detection,frame["objects"]))
     def on_vehicle(det):
         x1,y1,x2,y2=det["box"]
         for vehicle in coco:
@@ -330,7 +330,7 @@ def sign_detections(frame):
         return False
 
     for d in frame["signs"]:
-        if on_vehicle(d):continue
+        if not valid_detection(d) or on_vehicle(d):continue
         label=d["label"]
         if label=="signal":
             # A generic signal from one detector alone is insufficient.
@@ -359,7 +359,7 @@ def sign_detections(frame):
         if any(x["label"] in SIGNS and x["score"]>=.45 and overlap(d["box"],x["box"])>=.25 for x in frame["signs"]):
             continue
         good.append(dict(d,label="红绿灯",single_model=True))
-    return good
+    return [d for d in resolve_overlaps(good,overlap,exclusive=True) if not d.get("ambiguous")]
 
 
 RAW_SIGN_LABEL = dict(SIGNS, crosswalk="人行横道类")
@@ -586,7 +586,8 @@ def summarize(evidence, proposed=None, road_verifier=None):
         confirmed[dim]=[]
     proposed=proposed or {}
     pending={dim:sorted(set(proposed.get(dim,[]))-set(confirmed[dim])) for dim in DIMENSIONS}
-    return dict(policy=evidence["policy"],fusion_policy="clip-target-fusion-v1",negative_checks=dict(
+    return dict(policy=evidence["policy"],fusion_policy="clip-target-fusion-v1",selection_policy="observed-v5",
+                keyframes=dict(objects=representatives(object_tracks),signs=representatives(tracks(frames,sign_detections))),negative_checks=dict(
                 plausible_sign=sum(d.get("score",0)>=.40 for f in frames for d in f.get("signs",[]))+
                     sum(d.get("label")=="traffic light" and d.get("score",0)>=.33 and bool(d.get("lamp")) for f in frames for d in f.get("objects",[]))),
                 object_policy=OBJECT_POLICY,sign_policy=SIGN_POLICY,event_policy=EVENT_POLICY,models=evidence["models"],frames=read_count,unique_frames=len(distinct_frames(frames)),
