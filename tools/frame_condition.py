@@ -80,6 +80,13 @@ class ConditionMatcher:
                              "B. Only upright bicycles with vertical wheels, riding or parked. C. Motorbike, other object or unclear. Answer with one letter."
                              if self.bike else "Look at the scene around the central object. "+self.prompt)
         if self.bike and exclude:self.context_prompt+=" Choose B if the target matches: "+exclusions
+        if cfg.get("expand"):
+            from frame_recall import condition_bank,relation_bank
+            self.description=BIKE_POS[0] if self.bike else "a parked bicycle without a rider" if self.parked else "a "+phrase
+            self.relation=relation_bank(parent,self.description) if not self.bike and not self.parked else None
+            if exclude and not (self.parked and exclusions.strip().lower()=="a person riding a bicycle"):
+                self.description+=" excluding "+exclusions
+            self.scene_bank=condition_bank(parent,self.description)
         self.detector,_=load_static_model(prompts)
         cfg.update(search_prompts=prompts,verify_prompt=self.prompt,verifier="Qwen2-VL-2B-Instruct",detector="yolov8l-worldv2.pt")
         encoded=parent.proc(text=positive+negative,padding="max_length",return_tensors="pt")
@@ -133,4 +140,11 @@ class ConditionMatcher:
                     context_support=round(support,4),priority=priority,
                     box=[round(x*sx),round(y*sy),round(u*sx),round(v*sy)]))
             hits[i].sort(key=lambda h:(not h["priority"],-h["score"]))
+        if self.cfg.get("expand"):
+            from frame_recall import verify_scene
+            original=[list(row) for row in hits]
+            verify_scene(self,images,hits)
+            for i,row in enumerate(original):
+                if row and not hits[i]:
+                    hits[i]=[dict(h,priority=False,weak_context=True) for h in row]
         return hits

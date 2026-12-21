@@ -1,0 +1,158 @@
+"""Class-independent evidence rules for opt-in expanded source retrieval."""
+CONCEPTS=(
+    ("a tapered traffic cone with a wide base","orange traffic cones with white bands"),
+    ("a raised speed hump across the street","a raised speed bump on the asphalt"),
+    ("interlocking plastic road barriers","red and white plastic water filled barriers"),
+    ("short bollards along a sidewalk","a row of short posts blocking vehicles"),
+    ("a safety crash cushion barrel","a group of highway crash barrels"),
+    ("a temporary fence around a construction site","portable safety fences for road works"),
+    ("a fallen object obstructing traffic","loose debris lying in the lane"),
+    ("a loose black rubber tire on the ground","a discarded tyre beside the road"),
+    ("a portable red reflective warning triangle standing on the pavement","an emergency triangle behind a broken down car"),
+    ("a road sign on a pole","a warning sign on a post"),
+    ("a zebra crossing painted on the road","painted lane markings"),
+    ("a street with cars","a vehicle wheel"),
+    ("a pedestrian or cyclist","a parked bicycle"),
+    ("a permanent fence","a guard rail along the road"),
+    ("a curb or concrete median","roadside buildings and storefronts"),
+    ("thin posts separating lanes","a flexible traffic delineator"),
+    ("flat asphalt road","shadows on the street"),
+    ("a street light or lamp post","a traffic signal pole"),
+    ("a pedestrian sidewalk","an empty sidewalk along a road"),
+)
+
+def encode_concepts(m):
+    import torch
+    texts=[t for pair in CONCEPTS for t in pair]
+    encoded=m.proc(text=texts,padding="max_length",return_tensors="pt")
+    with torch.inference_mode():
+        v=m.model.get_text_features(**{k:x.to(m.device) for k,x in encoded.items()}).float()
+        v=torch.nn.functional.normalize(v,dim=-1).reshape(len(CONCEPTS),2,-1)
+        return torch.nn.functional.normalize(v.mean(1),dim=-1)
+
+
+def reference_class(raw,concepts,count):
+    import numpy as np
+    order=raw.argsort()
+    first=int(order[-1])
+    if first<count and raw[first]-raw[order[-2]]>=.008:
+        return first
+    label=int(np.argmax(concepts))
+    if label<count and concepts[label]>=.14 and raw[label]>=raw[first]-.025:
+        return label
+    return None
+
+
+def evidence(raw,concepts,k):
+    import numpy as np
+    return (raw[:,k]-np.delete(raw,k,axis=1).max(1),
+            concepts[:,k]-np.delete(concepts,k,axis=1).max(1))
+
+
+def select(scores,raw,concepts,base,k,threshold,expand):
+    import numpy as np
+    valid=base & (scores>=threshold)
+    if k is None:
+        return valid
+    a,b=evidence(raw,concepts,k)
+    valid &= ((a>=.004)&(b>=-.006))|((a>=-.025)&(b>=.012))
+    if expand:
+        support=(a>=.015)&(b>=.012)&(raw[:,k]>=.13)&(concepts[:,k]>=.13)
+        valid |= (scores>=max(.60,threshold-.10))&support
+    return valid
+
+
+def windows(w,h):
+    return [(0,0,w,h)]+[(x,y,x+w//2,y+h//2) for y in (h//4,h//2) for x in (0,w//4,w//2)]
+
+
+def supplement(m,images,hits):
+    import numpy as np
+    for im,row in zip(images,hits):
+        missing=set(m.cfg["labels"])-{h["label"] for h in row}
+        if not missing:continue
+        regions=windows(*im.size)
+        features=m.features([im.crop(box) for box in regions])
+        primary=(features@m.text.T).cpu().numpy()
+        secondary=(features@m.concepts.T).cpu().numpy()
+        for k,label in enumerate(m.names):
+            if label not in missing:continue
+            a,b=evidence(primary,secondary,k)
+            valid=(a>=.015)&(b>=.018)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
+            if not valid.any():continue
+            j=int(np.argmax(np.where(valid,a+b,-np.inf)))
+            row.append(dict(label=label,score=round(float(min(primary[j,k],secondary[j,k])),5),
+                            box=regions[j],region=True,expanded=True,priority=False,
+                            verification_margin=round(float(min(a[j],b[j])),5)))
+
+
+def condition_bank(m,description):
+    import torch
+    prompts=[description,"a photo of "+description,"a view of "+description,
+             "a pedestrian on a sidewalk","a person riding a bike","a person standing next to a bicycle",
+             "a person crossing a street without a crosswalk","a person in the street",
+             "an empty crosswalk","a bike on the road","a motorcycle"]
+    encoded=m.proc(text=prompts,padding="max_length",return_tensors="pt")
+    with torch.inference_mode():
+        return torch.nn.functional.normalize(m.model.get_text_features(**{k:v.cuda() for k,v in encoded.items()}).float(),dim=-1)
+
+
+def relation_bank(m,phrase):
+    import re
+    import torch
+    match=re.search(r"\b(?:at|on|in|beside|across|under|near|over|behind|next to)\s+((?:an?|the)\s+.+)$",phrase,re.I)
+    if not match:return None
+    subject=match.group(1)
+    prompts=[subject,"a photograph of "+subject,"a street scene with "+subject,
+             "an empty road","a city sidewalk","a street with cars","a street without markings",
+             "a road with lane markings","a bicycle path"]
+    tokens=m.proc(text=prompts,padding="max_length",return_tensors="pt")
+    with torch.inference_mode():
+        features=m.model.get_text_features(**{k:v.to(m.device) for k,v in tokens.items()})
+        return torch.nn.functional.normalize(features.float(),dim=-1)
+
+
+def confirm_relation(m,image,row):
+    if m.relation is None or not row:return row
+    import torch
+    crops=[]
+    for hit in row:
+        x,y,u,b=hit["box"]
+        d=max(b-y,u-x,min(image.size)*.17)
+        crops.append(image.crop((max(0,x-d*1.5),max(0,y-d*.3),min(image.width,u+d*1.5),min(image.height,b+d*.7))))
+    feat=torch.cat([m.parent.features(crops[j:j+8]) for j in range(0,len(crops),8)])
+    z=(feat@m.relation.T).cpu().numpy()
+    margins=z[:,:3].mean(1)-z[:,3:].max(1)
+    return [dict(h,relation_margin=round(float(a),5)) for h,a in zip(row,margins) if a>=.01]
+
+
+def verify_scene(m,images,hits):
+    # Weak detections get an independent context check. Never report a region as a box.
+    import numpy as np
+    for i,(image,row) in enumerate(zip(images,hits)):
+        if row:
+            keep=[]
+            for hit in row:
+                if hit["priority"]:
+                    keep.append(hit)
+                    continue
+                x,y,u,v=hit["box"]
+                w,h=u-x,v-y
+                crops=[image.crop((max(0,x-w*a),max(0,y-h*a),min(image.width,u+w*a),min(image.height,v+h*a))) for a in (.5,1.5)]
+                z=(m.parent.features(crops)@m.scene_bank.T).cpu().numpy()
+                if (z[:,:3].mean(1)-z[:,3:].max(1)).mean()>=-.025:keep.append(hit)
+            hits[i]=confirm_relation(m,image,keep)
+            continue
+        regions=windows(*image.size)
+        z=(m.parent.features([image.crop(box) for box in regions])@m.scene_bank.T).cpu().numpy()
+        scores=z[:,:3].mean(1)
+        margin=scores-z[:,3:].max(1)
+        j=int(margin.argmax())
+        if margin[j]<.01 or scores[j]<.10:continue
+        query="Is there clearly "+m.description+" visible in this image? A: yes. B: no, a different scene. C: unclear. Answer A, B or C."
+        support=m.vlm.verify(image.crop(regions[j]),query)
+        if support<.8:continue
+        row.append(dict(label=m.cfg["target"]+" "+m.cfg["condition"],score=round(support,5),
+                        verification_margin=round(float(margin[j]),5),context_support=round(support,4),
+                        box=regions[j],region=True,expanded=True,priority=False))
+        hits[i]=confirm_relation(m,image,row)

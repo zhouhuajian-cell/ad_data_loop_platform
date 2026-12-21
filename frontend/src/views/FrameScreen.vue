@@ -4,6 +4,7 @@ const props=defineProps<{projects:any[],mode:string}>();
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
 const custom=ref(false),target=ref(""),condition=ref(""),exclude=ref("");
 const options=["减速带","锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
+const expand=ref(false);
 const limit=ref(500),stride=ref(1),similarity=ref(.72),confidence=ref(.35);
 const directoryError=computed(()=>source.value==="directory" && /[\r\n]/.test(directory.value.trim())?"一次只能输入一个目录，长路径会自动换行":"");
 const samplingValid=computed(()=>Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000&&
@@ -121,7 +122,7 @@ async function action(name:string,data:any={}){
  if(!current.value||group.value==="legacy")throw Error("请选择清洗项目");
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
- Object.assign(body,{mode:props.mode,limit:limit.value,stride:stride.value,similarity:similarity.value,confidence:confidence.value,
+ Object.assign(body,{expand:expand.value,mode:props.mode,limit:limit.value,stride:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
  }
@@ -216,12 +217,14 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <div class="line">
   <label>抽帧间隔　每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
   <label>送检上限 <input type="number" min="0" max="10000000" v-model.number="limit"/> 张（0 不限）</label>
-  <label v-if="imageMode">最低相似度 <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
+  <label class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
+  <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
   <button class="btn primary right" :disabled="busy||!samplingValid" @click="action('search')">{{imageMode?'开始搜图':'开始筛帧'}}</button>
  </div>
  <div class="sampling">
    <span>{{samplingHint}}</span>
+  <small v-if="expand" class="muted">{{imageMode?'增加类别核验，证据充分时补查至相似度 '+Math.min(similarity,Math.max(.6,similarity-.1)).toFixed(2):'结合画面语义复核，补查未检出的区域'}}，耗时会增加</small>
    <small class="muted">{{current.directory?'按目录和文件名顺序递归读取 JPG、PNG、WebP，跨目录连续计数，不解码视频':'按项目索引顺序连续计数'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
  </div>
  </template>
@@ -232,6 +235,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <select :value="job.id" @change="open(($event.target as HTMLSelectElement).value)" :disabled="busy">
    <option v-for="j in jobs" :key="j.id" :value="j.id">{{new Date(j.created*1000).toLocaleString()}} · {{j.config.mode==='image'?'以图搜图':j.config.labels.join(' / ')}} · {{statuses[j.state]}}</option>
   </select>
+  <span v-if="job.config.expand">扩展召回</span>
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
   <span v-if="job.unreadable" class="muted">不可读 {{job.unreadable}}</span>
   <button class="btn secondary right" v-if="['queued','running'].includes(job.state)" @click="action('stop')">停止检索</button>
@@ -239,26 +243,29 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <button v-else-if="!locked" class="btn right" :disabled="!job.confirmed||busy" @click="action('export')">校验已确认原图 · {{job.confirmed}}</button>
  </div>
  <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
- <span v-if="job.rows">{{job.config.target?'优先复核 '+job.priority+' 张 · 补充复核 '+(job.matched-job.priority)+' 张':(imageMode?'相似度':'检测置信度')+'从高到低'}} · 仅交付人工确认的原图</span></div>
+ <span v-if="job.rows">{{job.config.target?'优先复核 '+job.priority+' 张 · 补充复核 '+(job.matched-job.priority)+' 张':(imageMode?(job.config.expand?'分组内按相似度':'相似度'):job.config.expand?'检测结果优先，补充区域按匹配分':'检测置信度')+'从高到低'}} · 仅交付人工确认的原图</span></div>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}} · 分组内按综合分排序，请逐张确认</div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
  <p v-if="job.state==='empty'" class="muted">没有符合条件的图片</p>
  <div class="grid" v-if="job.rows">
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
    <button class="photo" @click="idx=i">
-    <span class="pic"><img :src="url(r,true)" loading="lazy"/><i v-for="(h,k) in r.hits" :key="k" :style="box(r,h)"/></span>
+    <span class="pic"><img :src="url(r,true)" loading="lazy"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
    </button>
-   <div class="line"><span v-if="job.config.target" :class="{muted:!r.hits[0].priority}">{{r.hits[0].priority?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':r.hits[0].label}} {{(100*r.score).toFixed(1)}}{{job.config.target?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <div class="line"><span v-if="job.config.target" :class="{muted:!r.hits[0].priority}">{{r.hits[0].priority?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':r.hits[0].label}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
+   <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
    <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认'}}</button><button class="btn sm secondary" :disabled="busy" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
   </article>
  </div>
  <div v-if="pages>1&&job.rows" class="line pager"><button class="btn secondary" :disabled="page===1||busy" @click="open(job.id,page-1)">上一页</button>{{page}} / {{pages}}<button class="btn secondary" :disabled="page>=pages||busy" @click="open(job.id,page+1)">下一页</button></div>
  <div class="viewer" v-if="selected" @click.self="idx=-1">
-  <div class="line"><b>{{(page-1)*15+idx+1}} / {{job.matched}}</b><span v-for="(h,i) in selected.hits" :key="i">{{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
+  <div class="line"><b>{{(page-1)*15+idx+1}} / {{job.matched}}</b><span v-for="(h,i) in selected.hits" :key="i">{{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
-  <div v-if="job.config.target" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
-  <div class="pic"><img :src="url(selected)"/><i v-for="(h,i) in selected.hits" :key="i" :style="box(selected,h)"/></div>
+  <div v-if="selected.hits.some((h:any)=>h.region)" class="muted">虚线表示检索区域，不能作为目标标注</div>
+  <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
+  <div class="pic"><img :src="url(selected)"/><i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="box(selected,h)"/></div>
   <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
   <div class="line pager"><button class="btn secondary" @click="move(-1)">← 上一张</button>
    <template v-if="!locked"><button class="btn" :disabled="busy" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
@@ -274,4 +281,5 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 .sampling small{font-size:12px}
 
 .screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:74vh}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.screen input[type=checkbox]{width:16px;height:16px}.pic i.region{border:2px dashed #ffd072}
 </style>

@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.2"
+POLICY="frame-screen-1.3"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -95,6 +95,10 @@ class Matcher:
         with torch.inference_mode():
             self.text=torch.nn.functional.normalize(self.model.get_text_features(**{k:v.to(self.device) for k,v in encoded.items()}).float(),dim=-1)
 
+        self.expand=cfg.get("expand",False)
+        if self.expand:
+            import frame_recall
+            self.concepts=frame_recall.encode_concepts(self)
         if cfg["mode"]=="image":
             from PIL import Image
             raw=sys.stdin.buffer.read()
@@ -104,6 +108,10 @@ class Matcher:
             values=(self.reference@self.text.T).cpu().numpy()
             order=values.argsort()
             self.cls=int(order[-1]) if values[order[-1]]-values[order[-2]]>=.008 and order[-1]<len(self.names) else None
+            self.original_cls=self.cls
+            if self.expand:
+                secondary=(self.reference@self.concepts.T).cpu().numpy()
+                self.cls=frame_recall.reference_class(values,secondary,len(self.names))
             if self.cls is not None:cfg["reference_label"]=self.names[self.cls]
 
     def features(self,images):
@@ -117,24 +125,40 @@ class Matcher:
         if self.cfg.get("target"):return self.condition.match(images)
         hits=[[] for _ in images]
         if self.cfg["mode"]=="image":
+            import frame_recall
             proposed=self.detector.predict([np.asarray(im)[:,:,::-1].copy() for im in images],
-                imgsz=1280,conf=.25,verbose=False,device=self.device)
+                imgsz=1280,conf=.14 if self.expand else .25,verbose=False,device=self.device)
+            if len(proposed)!=len(images):raise ValueError("检测输出帧数不匹配")
             for i,im in enumerate(images):
-                w,h=im.size
-                windows=[(0,0,w,h)]+[(x,y,x+w//2,y+h//2) for y in (h//4,h//2) for x in (0,w//4,w//2)]
-                for x,y,u,v,score,k in proposed[i].boxes.data.cpu().tolist()[:8]:
-                    if min(u-x,v-y)>=20:windows.append((int(x),int(y),int(u),int(v)))
-                features=self.features([im.crop(box) for box in windows])
+                windows=frame_recall.windows(*im.size)
+                base=[True]*len(windows)
+                for rank,(x,y,u,v,score,k) in enumerate(proposed[i].boxes.data.cpu().tolist()[:14]):
+                    standard=rank<8 and score>=.25 and min(u-x,v-y)>=20
+                    if standard or (self.expand and min(u-x,v-y)>=12):
+                        windows.append((int(x),int(y),int(u),int(v)))
+                        base.append(standard)
+                import torch
+                features=torch.cat([self.features([im.crop(box) for box in windows[j:j+12]]) for j in range(0,len(windows),12)])
                 scores=(features@self.reference).cpu().numpy()
                 checks=(features@self.text.T).cpu().numpy()
-                for best in np.argsort(-scores):
-                    if scores[best]<self.cfg["similarity"]:break
-                    if self.cls is not None:
-                        values=checks[best]
-                        if values[self.cls]-np.max(np.delete(values,self.cls))<.004:continue
+                valid=np.array(base)&(scores>=self.cfg["similarity"])
+                fallback=False
+                if self.expand:
+                    original=valid.copy()
+                    if self.original_cls is not None:
+                        original &= frame_recall.evidence(checks,checks,self.original_cls)[0]>=.004
+                    concepts=(features@self.concepts.T).cpu().numpy()
+                    valid=frame_recall.select(scores,checks,concepts,np.array(base),self.cls,self.cfg["similarity"],True)
+                    if not valid.any() and original.any():
+                        valid=original
+                        fallback=True
+                elif self.cls is not None:
+                    valid &= checks[:,self.cls]-np.delete(checks,self.cls,axis=1).max(1)>=.004
+                if valid.any():
+                    best=int(np.argmax(np.where(valid,scores,-np.inf)))
                     hits[i].append(dict(label=self.cfg.get("reference_label","参考图相似区域"),
-                        score=round(float(scores[best]),5),box=windows[best]))
-                    break
+                        score=round(float(scores[best]),5),box=windows[best],region=best<7,priority=not fallback,weak_context=fallback,
+                        expanded=bool(scores[best]<self.cfg["similarity"] or not base[best])))
             return hits
         results=self.detector.predict([np.asarray(im)[:,:,::-1].copy() for im in images],
             imgsz=1280,conf=.25,verbose=False,device=self.device)
@@ -159,6 +183,9 @@ class Matcher:
             for (_,i,k,hit),row in zip(batch,scores):
                 margin=float(row[k]-np.max(np.delete(row,k)))
                 if margin>=.005:hits[i].append(dict(hit,verification_margin=round(margin,5)))
+        if self.expand:
+            from frame_recall import supplement
+            supplement(self,images,hits)
         return hits
 
 
@@ -318,6 +345,7 @@ def create(body):
              labels=body.get("labels") or [],limit=int(body.get("limit",500)),
              stride=int(body.get("stride",1)),confidence=float(body.get("confidence",.35)),
              similarity=float(body.get("similarity",.78)),encoder=MODEL)
+    cfg["expand"]=body.get("expand") is True
     if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
             .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
         raise ValueError("检索参数超出范围")
