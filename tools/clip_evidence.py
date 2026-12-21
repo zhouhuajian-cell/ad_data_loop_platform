@@ -947,7 +947,7 @@ def verify_context_geometry(context,geometry,confirmed):
     mixed_cloud=daylight and any(v in ("晴天","阴天") for v in votes("weather")) and max(rain_frames,default=0)==0 and count(
             lambda o:o["sky"]>=.12 and .12<=o["sky_blue"]<=.60 and .25<=o["gray_sky"]<=.80)>=4
     if mixed_cloud:
-        accept("weather","晴间多云","连续天空中同时可见蓝天和云层")
+        accept("weather","晴天","连续天空中同时可见蓝天和云层")
     if daylight and "干燥路面" in proposals.get("road_surface",[]) and not set(votes("weather")) & {"雨天"}:
         accept("road_surface","干燥路面","五帧路面分割及干燥纹理")
     if (rain_evidence and min(surface_votes)>=3) or (daylight and "湿滑路面" in proposals.get("road_surface",[]) and all(v in ("湿滑路面","积水") for v in votes("road_surface"))):
@@ -1079,7 +1079,7 @@ def merge_context_geometry(context,geometry,summary):
                 context["verified"][dim]=sorted(additions)
                 context["proof"][dim]=dict(method="目标检测与独立语义分割",tracks=additions)
         elif not context["verified"].get(dim) or (dim=="road_shape" and values in (["弯道"],["直弯组合"])
-                and geometry["proof"][dim].get("method")=="两侧车道边界连续同向曲率") or (dim=="weather" and values==["晴间多云"] and context["verified"].get(dim) in (["晴天"],["阴天"])):
+                and geometry["proof"][dim].get("method")=="两侧车道边界连续同向曲率") or (dim=="weather" and values==["晴天"] and context["verified"].get(dim) in (["晴天"],["阴天"])):
             context["verified"][dim]=values
             context["proof"][dim]=geometry["proof"][dim]
     return context

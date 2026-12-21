@@ -44,5 +44,5 @@ def candidates(confirmed, context):
             indices.append(o['frame'])
     if len(set(indices)) < 4:
         return {}
-    return {'weather': [{'label':'晴间多云', 'frames':indices, 'policy':POLICY,
+    return {'weather': [{'label':'晴天', 'frames':indices, 'policy':POLICY,
                          'reason':'多帧可见蓝天及云层；仅供评估'}]}

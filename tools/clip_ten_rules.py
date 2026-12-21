@@ -42,7 +42,7 @@ def decide(summary, ctx, baseline):
                     add('weather','晴天',lambda o:o['sky']>.035 and o['sky_blue']>.55 and not o['wiper'])
             proposal = candidates(labels, ctx).get('weather')
             if proposal and '晴天' in ctx.get('candidate', {}).get('weather', []):
-                add('weather','晴间多云',lambda o:o['frame'] in proposal[0]['frames'] and not o['wiper'])
+                add('weather','晴天',lambda o:o['frame'] in proposal[0]['frames'] and not o['wiper'])
     if any(o['junction_arms']>.5 for o in obs.values()) and any(o['signal']>=10 for o in obs.values()):
         add('junction','路口',lambda o:o['crosswalk']>=150,2)
     if not labels['junction'] and '弯道' not in ctx.get('candidate',{}).get('road_shape',[]):
