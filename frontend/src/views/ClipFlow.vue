@@ -6,7 +6,7 @@ const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场�
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
 const quality=ref(String(route.query.quality||""));
-const qualityNames:Record<string,string>={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"互斥冲突",unknown:"未知"};
+const qualityNames:Record<string,string>={verified:"已验证",weak:"弱证据",none:"无",confident:"校准高置信",pending:"待确认",conflict:"互斥冲突",unknown:"未知"};
 const router=useRouter();
 const job=ref(String(route.query.job||""));
 const project=ref(String(route.query.project||"")), dim=ref(String(route.query.dim||"time")), status=ref(""), q=ref("");
@@ -34,17 +34,19 @@ function filterValues(key:string){const keyword=filterSearch.value.trim().toLowe
 function showFilter(key:string){openFilter.value=openFilter.value===key?"":key;filterSearch.value="";if(openFilter.value)void loadDimensions(project.value);}
 function closeFilter(){openFilter.value="";filterSearch.value="";}
 function clearDimension(key:string){tagFilters.value=tagFilters.value.filter(f=>f.dim!==key);selected.value={};load();}
-function cardTags(x:any){return [...new Set([...(x.tags.time||[]),...(x.tags.weather||[]),...tagFilters.value.flatMap(f=>x.tags[f.dim]||[]),...(x.tags[dim.value]||[])])].join(" · ");}
-const scope=ref(["verified","review","legacy"].includes(String(route.query.scope))?String(route.query.scope):"verified"), verifyDim=ref("scene"), verifyValues=ref(""), verifyFrames=ref(""), verifyNote=ref("");
+function cardTags(x:any){const tags=x.accepted_tags||x.tags;return [...new Set([...(tags.time||[]),...(tags.weather||[]),...tagFilters.value.flatMap(f=>tags[f.dim]||[]),...(tags[dim.value]||[])])].join(" · ");}
+const scope=ref(["accepted","verified","review"].includes(String(route.query.scope))?String(route.query.scope):"accepted"), verifyDim=ref("scene"), verifyValues=ref(""), verifyFrames=ref(""), verifyNote=ref("");
 const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
 const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
 function dimensionValue(k:string) {
   const ev=detail.value?.evidence;
   const confirmed=ev?.confirmed?.[k]||[];
-  if(confirmed.length) return confirmed.join(" · ");
+  const weak=ev?.weak_tags?.[k]||[];
+  const labels=[...new Set([...confirmed,...weak])];
+  if(labels.length) return labels.join(" · ");
   if(ev?.manual?.[k]) return "无（已人工核验）";
   if(!ev?.context && ["weather","scene","road_shape","road_surface","junction"].includes(k)) return "待判定";
-  return "尚无确认标签";
+  return (ev?.pending?.[k]?.length || Object.keys(ev?.weak_tags?.[k]||{}).length) ? "待确认" : "无";
 }
 function dimensionCandidates(k:string) {
   const q=detail.value?.evidence?.quality?.[k];
@@ -91,7 +93,7 @@ let prefetching=false;
 const previewCache=new Map<number,HTMLImageElement>();
 const pendingFrames=new Set<number>();
 const ids=computed(()=>Object.keys(selected.value));
-const ready=computed(()=>scope.value==="verified" && ids.value.length>0 && Object.values(selected.value).every(x=>x.evidence_checked&&!["queued","running","failed"].includes(x.state)&&["AUTO_PASS","APPROVED"].includes(x.status)));
+const ready=computed(()=>ids.value.length>0 && Object.values(selected.value).every(x=>x.simulation_eligible));
 let controller: AbortController|undefined, record: AbortController|undefined;
 let timer=0, debounce=0;
 const pageCursors: Record<number,string> = {};
@@ -439,11 +441,11 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
     <div class="bar clip-search-top">
       <select v-model="project" aria-label="项目" @change="reset"><option v-for="p in data?.projects" :key="p.project" :value="p.project">{{p.project}}</option></select>
       <input v-model="q" class="clip-search-input" @focus="closeFilter" placeholder="搜索 Clip ID、包名或视频路径" @input="search" />
-      <button class="btn secondary" :class="{chosen:registerOpen}" title="有标注的 XML / 标定源数据" @click="toggleEntry('gt')">GT 入口</button>
-      <button class="btn secondary" :class="{chosen:intakeOpen}" title="图片 / 视频 / Lidar 无标注源数据" @click="toggleEntry('full')">全量数据</button>
+      <button class="btn secondary" :class="{chosen:registerOpen}" title="有标注的 XML / 标定源数据" @click="toggleEntry('gt')">新增真值数据</button>
+      <button class="btn secondary" :class="{chosen:intakeOpen}" title="图片 / 视频 / Lidar 无标注源数据" @click="toggleEntry('full')">新增全量数据</button>
     </div>
     <div v-if="intakeOpen" style="display:grid;gap:8px">
-      <div class="bar"><strong>全量数据</strong><span class="muted">图片/视频或 Lidar 片段，自动识别</span><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="图片/视频目录，或含相机帧与 Lidar/雷达目录的片段目录" />
+      <div class="bar"><strong>新增全量数据</strong><span class="muted">图片/视频或 Lidar 片段，自动识别</span><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="图片/视频目录，或含相机帧与 Lidar/雷达目录的片段目录" />
         <input v-model="intakeProject" placeholder="项目名称" />
         <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全收/default 0.5s sampling"><template v-if="!intakeEvent">抽帧 <input v-model.number="intakeStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1</template><template v-else>事件窗口</template></label>
         <button class="btn" :disabled="busy||!intakePath||!intakeProject" @click="submitFull">入库</button>
@@ -457,7 +459,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <div v-for="j in intakeJobs" :key="j.id" class="bar"><strong>{{j.project}}</strong><span>{{labels[j.state]||j.state}}</span><small>{{j.files||0}} 个源文件 · {{j.frames||0}} 帧</small><small :title="j.current">{{j.error}}</small></div>
     </div>
     <div v-if="registerOpen" class="bar" style="margin-top:10px">
-      <strong>GT入口</strong>
+      <strong>新增真值数据</strong>
       <input v-model="nativePath" placeholder="原始片段完整目录" style="flex:1" />
       <input v-model="nativeProject" placeholder="项目名称" />
       <select v-model="nativeModule"><option value="gnd">GND</option><option value="obj">OBJ</option></select>
@@ -482,6 +484,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       </div>
       <div v-if="tagFilters.length" class="clip-selected"><span class="muted">已选 {{tagFilters.length}} 项</span><button v-for="(f,i) in tagFilters" :key="f.dim+'|'+f.val" class="filter-chip" @click.stop="removeTag(i)">{{dims[f.dim]}} · {{f.val}} <span aria-label="移除">×</span></button><button class="filter-clear" @click.stop="clearTagFilters">清除全部</button></div>
       <div class="clip-advanced">
+        <label>标签来源<select v-model="scope" @change="selected={};loadDimensions(project,true);load()"><option value="accepted">正式标签（含弱证据）</option><option value="verified">仅已验证</option><option value="review">含模型候选</option></select></label>
         <label>审核状态<select v-model="status" @change="load()"><option value="">全部</option><option v-for="(count,key) in data?.statuses" :key="key" :value="key">{{labels[key]||key}} · {{count}}</option></select></label>
         <label>判定任务<select v-model="job" @change="load()"><option value="">全部</option><option v-for="state in ['queued','running','failed','done']" :key="state" :value="state">{{labels[state]||'已判定'}} {{data?.jobs?.[state]||0}}</option></select></label>
         <label>质量维度<select v-model="dim" @change="load()"><option v-for="(label,key) in dims" :key="key" :value="key">{{label}}</option></select></label>
@@ -497,8 +500,8 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
     <button class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
     <button v-if="ids.length" class="btn secondary" @click="selected={}">清空已选 {{ids.length}}</button>
     <button v-if="ids.length" class="btn secondary" :disabled="busy||!ids.length" @click="act('judge',ids)">逐帧核验</button>
-    <button v-if="ids.length" class="btn" :disabled="!ready" title="仅通过的片段可建池" @click="emit('pool',project,ids)">按选段建池</button>
-    <span v-if="ids.length&&!ready" class="muted">需逐帧核验并通过复核</span>
+    <button v-if="ids.length" class="btn" :disabled="!ready" title="证据判定完成且未驳回的片段可建池，入池后按仿真模块质检" @click="emit('pool',project,ids)">按选段建池</button>
+    <span v-if="ids.length&&!ready" class="muted">需完成证据判定，已驳回片段不可建池</span>
     <button class="btn secondary prev" :disabled="page<=1||loading" @click="load(page-1)">上一页</button>
     <span>{{page}} / {{Math.max(1,Math.ceil((data?.total||0)/12))}}</span>
     <button class="btn secondary" :disabled="!data||page*12>=data.total||loading" @click="load(page+1)">下一页</button>
@@ -512,14 +515,16 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       </div>
       <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" />
       <div :title="x.video">{{x.name}}</div>
-      <small class="muted">{{cardTags(x)||'暂无标签'}}</small>
+      <small class="muted">{{cardTags(x)||'无标签'}}</small>
+      <small v-if="x.weak_tags?.[dim]?.length" style="color:var(--warning,#e9ac55)">弱证据 · {{x.weak_tags[dim].join('、')}}</small>
+      <small v-if="x.pending_tags?.[dim]?.length" style="color:var(--warning,#e9ac55)">待确认 · {{x.pending_tags[dim].join('、')}}</small>
       <router-link v-if="x.sim?.length" class="btn secondary" :to="{path:'/results/'+x.sim[0].job}" @click.stop>仿真结果 · {{labels[x.sim[0].status]||x.sim[0].status}}</router-link>
     </article>
   </div>
   <div v-if="detail" class="shade" @click.self="close">
     <section class="panel review" role="dialog" aria-label="片段复核">
-      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.data_kind" :title="sourceBadge(detail.data_kind).title" :style="'font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;'+sourceBadge(detail.data_kind).style">{{sourceBadge(detail.data_kind).label}}</span><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
-        <button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
+      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.data_kind" :title="sourceBadge(detail.data_kind).title" :style="'font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;'+sourceBadge(detail.data_kind).style">{{sourceBadge(detail.data_kind).label}}</span><button v-if="detail.native_sensor&&detail.simulation_eligible" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
+        <button v-if="detail.native_sensor&&detail.simulation_eligible" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
         <button class="btn secondary prev" @click="close">关闭</button></div>
       <small>{{detail.source_mapping?.resolved_video||detail.video}} · {{detail.start||detail.end?`${detail.start} – ${detail.end} 秒`:'时间未记录'}}</small>
       <div class="player-stage" :style="{width: `min(100%, calc((100vh - 270px) * ${previewAspect}))`}">
@@ -560,7 +565,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
               fill="#0b1220"
               :font-size="Math.max(12, Math.round(currentFrameMeta.width / 80))"
               font-weight="700"
-            >{{ b.label }}{{ b.source === 'vision_candidate' ? '·候选' : '' }} {{ b.source === 'semantic_mask' ? '·分割' : Math.round((b.confidence || 0) * 100) + '%' }}</text>
+            >{{ b.label }}{{ b.source === 'vision_candidate' ? '·候选' : '' }} {{ b.source === 'semantic_mask' ? '·分割' : b.confidence == null ? '·图像证据' : Math.round(b.confidence * 100) + '%' }}</text>
           </g>
         </svg>
       </div>
@@ -589,10 +594,10 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <div v-if="detail.evidence" class="panel">
         <strong>十维证据核验</strong>
         <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
-          <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span>{{dimensionValue(k)}}</span>
-          <span v-if="dimensionCandidates(k)" class="muted">候选：{{dimensionCandidates(k)}}（尚未确认）</span>
+          <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span :title="dimensionValue(k)==='无' ? '未发现可用标签' : undefined">{{dimensionValue(k)}}</span>
+          <span v-if="dimensionCandidates(k)" class="muted">待确认 · {{dimensionCandidates(k)}}</span>
           <span v-for="(why,name) in detail.evidence.context?.ten_checks?.[k]?.review" :key="name" class="muted">建议复核 {{name}} · {{why}}</span>
-          <span v-if="k==='events'" class="muted">当前自动事件主要覆盖横穿，空白不代表不存在其他事件</span>
+          <span v-for="(proof,name) in detail.evidence.context?.weak_evidence?.[k]" :key="name" v-show="(detail.evidence.weak_tags?.[k]||[]).includes(name)" style="color:var(--warning,#e9ac55)">弱证据 · {{name}}（{{proof.length}} 项）</span>
           <span v-if="k==='static_obstacles' && !detail.evidence.context?.static_obstacle_observations" class="muted">暂无静态障碍物专项检测记录</span>
           
           
