@@ -18107,9 +18107,9 @@ const router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-BKRrcuyk.js'),
+            component: () => import('./DataCleaningView-DdpDnYQR.js'),
         },
-        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-C3jyvdbS.js') },
+        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-U_7K_yu1.js') },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
@@ -18120,32 +18120,32 @@ const router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-DjEIReah.js'),
+            component: () => import('./WarehouseView-scJaid8-.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-CjZOKsNE.js'),
+            component: () => import('./AssetLibraryView-9YRHgnwe.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-D7V8ME5X.js'),
+            component: () => import('./AssetStudioView-Dxugls94.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-CuCXGtf7.js'),
+            component: () => import('./SystemSettingsView-Bw-mPzWz.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BnazwxkF.js'),
+            component: () => import('./ResultView-BxmpfwP9.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-CjUExZZb.js'),
+            component: () => import('./QualityReportView-DbILrnO_.js'),
         },
     ],
 });

@@ -98,7 +98,9 @@ def directory_frames(root, cfg):
         cap = reader.capture(path)
         try:
             count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if cap.isOpened() else 0
-            if count < 1 or reader.version(path) != stamp:
+            if count < 1:
+                raise ValueError(f"视频无法打开或帧数为零，未切换其他来源 {path}")
+            if reader.version(path) != stamp:
                 raise ValueError(f"视频不可读或已变化，未切换其他来源 {path}")
         finally:
             cap.release()
@@ -441,7 +443,7 @@ def start(d,state,action,reference=subprocess.DEVNULL):
     with (d/"worker.log").open("ab") as log:
         p=subprocess.Popen([PYTHON,os.path.abspath(__file__),d.name,action],cwd=str(d),
             stdin=reference,stdout=log,stderr=log,start_new_session=True,
-            env=dict(os.environ,HF_HUB_OFFLINE="1",TOKENIZERS_PARALLELISM="false"))
+            env=dict(os.environ,AD_VIN_DISK_CACHE="0",HF_HUB_OFFLINE="1",TOKENIZERS_PARALLELISM="false"))
         state["pid"]=p.pid
         dump(d/"status.json",state)
 
