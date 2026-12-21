@@ -86,12 +86,24 @@ function makeConicDonut(items: { name: string; count: number }[]) {
   };
 }
 
-// Per-label counts from the API are count(DISTINCT clip id); percentage is
-// relative to total Clips in the project (multi-label Clips count once per label).
-function cleanFacets(list: { val: string; n: number }[], limit = 8) {
-  const arr = (list || []).filter((x) => x.val).slice(0, limit);
-  const max = Math.max(1, clipTotal.value);
-  return arr.map((x) => ({ name: x.val, count: x.n, pct: (x.n / max) * 100 }));
+// Each API n is count(DISTINCT clip id) for one label. Slice shares describe
+// the label distribution; the ring center and legend always show Clip counts.
+function realDistribution(list: { val: string; n: number }[]) {
+  const items = (list || []).filter((x) => x.val && x.n > 0);
+  const total = items.reduce((sum, x) => sum + x.n, 0);
+  let offset = 0;
+  const slices = items.map((x, i) => {
+    const share = x.n / total * 100;
+    const slice = { name: x.val, count: x.n, color: palette[i % palette.length], share, offset,
+      pct: x.n / Math.max(1, clipTotal.value) * 100 };
+    offset += share;
+    return slice;
+  });
+  return { total, slices };
+}
+
+function facetPercent(pct: number) {
+  return pct > 0 && pct < 0.01 ? "<0.01" : pct.toFixed(pct < 1 ? 2 : 1);
 }
 
 const realClipProjects = computed(() => {
@@ -101,7 +113,7 @@ const realClipProjects = computed(() => {
 });
 
 const clipCards = computed(() =>
-  CLIP_DIMS.map((d) => ({ ...d, bars: cleanFacets(clipDimMap.value[d.key] || []) })),
+  CLIP_DIMS.map((d) => ({ ...d, ...realDistribution(clipDimMap.value[d.key] || []) })),
 );
 
 // Simulation computed charts
@@ -407,11 +419,31 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
           <div v-if="clipQuality[card.key]" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px">
             <button v-for="(label,key) in qualityNames" :key="key" class="btn secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
           </div>
-          <div v-if="card.bars.length" style="display:grid;gap:8px;padding:12px">
-            <button v-for="x in card.bars" :key="x.name" class="btn secondary" style="display:grid;grid-template-columns: 1fr 80px 54px;gap:8px;text-align:left" @click="openFacet(card.key,x.name)">
-              <span>{{ x.name }}</span><span>{{ x.count.toLocaleString() }} Clip</span><span>{{x.pct<.01?'<0.01':x.pct.toFixed(x.pct<1?2:1)}}%</span>
-              <span style="grid-column:1/-1;background:#263649;height:4px"><span :style="{display:'block',height:'4px',background:'#5696ff',width:Math.min(100,x.pct)+'%'}"></span></span>
-            </button>
+          <div v-if="card.slices.length" class="wh-real-chart">
+            <div class="wh-real-ring">
+              <svg viewBox="0 0 120 120" aria-label="标签 Clip 数分布">
+                <circle v-for="slice in card.slices" :key="slice.name"
+                  class="wh-real-slice" cx="60" cy="60" r="46" pathLength="100"
+                  fill="none" stroke-width="24" :stroke="slice.color"
+                  :stroke-dasharray="slice.share + ' ' + (100 - slice.share)"
+                  :stroke-dashoffset="-slice.offset" transform="rotate(-90 60 60)"
+                  role="button" :aria-label="slice.name + '，' + slice.count + ' 段 Clip'"
+                  tabindex="0" @click="openFacet(card.key, slice.name)"
+                  @keydown.enter.prevent="openFacet(card.key, slice.name)"
+                  @keydown.space.prevent="openFacet(card.key, slice.name)">
+                  <title>{{ slice.name }} · {{ slice.count.toLocaleString() }} 段 Clip · {{ facetPercent(slice.pct) }}%</title>
+                </circle>
+              </svg>
+              <div class="wh-real-ring-label"><b>{{ (clipCoverage[card.key]||0).toLocaleString() }}</b><small>Clip数</small></div>
+            </div>
+            <div class="wh-real-legend">
+              <button v-for="slice in card.slices" :key="slice.name" class="wh-real-legend-row"
+                :title="slice.name + ' · ' + slice.count.toLocaleString() + ' 段 Clip'"
+                @click="openFacet(card.key, slice.name)">
+                <i :style="{ background: slice.color }"></i><span>{{ slice.name }}</span>
+                <b>{{ slice.count.toLocaleString() }}</b><small>{{ facetPercent(slice.pct) }}%</small>
+              </button>
+            </div>
           </div>
           <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无标签</div>
         </section>

@@ -17626,7 +17626,7 @@ var router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-vpzAZ_zw.js'),
+            component: () => import('./DataCleaningView-ER7UkCpv.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
@@ -17638,36 +17638,36 @@ var router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-CS7ykNZy.js'),
+            component: () => import('./WarehouseView-BococKTB.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-CFeexT_-.js'),
+            component: () => import('./AssetLibraryView-CaRzP719.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-A0bOdVkv.js'),
+            component: () => import('./AssetStudioView-B56c-_iT.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-DAcJvnFn.js'),
+            component: () => import('./SystemSettingsView-BXVy_wTI.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-Bzbon-FW.js'),
+            component: () => import('./ResultView-BN6Ryirz.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-BA2Mo4CN.js'),
+            component: () => import('./QualityReportView-Di8-Nhe2.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { openBlock as A, _sfc_main$8 as B, normalizeClass as C, normalizeStyle as D, useAssetsStore as E, Fragment as F, _sfc_main$2 as G, readableTsrCategory as H, readableObjGroup as I, vShow as J, resolveDynamicComponent as K, withKeys as L, nextTick as M, buildDefaultTaskName as N, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, createTextVNode as h, withDirectives as i, renderList as j, createStaticVNode as k, vModelText as l, vModelCheckbox as m, createBlock as n, onMounted as o, withCtx as p, withModifiers as q, ref as r, useRouter as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useRoute as x, computed as y, resolveComponent as z };
+export { openBlock as A, _sfc_main$8 as B, normalizeClass as C, normalizeStyle as D, withKeys as E, Fragment as F, useAssetsStore as G, _sfc_main$2 as H, readableTsrCategory as I, readableObjGroup as J, vShow as K, resolveDynamicComponent as L, nextTick as M, buildDefaultTaskName as N, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, createTextVNode as h, withDirectives as i, renderList as j, createStaticVNode as k, vModelText as l, vModelCheckbox as m, createBlock as n, onMounted as o, withCtx as p, withModifiers as q, ref as r, useRouter as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, useRoute as x, computed as y, resolveComponent as z };
