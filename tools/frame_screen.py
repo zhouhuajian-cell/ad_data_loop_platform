@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.0"
+POLICY="frame-screen-1.2"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -83,6 +83,10 @@ class Matcher:
         self.proc=SiglipProcessor.from_pretrained(MODEL,local_files_only=True)
         self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
         from clip_static_obstacle_worker import load_static_model
+        if cfg.get("target"):
+            from frame_condition import ConditionMatcher
+            self.condition=ConditionMatcher(self,cfg)
+            return
         self.detector,_=load_static_model(list(LABELS.values()))
         self.names=list(LABELS)
         prompts=list(LABELS.values())
@@ -93,7 +97,9 @@ class Matcher:
 
         if cfg["mode"]=="image":
             from PIL import Image
-            image=Image.open(folder/"reference.jpg").convert("RGB")
+            raw=sys.stdin.buffer.read()
+            if sha(raw)!=cfg["reference_sha256"]:raise ValueError("参考图校验失败")
+            image=Image.open(io.BytesIO(raw)).convert("RGB")
             self.reference=self.features([image])[0]
             values=(self.reference@self.text.T).cpu().numpy()
             order=values.argsort()
@@ -108,6 +114,7 @@ class Matcher:
 
     def match(self,images):
         import numpy as np
+        if self.cfg.get("target"):return self.condition.match(images)
         hits=[[] for _ in images]
         if self.cfg["mode"]=="image":
             proposed=self.detector.predict([np.asarray(im)[:,:,::-1].copy() for im in images],
@@ -189,40 +196,55 @@ def screen(folder,cfg,status):
                     continue
                 recent=(recent+[(labels,signature)])[-20:]
                 seen.add(meta["sha256"])
-                rows.append(dict(meta,hits=hits,score=max(x["score"] for x in hits)))
+                rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits)))
         status["matched"]=len(rows)
         dump(folder/"status.json",status)
     if (folder/"stop").exists():raise InterruptedError()
     if status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
-    rows.sort(key=lambda r:-r["score"])
+    rows.sort(key=lambda r:(not r["hits"][0].get("priority",True),-r["score"]))
+    if cfg.get("target"):
+        status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
     dump(folder/"approved.json",[])
     status["state"]="review" if rows else "empty"
 
 
-def package(folder,cfg,status):
-    import source_frames
+def approved_rows(folder):
     approved=set(load(folder/"approved.json"))
     rows=[r for r in load(folder/"rows.json") if r["sha256"] in approved]
     if not rows or len(rows)!=len(approved):raise ValueError("请先确认候选帧")
-    tmp=folder/"delivery.part"
+    return rows
+
+
+def verified_source(row):
+    import source_frames
+    data=source_frames.read_bytes(row["path"])
+    if sha(data)!=row["sha256"]:raise ValueError("源帧已变化，停止交付")
+    return data
+
+
+def package(folder,cfg,status):
+    rows=approved_rows(folder)
+    for row in rows:verified_source(row)
+    status.update(state="ready",delivered=len(rows))
+
+
+def stream_package(folder,output):
+    cfg=load(folder/"config.json")
+    rows=approved_rows(folder)
+    archive=zipfile.ZipFile(output,"w",allowZip64=True)
     try:
-        with zipfile.ZipFile(tmp,"w",allowZip64=True) as archive:
-            for i,row in enumerate(rows):
-                if (folder/"stop").exists():raise InterruptedError()
-                data=source_frames.read_bytes(row["path"])
-                if sha(data)!=row["sha256"]:raise ValueError("源帧已变化，停止交付")
-                row["file"]="frames/%06d_%s.%s"%(i+1,row["sha256"][:12],row["ext"])
-                archive.writestr(row["file"],data)
-            archive.writestr("manifest.json",json.dumps(dict(job=folder.name,policy=POLICY,source=cfg,
-                human_confirmed=True,annotation_ground_truth=False,frames=rows),ensure_ascii=False,indent=2).encode())
-        with zipfile.ZipFile(tmp) as archive:
-            if len(archive.namelist())!=len(rows)+1 or archive.testzip() or any(sha(archive.read(r["file"]))!=r["sha256"] for r in rows):
-                raise ValueError("交付包内容校验失败")
-        os.replace(tmp,folder/"delivery.zip")
-        status.update(state="delivered",delivered=len(rows))
-    finally:
-        if tmp.exists():tmp.unlink()
+        for i,row in enumerate(rows):
+            data=verified_source(row)
+            row["file"]="frames/%06d_%s.%s"%(i+1,row["sha256"][:12],row["ext"])
+            archive.writestr(row["file"],data)
+        archive.writestr("manifest.json",json.dumps(dict(job=folder.name,policy=cfg["policy"],source=cfg,
+            human_confirmed=True,annotation_ground_truth=False,frames=rows),ensure_ascii=False,indent=2).encode())
+    except Exception:
+        # A partial stream must never look like a complete ZIP.
+        archive.fp=None
+        raise
+    archive.close()
 
 
 def worker(key,action):
@@ -300,7 +322,15 @@ def create(body):
             .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
         raise ValueError("检索参数超出范围")
     if directory:cfg["source_root"]=str(source_dir(directory))
-    if mode=="object":
+    if mode=="object" and body.get("target"):
+        for key in ("target","condition","exclude"):
+            text=str(body.get(key) or "").strip()
+            if len(text)>100 or (text and (not text.isprintable() or "<" in text or ">" in text)):
+                raise ValueError("目标和条件请使用简短的可见特征描述")
+            cfg[key]=text
+        if not cfg["target"]:raise ValueError("请输入目标")
+        cfg["labels"]=[cfg["target"]+" "+cfg["condition"]]
+    elif mode=="object":
         if not cfg["labels"] or not isinstance(cfg["labels"],list) or any(k not in LABELS for k in cfg["labels"]):
             raise ValueError("请选择目标物体")
         cfg["detector"]="yolov8l-worldv2.pt"
@@ -315,20 +345,26 @@ def create(body):
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
     if mode=="image":
-        image.save(d/"reference.jpg",quality=95)
-        cfg["reference_sha256"]=sha((d/"reference.jpg").read_bytes())
+        buf=io.BytesIO()
+        image.save(buf,format="JPEG",quality=95)
+        cfg["reference_sha256"]=sha(buf.getvalue())
     dump(d/"config.json",cfg)
     state=dict(id=d.name,created=time.time(),state="queued",scanned=0,matched=0,unreadable=0,
                duplicates=0,config=cfg)
-    start(d,state,"search")
+    if mode=="image":
+        with os.fdopen(os.memfd_create("frame-reference"),"w+b") as ref:
+            ref.write(buf.getvalue())
+            ref.seek(0)
+            start(d,state,"search",ref)
+    else:start(d,state,"search")
     return state
 
 
-def start(d,state,action):
+def start(d,state,action,reference=subprocess.DEVNULL):
     state.pop("error",None)
     with (d/"worker.log").open("ab") as log:
         p=subprocess.Popen([PYTHON,os.path.abspath(__file__),d.name,action],cwd=str(d),
-            stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,
+            stdin=reference,stdout=log,stderr=log,start_new_session=True,
             env=dict(os.environ,HF_HUB_OFFLINE="1",TOKENIZERS_PARALLELISM="false"))
         state["pid"]=p.pid
         dump(d/"status.json",state)
@@ -393,7 +429,6 @@ def command(body):
 
 
 def endpoint(handler,query,post=False):
-    import shutil
     try:
         if post:
             if int(handler.headers.get("Content-Length") or 0)>7500000:raise ValueError("请求过大")
@@ -415,14 +450,6 @@ def endpoint(handler,query,post=False):
             if legacy:groups.append(dict(id="legacy",name="历史未分组任务"))
             return handler._send(200,dict(ok=True,jobs=jobs,projects=groups))
         d=job(key)
-        if "reference" in query:
-            raw=(d/"reference.jpg").read_bytes()
-            handler.send_response(200)
-            handler.send_header("Content-Type","image/jpeg")
-            handler.send_header("Content-Length",str(len(raw)))
-            handler.end_headers()
-            handler.wfile.write(raw)
-            return
         if "image" in query:
             key=query["image"][0]
             r=next(r for r in load(d/"rows.json") if r["sha256"]==key)
@@ -436,21 +463,25 @@ def endpoint(handler,query,post=False):
                 ext="jpg"
             handler.send_response(200)
             handler.send_header("Content-Type","image/"+("jpeg" if ext=="jpg" else ext))
-            handler.send_header("Cache-Control","private, max-age=120")
+            handler.send_header("Cache-Control","private, no-store")
             handler.send_header("Content-Length",str(len(raw)))
             handler.end_headers()
             handler.wfile.write(raw)
             return
         if "download" in query:
-            if status(d)["state"]!="delivered":raise ValueError("尚未完成交付")
-            path=d/"delivery.zip"
-            with path.open("rb") as stream:
-                handler.send_response(200)
-                handler.send_header("Content-Type","application/zip")
-                handler.send_header("Content-Disposition","attachment; filename=frames-"+key+".zip")
-                handler.send_header("Content-Length",str(path.stat().st_size))
-                handler.end_headers()
-                shutil.copyfileobj(stream,handler.wfile,1024*1024)
+            if status(d)["state"] not in ("ready","delivered"):raise ValueError("尚未完成交付校验")
+            handler.send_response(200)
+            handler.send_header("Content-Type","application/zip")
+            handler.send_header("Cache-Control","no-store")
+            handler.send_header("Connection","close")
+            handler.send_header("Content-Disposition","attachment; filename=frames-"+key+".zip")
+            handler.end_headers()
+            handler.close_connection=True
+            try:stream_package(d,handler.wfile)
+            except (BrokenPipeError,ConnectionResetError):return
+            except Exception:
+                import traceback
+                traceback.print_exc()
             return
         return handler._send(200,dict(ok=True,job=detail(d,query.get("page",[1])[0])))
     except (BrokenPipeError,ConnectionResetError):return

@@ -18107,9 +18107,9 @@ const router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-BqmAKBbk.js'),
+            component: () => import('./DataCleaningView-BzNGtpo3.js'),
         },
-        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-BSJ6clYj.js') },
+        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-Cu_OM7-3.js') },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
@@ -18120,32 +18120,32 @@ const router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-D5lolVne.js'),
+            component: () => import('./WarehouseView-DsCnqvNc.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-CIH5fSAV.js'),
+            component: () => import('./AssetLibraryView-PQS9jkmF.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-CWr8xbYV.js'),
+            component: () => import('./AssetStudioView-BPzj5P9z.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-CeIGP6Sd.js'),
+            component: () => import('./SystemSettingsView-DcZdJ1U_.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-31sb8y_G.js'),
+            component: () => import('./ResultView-DWy_t6pF.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-BdlAjZaY.js'),
+            component: () => import('./QualityReportView-Bog8vzBV.js'),
         },
     ],
 });
