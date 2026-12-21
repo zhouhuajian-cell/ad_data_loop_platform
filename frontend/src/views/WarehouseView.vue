@@ -86,12 +86,22 @@ function makeConicDonut(items: { name: string; count: number }[]) {
   };
 }
 
-function cleanFacets(list: { val: string; n: number }[], limit = 6) {
-  const arr = (list || [])
-    .filter((x) => x.val)
-    .slice(0, limit);
-  const max = Math.max(1, clipTotal.value);
-  return arr.map((x) => ({ name: x.val, count: x.n, pct: (x.n / max) * 100 }));
+function realDistribution(list: { val: string; n: number }[]) {
+  const items = (list || []).filter((x) => x.val && x.n > 0);
+  const total = items.reduce((sum, x) => sum + x.n, 0);
+  let offset = 0;
+  const slices = items.map((x, i) => {
+    const share = x.n / total * 100;
+    const slice = { name: x.val, count: x.n, color: palette[i % palette.length], share, offset,
+      pct: x.n / Math.max(1, clipTotal.value) * 100 };
+    offset += share;
+    return slice;
+  });
+  return { total, slices };
+}
+
+function facetPercent(pct: number) {
+  return pct > 0 && pct < 0.01 ? "<0.01" : pct.toFixed(pct < 1 ? 2 : 1);
 }
 
 const realClipProjects = computed(() => {
@@ -100,12 +110,8 @@ const realClipProjects = computed(() => {
   return filtered.length ? filtered : list;
 });
 
-const clip9Cards = computed(() =>
-  CLIP_DIMS.map((d) => {
-    const bars = cleanFacets(clipDimMap.value[d.key] || [], 6);
-    const donut = makeConicDonut(bars.map((x) => ({ name: x.name, count: x.count })));
-    return { ...d, bars, donut };
-  }),
+const clipCards = computed(() =>
+  CLIP_DIMS.map((d) => ({ ...d, ...realDistribution(clipDimMap.value[d.key] || []) })),
 );
 
 // Simulation computed charts
@@ -381,7 +387,7 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
         <div class="wh-kpi purple">
           <span class="wh-kpi-lbl">已接入 Clip 项目</span>
           <strong class="wh-kpi-val">{{ clipProjects.length }}</strong>
-          <span class="wh-kpi-sub">九维数据分布</span>
+          <span class="wh-kpi-sub">十维数据分布</span>
         </div>
       </div>
 
@@ -397,31 +403,11 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
             {{ p.project }}
           </option>
         </select>
-        <strong class="muted">新标签分布</strong>
         <span class="muted mono" style="margin-left:auto;font-size:12px">
           {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段 Clip · 检测 ${(clipEvidence.detection?.done||0).toLocaleString()} 段 · 上下文 ${(clipEvidence.context?.done||0).toLocaleString()} 段` }}
         </span>
       </div>
 
-      <!-- 3x3 Clip 9 维环形饼图 -->
-      <div class="wh-charts-grid">
-        <section v-for="card in clip9Cards" :key="card.key" class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>{{ card.label }}</strong>
-            <span class="muted mono">有标签 {{ (clipCoverage[card.key]||0).toLocaleString() + "/" + clipTotal.toLocaleString() }}</span>
-          </div>
-          <div v-if="clipQuality[card.key]" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px">
-            <button v-for="(label,key) in qualityNames" :key="key" class="btn secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
-          </div>
-          <div v-if="card.bars.length" style="display:grid;gap:8px;padding:12px">
-            <button v-for="x in card.bars" :key="x.name" class="btn secondary" style="display:grid;grid-template-columns: 1fr 80px 54px;gap:8px;text-align:left" @click="openFacet(card.key,x.name)">
-              <span>{{ x.name }}</span><span>{{ x.count.toLocaleString() }}</span><span>{{x.pct<.01?'<0.01':x.pct.toFixed(x.pct<1?2:1)}}%</span>
-              <span style="grid-column:1/-1;background:#263649;height:4px"><span :style="{display:'block',height:'4px',background:'#5696ff',width:Math.min(100,x.pct)+'%'}"></span></span>
-            </button>
-          </div>
-          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无新标签</div>
-        </section>
-      </div>
     </template>
 
     <!-- ==================== TAB 2: 仿真数据分布（TSR 具体标牌种类 + 配额 + 国家） ==================== -->
@@ -756,6 +742,57 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
   align-items: center;
   gap: 20px;
   padding: 4px 0;
+}
+.wh-real-chart {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0 4px;
+}
+.wh-real-ring {
+  position: relative;
+  width: clamp(90px, 10vw, 132px);
+  flex: none;
+  aspect-ratio: 1;
+}
+.wh-real-ring svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.wh-real-slice { cursor: pointer; pointer-events: visiblePainted; }
+.wh-real-slice:hover, .wh-real-slice:focus-visible { filter: brightness(1.3); outline: none; }
+.wh-real-ring-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.wh-real-ring-label b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.wh-real-ring-label small, .wh-real-note { font-size: 11px; color: var(--text-muted); }
+.wh-real-legend { flex: 1; min-width: 0; max-height: 180px; overflow-y: auto; }
+.wh-real-legend-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  gap: 7px;
+  align-items: center;
+  width: 100%;
+  padding: 5px 4px;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.wh-real-legend-row:hover, .wh-real-legend-row:focus-visible { background: rgba(59,130,246,.14); }
+.wh-real-legend-row i { height: 8px; border-radius: 2px; }
+.wh-real-legend-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wh-real-legend-row small { min-width: 44px; text-align: right; color: var(--text-muted); }
+@media (min-width: 1101px) and (max-width: 1500px) {
+  .wh-real-chart { flex-direction: column; align-items: stretch; }
+  .wh-real-ring { align-self: center; }
 }
 .wh-conic-lg {
   width: 108px;
