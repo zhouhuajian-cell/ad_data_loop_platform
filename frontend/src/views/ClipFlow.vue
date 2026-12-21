@@ -14,7 +14,6 @@ const tagFilters=ref<{dim:string,val:string}[]>(route.query.val && dims[String(r
 const dimensionOptions=ref<Record<string,{val:string,n:number}[]>>({});
 const openFilter=ref("");
 const filterSearch=ref("");
-const advancedOpen=ref(!!quality.value||!!job.value);
 const tagFilterOpen=ref(false);
 let distributionRequest:AbortController|undefined;
 let distributionProject="";
@@ -466,7 +465,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
     </div>
     <section class="clip-filter-section" aria-label="标签筛选">
-      <div class="clip-filter-heading"><button class="btn secondary" :aria-expanded="tagFilterOpen" @click.stop="tagFilterOpen=!tagFilterOpen">{{tagFilterOpen?'收起':'展开'}} <span aria-hidden="true">{{tagFilterOpen?'▴':'▾'}}</span></button><strong>标签筛选</strong><small class="muted">跨维度同时满足 · 同维度任选其一</small><button class="btn secondary filter-advanced" @click.stop="advancedOpen=!advancedOpen;tagFilterOpen=true">{{advancedOpen?'收起':'状态与任务'}} <span aria-hidden="true">{{advancedOpen?'▴':'▾'}}</span></button></div>
+      <div class="clip-filter-heading"><button class="btn secondary" :aria-expanded="tagFilterOpen" @click.stop="tagFilterOpen=!tagFilterOpen">{{tagFilterOpen?'收起':'展开'}} <span aria-hidden="true">{{tagFilterOpen?'▴':'▾'}}</span></button><strong>标签筛选</strong><small class="muted">跨维度同时满足 · 同维度任选其一</small></div>
       <template v-if="tagFilterOpen">
       <div class="clip-filter-grid">
         <div v-for="(label,key) in dims" :key="key" class="filter-control" @click.stop @keydown.esc="closeFilter">
@@ -482,7 +481,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
         </div>
       </div>
       <div v-if="tagFilters.length" class="clip-selected"><span class="muted">已选 {{tagFilters.length}} 项</span><button v-for="(f,i) in tagFilters" :key="f.dim+'|'+f.val" class="filter-chip" @click.stop="removeTag(i)">{{dims[f.dim]}} · {{f.val}} <span aria-label="移除">×</span></button><button class="filter-clear" @click.stop="clearTagFilters">清除全部</button></div>
-      <div v-if="advancedOpen" class="clip-advanced">
+      <div class="clip-advanced">
         <label>审核状态<select v-model="status" @change="load()"><option value="">全部</option><option v-for="(count,key) in data?.statuses" :key="key" :value="key">{{labels[key]||key}} · {{count}}</option></select></label>
         <label>判定任务<select v-model="job" @change="load()"><option value="">全部</option><option v-for="state in ['queued','running','failed','done']" :key="state" :value="state">{{labels[state]||'已判定'}} {{data?.jobs?.[state]||0}}</option></select></label>
         <label>质量维度<select v-model="dim" @change="load()"><option v-for="(label,key) in dims" :key="key" :value="key">{{label}}</option></select></label>
