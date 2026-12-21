@@ -161,13 +161,15 @@ class Detector:
             detections.append(items)
         return detections
 
-    def run(self, paths):
+    def run(self, paths, frame_cache=None, cache_paths=None):
         if not paths:
             raise ValueError("Clip 没有帧")
         out=[]
+        pending=[self.workers.submit(self.read_versioned,p) for p in paths[:self.batch]]
         for i in range(0,len(paths),self.batch):
             group=paths[i:i+self.batch]
-            observed=list(self.workers.map(self.read_versioned,group))
+            observed=[future.result() for future in pending]
+            pending=[self.workers.submit(self.read_versioned,p) for p in paths[i+self.batch:i+2*self.batch]]
             decoded=[image for image,version,digest in observed]
             ok=[j for j,im in enumerate(decoded) if im is not None]
             obj,sign=[],[]
@@ -181,6 +183,8 @@ class Detector:
                     out.append(dict(index=i+j,path=path,readable=False,objects=[],signs=[]))
                 else:
                     a,b=actual[j]
+                    if frame_cache is not None and (cache_paths is None or path in cache_paths):
+                        frame_cache[path]=observed[j]
                     import cv2
                     gray=cv2.resize(cv2.cvtColor(decoded[j],cv2.COLOR_BGR2GRAY),(48,27))
                     out.append(dict(index=i+j,path=path,readable=True,objects=a,signs=b,
@@ -245,6 +249,12 @@ def tracks(frames, selector):
                         scale=math.exp(-abs(math.log(max(h2,1e-6)/max(h1,1e-6))))
                         score=.65*max(0,1-distance/radius)+.2*scale+.15*iou
                         choices.append((score,ti,di))
+                elif last.get("vehicle") and det.get("vehicle"):
+                    # Approaching/passing vehicles grow and move much faster in
+                    # normalized image space than static objects; keep same-label
+                    # IoU>=.12 / distance<=.18 so a 3-frame truck is not dropped.
+                    if iou>=.12 and distance<=.18:
+                        choices.append((iou,ti,di))
                 elif last.get("appearance") and det.get("appearance"):
                     a,b=last["appearance"],det["appearance"]
                     color=sum(abs(x-y) for x,y in zip(a,b))/4
@@ -278,9 +288,13 @@ def object_detections(frame):
             continue
         label=OBJECTS[d["label"]]
         vehicle=label in ("小车","大车","公交车")
-        if vehicle and any(x.get("track_group")=="机动车" and x["label"]!=label and overlap(x["box"],d["box"])>=.65 for x in good):
+        if vehicle and any(x.get("vehicle") and x["label"]!=label and overlap(x["box"],d["box"])>=.65 for x in good):
             continue
-        good.append(dict(d,label=label,raw_label=d["label"],track_group="机动车" if vehicle else label))
+        # Keep vehicle labels as separate tracking groups. Grouping car/truck/bus
+        # under one "机动车" group merged a car followed by a truck into one
+        # mixed track; the 70% class purity gate then returned None and silently
+        # dropped both multi-frame vehicles (Southeast Asia objects-unknown bug).
+        good.append(dict(d,label=label,raw_label=d["label"],track_group=label,vehicle=vehicle))
     return good
 
 
@@ -375,7 +389,11 @@ def time_label(frames):
     valid=[f for f in frames if "luma" in f and "sky" in f]
     if len(valid)!=len(frames):return None
     day=sum(f["luma"]>=85 and f["sky"]>=68 for f in valid)
-    night=sum(f["luma"]<70 and f["sky"]<70 for f in valid)
+    # Street-lit night frames often average luma 70-80 because headlights and
+    # road lamps brighten the lower half, while the top sky strip stays dark.
+    # The old <70 gate rejected clear night clips (e.g. Southeast Asia time
+    # unknown); sky<70 + luma<80 keeps the dark-sky requirement.
+    night=sum(f["luma"]<80 and f["sky"]<70 for f in valid)
     if day/len(valid)>=.85:return "白天"
     if night/len(valid)>=.85:return "夜晚"
     return None
@@ -1187,16 +1205,23 @@ class ContextVerifier:
             if not frames:raise ValueError("没有上下文证据帧")
             unique=[frame["index"] for frame in distinct_frames(frames)]
             indices=sorted(set(unique[round(i*(len(unique)-1)/7)] for i in range(8)))
-            specs.append((evidence,indices,{},{}))
-            tasks.extend(frames[i] for i in indices)
+            geometry_indices=[unique[round(i*(len(unique)-1)/4)] for i in range(5)] if len(unique)>=5 else []
+            requested=sorted(set(indices)|set(geometry_indices))
+            cache={}
+            specs.append((evidence,indices,requested,cache,{}))
+            tasks.extend(frames[i] for i in requested)
         decoded=list(self.context_workers.map(read_matching_frame,tasks))
-        images=[Image.fromarray(im[:,:,::-1]) for im in decoded]
+        images=[]
+        offset=0
+        for evidence,indices,requested,cache,_ in specs:
+            cache.update(zip(requested,decoded[offset:offset+len(requested)]))
+            offset+=len(requested)
+            images.extend(Image.fromarray(cache[i][:,:,::-1]) for i in indices)
         scores=self._score_images(images)
         results=[]
         start=0
-        for evidence,indices,frame_cache,mask_cache in specs:
+        for evidence,indices,requested,frame_cache,mask_cache in specs:
             end=start+len(indices)
-            frame_cache.update(zip(indices,decoded[start:end]))
             result=self._result(evidence,indices,[(name,logits[start:end]) for name,logits in scores],frame_cache,mask_cache)
             results.append((result,frame_cache,mask_cache))
             start=end
