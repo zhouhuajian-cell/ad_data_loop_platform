@@ -37,9 +37,10 @@ def clip_groups(selected):
 def discover(root):
     # Standard TH/ROOT layout: <scenario>/<sequence>/cam_st_x2f_front; avoiding a
     # recursive walk of every jpg keeps discovery fast on the mounted dataset.
-    cams = list(root.glob('*/*/cam_st_x2f_front'))
+    cams = [p for p in root.glob('*/*/cam_st_x2f_front')
+            if p.is_dir() and not any(part.startswith('label_') for part in p.parts)]
     if cams:
-        return sorted(p for p in cams if p.is_dir() and not any(part.startswith('label_') for part in p.parts))
+        return sorted(cams)
     found = []
     for parent, dirs, files in os.walk(root):
         dirs.sort()
