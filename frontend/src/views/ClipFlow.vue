@@ -38,6 +38,12 @@ function cardTags(x:any){const tags=x.accepted_tags||x.tags;return [...new Set([
 const scope=ref(["accepted","verified","review"].includes(String(route.query.scope))?String(route.query.scope):"accepted"), verifyDim=ref("scene"), verifyValues=ref(""), verifyFrames=ref(""), verifyNote=ref("");
 const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
 const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
+const switchingClip=ref(false);
+const clipIndex=computed(()=> (data.value?.items||[]).findIndex((item:any)=>item.id===detail.value?.id));
+const pageSize=computed(()=>Number(data.value?.page_size)||15);
+const clipPosition=computed(()=>clipIndex.value<0?0:(page.value-1)*pageSize.value+clipIndex.value+1);
+const canPreviousClip=computed(()=>clipPosition.value>1);
+const canNextClip=computed(()=>clipPosition.value>0&&clipPosition.value<(data.value?.total||0));
 function dimensionValue(k:string) {
   const ev=detail.value?.evidence;
   const confirmed=ev?.confirmed?.[k]||[];
@@ -94,6 +100,9 @@ const previewCache=new Map<number,HTMLImageElement>();
 const pendingFrames=new Set<number>();
 const ids=computed(()=>Object.keys(selected.value));
 const ready=computed(()=>ids.value.length>0 && Object.values(selected.value).every(x=>x.simulation_eligible));
+const productionModule=computed(()=>String(route.query.production||"").toUpperCase());
+const sensorSelection=computed(()=>["OBJ","GND"].includes(productionModule.value));
+const sensorReady=computed(()=>ids.value.length===1&&ready.value&&Boolean(Object.values(selected.value)[0]?.native_sensor)&&(productionModule.value!=="OBJ"||Boolean(Object.values(selected.value)[0]?.has_annotations)));
 let controller: AbortController|undefined, record: AbortController|undefined;
 let timer=0, debounce=0;
 const pageCursors: Record<number,string> = {};
@@ -184,13 +193,14 @@ async function registerLidar() {
     await load();await inspect({id:d.id,n:d.frames,tags:{},name:"Lidar 原始片段"});
   }catch(e:any){error.value=e.message;}finally{busy.value=false;}
 }
-async function sensor(module: string) {
-  if (!detail.value?.id || busy.value) return;
+async function sensor(module: string, id=detail.value?.id) {
+  if (!id || busy.value) return;
   busy.value = true;
   try {
-    const result = await (await fetch("/api/clip-flow/sensor?" + new URLSearchParams({id:detail.value.id,module}))).json();
+    const result = await (await fetch("/api/clip-flow/sensor?" + new URLSearchParams({id,module}))).json();
     if (!result.ok) throw new Error(result.error);
-    router.push({path:"/workbench",query:{module,source:result.path,clip_uid:detail.value.id}});
+    const region=project.value.split(/[_-]/)[0].toUpperCase();
+    router.push({path:"/workbench",query:{module,source:result.path,clip_uid:id,...(/^[A-Z]{2}$/.test(region)?{country:region}:{})}});
   } catch (e:any) { error.value=e.message; close(); }
   finally { busy.value=false; }
 }
@@ -207,10 +217,12 @@ function removeTag(i:number){tagFilters.value.splice(i,1);selected.value={};load
 function clearTagFilters(){tagFilters.value=[];selected.value={};closeFilter();load();}
 function pick(x:any){
   if(selected.value[x.id])delete selected.value[x.id];
+  else if(sensorSelection.value)selected.value={[x.id]:x};
   else if(ids.value.length<100)selected.value[x.id]=x;
   else error.value="每批最多 100 段";
 }
 async function inspect(x:any,initial=0){
+  if(detail.value?.id!==x.id){verifyValues.value="";verifyFrames.value="";verifyNote.value="";}
   stopPlay();
   resetPreview();
   record?.abort();
@@ -231,6 +243,26 @@ async function inspect(x:any,initial=0){
       if(b?.ok && b.frames){clipBoxes.value=b.frames;}
     }
   }catch(e:any){if(!current.signal.aborted){error.value=e.message;detail.value=null;}}
+}
+async function switchClip(direction:-1|1){
+  if(busy.value||loading.value||switchingClip.value||!detail.value)return;
+  if(direction<0?!canPreviousClip.value:!canNextClip.value)return;
+  const previousId=detail.value.id;
+  const resume=playing.value;
+  switchingClip.value=true;
+  try{
+    let target=data.value.items[clipIndex.value+direction];
+    if(!target){
+      const targetPage=page.value+direction;
+      await load(targetPage);
+      if(page.value!==targetPage||detail.value?.id!==previousId)return;
+      const items=data.value?.items||[];
+      target=direction>0?items[0]:items[items.length-1];
+    }
+    if(!target||detail.value?.id!==previousId)return;
+    await inspect(target);
+    if(resume&&detail.value?.id===target.id)togglePlay();
+  }finally{switchingClip.value=false;}
 }
 function stopPlay(){
   playToken++;
@@ -413,6 +445,8 @@ function keydown(e:KeyboardEvent){
     e.preventDefault();
     if(n<=1)return;
     if(buffering.value)stopPlay(); else void togglePlay();
+  }else if(e.key==="PageUp"||e.key==="PageDown"){
+    e.preventDefault();void switchClip(e.key==="PageUp"?-1:1);
   }else if(e.key==="ArrowLeft"){
     e.preventDefault(); stopPlay(); frame.value=Math.max(0,frame.value-1);
   }else if(e.key==="ArrowRight"){
@@ -497,14 +531,17 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div class="bar">
     <strong>{{loading?'加载中…':(data?.total||0).toLocaleString()+' 段'}}</strong>
-    <button class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
+    <span v-if="productionModule" class="muted">{{productionModule}} 生产选段 · {{sensorSelection?'选择一段已判定且具备所需标定的数据':'勾选已判定片段后建立清洗池'}}</span>
+    <button v-if="!sensorSelection" class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
     <button v-if="ids.length" class="btn secondary" @click="selected={}">清空已选 {{ids.length}}</button>
     <button v-if="ids.length" class="btn secondary" :disabled="busy||!ids.length" @click="act('judge',ids)">逐帧核验</button>
-    <button v-if="ids.length" class="btn" :disabled="!ready" title="证据判定完成且未驳回的片段可建池，入池后按仿真模块质检" @click="emit('pool',project,ids)">按选段建池</button>
-    <span v-if="ids.length&&!ready" class="muted">需完成证据判定，已驳回片段不可建池</span>
+    <button v-if="ids.length&&sensorSelection" class="btn" :disabled="!sensorReady||busy" @click="sensor(productionModule.toLowerCase(),ids[0])">送入 {{productionModule}} 仿真</button>
+    <button v-else-if="ids.length" class="btn" :disabled="!ready" title="证据判定完成且未驳回的片段可建池，入池后按仿真模块质检" @click="emit('pool',project,ids)">按选段建池</button>
+    <span v-if="ids.length&&!ready" class="muted">需完成证据判定，已驳回片段不可送入生产</span>
+    <span v-else-if="ids.length&&sensorSelection&&!sensorReady" class="muted">{{productionModule==='OBJ'?'OBJ 需完整标定标注与点云片段':'GND 需多传感器原始片段'}}</span>
     <button class="btn secondary prev" :disabled="page<=1||loading" @click="load(page-1)">上一页</button>
-    <span>{{page}} / {{Math.max(1,Math.ceil((data?.total||0)/12))}}</span>
-    <button class="btn secondary" :disabled="!data||page*12>=data.total||loading" @click="load(page+1)">下一页</button>
+    <span>{{page}} / {{Math.max(1,Math.ceil((data?.total||0)/pageSize))}}</span>
+    <button class="btn secondary" :disabled="!data||page*pageSize>=data.total||loading" @click="load(page+1)">下一页</button>
   </div>
   <div v-if="data && !data.total && !loading" class="panel">当前条件没有匹配片段 <button class="btn secondary" @click="reset">清除筛选</button></div>
   <div class="cards">
@@ -525,7 +562,12 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
     <section class="panel review" role="dialog" aria-label="片段复核">
       <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.data_kind" :title="sourceBadge(detail.data_kind).title" :style="'font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;'+sourceBadge(detail.data_kind).style">{{sourceBadge(detail.data_kind).label}}</span><button v-if="detail.native_sensor&&detail.simulation_eligible" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
         <button v-if="detail.native_sensor&&detail.simulation_eligible" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
-        <button class="btn secondary prev" @click="close">关闭</button></div>
+        <div class="clip-review-nav prev">
+          <button class="btn secondary" :disabled="!canPreviousClip||switchingClip||loading||busy" @click="switchClip(-1)" title="上一段 Clip (Page Up)">‹ 上一段</button>
+          <span v-if="clipPosition" class="muted clip-review-position">{{clipPosition.toLocaleString()}} / {{data.total.toLocaleString()}} 段</span>
+          <button class="btn secondary" :disabled="!canNextClip||switchingClip||loading||busy" @click="switchClip(1)" title="下一段 Clip (Page Down)">下一段 ›</button>
+          <button class="btn secondary" @click="close">关闭</button>
+        </div></div>
       <small>{{detail.source_mapping?.resolved_video||detail.video}} · {{detail.start||detail.end?`${detail.start} – ${detail.end} 秒`:'时间未记录'}}</small>
       <div class="player-stage" :style="{width: `min(100%, calc((100vh - 270px) * ${previewAspect}))`}">
         <canvas ref="playerCanvas" class="player-canvas" width="720" height="405" aria-label="当前 Clip 源帧" />
@@ -565,7 +607,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
               fill="#0b1220"
               :font-size="Math.max(12, Math.round(currentFrameMeta.width / 80))"
               font-weight="700"
-            >{{ b.label }}{{ b.source === 'vision_candidate' ? '·候选' : '' }} {{ b.source === 'semantic_mask' ? '·分割' : b.confidence == null ? '·图像证据' : Math.round(b.confidence * 100) + '%' }}</text>
+            >{{ b.label }}{{ b.source === 'vision_candidate' ? '·候选' : b.source==='vision_panel_fusion'?'·融合':'' }} {{ b.source === 'semantic_mask' ? '·分割' : b.confidence == null ? '·图像证据' : Math.round(b.confidence * 100) + '%' }}</text>
           </g>
         </svg>
       </div>
@@ -582,7 +624,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
         </label>
         <input type="range" min="0" :max="Math.max(0,detail.n-1)" v-model.lazy.number="frame" style="flex:1" @input="stopPlay" /> {{displayedFrame < 0 ? "…" : displayedFrame+1}} / {{detail.n}}
       </div>
-      <div class="bar" style="font-size:11px;margin-top:-2px"><span class="muted">快捷键：空格 播放/暂停 · ← / → 上一帧 / 下一帧</span></div>
+      <div class="bar" style="font-size:11px;margin-top:-2px"><span class="muted">快捷键：空格 播放/暂停 · ← / → 上一帧 / 下一帧 · Page Up / Down 上一段 / 下一段</span></div>
       <div v-if="showBoxes" class="bar" style="font-size:12px;margin-top:4px">
         <span class="muted">当前帧检出：</span>
         <span v-for="[lbl,cnt] in currentFrameSummary" :key="lbl" :style="{background:'rgba(255,255,255,0.06)',borderLeft:`3px solid ${boxColor(lbl)}`,padding:'2px 7px',borderRadius:'4px'}">{{lbl}} ×{{cnt}}</span>
@@ -614,6 +656,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
 </div>
 </template>
 <style>
+.flow .clip-review-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.flow .clip-review-position{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .flow .clip-search-panel{overflow:visible;padding:16px;position:relative;z-index:4}.flow .clip-search-top{gap:10px}.flow .clip-search-input{flex:1;min-width:180px;max-width:480px!important}.flow .clip-filter-section{margin-top:14px;padding-top:14px;border-top:1px solid var(--border,#2a3545)}.flow .clip-filter-heading{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}.flow .filter-advanced{margin-left:auto}.flow .clip-filter-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.flow .filter-control{position:relative;min-width:0}.flow .filter-label{display:block;font-size:12px;color:var(--muted,#94a3b8);margin-bottom:5px}.flow .filter-select{display:flex;align-items:center;gap:7px;justify-content:space-between;width:100%;height:35px;border:1px solid #354356;border-radius:6px;background:#101720;color:inherit;text-align:left;padding:0 10px;cursor:pointer}.flow .filter-select>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}.flow .filter-select.active{background:#173557;border-color:#477ab4;color:#d8ecff}.flow .filter-select.open{border-color:#5997e5}.flow .filter-chevron{color:#91a2b8}.flow .filter-menu{position:absolute;z-index:12;top:100%;left:0;width:max(100%,220px);max-width:calc(100vw - 40px);max-height:300px;overflow:auto;margin-top:4px;background:#182230;border:1px solid #40526a;border-radius:8px;box-shadow:0 12px 28px #0008;padding:6px}.flow .filter-control:nth-child(5n) .filter-menu{left:auto;right:0}.flow .filter-menu-head{display:flex;gap:5px;align-items:center;padding:4px 4px 7px;position:sticky;top:0;background:#182230;z-index:1}.flow .filter-menu-head input{min-width:0;flex:1;width:100%}.flow .filter-clear{color:#93c5fd;border:0;background:none;white-space:nowrap;cursor:pointer;padding:5px 7px}.flow .filter-option{display:flex;align-items:center;width:100%;gap:8px;padding:8px;border:0;background:transparent;border-radius:4px;color:inherit;text-align:left;cursor:pointer}.flow .filter-option:hover,.flow .filter-option.active{background:#223b56}.flow .filter-option small{margin-left:auto;color:#91b7db}.flow .filter-tick{display:grid;place-items:center;width:16px;height:16px;border:1px solid #58708b;border-radius:3px;flex-shrink:0}.flow .filter-option.active .filter-tick{background:#2d75ca;border-color:#2d75ca}.flow .filter-empty{display:block;padding:9px}.flow .clip-selected{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:11px}.flow .filter-chip{background:#1b3553;color:#d5e9ff;border:1px solid #416285;border-radius:5px;padding:5px 8px;cursor:pointer}.flow .filter-chip span{margin-left:4px;color:#9ebce1}.flow .clip-advanced{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #2a3545}.flow .clip-advanced label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted,#94a3b8)}.flow .clip-advanced small{align-self:center;margin-left:auto}@media(max-width:1050px){.flow .clip-filter-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.flow .filter-control:nth-child(5n) .filter-menu{left:0;right:auto}.flow .filter-control:nth-child(3n) .filter-menu{left:auto;right:0}}@media(max-width:650px){.flow .clip-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.flow .filter-control:nth-child(3n) .filter-menu{left:0;right:auto}.flow .filter-control:nth-child(2n) .filter-menu{left:auto;right:0}}
 
 .flow{display:grid;gap:14px;min-width:0}.flow .panel{padding:14px;min-width:0}.flow .bar,.flow .facets{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.flow .prev{margin-left:auto}.flow input:not([type=checkbox]),.flow select{height:34px;max-width:100%}.flow .facets{margin:14px 0;max-height:120px;overflow:auto}.flow .facets button{color:inherit;background:transparent;border:1px solid #394960;padding:6px 10px;border-radius:7px;cursor:pointer}.flow .facets b{color:#74b6ff}.flow .review .facets{max-height:none}.flow .review .facets span{background:#202e40;padding:5px 9px;border-radius:5px}.flow .chosen{border-color:#418fff;background:#162b47}.flow .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}.flow article{content-visibility:auto;contain-intrinsic-size:auto 285px}.flow article>div:not(.bar){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flow img{display:block;width:100%;object-fit:contain;background:#090e15;margin:10px 0;aspect-ratio:16/9;cursor:pointer}.flow .shade{position:fixed;inset:0;z-index:1100;background:#050810f2;display:flex;justify-content:center;align-items:stretch;overflow:hidden}.flow .review{width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0;border:none;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box;padding:20px 26px 36px}.flow .review img{width:100%;max-height:calc(100vh - 270px);margin:0;object-fit:contain}.flow .player-stage{position:relative;margin:10px auto;background:#090e15;max-width:100%}.flow .player-canvas{display:block;width:100%;height:auto;aspect-ratio:auto}.flow .preview-status{position:absolute;inset:0;display:grid;place-items:center;background:#090e15b3;color:var(--text-muted);pointer-events:none}.flow .box-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.flow .review pre{white-space:pre-wrap}.flow [role=alert]{color:#ffb250}

@@ -24,10 +24,9 @@ MINING_DB = "/opt/ad_mining/workspace/mining.db"
 STATE_DIR = "/data/avsynth/state/clean_pools"
 CURSOR_FILE = "/data/avsynth/state/clean_pools/_scan_cursor.json"
 CACHE_DB = "/data/avsynth/state/clean_pools/_tsr_det_cache.sqlite"
-MODEL_CANDIDATES = [
-    "/opt/ad_mining/tsr_sign.pt",
-    "/opt/ad_mining/traffic-signs.pt",
-]
+from perception_pipeline import SIGN_MODEL, SIGN_FALLBACK, RELEASE, release_record
+
+MODEL_CANDIDATES = [SIGN_MODEL, SIGN_FALLBACK]
 
 IO_WORKERS = int(os.environ.get("CLEAN_IO_WORKERS") or 32)
 CHUNK_SIZE = int(os.environ.get("CLEAN_IO_CHUNK") or 256)
@@ -270,7 +269,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     dusk_q = 0
     night_q = max(0, int(params.get("night_quota") or 0)) + max(0, int(params.get("dusk_quota") or 0))
     quota_mode = (day_q > 0 or night_q > 0)
-    max_frames = (day_q + night_q) if quota_mode else max(10, int(params.get("max_frames") or 500))
+    max_frames = (day_q + night_q) if quota_mode else max(1, int(params.get("max_frames") or 500))
 
     raw_dir = str(data.get("common_dir") or params.get("source_dir") or "").strip()
     is_raw = bool(params.get("source_dir"))
@@ -301,7 +300,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         precision = ({"quantize": 16 if use_half else 32} if "quantize" in DEFAULT_CFG_DICT
                      else {"half": use_half})
         import ultralytics
-        version = "960-v3:%s:%s:%s:" % (_stamp(model_path), device, ultralytics.__version__)
+        version = "%s:960-v3:%s:%s:%s:" % (RELEASE, _stamp(model_path), device, ultralytics.__version__)
         model = YOLO(model_path)
         names = getattr(model, "names", {}) or {}
 
@@ -457,7 +456,7 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             "tags": it.get("tags") or "",
         }
         if "clip_uid" in it:
-            for key in ("clip_uid","clip_id","clip_frame","clip_status","source_video","source_original_video","source_original_frame","clip_start","source_revision","frame_timestamp","evidence_policy","evidence_source_hash","evidence_revision","verified_tags"):
+            for key in ("clip_uid","clip_id","clip_frame","clip_status","source_video","source_original_video","source_original_frame","clip_start","source_revision","frame_timestamp","evidence_policy","evidence_source_hash","evidence_revision","verified_tags","weak_tags","accepted_tags","no_label","perception_release","dimension_states"):
                 clean_it[key] = it.get(key)
         kept.append(clean_it)
 
@@ -468,6 +467,10 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
                 return
             except queue.Full:
                 continue
+
+    if params.get("project_selection") or params.get("clip_ids"):
+        import clip_flow
+        import source_frames
 
     def _producer():
         nonlocal scanned, dedup_dropped
@@ -482,9 +485,10 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
             )
         )
         io_workers=IO_WORKERS
-        if "clip_ids" in params:
-            import clip_flow
-            import source_frames
+        if params.get("project_selection"):
+            cand_iter = clip_flow.project_candidates(params["project"], params.get("tag_filters"), stride)
+            io_workers = min(io_workers, 4)
+        elif params.get("clip_ids"):
             cand_iter = clip_flow.candidates(params.get("project"), params["clip_ids"], stride, require_verified=True)
             with clip_flow.db() as connection:
                 for uid in params["clip_ids"]:
@@ -668,9 +672,11 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
     data["dedup_dropped"] = dedup_dropped
     data["dedup_ratio"] = dedup_ratio
     data["common_dir"] = common_dir
-    data["state"] = "done"
+    data["state"] = "running"
+    data["phase"] = "perception_fusion"
     data["tsr_detected"] = run_yolo
     data["tsr_model"] = os.path.basename(model_path) if model_path else ""
+    data["perception_release"] = release_record("tsr-streaming-clean",model_path)
     data["tsr_sign_total"] = total_signs
     data["tsr_frame_count"] = tsr_frames
     data["detect_elapsed_sec"] = round(time.time() - t0, 1)
@@ -724,6 +730,16 @@ def main():
 
     try:
         run_streaming_pipeline(mp, data, args.conf, args.batch)
+        if data.get("phase") == "perception_fusion" and data.get("state") == "running":
+            import fcntl
+            import gc
+            import subprocess
+            gc.collect()
+            if "torch" in sys.modules:
+                sys.modules["torch"].cuda.empty_cache()
+            with open('/data/render_hybrid/.objtask.lock', 'a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), 'production_perception.py'), 'clean', mp], check=True)
     except Exception as exc:
         data["state"] = "failed"
         data["error"] = "清洗异常: " + str(exc)[:240]

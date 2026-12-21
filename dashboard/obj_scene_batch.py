@@ -37,10 +37,31 @@ def list_batches():
 
 def create(body):
     import hashlib
-    source=api.resolve(body.get('root'));setup=api.build_obj_setup(body);options=setup['body'];placements=setup['placements']
+    pool_id=body.get('sensor_pool_id')
+    module=str(body.get('module') or 'obj').lower()
+    selected=None
+    if pool_id:
+        from mining_bridge import POOLS_DIR
+        if not re.fullmatch(r'CLEAN_(OBJ|GND)_[A-Za-z0-9_]+', pool_id):
+            raise ValueError('无效的生产池 ID')
+        pool=json.loads((Path(POOLS_DIR)/(pool_id+'.json')).read_text(encoding='utf8'))
+        if pool.get('state')!='done' or pool.get('module','').lower()!=module or not pool.get('clip_entries'):
+            raise ValueError('生产池未就绪或模块不匹配')
+        if api.country_code(body.get('country'))!=pool['country']:
+            raise ValueError('生产池国家与工作台不匹配')
+        selected=[dict(path=x['path'],clip_uid=x['clip_uid'],evidence_revision=x['evidence_revision'],state='pending',job=None) for x in pool['clip_entries']]
+        source=pool_id
+    else:
+        source=api.resolve(body.get('root'))
+    if module=='obj':
+        setup=api.build_obj_setup(body);options=setup['body']
+    elif module=='gnd' and selected:
+        options=body
+    else:
+        raise ValueError('无效批量生产模块')
     country=api.country_code(body.get('country'));opacity=float(body.get('opacity_strength',1.5))
     if not 0<=opacity<=2:raise ValueError('不透明度强度无效')
-    snapshot={k:copy.deepcopy(options[k]) for k in ('asset_mode','count','asset_id','asset_ids','placements','trajectory','allow_oncoming') if k in options}
+    snapshot={k:copy.deepcopy(options[k]) for k in ('asset_mode','count','asset_id','asset_ids','placements','trajectory','allow_oncoming','mat','marking_mode','lanes','dash','stop','render_mode') if k in options}
     snapshot.update(country=country,opacity_strength=opacity,require_lidar_motion=True,reference_clip=str(body.get('reference_clip') or ''))
     digest=hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()
     request_id=str(body.get('request_id') or uuid.uuid4().hex).replace('-','')
@@ -51,7 +72,7 @@ def create(body):
         data=status(job)
         if data['template_hash']!=digest or data['source']!=source:raise ValueError('请求编号已用于不同配置')
         return data
-    data={'job':job,'module':'obj','phase':'starting','source':source,'source_input':body['root'],'snapshot':snapshot,'template_hash':digest,'versions':api.versions(),'created':time.time(),'clips':[],'scanned_dirs':0,'error':None}
+    data={'job':job,'module':module,'phase':'starting','source':source,'source_input':body.get('root') or source,'snapshot':snapshot,'template_hash':digest,'versions':api.versions(),'created':time.time(),'clips':selected or [],'sensor_pool_id':pool_id,'scanned_dirs':0,'error':None}
     _write(folder,data)
     env=dict(os.environ,PYTHONPATH='/opt/ue5_synth/tools:/opt/ue5_synth/dashboard',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
     try:
@@ -105,6 +126,26 @@ def _failed_clip(path,data,error):
 def run(job):
     folder=_path(job);data=json.loads((folder/'state.json').read_text());data.update(pid=os.getpid(),phase='scanning');_write(folder,data)
     try:
+        if data.get('sensor_pool_id'):
+            data['phase']='rendering';_write(folder,data)
+            for item in data['clips']:
+                try:
+                    info=api.resolve_indexed_sensor_clip(item['clip_uid'],data['module'])
+                    if info['evidence_revision']!=item['evidence_revision']:
+                        raise ValueError('片段证据修订已变更，请重新建池')
+                    body=copy.deepcopy(data['snapshot'])
+                    body.update(module=data['module'],path=info['path'],clip_uid=item['clip_uid'],batch_parent=job,scene_template_hash=data['template_hash'],sensor_pool_id=data['sensor_pool_id'])
+                    result=api.start(body)
+                    item.update(job=result['job'],state='running',frames=result['frames']);_write(folder,data)
+                    while True:
+                        state=api.status(item['job'])
+                        item.update(state=state['state'],done=state['done'],error=state.get('error'));_write(folder,data)
+                        if state['state']!='running':break
+                        time.sleep(3)
+                except Exception as exc:
+                    item.update(state='failed',error=str(exc));_write(folder,data)
+            data.update(phase='done',finished=time.time());_write(folder,data)
+            return
         def progress(n,clips):data.update(scanned_dirs=n,found=clips);_write(folder,data)
         clips=discover(data['source'],progress)
         if not clips:raise ValueError('目录中没有发现前向相机clip')

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import {
   countryLabel,
   moduleFeatureSummary,
@@ -12,6 +12,7 @@ import SlideDrawer from "../components/SlideDrawer.vue";
 import SvgIcon from "../components/SvgIcon.vue";
 
 const router = useRouter();
+const route=useRoute();
 const store = useTasksStore();
 const clipFallbackTasks = computed<any[]>(() =>
   (store.clipProgress?.length ? store.clipProgress : store.clipJobs.map((j: any) => ({
@@ -48,6 +49,30 @@ const dateRange = ref<"all" | "7d" | "today">("all");
 const query = ref("");
 const page = ref(1);
 const pageSize = 15;
+const outputOnly=ref(false), outputClass=ref("");
+const deliveryOpen=ref(false), deliveryPath=ref("/mnt/Data_Platform/delivery"), deliveryMode=ref("preview");
+const deliverySelection=ref<string[]>([]), deliveryBusy=ref(false);
+function openDelivery(jobs:string[]=[]){deliverySelection.value=jobs;deliveryOpen.value=true;openMenuJob.value="";}
+function applyRoute(){
+  outputOnly.value=route.query.output==="1";
+  activeModule.value=String(route.query.module||"ALL");
+  activeCountry.value=String(route.query.country||"ALL");
+  outputClass.value=String(route.query.class||"");
+  if(outputOnly.value)activeTab.value="ALL";
+  if(route.query.delivery==="1")openDelivery(route.query.job?[String(route.query.job)]:[]);
+}
+watch(()=>route.fullPath,applyRoute);
+async function submitDelivery(){
+  if(!deliverySelection.value.length||!deliveryPath.value.trim())return ui.toast("请选择产出任务和目标目录","warn");
+  deliveryBusy.value=true;
+  try{
+    const r=await fetch("/api/clip-flow/delivery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jobs:deliverySelection.value,path:deliveryPath.value.trim(),mode:deliveryMode.value})});
+    const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"交付失败");
+    ui.toast("交付任务已提交","success");deliverySelection.value=[];pickedDelete.value={};await store.fetchAll(true);
+  }catch(e:any){ui.toast(e.message,"error");}
+  finally{deliveryBusy.value=false;}
+}
+
 
 const selectedJob = ref("");
 const openMenuJob = ref("");
@@ -57,6 +82,7 @@ const pickedDelete = ref<Record<string, boolean>>({});
 const deletingBatch = ref(false);
 
 const pickedDeleteIds = computed(() => Object.keys(pickedDelete.value).filter((k) => pickedDelete.value[k]));
+const pickedOutputs=computed(()=>allTasks.value.filter(t=>pickedDelete.value[t.job]&&t.outputJob).map(t=>t.outputJob));
 
 async function deleteSelectedTasks(jobs?: string[]) {
   const list = jobs || pickedDeleteIds.value;
@@ -150,9 +176,11 @@ const filtered = computed(() => {
   return allTasks.value.filter((t) => {
     if (activeTab.value === "archived") {
       if (!t.archived) return false;
-    } else if (t.archived) {
+    } else if (t.archived && !outputOnly.value) {
       return false;
     }
+    if(outputOnly.value&&!t.outputJob)return false;
+    if(outputClass.value&&!t.outputClasses?.includes(outputClass.value))return false;
 
     if (activeTab.value === "running" && t.state !== "running") return false;
     if (activeTab.value === "paused" && t.state !== "paused") return false;
@@ -184,7 +212,7 @@ const paged = computed(() => {
 const selectedTaskRow = computed(() => store.tasks.find((t) => t.job === selectedJob.value) || null);
 const selectedDetail = computed(() => store.details[selectedJob.value] || null);
 
-watch([activeTab, activeModule, activeCountry, dateRange, query], () => {
+watch([activeTab, activeModule, activeCountry, dateRange, query,outputOnly,outputClass], () => {
   page.value = 1;
 });
 
@@ -248,6 +276,7 @@ function rowProgressMeta(t: TaskRow): string {
 }
 
 function formatOutput(t: TaskRow): string {
+  if(t.outputFrames!=null)return t.outputFrames.toLocaleString()+" 帧";
   if (t.module === "TSR") {
     if (t.n > 0 && t.frames > 0 && t.n !== t.frames) {
       return `${t.n} 标牌`;
@@ -402,19 +431,37 @@ function toggleMenu(ev: MouseEvent, job: string) {
 function closeDropdowns() {
   openMenuJob.value = "";
 }
+const productionBatches=ref<any[]>([]);
+const activeBatchDetail=ref<any>(null);
+async function fetchProductionBatches(){
+  try{
+    const d=await fetch("/api/taskclip/batch-list").then(r=>r.json());
+    if(d.ok)productionBatches.value=(d.batches||[]).filter((b:any)=>b.sensor_pool_id);
+    if(activeBatchDetail.value)activeBatchDetail.value=productionBatches.value.find(b=>b.job===activeBatchDetail.value?.job)||null;
+  }catch{}
+}
+
+function refreshVisibleTasks(){
+  if(document.hidden)return;
+  void store.fetchAll(true);
+  void fetchProductionBatches();
+  if(selectedJob.value)void store.fetchDetail(selectedJob.value,true);
+}
 
 onMounted(() => {
+  applyRoute();
   store.fetchAll();
+  fetchProductionBatches();
   window.addEventListener("click", closeDropdowns);
   window.addEventListener("scroll", closeDropdowns, true);
-  pollTimer = window.setInterval(() => {
-    if (!document.hidden) store.fetchAll(true);
-  }, 12000) as unknown as number;
+  document.addEventListener("visibilitychange",refreshVisibleTasks);
+  pollTimer = window.setInterval(refreshVisibleTasks,12000) as unknown as number;
 });
 
 onUnmounted(() => {
   window.removeEventListener("click", closeDropdowns);
   window.removeEventListener("scroll", closeDropdowns, true);
+  document.removeEventListener("visibilitychange",refreshVisibleTasks);
   if (pollTimer) window.clearInterval(pollTimer);
 });
 </script>
@@ -423,15 +470,12 @@ onUnmounted(() => {
   <div class="page">
     <div class="page-head">
       <h1>任务中心</h1>
-      <router-link v-for="j in store.deliveryJobs.filter(j=>j.state!=='done')" :key="j.id" class="btn secondary"
-        :title="j.error" :to="{path:'/warehouse',query:{tab:'datasets'}}">
-        交付{{j.state==='running'?'处理中':j.state==='failed'?'失败':'排队中'}} {{j.results.length}}/{{j.items.length}}
-      </router-link>
       <router-link v-for="j in store.intakeJobs.filter(j=>j.state!=='done')" :key="j.id" class="btn secondary"
         :title="j.error" :to="{path:'/warehouse',query:{tab:'clips',intake:'1'}}">
         {{j.project}} · 入库{{j.state==='running'?'处理中':j.state==='failed'?'失败':'排队中'}}
       </router-link>
       <div class="head-actions">
+        <button v-if="pickedOutputs.length" class="btn secondary" @click="openDelivery(pickedOutputs)">交付选中 ({{pickedOutputs.length}})</button>
         <button
           v-if="pickedDeleteIds.length"
           type="button"
@@ -442,14 +486,27 @@ onUnmounted(() => {
           <SvgIcon name="trash" :size="14" />
           <span>删除选中 ({{ pickedDeleteIds.length }})</span>
         </button>
-        <button type="button" class="btn secondary" :disabled="store.loading" @click="store.fetchAll()">
-          <SvgIcon name="refresh" :size="14" />
-          <span>{{ store.loading ? "同步中…" : "刷新" }}</span>
+        <button type="button" class="btn secondary" @click="openDelivery()">
+          交付记录 · {{store.deliveryJobs.length}}
         </button>
         <router-link class="btn" to="/workbench">
           <SvgIcon name="plus" :size="15" />
           <span>新建任务</span>
         </router-link>
+      </div>
+    </div>
+
+    <div v-if="productionBatches.length" class="panel" style="padding:12px 16px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <b>批量生产</b>
+        <button v-for="b in productionBatches.slice(0,5)" :key="b.job" class="btn sm secondary" @click="activeBatchDetail=activeBatchDetail?.job===b.job?null:b">
+          {{b.module.toUpperCase()}} · {{b.clips.filter((c:any)=>c.state==='done').length}}/{{b.clips.length}} 段 · {{b.phase==='done'?'已结束':b.phase==='failed'?'中断':'处理中'}}
+        </button>
+      </div>
+      <div v-if="activeBatchDetail" style="max-height:240px;overflow:auto;margin-top:10px">
+        <div v-for="(c,i) in activeBatchDetail.clips" :key="i" style="display:flex;gap:12px;padding:6px;border-bottom:1px solid var(--border-subtle)">
+          <span>{{i+1}} · {{c.state}}</span><span class="mono">{{c.job||c.path}}</span><span v-if="c.error">{{c.error}}</span>
+        </div>
       </div>
     </div>
 
@@ -579,6 +636,8 @@ onUnmounted(() => {
       </div>
 
       <div class="filter-right">
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" v-model="outputOnly" />仅仿真产出</label>
+        <button v-if="outputClass" class="btn sm secondary" @click="outputClass=''">{{outputClass}} ×</button>
         <select v-model="activeModule" title="按感知模块筛选">
           <option value="ALL">模块：全部</option>
           <option value="CLIP">CLIP</option>
@@ -716,6 +775,7 @@ onUnmounted(() => {
 
             <td>
               <div class="num" style="font-weight: 600">{{ formatOutput(t) }}</div>
+              <small v-if="t.outputJob" class="muted">{{t.module==='GND' ? (t.outputSyntheticFrames||0).toLocaleString()+' 标线帧' : (t.outputTargets||0).toLocaleString()+' 合成实例'}}</small>
               <div v-if="t.auto_qc_rate != null" class="muted mono" style="font-size: 11px">
                 QC {{ pct(t.auto_qc_rate) }}
               </div>
@@ -799,9 +859,7 @@ onUnmounted(() => {
                   >
                     按父任务补齐缺额
                   </router-link>
-                  <router-link v-if="t.module === 'TSR'" :to="`/delivery?job=${encodeURIComponent(t.job)}`">
-                    数据交付与导出
-                  </router-link>
+                  <button v-if="t.outputJob" type="button" @click="openDelivery([t.outputJob])">数据交付与导出</button>
                   <button v-if="t.source" type="button" @click="ui.copyText(t.source, '源数据路径'); openMenuJob = ''">
                     复制源数据路径
                   </button>
@@ -869,6 +927,21 @@ onUnmounted(() => {
     </div>
 
     <!-- 右侧滑出任务详情抽屉 (§8.1 五维独立状态 + 可读重命名 + 缺额补齐) -->
+    <SlideDrawer :open="deliveryOpen" title="数据交付" :subtitle="deliverySelection.length ? '选中 '+deliverySelection.length+' 项仿真产出' : '交付任务记录'" @close="deliveryOpen=false">
+      <div v-if="deliverySelection.length" class="panel" style="padding:14px">
+        <label>目标目录</label><input v-model="deliveryPath" style="width:100%;margin:8px 0" placeholder="/mnt/Data_Platform/delivery 或网盘路径" />
+        <label>交付模式</label><select v-model="deliveryMode" style="width:100%;margin:8px 0"><option value="preview">预览包</option><option value="formal">正式训练包（后端预检）</option></select>
+        <div class="muted" style="max-height:120px;overflow:auto">{{deliverySelection.join('、')}}</div>
+        <button class="btn" :disabled="deliveryBusy" style="margin-top:12px" @click="submitDelivery">{{deliveryBusy?'提交中…':'提交交付任务'}}</button>
+      </div>
+      <section v-for="j in store.deliveryJobs" :key="j.id" class="panel" style="padding:12px;margin-top:10px">
+        <strong>{{j.state==='done'?'已完成':j.state==='failed'?'失败':j.state==='running'?'处理中':'排队中'}} · {{j.results.length}} / {{j.items.length}}</strong>
+        <div class="muted" style="overflow-wrap:anywhere">{{j.target}}/delivery_{{j.id}}</div>
+        <small v-if="j.error" style="color:var(--danger)">{{j.error}}</small>
+      </section>
+      <p v-if="!deliverySelection.length&&!store.deliveryJobs.length" class="muted">请在任务列表勾选仿真产出后提交交付。</p>
+    </SlideDrawer>
+
     <SlideDrawer
       :open="Boolean(selectedJob)"
       :title="selectedTaskRow?.displayName || selectedJob"
@@ -876,15 +949,6 @@ onUnmounted(() => {
       width="560px"
       @close="selectedJob = ''"
     >
-      <template #actions>
-        <button
-          type="button"
-          class="btn sm ghost"
-          @click="store.fetchDetail(selectedJob, true)"
-        >
-          刷新
-        </button>
-      </template>
 
       <!-- 可读任务名称编辑 (§6.2) -->
       <section class="panel">

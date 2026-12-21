@@ -19,6 +19,7 @@ from batch_walk import color_consistent
 from sign_occlusion import detect_occluder
 from tsr_semantics import candidate_shape, valid_box
 from quality_contract import iou
+from perception_pipeline import SIGN_MODEL, release_record
 
 TIMES = ("白天", "黄昏", "夜晚")
 CLASSES = {"speed_limit", "prohibition", "warning", "mandatory", "guide", "crosswalk"}
@@ -224,7 +225,8 @@ def run(p, source, path, data, batch_size=8):
                      quality_dropped=sum(rejected.values())-duplicate)
         data.update(stats, frames=frames, frame_count=n, done_detect=scanned,
                     tsr_frame_count=n, tsr_sign_total=sum(len(f["boxes"]) for f in frames),
-                    tsr_model="tsr_sign.pt", tsr_detected=final)
+                    tsr_model=os.path.basename(SIGN_MODEL), tsr_detected=final,
+                    perception_release=release_record("tsr-clean",SIGN_MODEL))
         res = collections.Counter("%dx%d" % (f["width"], f["height"]) for f in frames)
         data["quality_summary"] = dict(stats, require_tsr=True, tsr_detected=final,
             time_dist=[dict(name=k, count=v) for k, v in counts.items()],
@@ -264,7 +266,7 @@ def run(p, source, path, data, batch_size=8):
 
     data["phase"] = "scan"
     publish()
-    model = YOLO("/opt/ad_mining/tsr_sign.pt")
+    model = YOLO(SIGN_MODEL)
     gpu = torch.cuda.is_available()
     precision = {"quantize": 16 if gpu else 32} if "quantize" in DEFAULT_CFG_DICT else {"half": gpu}
 

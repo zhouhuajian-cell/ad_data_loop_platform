@@ -3,10 +3,12 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.4.4",
-    "tsr": "1.9.2",
-    "obj": "1.12.2",
-    "gnd": "1.0.10"
+    "platform": "2.8.2",
+    "tsr": "1.11.0",
+    "obj": "1.14.0",
+    "gnd": "1.2.0",
+    "perception": "2026.12.21-v4.4",
+    "production_perception": "1.0.1"
   },
   "changes": [
     {
@@ -1226,6 +1228,147 @@
       "component": "platform",
       "version": "2.4.4",
       "summary": "修复 Clip 播放器检测框错位问题：/api/clip-flow/boxes 改为按 mining.db 联合索引 (project_id, vector_id) 精确匹配原帧检测框"
+    },
+    {
+      "date": "2026-12-21T15:05:00+08:00",
+      "component": "perception",
+      "version": "2026.12.21-v4",
+      "summary": "Shared evidence production release and module-specific simulation admission"
+    },
+    {
+      "date": "2026-12-21T15:10:19.489869+08:00",
+      "component": "perception",
+      "version": "2026.12.21-v4.1",
+      "summary": "Visible weak evidence and review facet filtering; simulation admission based on completed evidence"
+    },
+    {
+      "date": "2026-12-21T15:17:08.118232+08:00",
+      "component": "perception",
+      "version": "2026.12.21-v4.2",
+      "summary": "Accepted labels include evidence-backed weak values and explicit evidence strength"
+    },
+    {
+      "date": "2026-12-21T15:29:49.859540+08:00",
+      "component": "perception",
+      "version": "2026.12.21-v4.3",
+      "summary": "All ten dimensions complete with accepted confirmed or weak evidence and explicit no-observation labels"
+    },
+    {
+      "date": "2026-12-21T15:46:48.012935+08:00",
+      "component": "platform",
+      "version": "2.4.9",
+      "summary": "Simulation output inventory for TSR/OBJ/GND; warehouse and task center unified; redundant dataset management removed"
+    },
+    {
+      "date": "2026-12-21T15:53:24+08:00",
+      "component": "platform",
+      "version": "2.5.0",
+      "summary": "Clip review: previous/next across filtered pages, page position and keyboard shortcuts; TSR output class details in searchable chart dialog; verified production UI and output APIs"
+    },
+    {
+      "date": "2026-12-21T16:22:08+08:00",
+      "component": "production_perception",
+      "version": "1.0.0",
+      "summary": "V4.3 shared source evidence, immutable task snapshots, raw calibrated LAS/BIN fusion, temporal vision and delivery verification",
+      "release_bundle": "releases/production-perception-1.0.0"
+    },
+    {
+      "date": "2026-12-21T16:22:08+08:00",
+      "component": "platform",
+      "version": "2.6.0",
+      "summary": "Integrate production perception in source intake, cleaning, simulation and delivery; preserve historical Clip queue",
+      "release_bundle": "releases/production-perception-1.0.0"
+    },
+    {
+      "date": "2026-12-21T16:22:08+08:00",
+      "component": "tsr",
+      "version": "1.10.0",
+      "summary": "Shared sign tracks, spatial model QC and strict quota source evidence",
+      "release_bundle": "releases/production-perception-1.0.0"
+    },
+    {
+      "date": "2026-12-21T16:22:08+08:00",
+      "component": "obj",
+      "version": "1.13.0",
+      "summary": "Shared visual tracks, calibrated depth/segmentation occlusion and source evidence references",
+      "release_bundle": "releases/production-perception-1.0.0"
+    },
+    {
+      "date": "2026-12-21T16:22:08+08:00",
+      "component": "gnd",
+      "version": "1.1.0",
+      "summary": "Shared foreground protection, selected raw LAS/BIN view and source evidence references",
+      "release_bundle": "releases/production-perception-1.0.0"
+    },
+    {
+      "date": "2026-12-21T16:43:07+08:00",
+      "component": "perception",
+      "version": "2026.12.21-v4.4",
+      "summary": "Recover individual overhead lane panels, green destination panels and blue service signs using open-vocabulary detection, temporal tracking and dual crop classifiers; two reported clips corrected",
+      "release_bundle": "releases/perception-v4.4"
+    },
+    {
+      "date": "2026-12-21T16:43:07+08:00",
+      "component": "production_perception",
+      "version": "1.0.1",
+      "summary": "Share mounted-panel fusion and retain prior evidence revision lineage",
+      "release_bundle": "releases/perception-v4.4"
+    },
+    {
+      "date": "2026-12-21T16:43:07+08:00",
+      "component": "platform",
+      "version": "2.7.0",
+      "summary": "Production-oriented cleaning entry for Clip/TSR/OBJ/GND, 15 Clip records per page including search and fullscreen navigation, automatic task refresh and delivery record toolbar",
+      "release_bundle": "releases/perception-v4.4"
+    },
+    {
+      "date": "2026-12-21T16:43:07+08:00",
+      "component": "tsr",
+      "version": "1.10.1",
+      "summary": "Consume expanded verified panel evidence in shared perception pipeline",
+      "release_bundle": "releases/perception-v4.4"
+    },
+    {
+      "date": "2026-12-21T16:58:29.519908+08:00",
+      "component": "platform",
+      "version": "2.8.0",
+      "summary": "Project-wide accepted multi-dimensional selection, matching counts, automatic production pools and persistent multi-clip dispatch",
+      "release_bundle": "releases/platform-v2.8.0"
+    },
+    {
+      "date": "2026-12-21T16:58:29.519908+08:00",
+      "component": "tsr",
+      "version": "1.11.0",
+      "summary": "Project-wide exact frame quota selection with source evidence validation",
+      "release_bundle": "releases/platform-v2.8.0"
+    },
+    {
+      "date": "2026-12-21T16:58:29.519908+08:00",
+      "component": "obj",
+      "version": "1.14.0",
+      "summary": "Indexed full sensor clip pool and sequential production dispatch",
+      "release_bundle": "releases/platform-v2.8.0"
+    },
+    {
+      "date": "2026-12-21T16:58:29.519908+08:00",
+      "component": "gnd",
+      "version": "1.2.0",
+      "summary": "Indexed full sensor clip pool and sequential production dispatch",
+      "release_bundle": "releases/platform-v2.8.0"
+    },
+    {
+      "date": "2026-12-21T17:00:45.790250+08:00",
+      "component": "platform",
+      "version": "2.8.1",
+      "summary": "Restore visible production pool table and handoff actions",
+      "release_bundle": "releases/platform-v2.8.1"
+    },
+    {
+      "date": "2026-12-21T17:03:43.344555+08:00",
+      "component": "platform",
+      "version": "2.8.2",
+      "summary": "Show quota shortfall, validate integer production quotas, retain sensor frame timestamp and preview dimensions",
+      "release_bundle": "releases/platform-v2.8.2"
     }
   ]
 }

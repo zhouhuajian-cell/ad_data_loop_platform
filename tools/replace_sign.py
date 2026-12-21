@@ -51,7 +51,9 @@ def _pick_device():
     return _YOLO_DEVICE
 
 
-def detect_signs(image_path, conf=0.3, weights="/opt/ad_mining/tsr_sign.pt"):
+from perception_pipeline import SIGN_MODEL
+
+def detect_signs(image_path, conf=0.3, weights=SIGN_MODEL):
     """跑 YOLO 检测标牌；失败返回空列表而不是抛异常（调用方决定要不要报错）。
 
     GPU 加速：torch 有 CUDA 就自动用 cuda:0（实测比 CPU 快 5~15 倍）。

@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useUiStore } from "../stores/ui";
 import SvgIcon from "../components/SvgIcon.vue";
 import ClipFlow from "./ClipFlow.vue";
 
 const route = useRoute();
 const router = useRouter();
-const ui = useUiStore();
 
-const tab = ref<"real" | "sim" | "datasets" | "clips">("real");
+const tab = ref<"real" | "sim" | "clips">("real");
 const loading = ref(false);
 const error = ref("");
 
@@ -38,9 +36,9 @@ const clipTotal = ref(0);
 const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
 const clipCoverage = ref<Record<string, number>>({});
 const clipQuality = ref<Record<string,Record<string,number>>>({});
-const qualityNames={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"冲突",unknown:"未知"};
+const qualityNames={verified:"已验证",weak:"弱证据",none:"无",confident:"校准高置信",pending:"待确认",conflict:"冲突",unknown:"未知"};
 const clipEvidence = ref<any>({});
-const clipScope = ref("verified");
+const clipScope = ref("accepted");
 let clipRequest: AbortController | undefined;
 const clipLoading = ref(false);
 
@@ -48,39 +46,22 @@ const clipLoading = ref(false);
 const simCountry = ref("");
 const simStats = ref<any>(null);
 const simLoading = ref(false);
-const assets = ref<any>(null);
-const datasets = ref<any[]>([]);
-const datasetTotal=ref(0), datasetPage=ref(1), datasetCountries=ref<string[]>([]);
-let datasetTimer=0;
-let datasetRequest:AbortController|undefined;
-
-// Dataset table filters & export (aligned with TaskCenterView)
-const query = ref("");
-const country = ref("");
-const quality = ref("");
-const moduleFilter = ref("ALL");
-const selectedJobs = ref<Record<string, boolean>>({});
-const exportPath = ref("/mnt/Data_Platform/delivery");
-const exporting = ref(false);
-const deliveryJobs=ref<any[]>([]);
-let deliveryTimer=0;
-
 const palette = ["#3b82f6", "#10b981", "#f59e0b", "#a855f7", "#ec4899", "#06b6d4", "#f97316", "#84cc16"];
 
 function makeConicDonut(items: { name: string; count: number }[]) {
-  const total = items.reduce((s, x) => s + x.count, 0) || 1;
+  const total = items.reduce((s, x) => s + x.count, 0);
   let acc = 0;
   const parts = items.map((x, i) => {
     const from = acc;
-    acc += (x.count / total) * 100;
+    acc += (x.count / Math.max(1,total)) * 100;
     return `${palette[i % palette.length]} ${from.toFixed(2)}% ${acc.toFixed(2)}%`;
   });
   return {
     total,
     bg: items.length ? `conic-gradient(${parts.join(",")})` : "rgba(255,255,255,0.06)",
-    legend: items.slice(0, 5).map((x, i) => ({
+    legend: items.map((x, i) => ({
       ...x,
-      pct: Math.round((x.count / total) * 100),
+      pct: Math.round((x.count / Math.max(1,total)) * 100),
       color: palette[i % palette.length],
     })),
   };
@@ -124,119 +105,32 @@ const simQuotaRate = computed(() => {
   return `${Math.min(100, (a / p) * 100).toFixed(1)}%`;
 });
 
-const simTsrCatDonut = computed(() =>
-  makeConicDonut((simStats.value?.tsr_categories || []).map((x: any) => ({ name: x.name, count: Number(x.count || 0) }))),
-);
-
-const simCountryDonut = computed(() =>
-  makeConicDonut(
-    (simStats.value?.countries || [])
-      .slice(0, 6)
-      .map((x: any) => ({ name: x.name, count: Number(x.targets || x.frames || 0) })),
-  ),
-);
-
-const objClassDonut = computed(() => {
-  const c = assets.value?.obj?.classes || {};
-  const list = Object.entries(c)
-    .map(([name, count]) => ({ name, count: Number(count || 0) }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 6);
-  return makeConicDonut(list);
+const moduleCharts = computed(() => [
+  {module:"TSR",title:"TSR 标牌产出",unit:"标牌实例", donut:makeConicDonut(simStats.value?.tsr_categories||[])},
+  {module:"OBJ",title:"OBJ 合成目标",unit:"目标实例",donut:makeConicDonut(simStats.value?.obj_classes||[])},
+  {module:"GND",title:"GND 标线产出",unit:"标线帧",donut:makeConicDonut(simStats.value?.gnd_classes||[])},
+].map(x=>({...x,stats:(simStats.value?.modules||[]).find((m:any)=>m.name===x.module)||{frames:0,jobs:0,targets:0,synthetic_frames:0}})));
+const simCountryDonut=computed(()=>makeConicDonut((simStats.value?.countries||[]).map((x:any)=>({name:x.name,count:x.frames}))));
+const simTsrClasses=computed(()=>{
+  const list=simStats.value?.tsr_classes||[];
+  const max=Math.max(1,...list.map((x:any)=>x.count));
+  return list.map((x:any)=>({...x,pct:Math.round(x.count/max*100)}));
 });
-
-const simTsrClasses = computed(() => {
-  const list: { name: string; count: number }[] = (simStats.value?.tsr_classes || []).slice(0, 24);
-  const max = Math.max(1, ...list.map((x) => x.count));
-  return list.map((x) => ({ ...x, pct: Math.round((x.count / max) * 100) }));
-});
-
-// Dataset table filters
-const datasetsFiltered = computed(() =>
-  datasets.value.filter((d: any) => {
-    const mod = String(d.module || "TSR").toUpperCase();
-    if (moduleFilter.value !== "ALL" && mod !== moduleFilter.value) return false;
-    if (country.value && d.country !== country.value) return false;
-    if (quality.value && (d.quality_status || "unchecked") !== quality.value) return false;
-    const q = query.value.trim().toLowerCase();
-    if (q && !`${d.job} ${d.dataset || ""} ${d.country || ""}`.toLowerCase().includes(q)) return false;
-    return true;
-  }),
-);
-const selectedJobList = computed(() => datasetsFiltered.value.filter((d: any) => selectedJobs.value[d.job]));
-const allFilteredSelected = computed(
-  () => datasetsFiltered.value.length > 0 && datasetsFiltered.value.every((d: any) => selectedJobs.value[d.job]),
-);
-const countries = computed(()=>datasetCountries.value);
-
-function fmtCompact(n: number) {
-  if (!n) return "0";
-  if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
-  return n.toLocaleString();
+const tsrDialog=ref<HTMLDialogElement|null>(null);
+const tsrSearch=ref("");
+const visibleTsrClasses=computed(()=>simTsrClasses.value.filter((x:any)=>x.name.toLowerCase().includes(tsrSearch.value.trim().toLowerCase())));
+function openTsrDetails(){
+  tsrSearch.value="";
+  tsrDialog.value?.showModal();
 }
-
-function fmtTime(v: any) {
-  if (!v) return "—";
-  const n = Number(v);
-  if (Number.isFinite(n) && n > 1e9) {
-    const d = new Date(n < 1e11 ? n * 1000 : n);
-    return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
-  return String(v);
+const displayClass=(name:string)=>({car:"小车",truck:"卡车",pedestrian:"行人",motorcycle:"摩托车",bicycle:"自行车",
+  van:"厢式车",suv:"SUV",pickup:"皮卡",forklift:"叉车",rider:"骑行者",lane_solid_white:"白色实线",
+  lane_dashed_white:"白色虚线",lane_solid_yellow:"黄色实线",lane_dashed_yellow:"黄色虚线"} as Record<string,string>)[name]||name;
+function fmtCompact(n:number){return n>=10000?(n/10000).toFixed(1)+"w":n.toLocaleString();}
+function openSimTasks(module="ALL",country=simCountry.value,cls=""){
+  tsrDialog.value?.close();
+  router.push({path:"/tasks",query:{output:"1",module,...(country?{country}:{}),...(cls?{class:cls}:{})}});
 }
-
-function qualityLabel(s?: string) {
-  return ({ passed: "质检通过", pending_review: "待复核", failed: "未通过", unchecked: "未检查" } as Record<string, string>)[s || "unchecked"] || s || "未检查";
-}
-
-function qualityClass(s?: string) {
-  if (s === "passed") return "done";
-  if (s === "failed") return "failed";
-  if (s === "pending_review") return "running";
-  return "queued";
-}
-
-function annLabel(s?: string) {
-  return ({ complete: "XML 完整", partial: "部分匹配", prelabel_only: "仅预标注", unknown: "未知" } as Record<string, string>)[s || "unknown"] || s || "未知";
-}
-
-function toggleAllFiltered(checked: boolean) {
-  const next = { ...selectedJobs.value };
-  for (const d of datasetsFiltered.value) {
-    if (checked) next[d.job] = true;
-    else delete next[d.job];
-  }
-  selectedJobs.value = next;
-}
-
-async function loadDeliveryJobs() {
-  try {const result=await (await fetch("/api/clip-flow/delivery")).json(); if(result.ok)deliveryJobs.value=result.jobs||[];}
-  catch {}
-}
-async function exportDatasets(list: any[]) {
-  if (!list.length) return ui.toast("请先勾选要导出的数据集", "warn");
-  const target = exportPath.value.trim();
-  if (!target) return ui.toast("请填写导出目标目录", "warn");
-  exporting.value = true;
-  try {
-    const mods = [...new Set(list.map((d: any) => String(d.module || "TSR").toLowerCase()))];
-    const jobs = list.map((d: any) => d.job);
-    const r = await fetch("/api/clip-flow/delivery", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modules: mods, path: target, jobs, mode:"preview" }),
-    });
-    const d = await r.json();
-    if (!r.ok || !d.ok) throw new Error(d.error || "导出失败");
-    ui.toast("交付任务已提交至任务中心", "success");
-    selectedJobs.value={};await loadDeliveryJobs();
-  } catch (e: any) {
-    ui.toast(String(e?.message || e || "导出失败"), "error");
-  } finally {
-    exporting.value = false;
-  }
-}
-
 async function loadClipDims() {
   clipRequest?.abort();
   const request = clipRequest = new AbortController();
@@ -272,22 +166,6 @@ async function loadSimStats() {
   }
 }
 
-async function loadDatasets(page=1) {
-  datasetRequest?.abort();
-  const request=datasetRequest=new AbortController();
-  try {
-    const params=new URLSearchParams({page:String(page),module:moduleFilter.value,country:country.value,quality:quality.value,q:query.value});
-    const d=await (await fetch("/api/delivery/datasets?"+params,{signal:request.signal})).json();
-    if(request.signal.aborted)return;
-    if(!d.ok)throw new Error(d.error||"数据集加载失败");
-    selectedJobs.value={};datasets.value=d.datasets||[];datasetTotal.value=d.total||0;
-    datasetPage.value=d.page;datasetCountries.value=d.countries||[];
-  }catch(e:any){if(!request.signal.aborted)error.value=e.message;}
-}
-watch([query,country,quality,moduleFilter],()=>{
-  window.clearTimeout(datasetTimer);
-  datasetTimer=window.setTimeout(()=>{if(tab.value==="datasets")void loadDatasets();},250);
-});
 async function load() {
   loading.value = true;
   error.value = "";
@@ -304,10 +182,7 @@ async function load() {
       cleanPoolsCount.value = pools.length;
       cleanPoolsFrames.value = pools.reduce((sum: number, p: any) => sum + Number(p.frame_count || 0), 0);
     } else if (tab.value === "sim") {
-      assets.value = await fetch("/api/assets/distribution").then(r => r.json());
       await loadSimStats();
-    } else if (tab.value === "datasets") {
-      await Promise.all([loadDatasets(datasetPage.value),loadDeliveryJobs()]);
     }
   } catch (e: any) {
     error.value = e?.message || String(e);
@@ -325,13 +200,17 @@ function openFacet(dim: string, val: string) {
   tab.value = "clips";
 }
 watch(tab, () => void load());
+watch(()=>route.query.tab,(value)=>{
+  if(value==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
+  if(value==="real"||value==="clips"||value==="sim")tab.value=value;
+});
 onMounted(() => {
   const qt = String(route.query.tab || "");
-  if (qt === "sim" || qt === "datasets" || qt === "clips" || qt === "real") tab.value = qt;
+  if(qt==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
+  if(qt==="sim"||qt==="clips"||qt==="real")tab.value=qt;
   load();
-  deliveryTimer=window.setInterval(()=>{if(tab.value==="datasets"&&!document.hidden)void loadDeliveryJobs();},5000);
 });
-onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(datasetTimer);datasetRequest?.abort();clipRequest?.abort();});
+onUnmounted(()=>clipRequest?.abort());
 </script>
 
 <template>
@@ -344,14 +223,11 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
           <button type="button" :class="{ active: tab === 'real' }" @click="tab = 'real'">
             真实数据分布
           </button>
-          <button type="button" :class="{ active: tab === 'sim' }" @click="tab = 'sim'">
-            仿真数据分布
-          </button>
-          <button type="button" :class="{ active: tab === 'datasets' }" @click="tab = 'datasets'">
-            数据集管理
-          </button>
           <button type="button" :class="{ active: tab === 'clips' }" @click="tab = 'clips'">
-            Clip 分布与判定
+            Clip 检索与判定
+          </button>
+          <button type="button" :class="{ active: tab === 'sim' }" @click="tab = 'sim'">
+            仿真产出
           </button>
         </div>
       </div>
@@ -372,17 +248,17 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
     <template v-if="tab === 'real'">
       <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="wh-kpi blue">
-          <span class="wh-kpi-lbl">已索引原始帧</span>
+          <span class="wh-kpi-lbl">全平台已索引原始帧</span>
           <strong class="wh-kpi-val">{{ fmtCompact(miningTotalFrames) }}</strong>
           <span class="wh-kpi-sub">{{ miningProjectCount }} 个区域项目</span>
         </div>
-        <div class="wh-kpi cyan">
+        <div class="wh-kpi cyan wh-kpi-link" role="button" tabindex="0" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject}})" @keydown.enter="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject}})">
           <span class="wh-kpi-lbl">当前项目 Clip</span>
           <strong class="wh-kpi-val">{{ clipTotal.toLocaleString() }}</strong>
           <span class="wh-kpi-sub">{{ clipProject || "—" }}</span>
         </div>
-        <div class="wh-kpi emerald">
-          <span class="wh-kpi-lbl">已完成清洗帧</span>
+        <div class="wh-kpi emerald wh-kpi-link" role="button" tabindex="0" @click="router.push('/cleaning')" @keydown.enter="router.push('/cleaning')">
+          <span class="wh-kpi-lbl">全平台已完成清洗帧</span>
           <strong class="wh-kpi-val">{{ cleanPoolsFrames.toLocaleString() }}</strong>
           <span class="wh-kpi-sub">{{ cleanPoolsCount }} 个清洗池</span>
         </div>
@@ -417,7 +293,7 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
             <span class="muted mono">有标签 {{ (clipCoverage[card.key]||0).toLocaleString() + "/" + clipTotal.toLocaleString() }}</span>
           </div>
           <div v-if="clipQuality[card.key]" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px">
-            <button v-for="(label,key) in qualityNames" :key="key" class="btn secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
+            <button v-for="(label,key) in qualityNames" v-show="clipQuality[card.key][key]>0" :key="key" class="btn sm secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
           </div>
           <div v-if="card.slices.length" class="wh-real-chart">
             <div class="wh-real-ring">
@@ -450,281 +326,85 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
       </div>
     </template>
 
-    <!-- ==================== TAB 2: 仿真数据分布（TSR 具体标牌种类 + 配额 + 国家） ==================== -->
     <template v-else-if="tab === 'sim'">
-      <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-        <div class="wh-kpi blue">
-          <span class="wh-kpi-lbl">仿真数据集</span>
-          <strong class="wh-kpi-val">{{ (simStats?.total_jobs || 0).toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ simCountry || "全部国家" }}</span>
-        </div>
-        <div class="wh-kpi cyan">
-          <span class="wh-kpi-lbl">仿真总帧数</span>
-          <strong class="wh-kpi-val">{{ (simStats?.total_frames || 0).toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">TSR / OBJ / GND</span>
-        </div>
-        <div class="wh-kpi emerald">
-          <span class="wh-kpi-lbl">TSR 标牌目标数</span>
-          <strong class="wh-kpi-val">{{ (simStats?.total_targets || 0).toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ (simStats?.tsr_classes || []).length }} 种 TSR 标牌</span>
-        </div>
-        <div class="wh-kpi amber">
-          <span class="wh-kpi-lbl">配额达成率</span>
-          <strong class="wh-kpi-val">{{ simQuotaRate }}</strong>
-          <span class="wh-kpi-sub">
-            实产 {{ (simStats?.targets_actual || 0).toLocaleString() }} / 计划 {{ (simStats?.targets_planned || 0).toLocaleString() }}
-          </span>
-        </div>
-      </div>
-
-      <!-- 按国家下拉筛选条 -->
       <div class="wh-proj-strip">
         <span class="wh-strip-lbl">国家 / 区域</span>
-        <select
-          v-model="simCountry"
-          class="wh-select"
-          @change="loadSimStats"
-        >
-          <option value="">全部国家 ({{ (simStats?.countries || []).length }})</option>
-          <option v-for="c in (simStats?.countries || [])" :key="c.name" :value="c.name">
-            {{ c.name }}（{{ c.jobs }} 个数据集 · {{ c.targets }} 目标）
-          </option>
+        <select v-model="simCountry" class="wh-select" @change="loadSimStats">
+          <option value="">全部国家（{{ (simStats?.countries || []).length }}）</option>
+          <option v-for="c in simStats?.countries||[]" :key="c.name" :value="c.name">{{c.name}} · {{c.frames.toLocaleString()}} 帧</option>
         </select>
-        <span class="muted mono" style="margin-left:auto;font-size:12px">
-          {{ simLoading ? "汇总中…" : `${(simStats?.total_jobs || 0)} 个仿真数据集` }}
-        </span>
+        <span class="muted" style="margin-left:auto">{{simLoading?'汇总中…':'实际仿真产出 · 图像与标注配对'}}</span>
+        <button class="btn secondary" @click="openSimTasks()">查看产出任务 →</button>
       </div>
-
-      <!-- 3 张仿真核心环形饼图 -->
+      <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <button class="wh-kpi blue wh-kpi-link" @click="openSimTasks()">
+          <span class="wh-kpi-lbl">仿真数据集</span><strong class="wh-kpi-val">{{(simStats?.total_jobs||0).toLocaleString()}}</strong>
+          <span class="wh-kpi-sub">{{simCountry||'全部国家'}}</span>
+        </button>
+        <button class="wh-kpi cyan wh-kpi-link" @click="openSimTasks()">
+          <span class="wh-kpi-lbl">仿真总帧数</span><strong class="wh-kpi-val">{{(simStats?.total_frames||0).toLocaleString()}}</strong>
+          <span class="wh-kpi-sub">实际输出帧</span>
+        </button>
+        <div class="wh-kpi emerald">
+          <span class="wh-kpi-lbl">TSR / OBJ 合成实例</span><strong class="wh-kpi-val">{{(simStats?.total_targets||0).toLocaleString()}}</strong>
+          <span class="wh-kpi-sub">逐帧合成标牌与障碍物</span>
+        </div>
+        <div class="wh-kpi amber">
+          <span class="wh-kpi-lbl">TSR 配额达成率</span><strong class="wh-kpi-val">{{simQuotaRate}}</strong>
+          <span class="wh-kpi-sub">实产 {{(simStats?.targets_actual||0).toLocaleString()}} / 计划 {{(simStats?.targets_planned||0).toLocaleString()}}</span>
+        </div>
+      </div>
       <div class="wh-charts-grid">
-        <section class="panel wh-card">
+        <section v-for="card in moduleCharts" :key="card.module" class="panel wh-card">
           <div class="wh-sec-head">
-            <strong>TSR 标牌大类分布</strong>
-            <span class="muted mono">{{ simTsrCatDonut.total.toLocaleString() }}</span>
+            <strong>{{card.title}}</strong><button class="btn sm secondary" @click="openSimTasks(card.module)">任务 {{card.stats.jobs}} →</button>
           </div>
-          <div v-if="simTsrCatDonut.legend.length" class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: simTsrCatDonut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ simTsrCatDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ simTsrCatDonut.legend[0]?.name || "—" }}</span>
-              </div>
+          <div class="sim-module-summary">
+            <span><b>{{card.stats.frames.toLocaleString()}}</b> 输出帧</span>
+            <span><b>{{card.donut.total.toLocaleString()}}</b> {{card.unit}}</span>
+          </div>
+          <div v-if="card.donut.legend.length" class="wh-donut-body">
+            <button v-if="card.module==='TSR'" type="button" class="wh-conic-lg sim-ring-button" :style="{background:card.donut.bg}" title="查看 TSR 标牌细类分布" @click="openTsrDetails">
+              <span class="wh-conic-hole"><b>{{card.donut.total.toLocaleString()}}</b><span>查看细类 ↗</span></span>
+            </button>
+            <div v-else class="wh-conic-lg" :style="{background:card.donut.bg}">
+              <div class="wh-conic-hole"><b>{{card.donut.total.toLocaleString()}}</b><span>{{card.unit}}</span></div>
             </div>
-            <div class="wh-leg-col">
-              <div v-for="x in simTsrCatDonut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
-              </div>
+            <div class="wh-leg-col sim-scroll">
+              <button v-for="x in card.donut.legend" :key="x.name" class="wh-leg-row sim-legend-btn" @click="openSimTasks(card.module,simCountry,x.name)">
+                <i :style="{background:x.color}"></i><span :title="x.name">{{displayClass(x.name)}}</span>
+                <b>{{x.count.toLocaleString()}} <small>{{x.pct}}%</small></b>
+              </button>
             </div>
           </div>
-          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无配额记录</div>
+          <div v-else class="muted" style="padding:32px;text-align:center">暂无实际产出</div>
+          <small v-if="card.module==='GND'" class="muted">{{(card.stats.frames-card.stats.synthetic_frames).toLocaleString()}} 帧无新增标线像素 / 未具备标线证据</small>
         </section>
-
         <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>按国家统计标牌目标</strong>
-            <span class="muted mono">{{ (simStats?.countries || []).length }} 国</span>
-          </div>
-          <div v-if="simCountryDonut.legend.length" class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: simCountryDonut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ simCountryDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ simCountryDonut.legend[0]?.name || "—" }}</span>
-              </div>
+          <div class="wh-sec-head"><strong>全部国家 / 区域 · 仿真帧分布</strong></div>
+          <div class="wh-donut-body">
+            <div class="wh-conic-lg" :style="{background:simCountryDonut.bg}">
+              <div class="wh-conic-hole"><b>{{simCountryDonut.total.toLocaleString()}}</b><span>帧</span></div>
             </div>
-            <div class="wh-leg-col">
-              <div v-for="x in simCountryDonut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel wh-card">
-          <div class="wh-sec-head">
-            <strong>OBJ 可用素材类别</strong>
-            <span class="muted mono">{{ assets?.obj?.total || 0 }} 个</span>
-          </div>
-          <div v-if="objClassDonut.legend.length" class="wh-donut-body">
-            <div class="wh-conic-lg" :style="{ background: objClassDonut.bg }">
-              <div class="wh-conic-hole">
-                <b>{{ objClassDonut.legend[0]?.pct ?? 0 }}%</b>
-                <span>{{ objClassDonut.legend[0]?.name || "—" }}</span>
-              </div>
-            </div>
-            <div class="wh-leg-col">
-              <div v-for="x in objClassDonut.legend" :key="x.name" class="wh-leg-row">
-                <i :style="{ background: x.color }"></i>
-                <span>{{ x.name }}</span>
-                <b>{{ x.count.toLocaleString() }} <small>{{ x.pct }}%</small></b>
-              </div>
+            <div class="wh-leg-col sim-scroll">
+              <button v-for="x in simCountryDonut.legend" :key="x.name" class="wh-leg-row sim-legend-btn" @click="openSimTasks('ALL',x.name)">
+                <i :style="{background:x.color}"></i><span>{{x.name}}</span><b>{{x.count.toLocaleString()}} <small>{{x.pct}}%</small></b>
+              </button>
             </div>
           </div>
         </section>
       </div>
-
-      <!-- TSR 具体标牌种类与配额产出明细 -->
-      <section class="panel wh-card">
-        <div class="wh-sec-head">
-          <strong>TSR 具体标牌种类配额产出（Top 24）</strong>
-          <span class="muted mono">共 {{ (simStats?.tsr_classes || []).length }} 种标牌</span>
-        </div>
-        <div v-if="simTsrClasses.length" class="wh-cls-grid">
-          <div v-for="c in simTsrClasses" :key="c.name" class="wh-cls-item">
-            <div class="wh-cls-top">
-              <span class="mono" :title="c.name">{{ c.name }}</span>
-              <b>{{ c.count.toLocaleString() }}</b>
-            </div>
-            <div class="wh-hbar-track"><i :style="{ width: c.pct + '%' }" /></div>
+      <dialog ref="tsrDialog" class="panel tsr-detail-dialog" @click.self="tsrDialog?.close()">
+        <div class="wh-sec-head"><strong>TSR 标牌细类实际产出 · {{simCountry||'全部国家'}}</strong><button class="btn secondary" @click="tsrDialog?.close()">关闭</button></div>
+        <div class="tsr-detail-tools"><input v-model="tsrSearch" placeholder="搜索标牌类别" aria-label="搜索标牌类别" /><span class="muted">{{visibleTsrClasses.length}} / {{simTsrClasses.length}} 类</span></div>
+          <div v-if="visibleTsrClasses.length" class="wh-cls-grid sim-classes">
+            <button v-for="c in visibleTsrClasses" :key="c.name" class="wh-cls-item sim-legend-btn" @click="openSimTasks('TSR',simCountry,c.name)">
+              <div class="wh-cls-top"><span class="mono" :title="c.name">{{c.name}}</span><b>{{c.count.toLocaleString()}}</b></div>
+              <div class="wh-hbar-track"><i :style="{width:c.pct+'%'}"></i></div>
+            </button>
           </div>
-        </div>
-        <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">当前筛选下暂无 TSR 种类配额记录</div>
-      </section>
-    </template>
-
-    <!-- ==================== TAB 3: 数据集管理（与任务中心 100% 统一） ==================== -->
-    <template v-else-if="tab === 'datasets'">
-      <div class="filter-bar">
-        <div class="seg-tabs">
-          <button type="button" :class="{ active: moduleFilter === 'ALL' }" @click="moduleFilter = 'ALL'">
-            全部 <small>{{ datasets.length }}</small>
-          </button>
-          <button type="button" :class="{ active: moduleFilter === 'TSR' }" @click="moduleFilter = 'TSR'">TSR</button>
-          <button type="button" :class="{ active: moduleFilter === 'OBJ' }" @click="moduleFilter = 'OBJ'">OBJ</button>
-          <button type="button" :class="{ active: moduleFilter === 'GND' }" @click="moduleFilter = 'GND'">GND</button>
-        </div>
-
-        <div class="filter-right">
-          <select v-model="country">
-            <option value="">国家：全部</option>
-            <option v-for="c in countries" :key="c" :value="c">{{ c }}</option>
-          </select>
-          <select v-model="quality">
-            <option value="">质量：全部</option>
-            <option value="passed">质检通过</option>
-            <option value="pending_review">待复核</option>
-            <option value="failed">未通过</option>
-            <option value="unchecked">未检查</option>
-          </select>
-          <div class="search-box">
-            <SvgIcon name="search" :size="14" />
-            <input v-model="query" placeholder="搜索数据集 / 任务 ID / 国家…" />
-          </div>
-        </div>
-      </div>
-
-      <div class="wh-export-bar">
-        <span class="muted" style="font-size:12px">
-          已筛选 <b style="color:var(--text)">{{ datasetTotal }}</b> 个数据集
-          <template v-if="selectedJobList.length"> · 已勾选 <b style="color:#60a5fa">{{ selectedJobList.length }}</b> 个</template>
-        </span>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input
-            v-model="exportPath"
-            placeholder="导出目标目录（如 /mnt/Data_Platform/delivery）"
-            style="height:30px;width:270px;font-size:12px"
-          />
-          <button
-            type="button"
-            class="btn sm"
-            :disabled="exporting || !selectedJobList.length"
-            @click="exportDatasets(selectedJobList)"
-          >
-            {{ exporting ? "导出中…" : `导出预览包选中 (${selectedJobList.length})` }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="deliveryJobs.length" class="panel" style="padding:12px">
-        <details :open="deliveryJobs.some(x=>x.state==='running'||x.state==='queued')">
-          <summary>交付任务（{{deliveryJobs.length}}）</summary>
-          <div v-for="job in deliveryJobs.slice(0,10)" :key="job.id" style="padding:8px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-            <span>{{job.state==='done'?'已完成':job.state==='failed'?'失败':job.state==='running'?'导出中':'排队中'}}</span>
-            <span>{{job.results.length}} / {{job.items.length}}</span>
-            <small>{{job.target}}/delivery_{{job.id}}</small>
-            <small v-if="job.error" style="color:var(--danger)">{{job.error}}</small>
-          </div>
-        </details>
-      </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <colgroup>
-            <col style="width: 36px" />
-            <col style="width: 22%" />
-            <col style="width: 7%" />
-            <col style="width: 8%" />
-            <col style="width: 7%" />
-            <col style="width: 8%" />
-            <col style="width: 10%" />
-            <col style="width: 10%" />
-            <col style="width: 10%" />
-            <col style="width: 132px" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>
-                <input
-                  type="checkbox"
-                  :checked="allFilteredSelected"
-                  @change="toggleAllFiltered(($event.target as HTMLInputElement).checked)"
-                />
-              </th>
-              <th>数据集 / 任务 ID</th>
-              <th>模块</th>
-              <th>国家</th>
-              <th>版本</th>
-              <th>帧数</th>
-              <th>标注状态</th>
-              <th>质量状态</th>
-              <th>创建时间</th>
-              <th class="col-sticky-right">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="d in datasetsFiltered" :key="d.job">
-              <td><input type="checkbox" v-model="selectedJobs[d.job]" /></td>
-              <td>
-                <div class="task-title-cell">
-                  <strong :title="d.dataset || d.job">{{ d.dataset || d.job }}</strong>
-                  <div class="task-id-sub mono"><span :title="d.job">{{ d.job }}</span></div>
-                </div>
-              </td>
-              <td>
-                <span class="mod-badge" :class="String(d.module || 'tsr').toLowerCase()">
-                  {{ String(d.module || "TSR").toUpperCase() }}
-                </span>
-              </td>
-              <td>{{ d.country || "—" }}</td>
-              <td class="mono muted">{{ d.version || "—" }}</td>
-              <td class="mono">{{ Number(d.frames || 0).toLocaleString() }}</td>
-              <td><span class="muted" style="font-size:12px">{{ annLabel(d.annotation_status) }}</span></td>
-              <td>
-                <span class="status-pill" :class="qualityClass(d.quality_status)">
-                  <i class="status-dot"></i>
-                  {{ qualityLabel(d.quality_status) }}
-                </span>
-              </td>
-              <td class="mono muted" style="font-size:12px">{{ fmtTime(d.created) }}</td>
-              <td class="col-sticky-right">
-                <div style="display:flex;gap:6px;align-items:center">
-                  <button type="button" class="btn sm secondary" @click="router.push(`/results/${encodeURIComponent(d.job)}`)">查看</button>
-                  <button type="button" class="btn sm" :disabled="exporting" @click="exportDatasets([d])">导出预览包</button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!datasetsFiltered.length">
-              <td colspan="10" class="muted" style="text-align:center;padding:36px">暂无匹配数据集</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px">
-        <button class="btn secondary" :disabled="datasetPage<=1" @click="loadDatasets(datasetPage-1)">上一页</button>
-        <span>{{datasetPage}} / {{Math.max(1,Math.ceil(datasetTotal/30))}}</span>
-        <button class="btn secondary" :disabled="datasetPage*30>=datasetTotal" @click="loadDatasets(datasetPage+1)">下一页</button>
-      </div>
+          <div v-else class="muted" style="padding:32px;text-align:center">暂无匹配类别</div>
+      </dialog>
     </template>
 
     <!-- ==================== TAB 4: Clip 分布与判定 ==================== -->
@@ -735,6 +415,15 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
 </template>
 
 <style>
+.wh-kpi-link{cursor:pointer;text-align:left;color:inherit;font:inherit}
+.wh-kpi-link:hover,.sim-legend-btn:hover{border-color:var(--accent,#3b82f6);background-color:rgba(59,130,246,.08)}
+.sim-module-summary{display:flex;gap:20px;padding:8px 0 12px;color:var(--muted,#94a3b8);font-size:12px}
+.sim-module-summary b{font-size:22px;color:var(--text,#e8f0ff);margin-right:5px}
+.sim-legend-btn{color:inherit;font:inherit;border:1px solid transparent;background:none;text-align:left;cursor:pointer;width:100%;padding:4px;border-radius:5px}
+.sim-scroll{max-height:190px;overflow-y:auto}
+.sim-ring-button{border:0;color:inherit;cursor:pointer;padding:0;font:inherit}.sim-ring-button:hover,.sim-ring-button:focus-visible{outline:2px solid #60a5fa;outline-offset:3px}
+.tsr-detail-dialog{width:min(1000px,90vw);max-height:85vh;padding:20px;color:var(--text);background:var(--bg-panel,#111827);border:1px solid var(--border,#354356);border-radius:10px}.tsr-detail-dialog::backdrop{background:#050810b8}.tsr-detail-tools{display:flex;align-items:center;gap:12px;margin:12px 0}.tsr-detail-tools input{flex:1;min-width:0}.sim-classes{max-height:62vh;overflow-y:auto;grid-template-columns:repeat(3,minmax(0,1fr))}
+
 .wh-proj-strip {
   display: flex;
   align-items: center;

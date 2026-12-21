@@ -28,6 +28,7 @@ from obj_render_fixes import (crop_sprite_by_alpha, solidify_alpha,
                              contact_shadow)
 from data_source import list_clips
 from label_gate import list_clip_frames, load_frame_labels
+from perception_pipeline import release_record
 from real_calib import body_to_pixel_real
 
 REAL_ASSETS = "/data/obj_assets_real"
@@ -518,6 +519,8 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     os.makedirs(lighting_dir, exist_ok=True)
     previous_lidar_context = None
     preview_first_frame = pp.get('preview_first_frame') is True
+    from production_perception import frame_evidence_lookup, frame_reference, protected_regions
+    perception_frames = frame_evidence_lookup(out)
     for frame_idx, (img_p, xml_n) in enumerate(frames[:1] if preview_first_frame else frames):
         stem = os.path.splitext(os.path.basename(img_p))[0]
         clip_dir = os.path.dirname(os.path.dirname(img_p))
@@ -564,6 +567,8 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
         und_p = os.path.join(out, "_und_%s.png" % stem)
         if dist.size:
             raw = cv2.undistort(raw, Kn, dist, None, Kn)
+        source_perception = perception_frames.get(os.path.realpath(img_p))
+        visual_protection = protected_regions(source_perception, raw.shape, Kn, dist)
         if not cv2.imwrite(und_p, raw):
             raise IOError('Unable to write lossless background: ' + stem)
 
@@ -914,6 +919,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                       encoding="utf-8") as f:
                 json.dump({"frame": stem, "width": K["W"], "height": K["H"],
                            "objects": ann_objects, "frame_status": "track_hidden",
+                           "source_perception":frame_reference(source_perception),
                            "alpha_file": os.path.basename(alpha_path), "alpha_status": "empty_track_hidden",
                            "postprocess": {"enabled":daylight_post_enabled,"applied":False,"reason":"no_visible_target"},
                            "telemetry":frame_info(os.path.basename(clip_root),_camera_name,stems,frame_idx,_ego_speeds[frame_idx],ann_objects,_speed_source),
@@ -982,7 +988,9 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                     from obj_occlusion_3d import (foreground_depth,
                                                   radial_to_camera_z,
                                                   composite)
-                    foreground = _checker.veh
+                    segmented = _checker.veh.astype(bool)
+                    adjacent = cv2.dilate(segmented.astype(np.uint8), np.ones((5,5),np.uint8)).astype(bool)
+                    foreground = segmented | (visual_protection & adjacent)
                     prior_xyz, prior_transform = None, None
                     if temporal_lidar_support is not None:
                         prior_stem, cloud = temporal_lidar_support
@@ -990,14 +998,14 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                             prior_xyz = cloud
                             prior_transform = np.linalg.inv(ego_poses[stem]) @ ego_poses[prior_stem]
                     rd, rd_stat = foreground_depth(
-                        lidar_xyz, Kn, Rr, tv_, _checker.veh,
+                        lidar_xyz, Kn, Rr, tv_, foreground,
                         max_fill_px=6.0, previous_xyz=prior_xyz,
                         previous_to_current=prior_transform)
                     _depth = np.load(dep_p)
                     if _depth.shape != bg.shape[:2]:
                         _depth = cv2.resize(_depth, (bg.shape[1], bg.shape[0]), interpolation=cv2.INTER_NEAREST)
                     sd = radial_to_camera_z(_depth, Kn)
-                    comp, occ_stat = composite(bg, fg, sd, rd, _checker.veh, harmonizer=harmonizer,
+                    comp, occ_stat = composite(bg, fg, sd, rd, foreground, harmonizer=harmonizer,
                                                opacity_strength=float(pp.get("opacity_strength", 1.0)),
                                                unknown_policy='retain_unverified')
                     if clip_lighting['mode']=='night' and (pp.get('lights') or {}).get('enabled',True):
@@ -1005,7 +1013,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                         _valid=np.isfinite(sd)&(sd>.05)&(sd<200.)
                         _real_ok=np.isfinite(rd)&(rd>.05)
                         from obj_occlusion_3d import visibility_gate
-                        _allowed, _ = visibility_gate(sd, rd, _checker.veh,
+                        _allowed, _ = visibility_gate(sd, rd, foreground,
                                                       unknown_policy='retain_unverified')
                         comp=add_lamp_glow(comp,fg,_allowed,_valid,vehicles,Kn,Rr,tv_)
                     print("  [%s] 3D门禁+遮挡 visible=%.3f lidar=%d" % (
@@ -1020,6 +1028,9 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                 body_alpha = visible_body_alpha(fg, sd, rd, foreground,
                                                 opacity_strength=float(pp.get('opacity_strength', 1.0)),
                                                 unknown_policy='retain_unverified')
+                if occ_stat is not None:
+                    unsupported = visual_protection & ~foreground & (body_alpha > 0)
+                    occ_stat['perception_unresolved_pixels'] = int(unsupported.sum())
                 if not cv2.imwrite(alpha_path, body_alpha):
                     raise IOError('Unable to write visible body alpha: ' + stem)
                 from obj_depth_diagnostics import write_diagnostics
@@ -1054,6 +1065,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                     json.dump({"frame": stem, "width": K["W"],
                                "height": K["H"], "objects": ann_objects,
                                "frame_status": "synthetic",
+                               "source_perception":frame_reference(source_perception),
                                "alpha_file":os.path.basename(alpha_path),
                                "alpha_status":"visible" if np.any(body_alpha) else "empty_occluded",
                                "occlusion":occ_stat, "real_depth_support":rd_stat,
@@ -1076,9 +1088,11 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
         if os.path.isfile(_ap):
             with open(_ap, encoding='utf8') as _f:
                 _occ = (json.load(_f).get('occlusion') or {})
-            if _occ.get('unverified_visible_pixels', 0):
-                occlusion_review.append({'frame':_stem, 'pixels':_occ['unverified_visible_pixels']})
+                unresolved = int(_occ.get('unverified_visible_pixels', 0)) + int(_occ.get('perception_unresolved_pixels', 0))
+                if unresolved:
+                    occlusion_review.append({'frame':_stem, 'pixels':unresolved})
     manifest = {
+        "perception_release":release_record("obj-render"),
         "occlusion_policy":"retain_unverified",
         "occlusion_review_required":occlusion_review,
         "training_blockers":['occlusion_depth_unresolved'] if occlusion_review else [],

@@ -1113,7 +1113,12 @@ async function submitSimulation(previewFirstFrame = false) {
         }
         payload.trajectory = previewFirstFrame && objTrajectory.value === "random" ? "follow_road" : objTrajectory.value;
       }
-      res = await fetch("/api/taskclip/start", {
+      const sensorPool = !previewFirstFrame && String(route.query.sensor_pool_id || "");
+      if(sensorPool) {
+        if(path.value.trim()!==String(route.query.source||"").trim())throw new Error("生产池路径已改变，请重新载入");
+        payload.sensor_pool_id=sensorPool;
+      }
+      res = await fetch(sensorPool?"/api/taskclip/batch-start":"/api/taskclip/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -1121,11 +1126,14 @@ async function submitSimulation(previewFirstFrame = false) {
       activeJobKind.value = "clip";
     } else {
       // GND
-      res = await fetch("/api/taskclip/start", {
+      const sensorPool=String(route.query.sensor_pool_id||"");
+      if(sensorPool&&path.value.trim()!==String(route.query.source||"").trim())throw new Error("生产池路径已改变，请重新载入");
+      res = await fetch(sensorPool?"/api/taskclip/batch-start":"/api/taskclip/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           module: "gnd",
+          sensor_pool_id: sensorPool || undefined,
           clip_uid: String(route.query.clip_uid || "") || undefined,
           path: path.value.trim(),
           country: country.value.trim().toUpperCase() || "CN",
@@ -1146,6 +1154,13 @@ async function submitSimulation(previewFirstFrame = false) {
     const jid = d.job || d.tag || d.id || "";
     if (!jid) throw new Error("任务已提交但未返回任务 ID");
     activeJob.value = jid;
+    if(route.query.sensor_pool_id&&!previewFirstFrame){
+      ui.toast(`批量仿真已提交 · ${d.clips?.length||0} 段`,"success");
+      submitting.value=false;
+      tasksStore.fetchAll(true);
+      router.push("/tasks");
+      return;
+    }
     if (previewFirstFrame && moduleName.value === "obj") {
       objRenderPreviewPending.value = true;
       objRenderPreviewLoading.value = true;
@@ -1346,8 +1361,8 @@ onUnmounted(() => {
       <div style="display: flex; align-items: center; gap: 8px">
         <input
           v-model="taskCustomName"
-          placeholder="可选：自定义任务名称（留空则自动生成可读名称）"
-          style="width: 310px"
+          placeholder="任务名称（选填）"
+          style="width: 220px"
         />
       </div>
     </div>
@@ -1389,6 +1404,9 @@ onUnmounted(() => {
           :module="moduleName"
           @checked="onDataChecked"
         />
+        <div v-if="route.query.sensor_pool_id" class="alert-box info">
+          已载入 {{route.query.sensor_clip_count}} 段完整 Clip · 以下配置应用于整个生产池，逐段独立执行。
+        </div>
 
         <!-- ==================== TSR 配置区 (§3) ==================== -->
         <template v-if="moduleName === 'tsr'">

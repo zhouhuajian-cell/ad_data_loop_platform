@@ -43,7 +43,8 @@ def review(root, lib, dest):
     for f in files:
         ann = json.loads(f.read_text())
         source_xml += int(Path(ann["source_path"]).with_suffix(".xml").is_file())
-        data = Path(ann["source_path"]).read_bytes()
+        import source_frames
+        data = source_frames.read_bytes(ann["source_path"])
         key = hashlib.sha256(data).hexdigest()
         if key != f.stem or key in seen:
             faults["source_duplicate_or_changed"] += 1

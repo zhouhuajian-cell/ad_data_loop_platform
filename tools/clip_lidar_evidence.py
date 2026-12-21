@@ -5,7 +5,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 
-def read_lidar_evidence(source):
+def read_lidar_evidence(source, include_vulnerable=False):
     root=source.get('sensor_root')
     paths=source.get('frame_paths') or []
     times=source.get('frame_timestamps') or []
@@ -41,11 +41,20 @@ def read_lidar_evidence(source):
         if environment is not None and environment.get('validFlag')=='1':
             metadata={k:(environment.findtext(k) or '').strip().lower() for k in ('Weather','Time','Area')}
         xyz=None
+        ego_yaw=None
         if pose is not None and pose.get('validFlag')=='1':
             xyz=[float(pose.findtext(k)) for k in ('wx','wy','wz')]
             if not all(math.isfinite(x) for x in xyz):raise ValueError('invalid ego position')
+            try:
+                ego_yaw=float(pose.findtext('yaw'))
+                if not math.isfinite(ego_yaw):ego_yaw=None
+            except (TypeError,ValueError):pass
         objects=[]
-        for obj in node.findall('./LabelInfo/Vehicle/Object'):
+        vulnerable=[]
+        groups=[('Vehicle',objects)]
+        if include_vulnerable:groups.extend([('Pedestrian',vulnerable),('Rider',vulnerable)])
+        for group,destination in groups:
+          for obj in node.findall('./LabelInfo/'+group+'/Object'):
             if obj.findtext('delete')=='1':continue
             try:
                 position=[float(obj.findtext(k)) for k in ('objWx','objWy','objWz')]
@@ -53,7 +62,7 @@ def read_lidar_evidence(source):
                 def opt_float(k, default=0.0):
                     try:return float(obj.findtext(k) or default)
                     except (TypeError,ValueError):return default
-                objects.append(dict(track_id=obj.get('tracking_id'),kind=obj.get('kind'),position=position,
+                destination.append(dict(track_id=obj.get('tracking_id'),kind=obj.get('kind'),group=group,position=position,
                                     points=int(obj.findtext('lidarPtsCnt') or 0),
                                     length=opt_float('objLength'),width=opt_float('objWidth'),height=opt_float('objHeight'),
                                     yaw=opt_float('objYaw'),roll=opt_float('objRoll'),pitch=opt_float('objPitch'),
@@ -64,6 +73,6 @@ def read_lidar_evidence(source):
             raise ValueError('sensor source changed during read')
         out.append(dict(index=i,timestamp=timestamp,image=str(image),lidar=str(cloud),annotation=str(xml),
                         lidar_revision=[cs.st_size,cs.st_mtime_ns],annotation_revision=[xs.st_size,xs.st_mtime_ns],
-                        ego_xyz=xyz,vehicles=objects,environment=metadata,
+                        ego_xyz=xyz,ego_yaw=ego_yaw,vehicles=objects,vulnerable=vulnerable,environment=metadata,
                         calibration=dict(K=intrinsics,rvec=rvec,tvec=tvec,distortion=distortion)))
     return dict(policy='lidar-annotation-evidence-v1',sensor_root=str(base),frames=out)

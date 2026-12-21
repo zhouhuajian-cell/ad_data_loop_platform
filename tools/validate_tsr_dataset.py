@@ -52,7 +52,11 @@ def validate(root, manifest, asset_root=None):
                 issue('duplicate_image_reference', path)
             seen_images.add(name)
             source = ann.get('source_path')
-            if not source or not Path(source).is_file():
+            try:
+                import source_frames
+            except ImportError:
+                from tools import source_frames
+            if not source or not source_frames.exists(source):
                 issue('missing_source', path)
             if ann.get('dataset') != spec['dataset_id']:
                 issue('dataset_id_mismatch', path)

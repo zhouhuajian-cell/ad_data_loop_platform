@@ -358,7 +358,10 @@ def main():
         print("ERROR: 国家 %s 在素材库里没有资产" % a.country)
         return 2
     print("  素材库 %s: %d 个类别" % (a.country, len(table)), flush=True)
-    weights = '/opt/ad_mining/tsr_sign.pt'
+    from perception_pipeline import SIGN_MODEL
+    from production_perception import frame_evidence_lookup, frame_reference, sign_candidates
+    perception_frames = frame_evidence_lookup(a.out)
+    weights = SIGN_MODEL
     try:
         st = os.stat(weights)
         detector_key = '%s:%d:%d' % (os.path.realpath(weights),st.st_size,st.st_mtime_ns)
@@ -537,6 +540,8 @@ def main():
 
         try:
             frame_reasons = []
+            source_perception = perception_frames.get(os.path.realpath(p))
+            has_shared_signs = bool(source_perception and source_perception.get("sign_tracks"))
             # 先查缓存：这张图扫过就直接用，不再跑 YOLO
             dets = None
             if walk_cache is not None:
@@ -555,12 +560,12 @@ def main():
                         walk_cache.put_scan(p, dets, conf=a.conf, detector=detector_key)
                     except Exception:
                         pass
-            if not dets:
+            if not dets and not has_shared_signs:
                 skip_no_sign += 1
                 continue
             # 只处理足够大的标牌（太小合成看不出效果，也检不准）
             dets = [d for d in dets if min(d["w"], d["h"]) >= a.min_sign]
-            if not dets:
+            if not dets and not has_shared_signs:
                 skip_small += 1
                 continue
 
@@ -585,6 +590,10 @@ def main():
             im = source_frames.bgr(p)
             if im is None:
                 fail += 1
+                continue
+            dets = sign_candidates(dets, source_perception, im.shape[1], im.shape[0], a.min_sign)
+            if not dets:
+                skip_no_sign += 1
                 continue
 
             # 严格形状过滤：只处理标准圆/方/三角，且素材形状必须一致。
@@ -1075,17 +1084,19 @@ def main():
                         ok4, info4 = gate4_model_check(
                             out_im, ob["bbox"], ob["class"], conf_min=a.gate4_conf)
                         info4 = info4 or {}
+                        checked = info4.get("model_check") not in ("skipped", "too_small", "empty_crop", "infer_failed", None)
                         # gate4_model_check 返回 pred_conf / model_check 字段
                         _conf = info4.get("pred_conf")
                         _conf = float(_conf) if _conf is not None else None
                         gate4_scores.append({
-                            "ok": bool(ok4),
+                            "ok": bool(ok4) if checked else None,
                             "conf": _conf,
                             "model_check": info4.get("model_check"),
                         })
-                        ob["gate4_ok"] = bool(ok4)
+                        ob["gate4_ok"] = bool(ok4) if checked else None
                         ob["gate4_conf"] = (round(_conf, 3) if _conf is not None else None)
                         ob["gate4_model_check"] = info4.get("model_check")
+                        ob["gate4_perception_release"] = info4.get("perception_release")
                     except Exception:
                         gate4_scores.append({"ok": None, "conf": None})
                         ob["gate4_ok"] = None
@@ -1140,6 +1151,7 @@ def main():
                 "source_image": os.path.basename(p),
                 "source_dir": seq,
                 "source_path": p,
+                "source_perception": frame_reference(source_perception),
                 "width": W, "height": H,
                 "simulation_params": dict(effective_params),
                 "bbox_grow": a.grow,

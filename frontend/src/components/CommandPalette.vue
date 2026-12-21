@@ -31,7 +31,7 @@ const staticCmds = computed<CmdItem[]>(() => [
   { id: "nav-wb-obj", group: "工作台", title: "新建目标障碍物仿真 (OBJ)", sub: "/workbench?module=obj", badge: "OBJ", badgeClass: "obj", run: () => { ui.setActiveModule("obj"); router.push("/workbench?module=obj"); } },
   { id: "nav-wb-gnd", group: "工作台", title: "新建道路标线仿真 (GND)", sub: "/workbench?module=gnd", badge: "GND", badgeClass: "gnd", run: () => { ui.setActiveModule("gnd"); router.push("/workbench?module=gnd"); } },
   { id: "nav-tasks", group: "页面跳转", title: "任务中心", sub: "查看运行队列与全部任务", run: () => router.push("/tasks") },
-  { id: "nav-delivery", group: "页面跳转", title: "数据交付中心", sub: "预检、分包与全模块批量导出", run: () => router.push("/delivery") },
+  { id: "nav-delivery", group: "页面跳转", title: "任务交付", sub: "已产出任务的批量导出与交付记录", run: () => router.push("/delivery") },
   { id: "nav-library", group: "页面跳转", title: "素材库", sub: "TSR / OBJ / GND 资产检索与评级", run: () => router.push("/library") },
   { id: "nav-studio", group: "页面跳转", title: "素材工坊", sub: "素材校正与能力约束", run: () => router.push("/studio") },
   { id: "nav-settings", group: "页面跳转", title: "系统配置", sub: "节点监控与独立版本矩阵", run: () => router.push("/settings") },

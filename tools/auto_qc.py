@@ -167,7 +167,9 @@ def qc_check(orig, composed, bbox, shape="circle",
 _yolo_cache = {}
 
 
-def _get_model(weights="/opt/ad_mining/tsr_sign.pt"):
+from perception_pipeline import SIGN_MODEL, release_record
+
+def _get_model(weights=SIGN_MODEL):
     """懒加载 YOLO，整个进程只加载一次（22MB 模型反复加载很慢）。"""
     if weights not in _yolo_cache:
         try:
@@ -184,7 +186,7 @@ def _get_model(weights="/opt/ad_mining/tsr_sign.pt"):
     return _yolo_cache[weights]
 
 
-def gate4_model_check(composed, bbox, target_class, weights="/opt/ad_mining/tsr_sign.pt",
+def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
                       conf_min=0.35, pad_ratio=0.35):
     """Gate 4：感知模型自检 —— 把合成后的标牌喂回 YOLO，看能不能认出来。
 
@@ -223,6 +225,7 @@ def gate4_model_check(composed, bbox, target_class, weights="/opt/ad_mining/tsr_
 
     # 放大到至少 320px，YOLO 对小图不敏感
     h, w = crop.shape[:2]
+    sc = 1.0
     if max(h, w) < 320:
         sc = 320.0 / max(h, w)
         crop = cv2.resize(crop, (int(w * sc), int(h * sc)), interpolation=cv2.INTER_CUBIC)
@@ -235,16 +238,21 @@ def gate4_model_check(composed, bbox, target_class, weights="/opt/ad_mining/tsr_
     if res.boxes is None or len(res.boxes) == 0:
         return False, {"model_check": "no_detection"}
 
-    confs = [float(b.conf[0]) for b in res.boxes]
+    from clip_evidence import overlap
+    expected = [(x1-cx1)*sc, (y1-cy1)*sc, (x2-cx1)*sc, (y2-cy1)*sc]
+    matching = [b for b in res.boxes if overlap(expected, b.xyxy[0].detach().cpu().tolist()) >= .30]
+    if not matching:
+        return False, {"model_check": "no_spatial_match", "perception_release": release_record("tsr-output-qc", weights)}
+    confs = [float(b.conf[0]) for b in matching]
     best = max(confs)
-    cls_ids = [int(b.cls[0]) for b in res.boxes]
+    cls_ids = [int(b.cls[0]) for b in matching]
     names = model.names if hasattr(model, "names") else {}
     best_idx = confs.index(best)
     best_cls = names.get(cls_ids[best_idx], str(cls_ids[best_idx]))
 
     if best < conf_min:
         return False, {"model_check": "low_conf_%.2f" % best}
-    return True, {"model_check": "ok", "pred_class": str(best_cls),
+    return True, {"model_check": "ok", "pred_class": str(best_cls), "perception_release":release_record("tsr-output-qc",weights),
                   "pred_conf": round(best, 2)}
 
 

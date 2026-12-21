@@ -53,6 +53,9 @@ def geometry_shape_gate(img, b):
 
 def main():
     root=sys.argv[1]; out=sys.argv[2]
+    from production_perception import frame_evidence_lookup, frame_reference, sign_candidates
+    import source_frames
+    evidence = frame_evidence_lookup(os.path.dirname(root)) if os.path.isfile(root) else {}
     os.makedirs(os.path.join(out,'annotations'), exist_ok=True)
     if os.path.isfile(root):
         with open(root, encoding='utf-8') as f:
@@ -64,11 +67,13 @@ def main():
         fs=sorted(glob.glob(os.path.join(root,'**','*.jpg'), recursive=True))+sorted(glob.glob(os.path.join(root,'**','*.jpeg'), recursive=True))
     made=0
     for idx,p in enumerate(fs):
-        try: img=cv2.imread(p)
+        try: img=source_frames.bgr(p)
         except Exception: img=None
         if img is None: continue
-        try: dets=detect_signs(p, conf=0.5)
+        try: dets=detect_signs(img, conf=0.5)
         except Exception: dets=[]
+        item = evidence.get(os.path.realpath(p))
+        dets = sign_candidates(dets, item, img.shape[1], img.shape[0], MIN)
         dets=[d for d in dets if (d.get('bbox') and len(d['bbox'])==4 and min(d['bbox'][2]-d['bbox'][0], d['bbox'][3]-d['bbox'][1])>=MIN)]
         if not dets: continue
         crops=[]
@@ -89,7 +94,7 @@ def main():
             objs.append({'class':str(d.get('class')),'shape':sh,'bbox':[float(v) for v in d['bbox']],'source_bbox':[float(v) for v in d['bbox']],'category':'slot_vlm'})
         if not objs: continue
         stem='V%04d__%s'%(made, os.path.splitext(os.path.basename(p))[0])
-        ann={'image':p,'source_image':os.path.basename(p),'width':img.shape[1],'height':img.shape[0],'objects':objs}
+        ann={'image':p,'source_image':os.path.basename(p),'source_perception':frame_reference(item),'width':img.shape[1],'height':img.shape[0],'objects':objs}
         json.dump(ann, open(os.path.join(out,'annotations',stem+'.json'),'w',encoding='utf-8'), ensure_ascii=False)
         made+=1
         if made%100==0: print('  %s made=%d scanned=%d'%(os.path.basename(root),made,idx+1), flush=True)

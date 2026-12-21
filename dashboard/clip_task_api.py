@@ -83,7 +83,8 @@ def inspect(raw, module='obj'):
         if K.shape!=(3,3) or T.shape!=(4,4) or not np.isfinite(K).all() or not np.isfinite(T).all(): raise ValueError('标定矩阵无效')
         from bisect import bisect_left
         clouds=sorted(glob.glob(os.path.join(p,'lidar_hs_pandar128_topmiddle','*.las')))
-        if len(clouds)<2: raise ValueError('GND 验证需要逐帧 LAS 点云')
+        if not clouds:clouds=sorted(glob.glob(os.path.join(p,'lidar_hs_pandar128_topmiddle','*.bin')))
+        if len(clouds)<2: raise ValueError('GND 验证需要逐帧 LAS 或 BIN 点云')
         ct=sorted(float(os.path.splitext(os.path.basename(x))[0]) for x in clouds)
         offsets=[]; used=set()
         for im in frames:
@@ -274,10 +275,10 @@ def resolve_indexed_sensor_clip(uid, module):
     import clip_flow
     with clip_flow.db() as c:
         row = c.execute("SELECT status,project FROM clips WHERE id=? AND active=1", (uid,)).fetchone()
-        if not row or row["status"] not in ("APPROVED", "AUTO_PASS"):
-            raise ValueError("请选择已经通过复核的片段")
+        if not row or not clip_flow.simulation_eligible(c,uid):
+            raise ValueError("请选择已完成证据判定且未驳回的片段")
         lineage=clip_flow.evidence_lineage(c,uid)
-        if not lineage or c.execute("SELECT 1 FROM evidence_queue WHERE id=? AND state IN ('queued','running')",(uid,)).fetchone():
+        if not lineage:
             raise ValueError("Clip 尚未完成逐帧证据核验")
         item = clip_flow.source(c, uid)
         clip_flow.validate_source_revision(item)
@@ -311,7 +312,7 @@ def start(body, defer=False):
     if indexed and resolve(body.get("path")) not in (source["original_path"],source["path"]):
         raise ValueError("所选片段与工作台路径不匹配")
     if indexed:
-        body["clip_lineage"] = {k: source[k] for k in ("clip_uid", "project", "source_video", "evidence_policy", "evidence_source_hash", "evidence_revision", "verified_tags")}
+        body["clip_lineage"] = {k: source[k] for k in ("clip_uid", "project", "source_video", "evidence_policy", "evidence_source_hash", "evidence_revision", "verified_tags", "weak_tags", "accepted_tags", "no_label", "perception_release", "dimension_states")}
     # START-GND-BRANCH: GND 走独立分支
     if str(body.get('module') or 'obj').lower()=='gnd':
         return _start_gnd(body,source)
@@ -345,6 +346,7 @@ def start(body, defer=False):
     write_provenance(out, job, 'obj', source_path, cfg, meta['versions'],
                      assets=[{'uid': a['uid'], 'model_sha256': a.get('model_revision')} for a in selected], source_paths=source_images, source_directory=camera_dir, companion_paths=sensor_companions(source_path,'obj'))
     if body.get('clip_lineage'): meta['clip_lineage'] = body['clip_lineage']
+    if body.get('sensor_pool_id'): meta['sensor_pool_id'] = body['sensor_pool_id']
     _write_json(os.path.join(out,'task.json'),meta)
     if preview:
         meta['preview_first_frame'] = True
@@ -391,6 +393,8 @@ def _start_gnd(body,source):
     write_provenance(out, job, 'gnd', source_path, cfg, meta['versions'],
                      assets=[{'material': mat, 'texture_sha256': texture_sha256}], source_paths=source_images, source_directory=camera_dir, companion_paths=sensor_companions(source_path,'gnd'))
     if body.get('clip_lineage'): meta['clip_lineage'] = body['clip_lineage']
+    if body.get('sensor_pool_id'):
+        meta.update(sensor_pool_id=body['sensor_pool_id'],batch_parent=body.get('batch_parent'),scene_template_hash=body.get('scene_template_hash'))
     _write_json(os.path.join(out,'task.json'),meta)
     env=dict(os.environ,PYTHONPATH='/opt/ue5_synth/tools',
              HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')

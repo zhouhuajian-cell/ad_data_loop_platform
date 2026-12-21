@@ -6,12 +6,14 @@ import os
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-COCO_MODEL = "/opt/ad_mining/yolov8x.pt"
-SIGN_MODEL = "/opt/ad_mining/tsr_sign.pt"
+if __package__:
+    from .perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity
+else:
+    from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
            "dog": "犬", "cat": "猫", "horse": "马", "sheep": "羊", "cow": "牛", "bird": "鸟",
-           "traffic cone": "锥桶", "fire hydrant": "路桩", "bench": "路侧固定设施"}
+           "traffic cone": "锥桶", "fire hydrant": "消防栓", "bench": "路边座椅"}
 SIGNS = {"speed_limit": "限速", "prohibition": "禁令标志", "warning": "警告标志",
          "mandatory": "指示标志", "guide": "指路标志"}
 DIMENSIONS = ("time","weather","scene","road_shape","road_surface","junction","traffic_sign","objects","static_obstacles","events")
@@ -33,11 +35,7 @@ def center(box):
 
 
 def revision(path):
-    try:
-        s = os.stat(path)
-        return [str(path), s.st_size, s.st_mtime_ns]
-    except OSError:
-        return [str(path), None, None]
+    return model_identity(path)
 
 
 def frame_version(path):
@@ -236,7 +234,7 @@ def tracks(frames, selector):
                     dt=max(1,last["frame"]-prev["frame"])
                     pred=(c1[0]+(c1[0]-pa[0])*gap/dt,c1[1]+(c1[1]-pa[1])*gap/dt)
                 distance=math.hypot(pred[0]-c2[0],pred[1]-c2[1])
-                if selector is sign_detections:
+                if selector is sign_detections or (last.get("mounted_panel") and det.get("mounted_panel")):
                     # Small roadside signs move outward and grow quickly as the
                     # ego camera passes them. Their boxes need not overlap.
                     h1=last["box"][3]-last["box"][1]
@@ -284,7 +282,7 @@ def object_detections(frame):
     for d in sorted(objects,key=lambda item:item["score"],reverse=True):
         if d["label"] not in OBJECTS or d["score"]<.45:
             continue
-        if d["label"]=="person" and any(overlap(d["box"],x["box"])>.15 for x in riders):
+        if d["label"]=="person" and (d.get("visual_rejection") or any(overlap(d["box"],x["box"])>.15 for x in riders)):
             continue
         label=OBJECTS[d["label"]]
         vehicle=label in ("小车","大车","公交车")
@@ -298,9 +296,9 @@ def object_detections(frame):
     return good
 
 
-OBJECT_POLICY="vehicle-track-observed-v2"
+OBJECT_POLICY="vehicle-track-observed-v3-fusion"
 EVENT_POLICY="road-relative-observed-v2"
-SIGN_POLICY="roadside-sign-motion-v1"
+SIGN_POLICY="roadside-sign-motion-v5-visible-installation"
 
 
 def track_label(track):
@@ -315,7 +313,24 @@ def track_label(track):
 def sign_detections(frame):
     good=[]
     coco=frame["objects"]
+    def on_vehicle(det):
+        x1,y1,x2,y2=det["box"]
+        for vehicle in coco:
+            if vehicle["label"] not in ("car","truck","bus") or vehicle["score"]<.6:continue
+            a,b,c,d=vehicle["box"]
+            w,h=c-a,d-b
+            if w<=0 or h<=0:continue
+            cx,cy=(x1+x2)/2,(y1+y2)/2
+            left=a if a<=.005 else a+.06*w
+            right=c if c>=.995 else c-.06*w
+            top=b if b<=.005 else b+.05*h
+            bottom=d if d>=.995 else d-.05*h
+            if (a-.003<=x1<x2<=c+.003 and b-.003<=y1<y2<=d+.003 and (x2-x1)*(y2-y1)<=.12*w*h and
+                left<=cx<=right and top<=cy<=bottom):return True
+        return False
+
     for d in frame["signs"]:
+        if on_vehicle(d):continue
         label=d["label"]
         if label=="signal":
             # A generic signal from one detector alone is insufficient.
@@ -323,13 +338,21 @@ def sign_detections(frame):
             # housing; a blue overhead lane sign is not a traffic light.
             if d.get("lamp") and d["score"]>=.40 and any(x["label"]=="traffic light" and x["score"]>=.45 and overlap(x["box"],d["box"])>=.25 for x in coco):
                 good.append(dict(d,label="红绿灯"))
-        elif label in SIGNS and d["score"]>=.45:
+        elif label in RAW_SIGN_LABEL and d["score"]>=.45:
             if not any(x["label"]=="traffic light" and x["score"]>=.50 and x.get("lamp") and overlap(x["box"],d["box"])>=.3 for x in coco):
-                good.append(dict(d,label=SIGNS[label]))
+                good.append(dict(d,label=RAW_SIGN_LABEL[label]))
     # Distant signals may be missed by the specialized sign detector. A
     # repeated, high-confidence COCO signal track can support presence alone.
     for d in coco:
-        if d["label"]!="traffic light" or d["score"]<.55 or not d.get("lamp"):
+        if d["label"]=="traffic light" and on_vehicle(d):continue
+        if d.get("blue_lane_panel"):
+            if not any(overlap(d["box"],x["box"])>=.35 for x in good):
+                good.append(dict(d,label="指示标志",visual_panel=True))
+            continue
+        if d["label"]!="traffic light" or d["score"]<.33:
+            continue
+        x1,y1,x2,y2=d["box"]
+        if (y1+y2)/2>.75 or (y2-y1)<.7*(x2-x1):
             continue
         if any(overlap(d["box"],x["box"])>=.25 for x in good):
             continue
@@ -343,42 +366,8 @@ RAW_SIGN_LABEL = dict(SIGNS, crosswalk="人行横道类")
 
 
 def raw_sign_evidence(frames):
-    """Detection-threshold TSR labels plus their boxes (no multi-frame gate).
-
-    Keep the "detected -> tag" rule, but a detection must pass the same minimum
-    score as the TSR detector uses (0.45 for a sign; 0.55 for a COCO traffic
-    light).  Earlier we promoted every raw candidate including 0.3x single-frame
-    noise: tags appeared for clips with no visible sign and no proof boxes.
-    """
-    by_label = {}
-    for frame in frames:
-        fi = frame.get("index")
-        dets = []
-        for d in frame.get("signs", []) or []:
-            score = float(d.get("score") or 0)
-            label = d.get("label")
-            if label in RAW_SIGN_LABEL and score >= .45:
-                dets.append((RAW_SIGN_LABEL[label], score, d.get("box")))
-            elif label == "signal" and score >= .40 and d.get("lamp"):
-                dets.append(("红绿灯", score, d.get("box")))
-        for d in frame.get("objects", []) or []:
-            if d.get("label") == "traffic light" and float(d.get("score") or 0) >= .55 and d.get("lamp"):
-                dets.append(("红绿灯", float(d.get("score") or 0), d.get("box")))
-        for label, score, box in dets:
-            if not box or len(box) != 4:
-                continue
-            per = by_label.setdefault(label, {})
-            best = per.get(fi)
-            if best is None or score > best[0]:
-                per[fi] = (score, box)
-    labels = set(by_label)
-    proof = {}
-    for label, per in by_label.items():
-        idx = sorted(per)
-        scores = [per[i][0] for i in idx]
-        proof[label] = [dict(frames=idx, boxes=[per[i][1] for i in idx], scores=scores,
-                             max_conf=max(scores), class_votes={label: len(idx)})]
-    return sorted(labels), proof
+    """Compatibility entry point; keep only evidence-backed sign tracks."""
+    return sign_evidence(frames)
 
 
 def raw_sign_labels(frames):
@@ -528,10 +517,13 @@ def sign_evidence(frames):
         peak=max(d["score"] for d in track)
         mean=sum(d["score"] for d in track)/len(track)
         if label=="红绿灯" and all(d.get("single_model") for d in track):
-            strong=len(track)>=3 and peak>=.70
-            visible_lamp=len(track)>=2 and peak>=.60 and sum(bool(d.get("lamp")) for d in track)>=2
+            lamp_count=sum(bool(d.get("lamp")) for d in track)
+            strong=len(track)>=3 and peak>=.70 and lamp_count>=2
+            visible_lamp=len(track)>=4 and peak>=.45 and mean>=.35 and lamp_count>=3 and lamp_count/len(track)>=.35
             if not (strong or visible_lamp):continue
-        elif len(track)<2 and not (len(frames)==1 and peak>=.80):
+        elif label=="指示标志" and sum(bool(d.get("visual_panel")) for d in track)>=3:
+            if peak<.35:continue
+        elif len(track)<2 and not (label!="红绿灯" and peak>=.82):
             continue
         elif label!="红绿灯" and len(track)>=2:
             if len(track)==2 and (peak<.70 or mean<.60):continue
@@ -557,24 +549,20 @@ def summarize(evidence, proposed=None, road_verifier=None):
         if label is None:continue
         class_votes=dict(Counter(d["label"] for d in track))
         selected=[d for d in track if d["label"]==label]
-        if len(selected)<2 and not (len(frames)==1 and selected[0]["score"]>=.80):
+        if len(selected)<2 and selected[0]["score"]<.82:
             continue
-        if label in ("火车","犬","猫","马","羊","牛","鸟") and (len(selected)<3 or max(d["score"] for d in selected)<.75 or sum(d["score"] for d in selected)/len(selected)<.60):
+        if label in ("火车","犬","猫","马","羊","牛","鸟","消防栓","路边座椅") and (len(selected)<3 or max(d["score"] for d in selected)<.75 or sum(d["score"] for d in selected)/len(selected)<.60):
             continue
         object_proof.setdefault(label,[]).append(dict(frames=[d["frame"] for d in selected],
                            max_conf=max(d["score"] for d in selected),scores=[d["score"] for d in selected],
                            class_votes=class_votes,boxes=[d["box"] for d in selected]))
-    static_labels={"锥桶","路桩","路侧固定设施"}
+    static_labels={"锥桶","消防栓","路边座椅","路桩","路侧固定设施"}
     confirmed["static_obstacles"]=sorted(set(object_proof)&static_labels)
     confirmed["objects"]=sorted(set(object_proof)-static_labels)
     if object_proof:proof["objects"]=object_proof
     confirmed["traffic_sign"],sign_proof=sign_evidence(frames)
-    raw_labels,raw_sign_proof=raw_sign_evidence(frames)
-    confirmed["traffic_sign"]=sorted(set(confirmed["traffic_sign"])|set(raw_labels))
-    if sign_proof or raw_sign_proof:
+    if sign_proof:
         proof["traffic_sign"]=sign_proof
-        for label,raw_tracks in raw_sign_proof.items():
-            proof["traffic_sign"].setdefault(label,raw_tracks)
     # Image-plane motion cannot establish a pedestrian crossing a road without
     # road boundaries and ego-motion compensation. Preserve candidates for review.
     motion=[]
@@ -598,7 +586,10 @@ def summarize(evidence, proposed=None, road_verifier=None):
         confirmed[dim]=[]
     proposed=proposed or {}
     pending={dim:sorted(set(proposed.get(dim,[]))-set(confirmed[dim])) for dim in DIMENSIONS}
-    return dict(policy=evidence["policy"],object_policy=OBJECT_POLICY,sign_policy=SIGN_POLICY,event_policy=EVENT_POLICY,models=evidence["models"],frames=read_count,unique_frames=len(distinct_frames(frames)),
+    return dict(policy=evidence["policy"],fusion_policy="clip-target-fusion-v1",negative_checks=dict(
+                plausible_sign=sum(d.get("score",0)>=.40 for f in frames for d in f.get("signs",[]))+
+                    sum(d.get("label")=="traffic light" and d.get("score",0)>=.33 and bool(d.get("lamp")) for f in frames for d in f.get("objects",[]))),
+                object_policy=OBJECT_POLICY,sign_policy=SIGN_POLICY,event_policy=EVENT_POLICY,models=evidence["models"],frames=read_count,unique_frames=len(distinct_frames(frames)),
                 confirmed=confirmed,pending=pending,proof=proof,motion_candidates=motion)
 
 
@@ -674,7 +665,7 @@ CONTEXT_LABELS = {
 
 
 QUALITY_VERSION = "nine-v1"
-STATES = ("verified", "confident", "pending", "conflict", "unknown")
+STATES = ("verified", "weak", "none", "confident", "pending", "conflict", "unknown")
 EXCLUSIVE = {
     "time": [("白天", "夜晚")],
     "weather": [("晴天", "阴天")],
@@ -706,14 +697,20 @@ def quality(tags, confirmed, summary, context):
         model -= {"unknown", "", "未知"}
         manual = dim in summary.get("manual", {})
         verified = set(confirmed.get(dim, [])) - {"unknown", "", "未知"}
-        pending = set() if manual else (old | model) - verified
-        pairs = [pair for pair in EXCLUSIVE.get(dim, []) if set(pair) <= (pending | verified)]
+        resolved=context.get("resolved_conflicts",{}).get(dim,{})
+        weak = set() if manual else set(context.get("weak_tags",{}).get(dim,[])) - verified - set(resolved)
+        no_label=dim in context.get("no_label",{}) and not verified and not weak
+        diagnostic=set() if manual else (old | model) - verified - weak - set(resolved)
+        completed=bool(context.get("completion_policy"))
+        pending=set() if completed or no_label else diagnostic
+        pairs = [pair for pair in EXCLUSIVE.get(dim, []) if set(pair) <= (pending | verified | weak)]
+        model_conflicts=[pair for pair in EXCLUSIVE.get(dim,[]) if set(pair) <= (diagnostic | verified | weak) and pair not in pairs]
         # Agreement is not calibration. No dimension has a validated calibration profile yet.
-        state = ("verified" if manual else "conflict" if pairs else "verified" if verified
-                 else "pending" if pending else "unknown")
-        result[dim] = dict(state=state, verified=sorted(verified), pending=sorted(pending),
-                           old=sorted(old), model=sorted(model), votes=votes, dual=dual,
-                           old_match=bool(old & model), conflicts=pairs, manual=manual,
+        state = ("verified" if manual else "weak" if weak and not verified else "conflict" if pairs else "verified" if verified
+                 else "none" if no_label else "pending" if pending else "unknown")
+        result[dim] = dict(state=state, verified=sorted(verified), weak=sorted(weak), pending=sorted(pending),
+                           old=sorted(old), model=sorted(model), diagnostic_candidates=sorted(diagnostic), model_conflicts=model_conflicts, votes=votes, dual=dual,
+                           old_match=bool(old & model), conflicts=pairs, resolved_conflicts=resolved, manual=manual,
                            source="manual" if manual else "context_proof" if dim in context.get("proof", {})
                            else "detection" if verified else None)
     return result
@@ -1023,7 +1020,7 @@ def verify_context_geometry(context,geometry,confirmed):
     return verified,proof
 
 
-def semantic_box_support(detection,frames,masks,ids):
+def semantic_box_support(detection,frames,masks,ids,sign_observations=()):
     """Use the independent segmentation model to confirm visible raw boxes."""
     import numpy as np
     verified={"objects":{},"traffic_sign":{}}
@@ -1038,27 +1035,70 @@ def semantic_box_support(detection,frames,masks,ids):
                    "horse":["ground animal"],"sheep":["ground animal"],"cow":["ground animal"]}.get(raw,[])
             if d["score"]>=.60 and names:options.append(("objects",d["label"],d,names))
         for d in frame.get("signs",[]):
-            if d["label"] in SIGNS and d["score"]>=.60:
-                options.append(("traffic_sign","交通标识牌",d,["traffic sign (front)"]))
+            if d["label"] in RAW_SIGN_LABEL and d["score"]>=.55:
+                options.append(("traffic_sign",RAW_SIGN_LABEL[d["label"]],d,["traffic sign (front)"]))
+        for obs in sign_observations or []:
+            for b in obs.get("boxes",[]):
+                if b.get("frame_index")==frame["index"]:
+                    options.append(("traffic_sign","指路标志",dict(box=b["box_norm"],score=b["score"],open_vocabulary=True),["traffic sign (front)"]))
         for dim,label,det,names in options:
             x1,y1,x2,y2=[int(v*(w if j%2==0 else h)) for j,v in enumerate(det["box"])]
             x1=max(0,min(w-1,x1));x2=max(x1+1,min(w,x2));y1=max(0,min(h-1,y1));y2=max(y1+1,min(h,y2))
             area=(x2-x1)*(y2-y1)
             if area<30:continue
-            pixels=int(np.isin(mask[y1:y2,x1:x2],[ids[n] for n in names if n in ids]).sum())
-            if pixels<20 or pixels/area<.30:continue
-            verified[dim].setdefault(label,[]).append(dict(frames=[frame["index"]],boxes=[det["box"]],
+            region=mask[y1:y2,x1:x2]
+            pixels=int(np.isin(region,[ids[n] for n in names if n in ids]).sum())
+            corrected_from=None
+            if dim=="objects" and label in ("小车","大车","公交车") and pixels/area<.15:
+                votes={cn:int((region==ids[en]).sum()) for cn,en in
+                       (("小车","car"),("大车","truck"),("公交车","bus")) if en in ids}
+                if votes:
+                    alt=max(votes,key=votes.get)
+                    if alt!=label and votes[alt]/area>=.60:
+                        corrected_from=label
+                        label=alt
+                        pixels=votes[alt]
+            threshold=.45 if det.get("open_vocabulary") else .30
+            if pixels<20 or pixels/area<threshold:continue
+            track=dict(frames=[frame["index"]],boxes=[det["box"]],
                   scores=[det["score"]],max_conf=det["score"],method="YOLO与独立语义分割",
-                  semantic_pixels=pixels,semantic_fraction=round(pixels/area,4)))
+                  semantic_pixels=pixels,semantic_fraction=round(pixels/area,4),source="vision_semantic")
+            if corrected_from:
+                track["corrected_from"]=corrected_from
+            verified[dim].setdefault(label,[]).append(track)
     accepted={}
     for dim,labels in verified.items():
         supported={}
-        for label,tracks in labels.items():
-            distinct={t["frames"][0] for t in tracks}
-            strong=[t for t in tracks if t["max_conf"]>=.75 and t["semantic_fraction"]>=.50 and t["semantic_pixels"]>=35]
-            if len(distinct)>=2:supported[label]=tracks
+        for label,observed_tracks in labels.items():
+            distinct={t["frames"][0] for t in observed_tracks}
+            strong=[t for t in observed_tracks if t["max_conf"]>=.65 and t["semantic_fraction"]>=.60 and t["semantic_pixels"]>=35]
+            if len(distinct)>=2:supported[label]=observed_tracks
             elif strong:supported[label]=strong
         if supported:accepted[dim]=dict(tracks=supported,method="目标检测与语义分割")
+    # A guide board can be semantically verified on representative frames and
+    # tracked by the open-vocabulary detector on all the other actual frames.
+    # Only extend the *same spatial track* supported by sign pixels.
+    confirmed_guides=accepted.get("traffic_sign",{}).get("tracks",{}).get("指路标志",[])
+    if confirmed_guides and sign_observations:
+        by_frame={}
+        for obs in sign_observations:
+            for b in obs.get("boxes",[]):
+                by_frame.setdefault(b["frame_index"],[]).append(dict(label="指路标志",box=b["box_norm"],score=b["score"]))
+        def panel_candidates(frame):
+            return by_frame.get(frame["index"],[])
+        dense=[]
+        for track in tracks(detection["frames"],panel_candidates):
+            hits=[support for support in confirmed_guides if any(
+                det["frame"]==support["frames"][0] and overlap(det["box"],support["boxes"][0])>=.50 for det in track)]
+            if len({x["frames"][0] for x in hits})<2 and not any(
+                    x["max_conf"]>=.75 and x["semantic_fraction"]>=.60 for x in hits):
+                continue
+            support_frames=sorted({x["frames"][0] for x in hits})
+            dense.extend(dict(frames=[det["frame"]],boxes=[det["box"]],scores=[det["score"]],
+                max_conf=det["score"],source="vision_semantic",method="开放词汇连续轨迹与语义标志像素关联",
+                corroborated_frames=support_frames) for det in track if not any(
+                    det["frame"]==x["frames"][0] and overlap(det["box"],x["boxes"][0])>=.50 for x in confirmed_guides))
+        confirmed_guides.extend(dense)
     return accepted
 
 
@@ -1071,13 +1111,19 @@ def merge_context_geometry(context,geometry,summary):
                 for track in tracks_found:
                     i=track["frames"][0]
                     box=track["boxes"][0]
-                    if any(i in t["frames"] and overlap(box,t["boxes"][t["frames"].index(i)])>=.55
-                           for ts in prior.values() for t in ts):
+                    duplicates=[(old_label,t) for old_label,ts in prior.items() for t in ts
+                                if i in t["frames"] and overlap(box,t["boxes"][t["frames"].index(i)])>=.55]
+                    if any(old_label==label or t.get("source")=="lidar_camera" for old_label,t in duplicates):
+                        continue
+                    if duplicates and not track.get("corrected_from"):
                         continue
                     additions.setdefault(label,[]).append(track)
             if additions:
                 context["verified"][dim]=sorted(additions)
                 context["proof"][dim]=dict(method="目标检测与独立语义分割",tracks=additions)
+        elif dim=="static_obstacles":
+            context["verified"][dim]=sorted(set(context["verified"].get(dim,[]))|set(values))
+            context["proof"][dim]=geometry["proof"][dim]
         elif not context["verified"].get(dim) or (dim=="road_shape" and values in (["弯道"],["直弯组合"])
                 and geometry["proof"][dim].get("method")=="两侧车道边界连续同向曲率") or (dim=="weather" and values==["晴天"] and context["verified"].get(dim) in (["晴天"],["阴天"])):
             context["verified"][dim]=values
@@ -1085,7 +1131,56 @@ def merge_context_geometry(context,geometry,summary):
     return context
 
 
-def inspect_context(segmenter, detection, context, confirmed, frame_cache=None, mask_cache=None, executor=None):
+def semantic_static_boxes(frames,masks,ids):
+    import cv2
+    import numpy as np
+    boxes=[]
+    for frame,mask in zip(frames,masks):
+        height,width=mask.shape
+        for name,label in (("barrier","隔离设施"),("guard rail","护栏")):
+            if name not in ids:
+                continue
+            binary=(mask==ids[name]).astype("uint8")
+            _,regions,components,_=cv2.connectedComponentsWithStats(binary)
+            for component,(x,y,w,h,area) in enumerate(components[1:],1):
+                if area<max(80,width*height*.001) or w<12 or h<4 or area/(w*h)<.18:
+                    continue
+                contours,_=cv2.findContours((regions[y:y+h,x:x+w]==component).astype("uint8"),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+                if not contours:
+                    continue
+                contour=max(contours,key=cv2.contourArea)
+                outline=cv2.approxPolyDP(contour,1.5,True).reshape(-1,2)
+                if len(outline)<3:
+                    continue
+                boxes.append(dict(label=label,frame_index=frame["index"],
+                    box_norm=[float(x/width),float(y/height),float((x+w)/width),float((y+h)/height)],
+                    polygon=[[round(float((x+px)/width),5),round(float((y+py)/height),5)] for px,py in outline],
+                    mask_fraction=round(float(area/(w*h)),4),source="semantic_mask"))
+    return boxes
+
+
+def dense_static_boxes(segmenter,detection,sample,masks,ids,frame_cache=None,mask_cache=None,executor=None):
+    initial=semantic_static_boxes(sample,masks,ids)
+    if not initial:
+        return []
+    # The representative masks establish that a barrier is present. Decode
+    # the remaining distinct frames in bounded chunks for pixel-accurate boxes.
+    frames=distinct_frames(detection["frames"])
+    indices={f["index"] for f in sample}
+    result=list(initial)
+    remaining=[f for f in frames if f["index"] not in indices]
+    for start in range(0,len(remaining),9):
+        group=remaining[start:start+9]
+        images=list(executor.map(read_matching_frame,group)) if executor else [read_matching_frame(f) for f in group]
+        if any(image is None for image in images):
+            raise ValueError("静态障碍物源帧已变更")
+        result.extend(semantic_static_boxes(group,segmenter.semantic_masks(images),ids))
+    # Require repeated, independently observed pixels to confirm a class.
+    labels={b["label"] for b in result if len({x["frame_index"] for x in result if x["label"]==b["label"]})>=2}
+    return [b for b in result if b["label"] in labels]
+
+
+def inspect_context(segmenter, detection, context, confirmed, frame_cache=None, mask_cache=None, executor=None, sign_observations=()):
     import cv2
     frames=distinct_frames(detection["frames"])
     if len(frames)<5:
@@ -1102,10 +1197,19 @@ def inspect_context(segmenter, detection, context, confirmed, frame_cache=None, 
         for frame,image,mask in zip(sample,images,masks)]
     geometry=shadow_context(context,observations,confirmed.get("time")==["白天"])
     verified,proof=verify_context_geometry(context,geometry,confirmed)
-    for dim,entry in semantic_box_support(detection,sample,masks,ids).items():
+    for dim,entry in semantic_box_support(detection,sample,masks,ids,sign_observations).items():
         verified[dim]=sorted(entry["tracks"])
         proof[dim]=entry
-    geometry["verification_policy"]="context-geometry-proof-v3"
+    static_boxes=dense_static_boxes(segmenter,detection,sample,masks,ids,frame_cache,mask_cache,executor)
+    if static_boxes:
+        geometry["static_boxes"]=static_boxes
+        labels=sorted({b["label"] for b in static_boxes})
+        verified["static_obstacles"]=labels
+        proof["static_obstacles"]=dict(method="逐帧语义分割连通区域",labels=labels,boxes=static_boxes)
+    geometry["semantic_presence"]={
+        "traffic_sign":[dict(frame=f["index"],pixels=int(sum((mask==ids[n]).sum() for n in ("traffic sign (front)","traffic sign (back)","traffic light") if n in ids))) for f,mask in zip(sample,masks)],
+        "static_obstacles":[dict(frame=f["index"],pixels=int(sum((mask==ids[n]).sum() for n in ("barrier","guard rail") if n in ids))) for f,mask in zip(sample,masks)]}
+    geometry["verification_policy"]="context-geometry-proof-v4"
     geometry["verified"]=verified
     geometry["proof"]=proof
     return geometry

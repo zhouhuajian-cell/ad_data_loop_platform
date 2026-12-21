@@ -57,7 +57,8 @@ def export_one(path, dest, assets, country=None):
 def export_annotation(ann,dest,assets=None,country=None):
     src = Path(ann["source_path"])
     xml = Path(ann.get("source_xml") or src.with_suffix(".xml"))
-    img = cv2.imread(str(src)) if assets is not None else None
+    import source_frames
+    img = source_frames.bgr(str(src)) if assets is not None else None
     if assets is not None and (img is None or img.shape[:2] != (ann["height"], ann["width"])):
         raise ValueError("source dimensions")
     tree = ET.parse(xml) if xml.is_file() else ET.ElementTree(ET.Element("Image"))

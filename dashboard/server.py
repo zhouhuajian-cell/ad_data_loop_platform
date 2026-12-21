@@ -1578,8 +1578,19 @@ class H(BaseHTTPRequestHandler):
         pass
     def _send(self, code, obj, ctype="application/json; charset=utf-8"):
         body = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        compressed = False
+        if ctype.startswith("application/json") and len(body)>=4096 and self._accepts_gzip():
+            import gzip
+            candidate=gzip.compress(body,compresslevel=3)
+            if len(candidate)<len(body):
+                body=candidate
+                compressed=True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if ctype.startswith("application/json"):
+            self.send_header("Vary","Accept-Encoding")
+        if compressed:
+            self.send_header("Content-Encoding","gzip")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -1595,6 +1606,16 @@ class H(BaseHTTPRequestHandler):
                             _IDEM.pop(k0, None)
         finally:
             self._idem_key = None
+    def _accepts_gzip(self):
+        for encoding in self.headers.get("Accept-Encoding","").split(","):
+            parts=encoding.strip().lower().split(";")
+            if parts[0]!="gzip":continue
+            try:
+                return all(float(p.split("=",1)[1])>0 for p in parts[1:] if p.strip().startswith("q="))
+            except (ValueError,IndexError):
+                return False
+        return False
+
     def _send_image(self, max_w=900, cache_sec=0):
         """返回一个「读文件→按需缩放→发出」的闭包。缩放用 PIL，没有就原样发。"""
         def _go(path):
@@ -1756,7 +1777,12 @@ class H(BaseHTTPRequestHandler):
                     unified_tasks=task_registry.build_registry(manual,clip,quota,cleaning,clip_progress,_task_meta_load())
                 except Exception:
                     unified_tasks=[]
-                return self._send(200, {'ok': True, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs, 'clip_progress':clip_progress, 'intake_jobs':intake_jobs,'delivery_jobs':delivery_jobs,
+                try:
+                    import simulation_inventory
+                    outputs=simulation_inventory.task_outputs(TSR_OUT_DIR)
+                except Exception:
+                    outputs=[]
+                return self._send(200, {'ok': True, 'outputs':outputs, 'manual': manual, 'clip': clip, 'clip_jobs':clip_jobs, 'clip_progress':clip_progress, 'intake_jobs':intake_jobs,'delivery_jobs':delivery_jobs,
                                         'quota': quota, 'cleaning': cleaning, 'task_meta': _task_meta_load(),
                                         'unified_tasks': unified_tasks})
             except Exception as exc:
@@ -1989,204 +2015,41 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == "/api/warehouse/sim_stats":
             try:
-                qs = parse_qs(u.query)
-                want_country = (qs.get("country", [""])[0] or "").strip().upper()
-                total_jobs = 0
-                total_frames = 0
-                total_targets = 0
-                targets_planned = 0
-                targets_actual = 0
-                quota_gap = 0
-                country_map = {}
-                module_map = {}
-                class_map = {}
-                cat_map = {}
-
-                def _tsr_cat(cls_name):
-                    low = str(cls_name or "").lower()
-                    if "speed_limit" in low or "speed" in low:
-                        return "限速类"
-                    if "warning" in low or "warn" in low:
-                        return "警告类"
-                    if "prohibition" in low or "no_" in low or "forbid" in low:
-                        return "禁令类"
-                    if "mandatory" in low or "indication" in low or "guide" in low or "info" in low:
-                        return "指示类"
-                    return "其他标牌"
-
-                if os.path.isdir(TSR_OUT_DIR):
-                    for name in os.listdir(TSR_OUT_DIR):
-                        dp = os.path.join(TSR_OUT_DIR, name)
-                        if not os.path.isdir(dp):
-                            continue
-                        ds_path = os.path.join(dp, "distribution_stats.json")
-                        sm_path = os.path.join(dp, "summary.json")
-                        meta = {}
-                        for pth in (ds_path, sm_path):
-                            if os.path.isfile(pth):
-                                try:
-                                    meta = json.load(open(pth, "r", encoding="utf-8"))
-                                    break
-                                except Exception:
-                                    pass
-                        if not meta:
-                            continue
-                        ad = os.path.join(dp, "annotations")
-                        if not os.path.isdir(ad):
-                            continue
-                        actual_frames = sum(1 for name in os.listdir(ad) if name.endswith(".json"))
-                        if not actual_frames:
-                            continue
-                        cc = str(meta.get("country") or "").strip().upper() or "未知"
-                        mod = str(meta.get("module") or "TSR").strip().upper()
-                        fr = actual_frames
-                        tg = int(meta.get("targets_actual") or meta.get("targets") or 0)
-                        pl = int(meta.get("targets_planned") or 0)
-                        gp = int(meta.get("quota_gap") or 0)
-
-                        # Always collect available countries for filter pills
-                        c_entry = country_map.setdefault(cc, {"name": cc, "jobs": 0, "frames": 0, "targets": 0})
-                        c_entry["jobs"] += 1
-                        c_entry["frames"] += fr
-                        c_entry["targets"] += tg
-
-                        if want_country and cc != want_country:
-                            continue
-
-                        total_jobs += 1
-                        total_frames += fr
-                        total_targets += tg
-                        targets_planned += pl
-                        targets_actual += tg if pl else 0
-                        quota_gap += gp
-
-                        m_entry = module_map.setdefault(mod, {"name": mod, "jobs": 0, "frames": 0, "targets": 0})
-                        m_entry["jobs"] += 1
-                        m_entry["frames"] += fr
-                        m_entry["targets"] += tg
-
-                        by_cls = meta.get("by_class") or {}
-                        if isinstance(by_cls, dict):
-                            for cname, cnt in by_cls.items():
-                                cval = int(cnt or 0)
-                                if cval <= 0:
-                                    continue
-                                class_map[cname] = class_map.get(cname, 0) + cval
-                                cat = _tsr_cat(cname)
-                                cat_map[cat] = cat_map.get(cat, 0) + cval
-
-                native_seen = set()
-                for root in ("/data/render_hybrid", "/data/render"):
-                    if not os.path.isdir(root):
-                        continue
-                    for name in sorted(os.listdir(root)):
-                        mod = "OBJ" if name.startswith(("objtask_", "obj3d_", "obj_")) else "GND" if name.startswith(("gndtask_", "manual_gnd_", "gnd_")) else ""
-                        if not mod:
-                            continue
-                        dp = os.path.join(root, name)
-                        ad = os.path.join(dp, "annotations")
-                        real = os.path.realpath(dp)
-                        if real in native_seen or not os.path.isdir(ad):
-                            continue
-                        native_seen.add(real)
-                        meta = {}
-                        for filename in ("summary.json","task.json","config.json"):
-                            try:
-                                with open(os.path.join(dp,filename),encoding="utf-8") as f:
-                                    meta = json.load(f)
-                                if meta:
-                                    break
-                            except (OSError,ValueError):
-                                continue
-                        fr = sum(1 for x in os.listdir(ad) if x.endswith(".json"))
-                        if not fr:
-                            continue
-                        cc = str(meta.get("country") or "未知").upper()
-                        c_entry = country_map.setdefault(cc, {"name": cc, "jobs": 0, "frames": 0, "targets": 0})
-                        c_entry["jobs"] += 1
-                        c_entry["frames"] += fr
-                        if want_country and want_country != cc:
-                            continue
-                        total_jobs += 1
-                        total_frames += fr
-                        entry = module_map.setdefault(mod, {"name": mod, "jobs": 0, "frames": 0, "targets": 0})
-                        entry["jobs"] += 1
-                        entry["frames"] += fr
-                countries_list = sorted(country_map.values(), key=lambda x: (-x["targets"], -x["frames"]))
-                modules_list = sorted(module_map.values(), key=lambda x: (-x["jobs"], -x["frames"]))
-                tsr_classes = [{"name": k, "count": v} for k, v in sorted(class_map.items(), key=lambda kv: -kv[1])]
-                tsr_categories = [{"name": k, "count": v} for k, v in sorted(cat_map.items(), key=lambda kv: -kv[1])]
-                return self._send(200, {
-                    "ok": True,
-                    "country": want_country,
-                    "total_jobs": total_jobs,
-                    "total_frames": total_frames,
-                    "total_targets": total_targets,
-                    "targets_planned": targets_planned,
-                    "targets_actual": targets_actual,
-                    "quota_gap": quota_gap,
-                    "countries": countries_list,
-                    "modules": modules_list,
-                    "tsr_classes": tsr_classes,
-                    "tsr_categories": tsr_categories,
-                })
+                import simulation_inventory
+                country=(q.get("country") or [""])[0].strip().upper()
+                module=(q.get("module") or [""])[0].strip().upper()
+                return self._send(200,simulation_inventory.stats(TSR_OUT_DIR,country,module))
             except Exception as exc:
-                return self._send(500, {"ok": False, "error": str(exc)[:300]})
+                return self._send(500,{"ok":False,"error":str(exc)[:300]})
         if u.path == "/api/delivery/datasets":
             # DELIVERY-DATA-VIEW: dataset-level overview for the 2.0 delivery
             # page. Read-only; actual export still uses the existing routes.
             try:
+                import simulation_inventory
                 items = []
-                seen = set()
-                roots = [(TSR_OUT_DIR, "TSR"), ("/data/render_hybrid", ""), ("/data/render", "")]
-                directories = []
-                for root, default_module in roots:
-                    if not os.path.isdir(root):
-                        continue
-                    for name in os.listdir(root):
-                        dp = os.path.join(root, name)
-                        if not os.path.isdir(dp):
-                            continue
-                        module = default_module or ("OBJ" if name.startswith(("objtask_", "obj3d_", "obj_")) else "GND" if name.startswith(("gndtask_", "manual_gnd_", "gnd_")) else "")
-                        if module and os.path.realpath(dp) not in seen:
-                            seen.add(os.path.realpath(dp))
-                            directories.append((name, dp, module))
-                for name, dp, module in directories:
-                    ad = os.path.join(dp, "annotations")
-                    if not os.path.isdir(ad):
-                        continue
-                    job = name[5:] if name.startswith("walk_") else name
-                    try:
-                        n = len([x for x in os.listdir(ad) if x.endswith(".json")])
-                    except OSError:
-                        continue
-                    if not n:
-                        continue
-                    sm = {}
-                    for fn in ("summary.json", "task.json", "distribution_stats.json"):
-                        fp = os.path.join(dp, fn)
-                        if os.path.isfile(fp):
-                            try:
-                                sm = json.load(open(fp, encoding="utf-8"))
-                                break
-                            except Exception:
-                                pass
+                for output in simulation_inventory.inventory(TSR_OUT_DIR):
+                    job,dp,module=output["job"],output["dir"],output["module"]
+                    n=output["frames"]
+                    sm=output["meta"]
                     rv = _review_load(job)
                     rc = {"approved": 0, "issue": 0, "pending": 0}
                     for r in rv.values():
                         if r.get("status") in rc:
                             rc[r.get("status")] += 1
                     xs = sm.get("xml_status") or {}
-                    frames = int(sm.get("frames") or n)
-                    if frames and int(xs.get("source_matched") or 0) >= frames:
+                    if not isinstance(xs,dict):xs={}
+                    frames = n
+                    if frames and simulation_inventory.number(xs.get("source_matched")) >= frames:
                         ann = "complete"
-                    elif int(xs.get("partial_source") or 0) > 0:
+                    elif simulation_inventory.number(xs.get("partial_source")) > 0:
                         ann = "partial"
-                    elif int(xs.get("synthetic_only") or 0) > 0:
+                    elif simulation_inventory.number(xs.get("synthetic_only")) > 0:
                         ann = "prelabel_only"
                     else:
                         ann = "unknown"
                     qc = sm.get("auto_qc_rate")
+                    try:qc=float(qc) if qc is not None else None
+                    except (ValueError,TypeError):qc=None
                     if qc is None:
                         quality = "unchecked"
                     elif sm.get("training_eligible") is False:
@@ -2199,10 +2062,11 @@ class H(BaseHTTPRequestHandler):
                         quality = "failed"
                     items.append({
                         "job": job, "module": module, "dir": dp, "frames": n, "n": n,
-                        "targets": sm.get("targets"),
+                        "targets": output["targets"], "synthetic_frames":output["synthetic_frames"],
+                        "classes":list(output["classes"]),
                         "dataset": sm.get("dataset") or "",
                         "version": sm.get("version") or sm.get("renderer") or "",
-                        "country": sm.get("country") or "",
+                        "country": output["country"],
                         "source": sm.get("source") or "",
                         "auto_qc_rate": qc,
                         "training_eligible": sm.get("training_eligible"),
@@ -2210,7 +2074,7 @@ class H(BaseHTTPRequestHandler):
                         "annotation_status": ann,
                         "quota_gap": sm.get("quota_gap"),
                         "review": rc,
-                        "created": sm.get("created") or os.path.getmtime(dp),
+                        "created": output["created"],
                     })
                 items.sort(key=lambda x: x.get("created") or 0, reverse=True)
                 if "page" in q:
@@ -2446,10 +2310,28 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, clip_flow.frame_boxes(cid))
             except Exception as exc:
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
-        if u.path in ("/api/clip-flow", "/api/clip-flow/frame"):
+        if u.path == "/api/clip-flow/frames":
             try:
                 import clip_flow
                 params = {k: v[0] for k,v in q.items()}
+                indices = [int(i) for i in params.get("frames", "").split(",")]
+                data = clip_flow.thumbnail_batch(params["id"], indices)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "private, max-age=300")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
+            except (ConnectionResetError, BrokenPipeError):
+                return
+            except Exception as exc:
+                return self._send(400,{"ok":False,"error":str(exc)[:200]})
+        if u.path in ("/api/clip-flow", "/api/clip-flow/frame", "/api/clip-flow/production-count"):
+            try:
+                import clip_flow
+                params = {k: v[0] for k,v in q.items()}
+                if u.path.endswith("/production-count"):
+                    return self._send(200,dict(ok=True,count=clip_flow.project_selection_count(params.get("project"),params.get("tag_filters"))))
                 if u.path.endswith("/frame"):
                     _sz = (720, 405) if params.get("play") == "1" else None
                     data = clip_flow.thumbnail(params["id"],int(params.get("frame",-1)), _sz)
@@ -4624,9 +4506,19 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             with open(fp, "rb") as f:
                 blob = f.read()
             if name.startswith("assets/"):
+                compressed=False
+                if name.endswith((".js",".css",".svg")) and len(blob)>=4096 and self._accepts_gzip():
+                    import gzip
+                    candidate=gzip.compress(blob,compresslevel=3)
+                    if len(candidate)<len(blob):
+                        blob=candidate
+                        compressed=True
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(blob)))
+                self.send_header("Vary","Accept-Encoding")
+                if compressed:
+                    self.send_header("Content-Encoding","gzip")
                 self.send_header("Cache-Control", "public, max-age=31536000, immutable")
                 self.end_headers()
                 self.wfile.write(blob)
@@ -7471,12 +7363,10 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 for job in dict.fromkeys(jobs):
                     if not isinstance(job,str) or not re.fullmatch(r"[A-Za-z0-9_.-]+",job) or ".." in job:
                         raise ValueError("任务 ID 无效")
-                    folders=[os.path.join(root,name) for root in ("/data/render_hybrid",TSR_OUT_DIR,"/data/render")
-                             for name in (job,"walk_"+job)]
-                    path=next((d for d in folders if os.path.isdir(os.path.join(d,"annotations"))),None)
-                    if not path:raise ValueError("任务产出不存在："+job)
-                    m="obj" if job.startswith(("objtask_","obj3d_","obj_")) else "gnd" if job.startswith(("gndtask_","manual_gnd_","gnd_")) else "tsr"
-                    items.append(dict(job=job,module=m,dir=path))
+                    import simulation_inventory
+                    output=next((r for r in simulation_inventory.inventory(TSR_OUT_DIR) if r["job"] in (job,"obj3d_"+job,"manual_gnd_"+job)),None)
+                    if not output:raise ValueError("任务有效仿真产出不存在："+job)
+                    items.append(dict(job=output["job"],module=output["module"].lower(),dir=output["dir"]))
                 return self._send(200,clip_flow.enqueue_delivery(target,str(body.get("mode") or "preview"),items))
             except Exception as exc:
                 return self._send(400,{"ok":False,"error":str(exc)[:300]})

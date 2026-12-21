@@ -121,6 +121,9 @@ def list_clean_pools():
                 "country": d.get("country") or "",
                 "state": raw_st,
                 "target_frames": int(d.get("target_frames") or d.get("frame_count") or 0),
+                "target_clips": d.get("target_clips"),
+                "clip_count": d.get("clip_count"),
+                "reference_clip_uid": (d.get("clip_entries") or [{}])[0].get("clip_uid"),
                 "error": d.get("error") or "",
                 "frame_count": int(d.get("frame_count") or len(d.get("frames") or [])),
                 "scanned_count": int(d.get("scanned_count") or 0),
@@ -911,9 +914,22 @@ def start_clean_async(params, mode="mining", wait=False):
     day_q = max(0, int(params.get("day_quota") or 0))
     dusk_q = max(0, int(params.get("dusk_quota") or 0))
     night_q = max(0, int(params.get("night_quota") or 0))
-    target_total = (day_q + dusk_q + night_q) if (day_q > 0 or dusk_q > 0 or night_q > 0) else max(10, int(params.get("max_frames") or 500))
+    target_total = (day_q + dusk_q + night_q) if (day_q > 0 or dusk_q > 0 or night_q > 0) else max(1, int(params.get("max_frames") or 500))
+    if params.get("project_selection"):
+        import clip_flow
+        for key, maximum in (("day_quota",1000 if module!="TSR" else 10000),
+                             ("night_quota",1000 if module!="TSR" else 10000),
+                             ("max_frames",1000 if module!="TSR" else 10000)):
+            value=params.get(key)
+            if value is not None and (isinstance(value,bool) or float(value)!=int(value) or not 0<=int(value)<=maximum):
+                raise ValueError("生产配额必须是有效整数")
+        if not clip_flow.project_selection_count(project, params.get("tag_filters")):
+            raise ValueError("没有符合条件的已判定 Clip")
+    sensor_pool = module in ("OBJ", "GND") and bool(params.get("project_selection"))
+    if sensor_pool and target_total > 1000:
+        raise ValueError("单次最多选择 1000 段完整 Clip")
     pool_id = "CLEAN_%s_%s_%s" % (module, time.strftime("%Y%m%d_%H%M%S"), uuid.uuid4().hex[:4].upper())
-    name = str(params.get("name") or "").strip() or ("%s · %s 清洗 (%d帧)" % (project, module, target_total))
+    name = str(params.get("name") or "").strip() or ("%s · %s 生产池 (%d%s)" % (project, module, target_total, "段" if sensor_pool else "帧"))
 
     os.makedirs(POOLS_DIR, exist_ok=True)
     manifest_path = os.path.join(POOLS_DIR, pool_id + ".json")
@@ -934,11 +950,13 @@ def start_clean_async(params, mode="mining", wait=False):
         "quality_dropped": 0,
         "error": "",
         "common_dir": _win_to_linux_path(params.get("source_dir") or ""),
-        "source_meta": scan_source_meta(params.get("source_dir") or ""),
+        "source_meta": scan_source_meta(params["source_dir"]) if params.get("source_dir") else {"zero_copy": True},
         "filters": params,
         "created_at": now_ts,
         "frames": [],
     }
+    if sensor_pool:
+        init_payload.update(target_clips=target_total, clip_count=0, target_frames=0)
     _write_pool_atomic(manifest_path, init_payload)
 
     import subprocess
@@ -947,6 +965,8 @@ def start_clean_async(params, mode="mining", wait=False):
         py_bin = "python3"
     script = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tsr_detect_pool.py"))
     cmd = [py_bin, script, "--manifest", manifest_path, "--stream", "--conf", "0.25"]
+    if sensor_pool:
+        cmd = [py_bin, os.path.join(os.path.dirname(script), "sensor_pool.py"), manifest_path]
     try:
         worker = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as exc:
@@ -986,8 +1006,8 @@ def list_clean_tasks_for_summary(offset=0, limit=100):
             with open(fp, "r", encoding="utf-8") as f:
                 d = json.load(f)
             st = d.get("state") or "done"
-            fc = int(d.get("frame_count") or len(d.get("frames") or []))
-            tf = int(d.get("target_frames") or fc or 1)
+            fc = int(d.get("clip_count") if d.get("target_clips") else d.get("frame_count") or len(d.get("frames") or []))
+            tf = int(d.get("target_clips") or d.get("target_frames") or fc or 1)
             out.append({
                 "job": d.get("pool_id") or os.path.splitext(os.path.basename(fp))[0],
                 "name": d.get("name") or "",

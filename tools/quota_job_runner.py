@@ -54,6 +54,11 @@ def main():
     if pool_snapshot:
         try:
             verify_source_files(str(work))
+            import fcntl
+            from production_perception import prepare_task
+            with open('/data/render_hybrid/.objtask.lock', 'a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                prepare_task(str(work))
         except (OSError, ValueError) as exc:
             write("failed", step="verify_source", error=str(exc))
             return 1
@@ -119,6 +124,8 @@ def main():
         shutil.copyfile(work / "provenance.json", output / "provenance.json")
     if (work / "source_files.json").is_file():
         shutil.copyfile(work / "source_files.json", output / "source_files.json")
+    if (work / "perception_evidence.json").is_file():
+        shutil.copyfile(work / "perception_evidence.json", output / "perception_evidence.json")
     summary = {}
     try:
         summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))

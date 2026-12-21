@@ -268,6 +268,8 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
  job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir)
  from task_provenance import verify_source_files
  verify_source_files(job_dir)
+ from production_perception import verify_task_evidence
+ perception_record=verify_task_evidence(job_dir)
  task_file=os.path.join(job_dir,'task.json')
  if os.path.isfile(task_file) and read_json(task_file).get('failure'):
   raise ValueError('任务执行失败，无法导出')
@@ -350,6 +352,9 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
   source_manifest_path=os.path.join(job_dir,'source_files.json')
   if os.path.isfile(source_manifest_path):
    report['source_files']=read_json(source_manifest_path)
+  if perception_record:
+   shutil.copyfile(os.path.join(job_dir,'perception_evidence.json'),os.path.join(stage,'perception_evidence.json'))
+   report['production_perception']=perception_record
   if os.path.isfile(task_file):
    lineage=read_json(task_file).get('clip_lineage')
    if lineage:report['clip_lineage']=lineage

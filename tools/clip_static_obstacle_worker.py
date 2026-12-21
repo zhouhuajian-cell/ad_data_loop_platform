@@ -1,22 +1,11 @@
 #!/usr/bin/env python3
-"""Continuous YOLO-World static-obstacle backfill -> ClipFlow verified layer.
+"""Resumable YOLO-World static-obstacle evidence and Clip backfill.
 
-Every context-done Clip with evidence is passed through YOLO-World v2-l on 8 evenly
-spaced real evidence frames.  Detections above 0.15 become `static_obstacles`
-verified labels (operator decision 2026-12-20: accept false positives, skip the
-observed-only staging for this detector):
-
-  * evidence_records.confirmed.static_obstacles gets the labels
-  * verified_facet / review_facet / facet get the labels
-  * evidence_records.pending drops the promoted labels
-  * context.candidate gets the labels and context.static_obstacle_observations
-    stores compact model evidence (verified=True)
-  * clip_final_tags / label_dict / clip_quality are rebuilt
-
-Progress is kept in ROOT/static_obstacle_backfill.sqlite3, so the loop resumes and
-only handles new or changed evidence.  It runs in bounded batches, holding the same
-GPU lock as the other Clip workers only during a batch; while idle it holds no GPU
-memory.
+Normal-length Clips use every source frame with bounded GPU batches. Low-score
+detections require spatially continuous evidence from distinct source images;
+strong single-frame detections can still establish short-lived obstacles.
+The context pass independently adds semantic barrier and guardrail contours.
+The worker retains observed boxes, source frame indices and model revisions.
 """
 import argparse
 import fcntl
@@ -38,10 +27,10 @@ LOCK_FILE = ROOT / "static_obstacles.lock"
 GPU_LOCK = "/data/render_hybrid/.objtask.lock"
 WEIGHT = "/opt/ad_mining/yolov8l-worldv2.pt"
 MODEL_NAME = "yolov8l-worldv2.pt"
-POLICY = "clip-static-obstacles-yoloworld-v1"
-K = 8
+POLICY = "clip-static-obstacles-yoloworld-v2-dense"
+K = 96
 RAW_CONF = 0.03
-OBS_CONF = 0.15
+OBS_CONF = 0.18
 DEFAULT_BATCH = 128
 IDLE_SLEEP = 15.0
 GPU_YIELD_SECONDS = 2.0  # let the main detect/context workers grab the shared GPU lock between batches
@@ -79,23 +68,21 @@ def split_participant_observations(observations):
 
 
 def participant_tracks(participants):
-    """Convert participant observations into the proof.objects track shape."""
-    result = {}
+    """Preserve each actual open-vocabulary box, including multiple targets."""
+    result={}
     for obs in participants:
-        best = {}
-        for b in obs.get("boxes") or []:
-            fi = b.get("frame_index")
-            if fi is None:
-                continue
-            if fi not in best or (b.get("score") or 0) > (best[fi].get("score") or 0):
-                best[fi] = b
-        if not best:
+        label=obs.get("label")
+        if not label:
             continue
-        frames = sorted(best)
-        scores = [best[i].get("score", 0) for i in frames]
-        result.setdefault(obs.get("label"), []).append(dict(
-            frames=frames, boxes=[best[i].get("box_norm") for i in frames],
-            scores=scores, max_conf=max(scores), class_votes={obs.get("label"): len(frames)}))
+        for b in obs.get("boxes") or []:
+            fi=b.get("frame_index")
+            box=b.get("box_norm")
+            if fi is None or not box:
+                continue
+            score=b.get("score") or 0
+            result.setdefault(label,[]).append(dict(
+                frames=[fi],boxes=[box],scores=[score],max_conf=score,
+                class_votes={label:1},source="vision_open_vocab"))
     return result
 
 
@@ -103,7 +90,7 @@ def log(*a):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
 
 
-def load_static_model():
+def load_static_model(prompts=None):
     """Load YOLO-World v2-l with the static-obstacle prompt vocabulary."""
     os.environ.setdefault("YOLO_OFFLINE", "1")
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -117,13 +104,13 @@ def load_static_model():
         import torch  # noqa: F401  (ensures CUDA is initialised before ultralytics)
         from ultralytics import YOLO
         model = YOLO(WEIGHT)
-        model.set_classes([p for p, l in PROMPTS])
+        model.set_classes(prompts if prompts is not None else [p for p, l in PROMPTS])
         return model, {int(k): str(v) for k, v in model.names.items()}
     finally:
         os.chdir(old_cwd)
 
 
-def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
+def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0, diagnostics=None):
     """Merge YOLO-World static-obstacle detections into detect's evidence summary.
 
     Called inside clip_review_worker.detect before refresh.stage(); the normal
@@ -143,11 +130,11 @@ def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
     marker = dict(policy=POLICY, model=MODEL_NAME, weight=WEIGHT, threshold=OBS_CONF, raw_conf=RAW_CONF,
                   k=K, labels=labels, observations=observations, updated=time.time(),
                   verified=True, review_status="verified", promotion="merged-detect",
-                  raw_count=raw_count, yolo_seconds=yolo_seconds)
+                  raw_count=raw_count, yolo_seconds=yolo_seconds,diagnostics=diagnostics or {})
     summary["static_obstacle_observations"] = marker
     if labels:
         summary.setdefault("proof", {})["static_obstacles"] = dict(
-            method="YOLO-World v2-l open-vocabulary on 8 representative frames (merged in detect)",
+            method="YOLO-World v2-l 连续帧视觉证据",
             model=MODEL_NAME, labels=labels, observations=observations)
     if participant_obs:
         objects = summary.setdefault("proof", {}).setdefault("objects", {})
@@ -156,19 +143,19 @@ def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0):
     # Open-vocabulary fallback for overhead guide boards the TSR classifier misses.
     # Only a high-confidence, large road-sign detection can add 指路标志, and only
     # when TSR did not already confirm a guide/mandatory sign.
-    def sign_width(o):
-        widths = [(b.get("box_norm") or [0, 0, 0, 0])[2] - (b.get("box_norm") or [0, 0, 0, 0])[0]
-                  for b in (o.get("boxes") or []) if len(b.get("box_norm") or []) == 4]
-        return max(widths) if widths else 0.0
+    def guide_panel(o):
+        boxes=[]
+        for b in o.get("boxes",[]):
+            x1,y1,x2,y2=b["box_norm"]
+            if b["score"]>=.58 and x2-x1>=.05 and (x2-x1)>=1.3*(y2-y1) and (y1+y2)/2<.55:
+                boxes.append(b)
+        return dict(o,boxes=boxes) if len({b["frame_index"] for b in boxes})>=3 and max(b["score"] for b in boxes)>=.65 else None
 
-    strong_signs = [o for o in sign_obs if (o.get("score") or 0) >= .50 and sign_width(o) >= .05]
+    strong_signs=[p for o in sign_obs for p in [guide_panel(o)] if p is not None]
+    # The open-vocabulary model proposes guide panels; the context stage
+    # must corroborate the actual sign pixels before confirming a label.
     if strong_signs:
-        existing_signs = set(confirmed.get("traffic_sign") or [])
-        if not existing_signs & {"指路标志", "指示标志"}:
-            confirmed["traffic_sign"] = sorted(existing_signs | {"指路标志"})
-            sign_tracks = participant_tracks(strong_signs).get("指路标志", [])
-            if sign_tracks:
-                summary.setdefault("proof", {}).setdefault("traffic_sign", {}).setdefault("指路标志", []).extend(sign_tracks)
+        summary["sign_observations"]=strong_signs
     return summary
 
 
@@ -271,42 +258,83 @@ def load_evidence(uid):
     return row, frames
 
 
-def predict_clip(model, names, frames):
+def sample_positions(n):
+    return sorted(set(round(i * (n - 1) / (K - 1)) for i in range(K))) if n >= K else list(range(n))
+
+
+def predict_clip(model, names, frames, frame_cache=None, diagnostics=None):
     """Return compact observation list and raw detection count for one clip."""
     sys.path.insert(0, "/opt/ue5_synth/tools")
     import clip_evidence as E
     n = len(frames)
     if n == 0:
         return [], 0, 0.0
-    positions = sorted(set(round(i * (n - 1) / (K - 1)) for i in range(K))) if n >= K else list(range(n))
+    positions = sample_positions(n)
     selected = [frames[i] for i in positions]
     t0 = time.time()
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        imgs = list(ex.map(E.read_matching_frame, selected))
+    def read_selected(frame):
+        cached=(frame_cache or {}).get(frame["path"])
+        if cached is not None:
+            image,version,digest=cached
+            if (image is not None and version==frame.get("source_version") and
+                digest==frame.get("source_sha256") and E.frame_version(frame["path"])==version):
+                return image
+        return E.read_matching_frame(frame)
+    from ultralytics.utils import DEFAULT_CFG_DICT
+    precision={"quantize":16} if "quantize" in DEFAULT_CFG_DICT else {"half":True}
     raw = []
-    for pos, fi, r in zip(range(1, len(positions) + 1), positions, model.predict(imgs, conf=RAW_CONF, imgsz=960, device=0, verbose=False)):
-        h, w = imgs[pos - 1].shape[:2]
-        boxes = r.boxes
-        if boxes is None:
-            continue
-        xs = boxes.xyxy.cpu().tolist()
-        cs = boxes.conf.cpu().tolist()
-        cls = boxes.cls.cpu().tolist()
-        for xyxy, score, c in zip(xs, cs, cls):
-            prompt = names.get(int(c), str(int(c)))
-            raw.append(dict(frame_pos=pos, frame_index=fi, prompt=prompt,
-                            label=LABEL_BY_PROMPT.get(prompt, prompt), score=round(float(score), 4),
-                            box_norm=[round(float(xyxy[0]) / w, 5), round(float(xyxy[1]) / h, 5),
-                                      round(float(xyxy[2]) / w, 5), round(float(xyxy[3]) / h, 5)]))
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        pending=[ex.submit(read_selected,frame) for frame in selected[:8]]
+        for start in range(0,len(selected),8):
+            chunk=selected[start:start+8]
+            imgs=[future.result() for future in pending]
+            pending=[ex.submit(read_selected,frame) for frame in selected[start+8:start+16]]
+            if any(im is None for im in imgs):
+                raise ValueError("静态障碍物源帧读取失败")
+            results=model.predict(imgs,conf=RAW_CONF,imgsz=960,device=0,verbose=False,**precision)
+            for pos,frame,im,r in zip(range(start+1,start+1+len(chunk)),chunk,imgs,results):
+                h,w=im.shape[:2]
+                if r.boxes is None:
+                    continue
+                for x1,y1,x2,y2,score,c in r.boxes.data.cpu().tolist():
+                    prompt=names.get(int(c),str(int(c)))
+                    raw.append(dict(frame_pos=pos,frame_index=frame["index"],prompt=prompt,
+                        label=LABEL_BY_PROMPT.get(prompt,prompt),score=round(float(score),4),
+                        box_norm=[round(x1/w,5),round(y1/h,5),round(x2/w,5),round(y2/h,5)]))
+    versions={f["index"]:f.get("source_sha256") or f.get("path") for f in selected}
     by = {}
     for d in raw:
         by.setdefault(d["label"], []).append(d)
     observations = []
     for label, dets in sorted(by.items(), key=lambda kv: -max(x["score"] for x in kv[1])):
-        best = max(dets, key=lambda x: x["score"])
-        if best["score"] < OBS_CONF:
-            continue
         accepted = [d for d in dets if d["score"] >= OBS_CONF]
+        if not accepted:
+            continue
+        best = max(accepted,key=lambda x:x["score"])
+        # Distinct, spatially related observations are needed for ambiguous
+        # low-confidence open-vocabulary detections. One very strong frame
+        # can still establish a short-lived visible obstacle.
+        strong_threshold=.55 if label in PARTICIPANT_LABELS|SIGN_FALLBACK_LABELS else .50
+        supported=[]
+        for det in accepted:
+            if det["score"]>=strong_threshold or any(
+                0<abs(det["frame_index"]-other["frame_index"])<=3 and
+                versions.get(det["frame_index"])!=versions.get(other["frame_index"]) and
+                E.overlap(det["box_norm"],other["box_norm"])>=.18 and
+                max(det["score"],other["score"])>=.28
+                for other in accepted):
+                supported.append(det)
+        if not supported:
+            continue
+        accepted=supported
+        best=max(accepted,key=lambda x:x["score"])
+        if label in PARTICIPANT_LABELS:
+            # Generic trucks often trigger the construction-vehicle prompt.
+            # Require substantially stronger category evidence before adding
+            # a construction-machine label to the confirmed participants.
+            distinct={d["frame_index"] for d in accepted if d["score"]>=.45}
+            if best["score"]<.60 or (len(distinct)<2 and best["score"]<.75):
+                continue
         observations.append(dict(
             label=label, score=round(float(best["score"]), 4),
             evidence_frames=sorted(set(d["frame_pos"] for d in accepted)),
@@ -320,6 +348,10 @@ def predict_clip(model, names, frames):
             per_frame_max={str(p): round(max([x["score"] for x in dets if x["frame_pos"] == p] or [0]), 4)
                            for p in sorted(set(x["frame_pos"] for x in dets))},
         ))
+    if diagnostics is not None:
+        diagnostics.update(sampled_frames=len(selected),source_frames=n,
+            plausible_static=sum(d["label"] not in PARTICIPANT_LABELS|SIGN_FALLBACK_LABELS and d["score"]>=OBS_CONF for d in raw),
+            plausible_sign=sum(d["label"] in SIGN_FALLBACK_LABELS and d["score"]>=.35 for d in raw))
     return observations, len(raw), round(time.time() - t0, 2)
 
 
@@ -327,6 +359,7 @@ def attach_observed(uid, src_hash, observations):
     """Write YOLO-World static-obstacle labels directly into verified (confirmed)."""
     import clip_flow as flow
     observations, participant_obs = split_participant_observations(observations)
+    observations=[o for o in observations if o.get("label") not in SIGN_FALLBACK_LABELS]
     participant_labels = sorted(set(o["label"] for o in participant_obs))
     labels = sorted(set(o["label"] for o in observations))
     result = dict(added=[], updated=None, revision=None)

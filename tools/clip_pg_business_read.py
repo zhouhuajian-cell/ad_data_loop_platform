@@ -78,7 +78,7 @@ def distribution(source, project, scope, dimensions):
         raise
 
 
-def search_page(source,project,scope,members,value,status,query,page,after):
+def search_page(source,project,scope,members,value,status,query,page,after,page_size=15):
     """Use the trigram index for literal substring search with matching filters."""
     if len(query)<3:return None
     try:
@@ -94,11 +94,11 @@ def search_page(source,project,scope,members,value,status,query,page,after):
                 where+=' AND EXISTS (SELECT 1 FROM business_facet f WHERE f.id=c.id AND f.project=%s AND f.scope=%s AND f.dimension=ANY(%s) AND f.label=%s)'
                 args.extend([project,scope,members,value])
             total=target.execute('SELECT count(*) FROM business_clip c'+where,args).fetchone()[0]
-            page=max(1,min(int(page),(total+11)//12))
+            page=max(1,min(int(page),(total+page_size-1)//page_size))
             if after:
                 where+=' AND c.id>%s'
                 args.append(after)
-            rows=target.execute('SELECT c.id FROM business_clip c'+where+' ORDER BY c.id LIMIT 12 OFFSET %s',args+[0 if after else (page-1)*12]).fetchall()
+            rows=target.execute('SELECT c.id FROM business_clip c'+where+' ORDER BY c.id LIMIT %s OFFSET %s',args+[page_size,0 if after else (page-1)*page_size]).fetchall()
             return total,page,[row[0] for row in rows]
     except Exception as exc:
         if fallback(exc):return None

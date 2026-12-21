@@ -12,6 +12,7 @@ from tsr_shape_guard import asset_geometry
 from validate_tsr_dataset import validate
 
 from tsr_engine import (FAMILY, KEEP, VERSION, fit, corners, recover_panel, normalize_asset, composite)
+from perception_pipeline import SIGN_MODEL
 def save(path, obj):
     tmp = path.with_suffix(".part")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf8")
@@ -234,7 +235,7 @@ def main():
     root.mkdir(exist_ok=False)
     (root / "annotations").mkdir()
     save(root / "dataset.json", spec)
-    model = YOLO("/opt/ad_mining/tsr_sign.pt")
+    model = YOLO(SIGN_MODEL)
     rem = {c["class"]:c["quota"] for c in spec["classes"]}
     paths = [
         p
@@ -304,10 +305,11 @@ def main():
             reasons["no_demand"] += 1
             continue
         src = path.parent.parent / ann["image"]
-        if not src.is_file():
+        import source_frames
+        if not src.is_file() and not source_frames.is_reference(str(src)):
             reasons["missing"] += 1
             continue
-        data = src.read_bytes()
+        data = source_frames.read_bytes(str(src)) if source_frames.is_reference(str(src)) else src.read_bytes()
         key = hashlib.sha256(data).hexdigest()
         if key in seen:
             reasons["duplicate"] += 1
@@ -347,6 +349,7 @@ def main():
                 source_path=str(src),
                 source_image=src.name,
                 source_slots=str(path),
+                source_perception=ann.get("source_perception"),
                 refined=refine,
                 width=img.shape[1],
                 height=img.shape[0],

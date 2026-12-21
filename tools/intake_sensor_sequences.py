@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import clip_flow as flow
-from clip_sensor_manifest import manifest
+from clip_sensor_manifest import manifest, raw_manifest, has_native_annotations
 
 
 def clip_groups(selected):
@@ -74,9 +74,16 @@ def prepare(camera, step):
                       end_timestamp=group[-1][0], frame_paths=[str(p) for _, p in group],
                       frame_timestamps=[t for t, _ in group],
                       source_frame_indices=[seq.index(x) for x in group])
-        # A Clip is only accepted when every selected frame has its LiDAR BIN,
-        # annotation XML and valid camera-to-LiDAR calibration.
-        manifest(record)
+        if has_native_annotations(record):
+            manifest(record)
+            record["sensor_kind"]="GT"
+        elif (camera.parent/"lidar_hs_pandar128_topmiddle").is_dir():
+            raw_manifest(record)
+            record["sensor_kind"]="Lidar"
+        else:
+            record["sensor_kind"]="Image"
+            record.pop("sensor_root")
+            record["native_sensor"]=False
         records.append(record)
         offset += len(group)
     return dict(camera=str(camera), records=records, selected=len(picked), total=len(seq))

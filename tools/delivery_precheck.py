@@ -17,6 +17,16 @@ def delivery_precheck(job, tsr_out_dir):
 
     if not os.path.isdir(ad):
         return 404, {"ok": False, "error": "annotations 目录不存在"}
+    try:
+        try:
+            from production_perception import verify_task_evidence
+        except ImportError:
+            from tools.production_perception import verify_task_evidence
+        evidence = verify_task_evidence(dp)
+        if evidence:
+            add("源感知证据", "PASS", "%d 帧 · %s" % (evidence["frame_count"], evidence["release"]["release"]))
+    except (OSError, ValueError, KeyError) as exc:
+        add("源感知证据", "FAIL", str(exc))
     anns = sorted(f for f in os.listdir(ad) if f.endswith(".json"))
     add("标注文件", "PASS" if anns else "FAIL", "annotations: %d" % len(anns))
     missing_img = bad_img = bad_bbox = dup_ids = bad_json = 0

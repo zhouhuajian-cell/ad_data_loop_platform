@@ -13,6 +13,7 @@ import clip_evidence as evidence
 import clip_refresh as refresh
 import clip_static_obstacle_worker as static_obstacles
 import clip_xml_objects
+from clip_sensor_manifest import has_native_annotations
 
 _detector = None
 _verifier = None
@@ -21,72 +22,130 @@ _verifier = None
 def detect(rows):
     global _detector
     detector=_detector
-    if detector is None:
-        detector=evidence.Detector(batch=24)
-        _detector=detector
-    static_model=None
-    static_names=None
-    try:
-        static_model,static_names=static_obstacles.load_static_model()
-    except Exception:
-        traceback.print_exc()
+    expected_models=[evidence.revision(evidence.COCO_MODEL),evidence.revision(evidence.SIGN_MODEL)]
+    static_model,static_names=static_obstacles.load_static_model()
     road=None
+    from concurrent.futures import ThreadPoolExecutor
+    sensor_pool=ThreadPoolExecutor(max_workers=2)
 
-    def run(paths):
+    def run(paths,cache_paths):
+        nonlocal detector
+        global _detector
+        if detector is None:
+            detector=evidence.Detector(batch=24)
+            _detector=detector
+        cache={}
         try:
-            return detector.run(paths)
+            return detector.run(paths,cache,cache_paths),cache
         except RuntimeError as exc:
             if detector.batch<=12 or "out of memory" not in str(exc).lower():raise
             import torch
             torch.cuda.empty_cache()
             detector.batch=12
-            return detector.run(paths)
+            cache.clear()
+            return detector.run(paths,cache,cache_paths),cache
 
-    def publish(row,source,result):
+    def static_sample(paths):
+        return {paths[i] for i in static_obstacles.sample_positions(len(paths))}
+
+    def publish(row,source,result,frame_cache=None,sensor_future=None):
         nonlocal road
         flow.validate_source_revision(source)
+        from perception_pipeline import release_record, OBJECT_MODEL, SIGN_MODEL
+        result["perception_release"]=release_record("clip-detect",OBJECT_MODEL,SIGN_MODEL)
         result["source_lineage"]=dict(video=source.get("video_id"),original_video=source.get("original_video_id"),
              source_revision=source.get("source_revision"),mapping=source.get("source_mapping"),
              original_frame_count=source.get("original_frame_count"),source_frame_indices=source.get("source_frame_indices"),
              original_frame_aliases=source.get("original_frame_aliases"))
+        from clip_visual_corrections import correct
+        correct(result,cache=frame_cache)
         proposed=json.loads(row["tags"])
         summary=evidence.summarize(result,proposed)
         if any(x["label"] in ("行人","两轮车") for x in summary["motion_candidates"]):
             if road is None:road=evidence.RoadVerifier()
             summary=evidence.summarize(result,proposed,road)
-        if static_model is not None:
+        diagnostics={}
+        observations,raw_count,yolo_seconds=static_obstacles.predict_clip(static_model,static_names,result["frames"],frame_cache,diagnostics)
+        summary=static_obstacles.merge_into_summary(summary,observations,raw_count=raw_count,yolo_seconds=yolo_seconds,diagnostics=diagnostics)
+        if has_native_annotations(source):
             try:
-                observations,raw_count,yolo_seconds=static_obstacles.predict_clip(static_model,static_names,result["frames"])
-                summary=static_obstacles.merge_into_summary(summary,observations,raw_count=raw_count,yolo_seconds=yolo_seconds)
-            except Exception:
-                traceback.print_exc()
-        if source.get("sensor_root"):
-            try:
-                xml_evidence=clip_xml_objects.evidence(source,detection_frames=result["frames"])
+                xml_evidence=sensor_future.result() if sensor_future else clip_xml_objects.evidence(source,detection_frames=result["frames"])
                 summary=clip_xml_objects.merge_into_summary(summary,xml_evidence)
-            except Exception:
+            except Exception as exc:
+                summary["sensor_fusion_error"]=str(exc)[:300]
                 traceback.print_exc()
         if not refresh.stage(row["id"],row["src_hash"],result,summary):
             flow.write_evidence(row["id"],row["src_hash"],result,summary)
         print(row["id"],summary["confirmed"],flush=True)
 
-    def process(group):
-        paths=[path for _,_,source_paths in group for path in source_paths]
+    def reusable_detection(row,paths):
+        # Reuse exact raw model outputs only when the model weights and every
+        # indexed source version still agree. The dense static pass reads and
+        # re-hashes all these frames before the newly fused evidence is staged.
+        if len(paths)>static_obstacles.K:
+            return None
+        with flow.db() as c:
+            old=c.execute("SELECT evidence,source_hash FROM evidence_records WHERE id=? AND source_hash=?",
+                          (row["id"],row["src_hash"])).fetchone()
+        if not old:
+            return None
+        result=json.loads(zlib.decompress(old["evidence"]))["detection"]
+        frames=result.get("frames",[])
+        if result.get("policy")!=evidence.POLICY or result.get("models")!=expected_models or len(frames)!=len(paths):
+            return None
         try:
-            combined=run(paths)
+            if any(f.get("index")!=i or f.get("path")!=path or not f.get("readable") or not f.get("source_sha256") or
+                   f.get("source_version")!=evidence.frame_version(path)
+                   for i,(f,path) in enumerate(zip(frames,paths))):
+                return None
+        except (OSError,ValueError):
+            return None
+        result["raw_detection_reuse"]=dict(source_hash=row["src_hash"],models=expected_models,method="完整静态复判重新核验源帧哈希")
+        return result
+
+    def process(group):
+        prepared=[]
+        fresh=[]
+        for row,source,source_paths in group:
+            reused=reusable_detection(row,source_paths)
+            if reused is None:
+                fresh.append((row,source,source_paths))
+                continue
+            future=sensor_pool.submit(clip_xml_objects.evidence,source,reused["frames"]) if has_native_annotations(source) else None
+            prepared.append((row,source,source_paths,reused,future))
+        for row,source,source_paths,result,future in prepared:
+            try:
+                publish(row,source,result,None,future)
+            except ValueError:
+                # A failed source-content check invalidates cached detections.
+                fresh.append((row,source,source_paths))
+            except Exception:
+                fail(row["id"],"state",row["src_hash"])
+        if not fresh:
+            return
+        paths=[path for _,_,source_paths in fresh for path in source_paths]
+        cache_paths=set().union(*(static_sample(source_paths) for _,_,source_paths in fresh))
+        try:
+            combined,cache=run(paths,cache_paths)
         except Exception:
-            for row,source,source_paths in group:
-                try:publish(row,source,run(source_paths))
+            for row,source,source_paths in fresh:
+                try:
+                    result,cache=run(source_paths,static_sample(source_paths))
+                    publish(row,source,result,cache)
                 except Exception:fail(row["id"],"state",row["src_hash"])
             return
         start=0
-        for row,source,source_paths in group:
+        prepared=[]
+        for row,source,source_paths in fresh:
             end=start+len(source_paths)
             frames=combined["frames"][start:end]
             for i,frame in enumerate(frames):frame["index"]=i
-            try:publish(row,source,dict(policy=combined["policy"],models=combined["models"],frames=frames))
-            except Exception:fail(row["id"],"state",row["src_hash"])
+            future=sensor_pool.submit(clip_xml_objects.evidence,source,frames) if has_native_annotations(source) else None
+            prepared.append((row,source,dict(policy=combined["policy"],models=combined["models"],frames=frames),future))
             start=end
+        for row,source,result,future in prepared:
+            try:publish(row,source,result,cache,future)
+            except Exception:fail(row["id"],"state",row["src_hash"])
 
     try:
         group=[]
@@ -100,7 +159,7 @@ def detect(rows):
             except Exception:
                 fail(row["id"],"state",row["src_hash"])
                 continue
-            if group and size+len(paths)>96:
+            if group and size+len(paths)>150:
                 process(group)
                 group=[]
                 size=0
@@ -108,7 +167,7 @@ def detect(rows):
             size+=len(paths)
         if group:process(group)
     finally:
-        pass
+        sensor_pool.shutdown(wait=True)
 
 
 def context(rows):
@@ -116,7 +175,16 @@ def context(rows):
     global _verifier
     verifier=_verifier
     road=None
+    recovery=None
     geometry_workers=ThreadPoolExecutor(max_workers=12)
+    sensor_workers=ThreadPoolExecutor(max_workers=2)
+
+    def sensor_analysis(source_item,source,summary=None):
+        try:
+            import clip_lidar_events
+            return clip_lidar_events.analyze(source_item,source,summary)
+        except Exception as exc:
+            return dict(policy='lidar-vision-event-candidates-v3',state='error',error=str(exc)[:300],events=[])
 
     def model():
         nonlocal verifier
@@ -126,8 +194,8 @@ def context(rows):
             globals()["_verifier"]=verifier
         return verifier
 
-    def publish(entry,result_data):
-        nonlocal road
+    def publish(entry,result_data,sensor_future=None):
+        nonlocal road,recovery
         row,source_item,staged,record,source,reused=entry
         result,frames_cache,mask_cache=result_data
         flow.validate_source_revision(source_item)
@@ -139,15 +207,31 @@ def context(rows):
                 if road is None:road=evidence.RoadVerifier()
                 if verifier is not None:verifier.segmenter=road
                 geometry=evidence.inspect_context(road,source,result,summary["confirmed"],
-                            frames_cache,mask_cache,geometry_workers)
+                            frames_cache,mask_cache,geometry_workers,summary.get("sign_observations",[]))
             result["geometry"]=geometry
             evidence.merge_context_geometry(result,geometry,summary)
+            if summary.get("proof",{}).get("objects",{}).get("施工机械"):
+                from clip_construction_vision import verify
+                result["construction_vision"]=verify(model(),source,summary,frames_cache)
             if source_item.get('sensor_root'):
-                try:
-                    import clip_lidar_events
-                    result['lidar_events']=clip_lidar_events.analyze(source_item,source)
-                except Exception as exc:
-                    result['lidar_events']=dict(policy='lidar-vision-event-candidates-v3',state='error',error=str(exc)[:300],events=[])
+                result['lidar_events']=sensor_future.result() if sensor_future else sensor_analysis(source_item,source,summary)
+                if has_native_annotations(source_item) and not result.get('verified',{}).get('road_shape'):
+                    try:
+                        from clip_ru_road_audit import propose
+                        road_proof=propose(source_item,summary['confirmed'],result)
+                        if road_proof:
+                            candidates=result.setdefault('candidate',{}).setdefault('road_shape',[])
+                            if road_proof['label'] not in candidates:candidates.append(road_proof['label'])
+                            result.setdefault('audit_supplement',{}).setdefault('road_shape',{})[road_proof['label']]=road_proof
+                    except (OSError,ValueError,KeyError,TypeError):
+                        traceback.print_exc()
+            from clip_production_rules import Recovery
+            if recovery is None:
+                if road is None:road=evidence.RoadVerifier()
+                recovery=Recovery(model(),road)
+            result.pop("ru_focus_review",None)
+            result.pop("ru_focus_revision",None)
+            recovery.analyze(source_item,source,summary,result)
             refresh.publish(row["id"],row["src_hash"],record[0],result)
         else:
             flow.write_context(row["id"],row["src_hash"],result)
@@ -157,6 +241,8 @@ def context(rows):
         fresh=[entry for entry in group if entry[5] is None]
         computed={}
         prefetched={}
+        sensor_futures={entry[0]["id"]:sensor_workers.submit(sensor_analysis,entry[1],entry[4],json.loads(zlib.decompress(entry[3][0]))["summary"])
+                        for entry in group if entry[2] and entry[1].get('sensor_root')}
         for entry in group:
             if entry[5] is None:continue
             frames=evidence.distinct_frames(entry[4]["frames"])
@@ -180,7 +266,7 @@ def context(rows):
                     result=(entry[5],cached,{})
                 else:
                     result=computed.get(row["id"])
-                if result is not None:publish(entry,result)
+                if result is not None:publish(entry,result,sensor_futures.get(row["id"]))
             except Exception:fail(row["id"],"context_state",row["src_hash"])
 
     try:
@@ -211,6 +297,7 @@ def context(rows):
                 group=[]
         if group:process(group)
     finally:
+        sensor_workers.shutdown(wait=True)
         geometry_workers.shutdown(wait=True)
         if verifier is not None:verifier.close()
 
@@ -234,11 +321,16 @@ def main(role):
         except BlockingIOError:
             return
         with open("/data/render_hybrid/.objtask.lock", "a") as gpu:
-            # Wait for the shared GPU lock instead of returning immediately. With both
-            # supervisors polling, a non-blocking context worker could otherwise be
-            # starved by detect and never publish its merged static obstacles.
-            fcntl.flock(gpu, fcntl.LOCK_EX)
+            project_file=flow.ROOT/"evidence.project"
+            reserved_project=project_file.read_text(encoding="utf-8").strip() if project_file.exists() else ""
+            # The validated RU raw-evidence path uses a bounded static model
+            # and leaves enough VRAM for the independent context worker.
+            # Both hold a shared lock, so rendering still waits for either.
+            parallel=(reserved_project=="RU_compensate_2026" and (flow.ROOT/"evidence.shared_gpu").exists())
+            fcntl.flock(gpu,fcntl.LOCK_SH if parallel else fcntl.LOCK_EX)
             if flow.evidence_paused():
+                return
+            if parallel and (not project_file.exists() or project_file.read_text(encoding="utf-8").strip()!=reserved_project):
                 return
             flow.init()
             with flow.db() as c:
@@ -266,7 +358,7 @@ def main(role):
                     bounded=[]
                     frames=0
                     for row in rows:
-                        if bounded and frames+row["n"]>960:break
+                        if bounded and frames+row["n"]>(2400 if project else 960):break
                         bounded.append(row)
                         frames+=row["n"]
                     rows=bounded
@@ -285,3 +377,4 @@ def main(role):
 
 if __name__ == "__main__":
     main(sys.argv[1])
+

@@ -9,6 +9,7 @@ else:
     import clip_evidence as quality
 
 ROOT = Path(os.environ.get("CLIP_FLOW_DIR", "/data/avsynth/state/clip_flow"))
+CLIP_PAGE_SIZE = 15
 SOURCE = Path("/opt/ad_mining/index_store")
 _DATA_KIND_CACHE = {}
 
@@ -16,6 +17,8 @@ _DATA_KIND_CACHE = {}
 def data_kind(source):
     """Classify a Clip source as GT (annotated), Lidar (unlabelled radar), or Image."""
     source = source or {}
+    if source.get("sensor_kind") in ("GT", "Lidar", "Image"):
+        return source["sensor_kind"]
     if source.get("annotation_paths") or source.get("annotations") or source.get("label_paths"):
         return "GT"
     root = source.get("sensor_root")
@@ -54,7 +57,6 @@ def data_kind(source):
         _DATA_KIND_CACHE[str(root)] = kind
         return kind
     return "GT" if source.get("native_sensor") else "Image"
-
 DIMS = (
     "time",
     "weather",
@@ -145,6 +147,20 @@ def init():
         CREATE TABLE IF NOT EXISTS evidence_versions(id TEXT,revision TEXT,policy TEXT,source_hash TEXT,confirmed TEXT,pending TEXT,evidence BLOB,context BLOB,updated REAL,PRIMARY KEY(id,revision));
         CREATE TABLE IF NOT EXISTS verified_facet(id TEXT,project TEXT,dim TEXT,val TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS verified_counts ON verified_facet(project,dim,val,id);
+        CREATE TABLE IF NOT EXISTS weak_facet(id TEXT,project TEXT,dim TEXT,val TEXT,src TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS weak_counts ON weak_facet(project,dim,val,id);
+        CREATE TABLE IF NOT EXISTS none_facet(id TEXT,project TEXT,dim TEXT,val TEXT,src TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS none_counts ON none_facet(project,dim,val,id);
+        CREATE VIEW IF NOT EXISTS accepted_facet AS
+          SELECT id,project,dim,val FROM verified_facet
+          UNION ALL
+          SELECT w.id,w.project,w.dim,w.val FROM weak_facet w JOIN clips c USING(id)
+          JOIN evidence_records e USING(id) WHERE c.active=1 AND c.src_hash=w.src
+          AND e.source_hash=w.src AND e.context IS NOT NULL
+          UNION ALL
+          SELECT w.id,w.project,w.dim,w.val FROM none_facet w JOIN clips c USING(id)
+          JOIN evidence_records e USING(id) WHERE c.active=1 AND c.src_hash=w.src
+          AND e.source_hash=w.src AND e.context IS NOT NULL;
         CREATE TABLE IF NOT EXISTS review_facet(id TEXT,project TEXT,dim TEXT,val TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS review_counts ON review_facet(project,dim,val,id);
         CREATE TABLE IF NOT EXISTS clip_refresh(id TEXT PRIMARY KEY,src TEXT NOT NULL,version TEXT NOT NULL,staged BLOB,completed REAL,old_tags TEXT,old_revision TEXT,new_revision TEXT);
@@ -579,21 +595,15 @@ def enqueue_evidence(ids, context=True, priority=0):
 
 
 def enqueue_history(project=None):
-    """Schedule all historically judged active clips, high-risk records first."""
+    """Refresh active historical evidence for the current fusion version."""
     init()
+    import clip_refresh
     with db() as c:
-        c.execute("BEGIN IMMEDIATE")
-        query="SELECT id,project,tags FROM clips WHERE active=1 AND judged=1"
-        args=[]
-        if project:query+=" AND project=?";args.append(project)
-        rows=list(c.execute(query,args))
-        count=0
-        for row in rows:
-            tags=json.loads(row["tags"])
-            risky=bool(set(tags.get("traffic_sign",[])) & {"红绿灯","交通信号灯"} or tags.get("events"))
-            count+=c.execute("INSERT OR IGNORE INTO evidence_queue VALUES(?,?,'queued','waiting',?,'')",
-                             (row["id"],10 if risky else 20,time.time())).rowcount
-        return dict(ok=True,queued=count)
+        ids=None
+        if project:
+            ids=[r[0] for r in c.execute("SELECT id FROM clips WHERE active=1 AND project=?",(project,))]
+        count=clip_refresh.schedule(c,ids)
+    return dict(ok=True,queued=count)
 
 
 def evidence_revision(row):
@@ -689,16 +699,30 @@ def publish_final_tags(c, uid, project, policy="clip-evidence-v3"):
     for _dim in DIM_GROUPS:
         confirmed[_dim]=sorted(set(canonical_label(r[0]) for r in c.execute("SELECT val FROM verified_facet WHERE id=? AND dim=?", (uid,_dim))))
         observed[_dim]=sorted(set(canonical_label(r[0]) for r in c.execute("SELECT val FROM review_facet WHERE id=? AND dim=?", (uid,_dim))) - set(confirmed[_dim]))
+    record=c.execute("SELECT source_hash,context,evidence FROM evidence_records WHERE id=?",(uid,)).fetchone()
+    context=json.loads(zlib.decompress(record["context"])) if record and record["context"] else {}
+    manual=json.loads(zlib.decompress(record["evidence"]))["summary"].get("manual",{}) if record else {}
+    from clip_weak_evidence import accepted as accepted_weak
+    weak=accepted_weak(context,confirmed,manual) if context.get("weak_tags") else {}
+    no_label={d:v for d,v in context.get("no_label",{}).items() if not confirmed.get(d) and not weak.get(d)}
+    c.execute("DELETE FROM weak_facet WHERE id=?",(uid,))
+    c.execute("DELETE FROM none_facet WHERE id=?",(uid,))
+    if record:
+        c.executemany("INSERT INTO none_facet VALUES(?,?,?,?,?)",[(uid,project,d,"无",record["source_hash"]) for d in no_label])
+        c.executemany("INSERT INTO weak_facet VALUES(?,?,?,?,?)",[(uid,project,d,v,record["source_hash"]) for d,values in weak.items() for v in values])
     final_tags={}
     for _dim in DIM_GROUPS:
-        _all=sorted(set(confirmed[_dim])|set(observed[_dim]))
-        final_tags[_dim]={"verified":confirmed[_dim],"observed":observed[_dim],
-                          "status":"verified" if confirmed[_dim] else "pending" if observed[_dim] else "unknown",
-                          "policy":policy}
+        weak_values=weak.get(_dim,[])
+        pending=[] if _dim in no_label else sorted(set(observed[_dim])-set(weak_values))
+        accepted=["无"] if _dim in no_label else sorted(set(confirmed[_dim])|set(weak_values))
+        _all=sorted(set(accepted)|set(pending))
+        final_tags[_dim]={"labels":accepted,"verified":confirmed[_dim],"weak":weak_values,"observed":pending,
+                          "status":"verified" if confirmed[_dim] else "weak" if weak_values else "none" if _dim in no_label else "pending" if pending else "unknown",
+                          "no_label":no_label.get(_dim), "policy":policy}
         for _lab in _all:
             c.execute("INSERT INTO label_dict(dim,label,source,first_seen,last_seen) VALUES(?,?,?,?,?) "
                       "ON CONFLICT(dim,label) DO UPDATE SET last_seen=excluded.last_seen, source=excluded.source",
-                      (_dim,_lab,"verified" if _lab in confirmed[_dim] else "observed",time.time(),time.time()))
+                      (_dim,_lab,"verified" if _lab in confirmed[_dim] else "weak" if _lab in weak_values else "none" if _dim in no_label else "observed",time.time(),time.time()))
     c.execute("INSERT OR REPLACE INTO clip_final_tags VALUES(?,?,?,?,?)",
               (uid,project,json.dumps(final_tags,ensure_ascii=False),policy,time.time()))
     return final_tags
@@ -764,6 +788,7 @@ def evidence_detail(c,uid,revision=None):
     stored=json.loads(zlib.decompress(row["evidence"]))
     summary=stored["summary"]
     return dict(policy=row["policy"],revision=evidence_revision(row),source_hash=row["source_hash"],models=stored["detection"]["models"],source_lineage=stored["detection"].get("source_lineage"),confirmed=json.loads(row["confirmed"]),pending=json.loads(row["pending"]),
+                weak_tags=(json.loads(zlib.decompress(row["context"])).get("weak_tags",{}) if row["context"] else {}),
                 quality=derive_quality(row) if "tags" in row.keys() else None,quality_version=quality.QUALITY_VERSION,
                 frames=summary["frames"],object_policy=summary.get("object_policy"),proof=summary["proof"],manual=summary.get("manual",{}),motion_candidates=summary["motion_candidates"],
                 context=json.loads(zlib.decompress(row["context"])) if row["context"] else None,updated=row["updated"])
@@ -771,6 +796,82 @@ def evidence_detail(c,uid,revision=None):
 
 _browse_cache = {}
 _browse_cache_lock = threading.Lock()
+
+
+def parse_tag_filters(raw_tags):
+    tag_groups = {}
+    if raw_tags:
+        try:
+            pairs = json.loads(raw_tags) if isinstance(raw_tags, str) else raw_tags
+        except (TypeError, ValueError):
+            raise ValueError("无效标签筛选")
+        if not isinstance(pairs, list) or len(pairs) > 30:
+            raise ValueError("无效标签筛选")
+        for pair in pairs:
+            if isinstance(pair, dict):
+                pair = (pair.get("dim"), pair.get("val"))
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(isinstance(v,str) for v in pair):
+                raise ValueError("无效标签筛选")
+            td, tv = pair[0], pair[1].strip()
+            if td not in DIM_GROUPS or not tv or len(tv) > 120:
+                raise ValueError("无效标签筛选")
+            tag_groups.setdefault(td, [])
+            if tv not in tag_groups[td]:
+                tag_groups[td].append(tv)
+    return tag_groups
+
+
+def tag_predicate(project, tag_groups, table="accepted_facet"):
+    where, args = "", []
+    for td, vals in tag_groups.items():
+        members = DIM_GROUPS.get(td, [td])
+        phd = ",".join("?" for _ in members)
+        phv = ",".join("?" for _ in vals)
+        where += (
+            " AND id IN (SELECT id FROM " + table + " WHERE project=? AND dim IN (" + phd +
+            ") AND val IN (" + phv + "))"
+        )
+        args.extend([project] + members + vals)
+    return where, args
+
+
+def project_selection_query(project, filters):
+    if not project:
+        raise ValueError("请选择 Clip 项目")
+    where, args = tag_predicate(project, parse_tag_filters(filters))
+    sql = """ FROM clips WHERE project=? AND active=1
+        AND status IN ('REVIEW','APPROVED','AUTO_PASS')
+        AND EXISTS (SELECT 1 FROM evidence_queue q JOIN evidence_records e USING(id)
+          WHERE q.id=clips.id AND q.state='done' AND q.context_state='done'
+          AND e.source_hash=clips.src_hash AND e.context IS NOT NULL)""" + where
+    return sql, [project]+args
+
+
+def project_selection_count(project, filters):
+    sql, args = project_selection_query(project, filters)
+    with db() as c:
+        return c.execute("SELECT count(*)"+sql, args).fetchone()[0]
+
+
+def project_clip_ids(project, filters):
+    sql, args = project_selection_query(project, filters)
+    cursor = ""
+    while True:
+        with db() as c:
+            rows = c.execute("SELECT id"+sql+" AND id>? ORDER BY id LIMIT 128", args+[cursor]).fetchall()
+        if not rows:
+            return
+        for row in rows:
+            cursor = row[0]
+            yield cursor
+
+
+def project_candidates(project, filters, stride):
+    for uid in project_clip_ids(project, filters):
+        try:
+            yield from candidates(project, [uid], stride, require_verified=True)
+        except (ValueError, OSError, KeyError) as exc:
+            print("Skip unavailable Clip", uid, str(exc), flush=True)
 
 
 def browse(q):
@@ -790,12 +891,12 @@ def browse(q):
 
 
 def _browse_uncached(q):
-    scope=q.get("scope") or "candidate"
+    scope=q.get("scope") or "accepted"
     with db() as c:
-        if canonical_labels_enabled(c) and scope not in ("verified","review"):scope="verified"
-        # Default view keeps all observed/free-form labels (pending + verified);
-        # scoped queries can still read verified_facet or review_facet only.
-        table={"verified":"verified_facet","review":"review_facet"}.get(scope,"review_facet")
+        if scope not in ("accepted","verified","review"):scope="accepted"
+        # Accepted labels include verified and evidence-backed weak values.
+        # Model-only candidates remain in the review view.
+        table={"accepted":"accepted_facet","verified":"verified_facet","review":"review_facet"}[scope]
         c.execute("BEGIN")
         c.execute("CREATE TABLE IF NOT EXISTS sim_links(clip_uid TEXT, job TEXT, module TEXT, status TEXT, pool_id TEXT, updated REAL, PRIMARY KEY(clip_uid,job))")
         if q.get("id"):
@@ -812,13 +913,19 @@ def _browse_uncached(q):
                     (uid,),
                 ).fetchone()
             )
-            info["tags"] = json.loads(info["tags"])
+            info["verified_tags"]=json.loads(info["tags"])
+            info["weak_tags"]={}
+            for label in c.execute("SELECT dim,val FROM weak_facet WHERE id=? AND src=(SELECT src_hash FROM clips WHERE id=?)",(uid,uid)):
+                info["weak_tags"].setdefault(label["dim"],[]).append(label["val"])
+            info["no_label"]={r[0]:"无" for r in c.execute("SELECT dim FROM none_facet WHERE id=? AND src=(SELECT src_hash FROM clips WHERE id=?)",(uid,uid))}
+            info["tags"]={d:["无"] if d in info["no_label"] else sorted(set(info["verified_tags"].get(d,[]))|set(info["weak_tags"].get(d,[]))) for d in DIM_GROUPS}
             if x.get("source_mapping"):
                 info["start"],info["end"]=x.get("start_timestamp"),x.get("end_timestamp")
             kind = data_kind(x)
             return dict(
                 **info,
                 evidence=evidence_detail(c,uid),
+                simulation_eligible=simulation_eligible(c,uid),
                 native_sensor=bool(x.get("native_sensor")),
                 data_kind=kind,
                 has_lidar=kind in ("GT", "Lidar"),
@@ -878,24 +985,7 @@ def _browse_uncached(q):
         dim = q.get("dim") or "time"
         dim_members = DIM_GROUPS.get(dim, [dim])
         dim_ph = ",".join("?" for _ in dim_members)
-        tag_groups = {}
-        raw_tags = q.get("tag_filters")
-        if raw_tags:
-            try:
-                pairs = json.loads(raw_tags)
-            except (TypeError, ValueError):
-                raise ValueError("无效标签筛选")
-            if not isinstance(pairs, list) or len(pairs) > 30:
-                raise ValueError("无效标签筛选")
-            for pair in pairs:
-                if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-                    raise ValueError("无效标签筛选")
-                td, tv = str(pair[0]), str(pair[1]).strip()
-                if td not in DIM_GROUPS or not tv or len(tv) > 120:
-                    raise ValueError("无效标签筛选")
-                tag_groups.setdefault(td, [])
-                if tv not in tag_groups[td]:
-                    tag_groups[td].append(tv)
+        tag_groups = parse_tag_filters(q.get("tag_filters"))
         if q.get("quality"):
             if q["quality"] not in quality.STATES or dim not in DIM_GROUPS:
                 raise ValueError("无效质量筛选")
@@ -907,40 +997,44 @@ def _browse_uncached(q):
         if q.get("status"):
             where += " AND status=?"
             args.append(q["status"])
-        for td, vals in tag_groups.items():
-            members = DIM_GROUPS.get(td, [td])
-            phd = ",".join("?" for _ in members)
-            phv = ",".join("?" for _ in vals)
-            where += (
-                " AND id IN (SELECT id FROM " + table + " WHERE project=? AND dim IN (" + phd +
-                ") AND val IN (" + phv + "))"
-            )
-            args.extend([project] + members + vals)
+        tag_where, tag_args = tag_predicate(project, tag_groups, table)
+        where += tag_where
+        args.extend(tag_args)
         if q.get("val") and not tag_groups:
             where += (
                 " AND id IN (SELECT id FROM "+table+" WHERE project=? AND dim IN (" + dim_ph + ") AND val=?)"
             )
             args.extend([project] + dim_members + [q["val"]])
-        if q.get("q"):
-            where += " AND (instr(name,?) OR instr(video,?))"
-            args.extend([q["q"][:120]] * 2)
+        search = str(q.get("q") or "").strip()[:512]
+        uid_search = search.lower()
+        id_prefix = bool(uid_search) and len(uid_search)<=64 and all(ch in "0123456789abcdef" for ch in uid_search)
+        if search:
+            if id_prefix and len(uid_search)==64:
+                where += " AND id=?"
+                args.append(uid_search)
+            elif id_prefix:
+                where += " AND ((id>=? AND id<?) OR instr(name,?) OR instr(video,?))"
+                args.extend([uid_search,uid_search+"g",search,search])
+            else:
+                where += " AND (instr(name,?) OR instr(video,?))"
+                args.extend([search,search])
         cursor = q.get("after", "")
         if cursor and (len(cursor) != 64 or any(ch not in "0123456789abcdef" for ch in cursor)):
             raise ValueError("无效分页游标")
         indexed=None
-        if q.get("q") and not q.get("quality") and q.get("job") not in ("queued","running","failed","done") and not tag_groups:
+        if search and not id_prefix and not q.get("quality") and q.get("job") not in ("queued","running","failed","done") and not tag_groups:
             try:
                 import clip_pg_business_read
                 indexed=clip_pg_business_read.search_page(c,project,table,dim_members,q.get("val") or "",
-                    q.get("status") or "",q["q"][:120],q.get("page",1),cursor)
+                    q.get("status") or "",search,q.get("page",1),cursor,CLIP_PAGE_SIZE)
             except ImportError:
                 indexed=None
         if indexed is None:
             total = c.execute("SELECT count(*) FROM clips" + where, args).fetchone()[0]
-            page = max(1, min(int(q.get("page", 1)), (total + 11) // 12))
+            page = max(1, min(int(q.get("page", 1)), (total + CLIP_PAGE_SIZE - 1) // CLIP_PAGE_SIZE))
             page_where=where+(" AND id>?" if cursor else "")
             page_args=args+([cursor] if cursor else [])
-            offset=0 if cursor else (page-1)*12
+            offset=0 if cursor else (page-1)*CLIP_PAGE_SIZE
         else:
             total,page,matched=indexed
             page_where=where+(" AND id IN ("+",".join("?" for _ in matched)+")" if matched else " AND 0")
@@ -950,8 +1044,8 @@ def _browse_uncached(q):
         for r in c.execute(
             "SELECT id,name,video,start,end,n,status,tags FROM clips"
             + page_where
-            + " ORDER BY id LIMIT 12 OFFSET ?",
-            page_args + [offset],
+            + " ORDER BY id LIMIT ? OFFSET ?",
+            page_args + [CLIP_PAGE_SIZE,offset],
         ):
             item = dict(r)
             item["tags"] = json.loads(r["tags"])
@@ -967,9 +1061,19 @@ def _browse_uncached(q):
             item["has_annotations"]=kind == "GT"
             ev=c.execute("SELECT confirmed,pending FROM evidence_records WHERE id=? AND policy='clip-evidence-v2' AND source_hash=(SELECT src_hash FROM clips WHERE id=evidence_records.id AND active=1)",(r["id"],)).fetchone()
             item["evidence_checked"]=bool(ev)
+            item["pending_tags"]=json.loads(ev["pending"]) if ev else {}
+            item["verified_tags"]=json.loads(ev["confirmed"]) if ev else {}
+            item["weak_tags"]={}
+            for label in c.execute("SELECT dim,val FROM weak_facet WHERE id=? AND src=(SELECT src_hash FROM clips WHERE id=?)",(r["id"],r["id"])):
+                item["weak_tags"].setdefault(label["dim"],[]).append(label["val"])
+            item["no_label"]={label[0]:"无" for label in c.execute("SELECT dim FROM none_facet WHERE id=? AND src=(SELECT src_hash FROM clips WHERE id=?)",(r["id"],r["id"]))}
+            item["accepted_tags"]={d:["无"] if d in item["no_label"] else sorted(set(item["verified_tags"].get(d,[]))|set(item["weak_tags"].get(d,[]))) for d in DIM_GROUPS}
+            item["simulation_eligible"]=simulation_eligible(c,r["id"])
             decision=c.execute("SELECT k.state"+QUALITY_JOIN+"WHERE c.id=?",(quality.QUALITY_VERSION,dim,r["id"])).fetchone()
             item["quality"]=decision[0] or "unknown"
-            if scope=="verified":
+            if scope=="accepted":
+                item["tags"]=item["accepted_tags"]
+            elif scope=="verified":
                 item["tags"]=json.loads(ev["confirmed"]) if ev else {}
             elif scope=="review":
                 item["tags"]={}
@@ -1010,6 +1114,7 @@ def _browse_uncached(q):
             project=project,
             total=total,
             page=page,
+            page_size=CLIP_PAGE_SIZE,
             items=items,
             statuses=statuses,
             facets=facets, quality=quality_counts(c,project,dim)[dim],
@@ -1041,7 +1146,7 @@ def verify_dimension(body):
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         item=c.execute("SELECT project,n,src_hash FROM clips WHERE id=? AND active=1",(uid,)).fetchone()
-        row=c.execute("SELECT confirmed,pending,evidence FROM evidence_records WHERE id=? AND source_hash=?",(uid,item["src_hash"] if item else "")).fetchone()
+        row=c.execute("SELECT confirmed,pending,evidence,context FROM evidence_records WHERE id=? AND source_hash=?",(uid,item["src_hash"] if item else "")).fetchone()
         if not row or any(i<0 or i>=item["n"] for i in frames):
             raise ValueError("Clip 未完成逐帧核验或帧号无效")
         if dim=="events" and values and len(set(frames))<2:
@@ -1055,7 +1160,14 @@ def verify_dimension(body):
         pending[dim]=sorted(set(pending.get(dim,[]))-set(values))
         stored=json.loads(zlib.decompress(row["evidence"]))
         stored["summary"].setdefault("manual",{})[dim]=dict(values=confirmed[dim],frames=sorted(set(frames)),note=note,at=time.time())
-        c.execute("UPDATE evidence_records SET confirmed=?,pending=?,evidence=?,updated=? WHERE id=?",(json.dumps(confirmed,ensure_ascii=False),json.dumps(pending,ensure_ascii=False),pack(stored),time.time(),uid))
+        context=json.loads(zlib.decompress(row["context"])) if row["context"] else {}
+        context.get("weak_tags",{}).pop(dim,None)
+        context.get("weak_evidence",{}).pop(dim,None)
+        context.get("no_label",{}).pop(dim,None)
+        if not confirmed[dim] and context.get("completion_policy"):
+            context.setdefault("no_label",{})[dim]={"value":"无","reason":"人工复核未发现可用标签","policy":context["completion_policy"]}
+        pending[dim]=[]
+        c.execute("UPDATE evidence_records SET confirmed=?,pending=?,evidence=?,context=?,updated=? WHERE id=?",(json.dumps(confirmed,ensure_ascii=False),json.dumps(pending,ensure_ascii=False),pack(stored),pack(context) if row["context"] else None,time.time(),uid))
         c.execute("DELETE FROM verified_facet WHERE id=? AND dim=?",(uid,dim))
         c.executemany("INSERT INTO verified_facet VALUES(?,?,?,?)",[(uid,item["project"],dim,v) for v in confirmed[dim]])
         c.execute("DELETE FROM review_facet WHERE id=? AND dim=?",(uid,dim))
@@ -1063,6 +1175,8 @@ def verify_dimension(body):
         refresh_quality(c,uid)
         publish_final_tags(c,uid,item["project"],"manual-review-v1")
         publish_verified(c,uid,item["project"],confirmed)
+        latest=evidence_revision(c.execute("SELECT * FROM evidence_records WHERE id=?",(uid,)).fetchone())
+        c.execute("UPDATE clip_refresh SET new_revision=? WHERE id=? AND src=? AND completed IS NOT NULL",(latest,uid,item["src_hash"]))
         c.execute("INSERT INTO history VALUES(?,?,?,?)",(uid,time.time(),"verify_dimension",json.dumps(dict(dim=dim,values=values,frames=frames,note=note),ensure_ascii=False)))
     return dict(ok=True)
 
@@ -1141,8 +1255,13 @@ def evidence_lineage(c,uid):
     row=c.execute("SELECT e.policy,e.source_hash,e.confirmed,e.evidence,e.context,c.tags FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND c.active=1 AND e.source_hash=c.src_hash",(uid,)).fetchone()
     if not row:return None
     digest=evidence_revision(row)
+    context=json.loads(zlib.decompress(row["context"])) if row["context"] else {}
+    source_release=context.get("perception_release") or {"release":context.get("ru_focus_revision") or context.get("context_fusion_policy") or row["policy"], "stage":"clip-evidence"}
+    if context.get("weak_review_policy"):source_release=dict(source_release,weak_evidence_policy=context["weak_review_policy"])
     return dict(evidence_policy=row["policy"],evidence_source_hash=row["source_hash"],evidence_revision=digest,
-                verified_tags=json.loads(row["confirmed"]),quality_version=quality.QUALITY_VERSION,
+                verified_tags=json.loads(row["confirmed"]),weak_tags=context.get("weak_tags",{}),
+                no_label=context.get("no_label",{}),accepted_tags={dim:["无"] if dim in context.get("no_label",{}) else sorted(set(values)|set(context.get("weak_tags",{}).get(dim,[]))) for dim,values in json.loads(row["confirmed"]).items()},quality_version=quality.QUALITY_VERSION,
+                perception_release=source_release,
                 dimension_states={d:v["state"] for d,v in derive_quality(row).items()})
 
 
@@ -1204,6 +1323,15 @@ def frame_times(item, project):
     return times
 
 
+def simulation_eligible(c, uid):
+    """A completed source-aligned Clip can proceed to module-specific preflight."""
+    row=c.execute("""SELECT c.status,q.state,q.context_state,e.context IS NOT NULL AS has_context
+                     FROM clips c JOIN evidence_queue q USING(id) JOIN evidence_records e USING(id)
+                     WHERE c.id=? AND c.active=1 AND e.source_hash=c.src_hash""",(uid,)).fetchone()
+    return bool(row and row["status"] in ("REVIEW","APPROVED","AUTO_PASS")
+                and row["state"]=="done" and row["context_state"]=="done" and row["has_context"])
+
+
 def candidates(project, ids, stride, require_verified=False):
     with db() as c:
         c.execute("BEGIN")
@@ -1214,13 +1342,9 @@ def candidates(project, ids, stride, require_verified=False):
             ).fetchone()
             if (
                 not r
-                or r["status"] not in ("APPROVED", "AUTO_PASS")
-                or c.execute(
-                    "SELECT 1 FROM evidence_queue WHERE id=? AND state IN ('running','queued')",
-                    (uid,),
-                ).fetchone()
+                or not simulation_eligible(c,uid)
             ):
-                raise ValueError("片段未通过复核或项目不匹配，禁止建池")
+                raise ValueError("片段判定未完成、已驳回或项目不匹配，暂不能建池")
             lineage=evidence_lineage(c,uid)
             if require_verified and not lineage:
                 raise ValueError("Clip 尚未完成逐帧证据核验，禁止建池")
@@ -1335,13 +1459,16 @@ def frame_boxes(uid):
                 if 0 <= f["index"] < len(paths) and str(f.get("path")) == str(paths[f["index"]])}
         for dim in ("objects","traffic_sign"):
             for label,tracks in data["summary"]["proof"].get(dim,{}).items():
-                if label not in accepted.get(dim,[]):continue
+                display_dim=dim
+                if dim=="objects" and label in accepted.get("static_obstacles",[]) and label not in accepted.get("objects",[]):
+                    display_dim="static_obstacles"
+                if label not in accepted.get(display_dim,[]):continue
                 for track in tracks:
                     for i,box,score in zip(track["frames"],track["boxes"],track.get("scores",[track["max_conf"]]*len(track["frames"]))):
                         f=frames.get(str(i))
                         if not f or not f["width"] or not f["height"]:continue
                         f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)],
-                                               _source=track.get("source") or "vision", _dim=dim))
+                                               _source=track.get("source") or "vision", _dim=display_dim))
         # YOLO-World static-obstacle boxes (verified). Stored on the context record; newer
         # records carry every above-threshold box per label, older ones only the best box.
         static_accepted=set(accepted.get("static_obstacles") or [])
@@ -1364,6 +1491,20 @@ def frame_boxes(uid):
                 f["boxes"].append(dict(label=label,confidence=b.get("score",obs.get("score",0)) or 0,
                                        box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(bn)],
                                        static_obstacle=True,_source="static",_dim="static_obstacles"))
+        for obs in context_data.get("geometry",{}).get("static_boxes",[]):
+            label=obs.get("label")
+            f=frames.get(str(obs.get("frame_index")))
+            bn=obs.get("box_norm")
+            if label not in static_accepted or not f or not bn or not f["width"] or not f["height"]:
+                continue
+            box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(bn)]
+            if any(b.get("label")==label and b.get("_source")=="static" and
+                   box[0]<=b["box"][0] and box[1]<=b["box"][1] and box[2]>=b["box"][2] and box[3]>=b["box"][3]
+                   for b in f["boxes"]):
+                continue
+            polygon=[[point[0]*f["width"],point[1]*f["height"]] for point in obs.get("polygon",[])]
+            f["boxes"].append(dict(label=label,confidence=None,box=box,polygon=polygon,
+                                   _source="semantic_mask",_dim="static_obstacles"))
         # Camera detections outline visible pixels more tightly than projected
         # 3D annotations. Preserve unmatched projection evidence separately.
         vehicle_labels={"小车","大车","公交车"}
@@ -1401,8 +1542,7 @@ def frame_boxes(uid):
                     and any(overlap(b["box"],x["box"]) for x in vehicle_boxes))]
             for b in f["boxes"]:
                 b["source"]=b.pop("_source",None); b.pop("_dim",None)
-        # TSR candidates are no longer a separate tier: detections are written into
-        # the traffic_sign tag list directly (see clip_evidence.raw_sign_labels).
+        # Return source-aligned confirmed tracks and separately marked visual candidates.
         return dict(ok=True,frames=frames,raw_sign_frames={},total_boxes=sum(len(f["boxes"]) for f in frames.values()),scope="verified")
     with db() as c:
         if canonical_labels_enabled(c):return dict(ok=True,frames={},raw_sign_frames={},total_boxes=0,scope="unverified")

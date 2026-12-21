@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import fcntl,json,os,runpy,sys,traceback
 from task_provenance import verify_source_files
+from production_perception import prepare_task
 with open(sys.argv[1],encoding='utf8') as f: cfg=json.load(f)
 os.environ['HF_HUB_OFFLINE']='1';os.environ['TRANSFORMERS_OFFLINE']='1'
 # Local model, no Hub access. All outputs are in the local render directory.
@@ -28,6 +29,7 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
  if cfg.get('image_manifest'):sys.argv+=['--image-manifest',cfg['image_manifest']]
  if cfg.get('pin_class'):sys.argv+=['--pin-class',cfg['pin_class']]
  if cfg.get('pin_material'):sys.argv+=['--pin-material',cfg['pin_material']]
+ if cfg.get('gate4',True):sys.argv+=['--gate4']
  # VLM-SHAPE-RUNNER: 用 Qwen2-VL 判定原牌形状，并按素材语义筛选（形状/底色/单牌）
  if cfg.get('vlm_shape', True):
   sys.argv+=['--vlm-shape','--asset-semantic']
@@ -35,6 +37,7 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
    sys.argv+=['--shape-cache',cfg['shape_cache']]
  try:
   verify_source_files(cfg['out'])
+  prepare_task(cfg['out'])
   runpy.run_path(sys.argv[0],run_name='__main__')
  except SystemExit as e:
   if e.code not in (None,0) and not (cfg.get("quotas") and os.path.isfile(os.path.join(cfg["out"],"distribution_stats.json"))):

@@ -32,6 +32,7 @@ import numpy as np
 
 sys.path.insert(0, "/opt/ue5_synth/tools")
 from asset_lib import OBJ_ROOT, pick, refresh
+from perception_pipeline import OBJECT_MODEL, release_record, border_person
 from data_source import list_clips
 from label_gate import list_clip_frames, load_frame_labels
 from real_calib import body_to_pixel_real, load_cam_real
@@ -48,23 +49,26 @@ except ImportError:
 
 # ---- 懒加载 ----
 _YOLO = None
+_YOLO_PATH = None
 _LAMA = None
 
 
 def get_yolo():
-    global _YOLO
+    global _YOLO, _YOLO_PATH
     if _YOLO is None:
         from ultralytics import YOLO
         # DET-V2: 用 done_data 训练的检测模型
         for mp in ("/opt/ad_mining/lane_obj_v2.pt",
                    "/opt/ad_mining/lane_obj_v1.pt",
-                   "/opt/ad_mining/yolov8x.pt"):
+                   OBJECT_MODEL):
             if os.path.isfile(mp):
                 _YOLO = YOLO(mp)
+                _YOLO_PATH = mp
                 print("    检测模型:", os.path.basename(mp))
                 break
         else:
-            _YOLO = YOLO("/opt/ad_mining/yolov8x.pt")
+            _YOLO = YOLO(OBJECT_MODEL)
+            _YOLO_PATH = OBJECT_MODEL
     return _YOLO
 
 
@@ -107,6 +111,9 @@ def detect_obstacles(bg, conf=0.25):
         x0, y0, x1, y1 = [float(v) for v in xy]
         bw = x1 - x0
         bh = y1 - y0
+        if cls_name in ("person", "pedestrian") and border_person(
+                [x0/w,y0/h,x1/w,y1/h],float(b.conf[0]),w,h):
+            continue
         # 过滤：引擎盖误检（贴底 + 超宽）
         if y1 > h * 0.92 and bw > w * 0.5:
             continue
@@ -1053,6 +1060,7 @@ def process_clip(batch, clip_id, module, cfg, out_root, nframes=20,
               encoding="utf-8") as f:
         json.dump({"batch": batch, "clip": clip_id, "module": module,
                    "config": cfg, "n_frames": len(manifest),
+                   "perception_release": release_record("simulation-"+module, _YOLO_PATH),
                    "frames": manifest}, f, ensure_ascii=False, indent=1)
 
     # 对比图

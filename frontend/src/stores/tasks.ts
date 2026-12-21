@@ -30,6 +30,11 @@ export interface TaskRow {
   training_eligible?: boolean | null;
   phase?: string;
   step?: string;
+  outputJob?: string;
+  outputFrames?: number;
+  outputTargets?: number;
+  outputSyntheticFrames?: number;
+  outputClasses?: string[];
 }
 
 export interface TaskDetail {
@@ -383,6 +388,29 @@ export const useTasksStore = defineStore("tasks", {
           });
           this.tasks = [...legacyOnly, ...mapped].sort((a, b) => (b.created || 0) - (a.created || 0));
         }
+        // Real inventory is authoritative for output existence and counts, while
+        // the task registry remains authoritative for task lifecycle and metadata.
+        const outputRows = Array.isArray(summary?.outputs) ? summary.outputs : [];
+        const merged = new Map<string,TaskRow>(this.tasks.map(t=>[t.job,{...t,outputJob:undefined,outputFrames:undefined,outputTargets:undefined,outputSyntheticFrames:undefined,outputClasses:undefined}]));
+        for(const output of outputRows){
+          const alias=String(output.job).replace(/^(obj3d_|manual_gnd_)/,"");
+          const id=merged.has(alias)?alias:output.job;
+          if(id!==output.job)merged.delete(output.job);
+          const existing=merged.get(id);
+          const custom=metaMap[id]||metaMap[output.job];
+          const row:TaskRow={
+            job:id,module:output.module,state:"done",created:Number(output.created)||0,
+            frames:Number(output.frames)||0,done:Number(output.frames)||0,n:Number(output.frames)||0,
+            source:output.source||"",dataset:output.dataset||"",displayName:"",
+            ...existing,
+            country:output.country,outputJob:output.job,outputFrames:Number(output.frames)||0,
+            outputTargets:Number(output.targets)||0,outputSyntheticFrames:Number(output.synthetic_frames)||0,
+            outputClasses:output.classes||[],archived:Boolean(custom?.archived),customName:custom?.name||"",
+          };
+          row.displayName=row.customName||row.displayName||buildDefaultTaskName(row);
+          merged.set(id,row);
+        }
+        this.tasks=Array.from(merged.values()).sort((a,b)=>(b.created||0)-(a.created||0));
         this.lastSync = Date.now();
         this.initialized = true;
       } catch (e) {

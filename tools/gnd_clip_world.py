@@ -248,6 +248,9 @@ def main():
         tex=solid
     tex=prepare_texture(tex,float(pp.get('wear',.35)),float(pp.get('dirt',.25)),str(pp['mat']))
     os.makedirs(out,exist_ok=True); ad=os.path.join(out,'annotations');os.makedirs(ad,exist_ok=True)
+    from production_perception import frame_evidence_lookup, frame_reference, protected_regions
+    from perception_pipeline import release_record
+    perception_frames = frame_evidence_lookup(out)
     poses,ground=odometry(clouds)
     pose_info={'source':'KISS-ICP on LiDAR; assumes point cloud is body coordinates','pixel_alignment_verified':False}
     pose_source=pp.get('pose_source','auto')
@@ -282,6 +285,10 @@ def main():
         if raw is None:raise ValueError('image unreadable: '+im)
         und=cv2.undistort(raw,K,D) if len(D) else raw
         road,erase,hood=seg.masks(und)
+        source_perception = perception_frames.get(os.path.realpath(im))
+        visual_protection = protected_regions(source_perception, und.shape, K, D)
+        road[visual_protection] = 0
+        erase[visual_protection] = 0
         if static_hood is not None:
             if static_hood.shape != und.shape[:2]:
                 raise ValueError('ego hood mask must match the undistorted frame dimensions')
@@ -298,7 +305,7 @@ def main():
             erase,added=refine_temporal(erase,prev_erase,H if alignment['valid'] else None,road)
             refine_info.update(temporal_added_pixels=added,temporal_aligned=alignment['valid'],alignment_check=alignment)
             prev_erase=raw_erase;prev_pose=Twb.copy();prev_image=und;prev_road=road.copy()
-        erase[hood]=0
+        erase[hood|visual_protection]=0
         clean=inpainter.apply(und,erase) if inpainter else und
         if inpainter and pp.get('erase_temporal_stabilize',True) and pose_info['source']=='rtk_imu_to_body_verified_against_icp':
             repair_H=ground_homography(K,Tcb,prev_clean_pose,Twb,ground) if prev_clean_pose is not None else None
@@ -328,8 +335,8 @@ def main():
             os.makedirs(os.path.join(out,'clean_frames'),exist_ok=True)
             cv2.imwrite(os.path.join(out,'clean_frames',stem+'.jpg'),clean)
         px=int(np.count_nonzero(mask));painted+=bool(px)
-        with open(os.path.join(ad,stem+'.json'),'w') as f:json.dump({'frame':stem,'index':i,'rendered':True,'synthetic_pixels':px,'erased_pixels':int(np.count_nonzero(erase)) if inpainter else 0,'erase_refinement':refine_info,'ego_hood_source':'static' if static_hood is not None else 'semantic','ego_hood_pixels':int(np.count_nonzero(hood)),'marking_mode':mode,'mask':'synthetic_masks/'+stem+'.png','semantic_mask':'semantic_masks/'+stem+'.png','params':pp,'labels_complete':False,'training_eligible':False,'image_space':'undistorted'},f)
+        with open(os.path.join(ad,stem+'.json'),'w') as f:json.dump({'frame':stem,'index':i,'rendered':True,'synthetic_pixels':px,'erased_pixels':int(np.count_nonzero(erase)) if inpainter else 0,'erase_refinement':refine_info,'ego_hood_source':'static' if static_hood is not None else 'semantic','ego_hood_pixels':int(np.count_nonzero(hood)),'source_perception':frame_reference(source_perception),'perception_protected_pixels':int(visual_protection.sum()),'marking_mode':mode,'mask':'synthetic_masks/'+stem+'.png','semantic_mask':'semantic_masks/'+stem+'.png','params':pp,'labels_complete':False,'training_eligible':False,'image_space':'undistorted'},f)
         n+=1;print('RENDER %d/%d paint=%d %.2fs'%(n,len(imgs),px,time.monotonic()-t),flush=True)
-    with open(os.path.join(out,'trajectory_manifest.json'),'w') as f:json.dump({'schema_version':1,'module':'gnd','frames_total':len(imgs),'frames_rendered':n,'frames_with_paint':painted,'camera_lidar_max_offset_ms':float(dt.max()*1000),'ground_z':ground,'pose_info':pose_info,'marking_mode':mode,'params':pp,'training_eligible':False,'labels_complete':False,'note':'validation preview; road layout approximated from ego trajectory; original labels not merged'},f)
+    with open(os.path.join(out,'trajectory_manifest.json'),'w') as f:json.dump({'schema_version':1,'module':'gnd','perception_release':release_record('gnd-render'),'frames_total':len(imgs),'frames_rendered':n,'frames_with_paint':painted,'camera_lidar_max_offset_ms':float(dt.max()*1000),'ground_z':ground,'pose_info':pose_info,'marking_mode':mode,'params':pp,'training_eligible':False,'labels_complete':False,'note':'validation preview; road layout approximated from ego trajectory; original labels not merged'},f)
     return 0 if painted else 2
 if __name__=='__main__':sys.exit(main())

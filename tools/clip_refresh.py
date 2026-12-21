@@ -8,7 +8,7 @@ import clip_evidence as evidence
 import clip_flow as flow
 
 import clip_ten_rules
-VERSION = clip_ten_rules.VERSION
+VERSION = "ten-v3-context-sensor-fusion"
 
 
 def init(c):
@@ -22,7 +22,7 @@ def init(c):
 
 
 def schedule_new(c,uid,src,priority=0,force=False):
-    """Enqueue a new source revision in the same atomic nine-dimensional flow."""
+    """Enqueue a new source revision in the atomic ten-dimensional flow."""
     row=c.execute("SELECT src,version FROM clip_refresh WHERE id=?",(uid,)).fetchone()
     if row and row["src"]==src and not force:return False
     c.execute("INSERT OR REPLACE INTO clip_refresh(id,src,version) VALUES(?,?,?)",(uid,src,VERSION))
@@ -38,18 +38,21 @@ def schedule(c, ids=None):
         c.executemany("INSERT OR IGNORE INTO targets VALUES(?)",[(uid,) for uid in ids])
     else:
         c.execute("INSERT INTO targets SELECT id FROM clips WHERE active=1")
-    c.execute("""DELETE FROM targets WHERE EXISTS (SELECT 1 FROM clip_refresh r JOIN clips c USING(id)
-                 WHERE r.id=targets.id AND r.src=c.src_hash)""")
+    c.execute("""DELETE FROM targets WHERE EXISTS (
+        SELECT 1 FROM clip_refresh r JOIN clips c USING(id) LEFT JOIN evidence_queue q USING(id)
+        WHERE r.id=targets.id AND r.src=c.src_hash AND r.version=?
+        AND (r.completed IS NOT NULL AND q.state='done' AND q.context_state='done'
+             OR q.state IN ('queued','running') OR q.state='done' AND q.context_state IN ('waiting','running')))""",(VERSION,))
     if c.execute("""SELECT 1 FROM targets JOIN evidence_queue USING(id)
                     WHERE state='running' OR context_state='running' LIMIT 1""").fetchone():
         raise ValueError("等待当前判定批次结束再切换")
     count=c.execute("""INSERT OR REPLACE INTO clip_refresh(id,src,version)
         SELECT id,src_hash,? FROM clips JOIN targets USING(id) WHERE active=1""",(VERSION,)).rowcount
     c.execute("""INSERT OR REPLACE INTO evidence_queue
-        SELECT c.id,coalesce(q.priority,30),
+        SELECT c.id,CASE WHEN EXISTS(SELECT 1 FROM json_each(c.tags,'$.traffic_sign') WHERE value IN ('红绿灯','交通信号灯'))
+              OR EXISTS(SELECT 1 FROM json_each(c.tags,'$.events') WHERE value!='无事件') THEN 10 ELSE 30 END,
           'queued',
           'waiting',?,'' FROM clips c JOIN targets USING(id)
-          LEFT JOIN evidence_queue q USING(id)
           WHERE c.active=1""",(time.time(),))
     c.execute("DROP TABLE targets")
     return count
@@ -73,10 +76,63 @@ def pending(c,uid,src):
         WHERE r.id=? AND r.src=? AND r.completed IS NULL""",(uid,src)).fetchone()
 
 
+def preserve_verified_audit(c,uid,src,prior,detection,verified,context,manual):
+    """Keep independently reviewed evidence when the actual source frames match."""
+    if prior is None:
+        return
+    candidates=[prior]
+    # A previous automatic rerun may already have omitted the reviewed proof.
+    # Look at a few immutable revisions of this exact source to recover it.
+    if not prior["context"] or not json.loads(zlib.decompress(prior["context"])).get("audit_supplement"):
+        candidates.extend(c.execute("""SELECT evidence,context,confirmed FROM evidence_versions
+            WHERE id=? AND source_hash=? AND context IS NOT NULL ORDER BY updated DESC LIMIT 3""",(uid,src)))
+    current=[(f.get("path"),f.get("source_sha256")) for f in detection["frames"]]
+    if not current or any(not digest for _,digest in current):
+        return
+    targets=("time","weather","scene","road_shape","road_surface","junction","events")
+    for row in candidates:
+        if not row["context"]:
+            continue
+        old_context=json.loads(zlib.decompress(row["context"]))
+        audit=old_context.get("audit_supplement") or {}
+        if not audit:
+            continue
+        old_det=json.loads(zlib.decompress(row["evidence"]))["detection"]
+        if [(f.get("path"),f.get("source_sha256")) for f in old_det["frames"]]!=current:
+            continue
+        old_confirmed=json.loads(row["confirmed"])
+        for dim in targets:
+            if dim in manual:
+                continue
+            findings=audit.get(dim,{})
+            for label,proof in findings.items():
+                if label not in old_confirmed.get(dim,[]) or label=="无事件":
+                    continue
+                if dim!="events" and verified.get(dim) and label not in verified[dim]:
+                    # Competing source-aligned evidence remains available for review.
+                    context.setdefault("candidate",{}).setdefault(dim,[])
+                    if label not in context["candidate"][dim]:
+                        context["candidate"][dim].append(label)
+                    continue
+                labels=set(verified.get(dim,[]))
+                if dim=="events":
+                    labels.discard("无事件")
+                labels.add(label)
+                verified[dim]=sorted(labels)
+                context.setdefault("verified",{})[dim]=verified[dim]
+                context.setdefault("audit_supplement",{}).setdefault(dim,{})[label]=proof
+                context.setdefault("proof",{}).setdefault(dim,old_context.get("proof",{}).get(dim,proof))
+        break
+
+
 def publish(uid,src,payload,context,completed_revision=None):
     stored=json.loads(zlib.decompress(payload))
     detection,summary=stored["detection"],stored["summary"]
     frames=detection["frames"]
+    from clip_visual_corrections import correct
+    correct(detection,summary,context)
+    from clip_construction_vision import apply
+    apply(summary,context)
     static_marker=summary.get("static_obstacle_observations")
     evidence.refine_event_proof(summary)
     if summary.get("sign_policy")!=evidence.SIGN_POLICY:
@@ -108,7 +164,12 @@ def publish(uid,src,payload,context,completed_revision=None):
         if completed_revision is not None and (prev is None or flow.evidence_revision(prev)!=completed_revision):
             raise ValueError("补判期间标签版本发生变化")
         manual=json.loads(zlib.decompress(prev["evidence"]))["summary"].get("manual",{}) if prev else {}
-        manual={dim:decision for dim,decision in manual.items() if decision.get("frames") and decision.get("source")!="human_tags"}
+        manual={dim:decision for dim,decision in manual.items()
+                if decision.get("frames") and decision.get("source")!="human_tags"
+                and decision.get("why") not in ("no-candidate-negative","pending-default","conflict-keep-verified","conflict-majority-vote")}
+        lidar_positive=any(e.get("verified") and e.get("status")=="verified" for e in (context.get("lidar_events") or {}).get("events",[]))
+        if lidar_positive and manual.get("events",{}).get("why")=="no-candidate-negative":
+            manual.pop("events",None)
         summary["manual"]=manual
         summary["pending"]={}
         old=json.loads(clip["tags"])
@@ -123,8 +184,38 @@ def publish(uid,src,payload,context,completed_revision=None):
                     verified[dim]=sorted(set(verified[dim])|set(values))
                     by_label=summary["proof"].setdefault(dim,{})
                     for label,tracks in context["proof"][dim].get("tracks",{}).items():
-                        by_label.setdefault(label,[]).extend(tracks)
+                        if dim=="objects" and dim not in manual:
+                            for track in tracks:
+                                old_label=track.get("corrected_from")
+                                if not old_label or old_label not in by_label:
+                                    continue
+                                i=track["frames"][0]
+                                box=track["boxes"][0]
+                                remaining=[]
+                                for prior_track in by_label[old_label]:
+                                    keep=[j for j,(fi,b) in enumerate(zip(prior_track["frames"],prior_track["boxes"]))
+                                          if fi!=i or prior_track.get("source") in ("lidar_camera","xml_annotation") or evidence.overlap(box,b)<.55]
+                                    if not keep:
+                                        continue
+                                    revised=dict(prior_track)
+                                    for field in ("frames","boxes","scores"):
+                                        if field in prior_track:
+                                            revised[field]=[prior_track[field][j] for j in keep]
+                                    if revised.get("scores"):
+                                        revised["max_conf"]=max(revised["scores"])
+                                    remaining.append(revised)
+                                if remaining:
+                                    by_label[old_label]=remaining
+                                else:
+                                    by_label.pop(old_label,None)
+                                    verified[dim]=[v for v in verified[dim] if v!=old_label]
+                        existing=by_label.setdefault(label,[])
+                        for track in tracks:
+                            if not any(t.get("frames")==track.get("frames") and t.get("boxes")==track.get("boxes") for t in existing):
+                                existing.append(track)
                     summary["confirmed"][dim]=verified[dim]
+                elif dim=="static_obstacles":
+                    verified[dim]=sorted(set(verified[dim])|set(values))
                 else:
                     verified[dim]=values
         for dim,decision in manual.items():
@@ -134,6 +225,13 @@ def publish(uid,src,payload,context,completed_revision=None):
         verified,checks=clip_ten_rules.decide(summary,context,verified)
         context["ten_checks"]=checks
         lidar_events=context.get('lidar_events') or {}
+        if lidar_events.get('metadata_raw'):
+            from clip_ru_geometry_supplement import additions
+            for dim,proof in additions(verified,context).items():
+                if dim not in manual:
+                    labels=context.setdefault('candidate',{}).setdefault(dim,[])
+                    if proof['label'] not in labels:labels.append(proof['label'])
+                    context.setdefault('audit_supplement',{}).setdefault(dim,{})[proof['label']]=proof
         if lidar_events.get('metadata_candidates'):
             import clip_lidar_events as lidar_rules
         for dim,labels in (lidar_events.get('metadata_candidates') or {}).items():
@@ -158,21 +256,51 @@ def publish(uid,src,payload,context,completed_revision=None):
             if "label" in check:
                 context["verified"][dim]=verified[dim]
                 context["proof"][dim]=check
+        from clip_context_fusion import fuse,adjudicate
+        verified=fuse(summary,context,verified,manual)
+        preserve_verified_audit(c,uid,src,prev,detection,verified,context,manual)
+        if context.get("production_recovery"):
+            from clip_production_rules import apply as apply_production
+            apply_production(summary,context,verified,manual)
+        if context.get("ru_focus_review"):
+            from clip_ru_focus_publish import apply
+            if clip["project"] != "RU_compensate_2026":
+                raise ValueError("RU-only supplement cannot publish outside RU project")
+            apply(summary,context,verified,manual)
+        from clip_dimension_completion import recover as recover_dimensions, finish as finish_dimensions
+        recover_dimensions(detection,summary,context,verified,manual)
+        resolved=adjudicate(summary,context,verified,manual)
+        if context.get("ru_focus_review",{}).get("retract_negative") and "events" not in manual:
+            resolved.setdefault("events",{})["无事件"]=dict(method="真实运动证据不能排除事件",winning=verified["events"])
         pending_tags={}
+        negative_labels={"events":"无事件","traffic_sign":"无交通标志","static_obstacles":"无障碍物","junction":"无路口"}
         for dim in evidence.DIMENSIONS:
-            candidates=set(context["candidate"].get(dim,[])) | set(context["geometry"]["proposals"].get(dim,[]))
+            candidates=(set(context["candidate"].get(dim,[])) | set(context["geometry"]["proposals"].get(dim,[])))-set(resolved.get(dim,{}))
+            negative=negative_labels.get(dim)
+            if negative and any(v!=negative for v in verified[dim]):
+                verified[dim]=[v for v in verified[dim] if v!=negative]
+                candidates.discard(negative)
             if dim in manual:
                 verified[dim]=manual[dim]["values"]
                 candidates.clear()
-            pending_tags[dim]=sorted((candidates|set(old.get(dim,[])))-set(verified[dim]))
-            tags[dim]=sorted(set(verified[dim])|candidates|set(old.get(dim,[])))
+            pending_tags[dim]=sorted(candidates-set(verified[dim]))
+            tags[dim]=sorted(set(verified[dim])|candidates)
+        weak=finish_dimensions(context,verified,manual)
+        for dim in evidence.DIMENSIONS:
+            pending_tags[dim]=[]
+        context["weak_tags"]=weak
+        context["weak_publication_policy"]="accepted-with-strength-v1"
+        for dim,values in weak.items():
+            pending_tags[dim]=sorted(set(pending_tags[dim])-set(values))
+            tags[dim]=sorted(set(tags[dim])|set(values))
         if static_marker is not None:
             # Keep static obstacles in the same context verified/proof standard as every other dim.
             context.setdefault("verified",{})["static_obstacles"]=list(verified.get("static_obstacles",[]))
             context.setdefault("proof",{})["static_obstacles"]=dict(
-                method="YOLO-World v2-l open-vocabulary on 8 representative frames (merged in detect)",
+                method="YOLO-World v2-l 连续帧与独立语义分割证据",
                 model=static_marker.get("model"),labels=list(static_marker.get("labels") or []),
-                observations=list(static_marker.get("observations") or []))
+                observations=list(static_marker.get("observations") or []),
+                fusion_support=context.get("fusion_evidence",{}).get("static_obstacles",{}))
             context["static_obstacle_observations"]=static_marker
         context["refresh_policy"]=VERSION
         context["quality"]=evidence.quality(old,verified,summary,context)
@@ -213,3 +341,5 @@ def publish(uid,src,payload,context,completed_revision=None):
         except Exception:
             traceback.print_exc()
     return verified
+
+
