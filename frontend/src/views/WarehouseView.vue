@@ -19,24 +19,9 @@ const miningProjectCount = ref(0);
 const cleanPoolsCount = ref(0);
 const cleanPoolsFrames = ref(0);
 
-const CLIP_DIMS = [
-  { key: "time", label: "时段" },
-  { key: "weather", label: "天气" },
-  { key: "scene", label: "道路场景" },
-  { key: "traffic_sign", label: "交通标志" },
-  { key: "objects", label: "交通参与者" },
-  { key: "static_obstacles", label: "静态障碍物" },
-  { key: "road_shape", label: "道路形态" },
-  { key: "road_surface", label: "路面状况" },
-  { key: "junction", label: "路口形态" },
-  { key: "events", label: "交通事件" },
-] as const;
-
 const clipProjects = ref<any[]>([]);
 const clipProject = ref("");
 const clipTotal = ref(0);
-const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
-const clipCoverage = ref<Record<string, number>>({});
 const clipQuality = ref<Record<string,Record<string,number>>>({});
 const qualityNames={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"冲突",unknown:"未知"};
 const clipEvidence = ref<any>({});
@@ -86,33 +71,11 @@ function makeConicDonut(items: { name: string; count: number }[]) {
   };
 }
 
-function realDistribution(list: { val: string; n: number }[]) {
-  const items = (list || []).filter((x) => x.val && x.n > 0);
-  const total = items.reduce((sum, x) => sum + x.n, 0);
-  let offset = 0;
-  const slices = items.map((x, i) => {
-    const share = x.n / total * 100;
-    const slice = { name: x.val, count: x.n, color: palette[i % palette.length], share, offset,
-      pct: x.n / Math.max(1, clipTotal.value) * 100 };
-    offset += share;
-    return slice;
-  });
-  return { total, slices };
-}
-
-function facetPercent(pct: number) {
-  return pct > 0 && pct < 0.01 ? "<0.01" : pct.toFixed(pct < 1 ? 2 : 1);
-}
-
 const realClipProjects = computed(() => {
   const list = clipProjects.value || [];
   const filtered = list.filter((p: any) => !/^E2E_SI_/i.test(String(p.project || "")));
   return filtered.length ? filtered : list;
 });
-
-const clipCards = computed(() =>
-  CLIP_DIMS.map((d) => ({ ...d, ...realDistribution(clipDimMap.value[d.key] || []) })),
-);
 
 // Simulation computed charts
 const simQuotaRate = computed(() => {
@@ -248,8 +211,6 @@ async function loadClipDims() {
     clipProject.value = result.project;
     clipTotal.value = result.total;
     if(request.signal.aborted) return;
-    clipDimMap.value = result.dimensions || {};
-    clipCoverage.value = result.coverage || {};
     clipQuality.value = result.quality || {};
     clipEvidence.value = result.evidence_status || {};
   } catch(e:any) {

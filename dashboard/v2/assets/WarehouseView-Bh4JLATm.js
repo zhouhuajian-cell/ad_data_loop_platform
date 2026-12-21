@@ -1,5 +1,5 @@
-import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, g as createVNode, t as toDisplayString, F as Fragment, i as withDirectives, v as vModelSelect, j as renderList, D as normalizeStyle, h as createTextVNode, k as createStaticVNode, l as vModelText, n as createBlock, f as unref, x as useRoute, r as ref, y as computed, s as useRouter, A as openBlock, B as _sfc_main$2, m as vModelCheckbox } from './index-Ct3AjTMg.js';
-import { _ as _sfc_main$1 } from './ClipFlow-CPKSc2a1.js';
+import { d as defineComponent, u as useUiStore, w as watch, o as onMounted, a as onUnmounted, c as createElementBlock, b as createCommentVNode, e as createBaseVNode, C as normalizeClass, g as createVNode, t as toDisplayString, F as Fragment, i as withDirectives, v as vModelSelect, j as renderList, D as normalizeStyle, h as createTextVNode, k as createStaticVNode, l as vModelText, n as createBlock, f as unref, x as useRoute, r as ref, y as computed, s as useRouter, A as openBlock, B as _sfc_main$2, m as vModelCheckbox } from './index-CRE3kE_i.js';
+import { _ as _sfc_main$1 } from './ClipFlow--fY-gi53.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -168,8 +168,6 @@ const _sfc_main = defineComponent({
         const clipProjects = ref([]);
         const clipProject = ref("");
         const clipTotal = ref(0);
-        const clipDimMap = ref({});
-        const clipCoverage = ref({});
         const clipQuality = ref({});
         const clipEvidence = ref({});
         const clipScope = ref("verified");
@@ -350,8 +348,6 @@ const _sfc_main = defineComponent({
                 clipTotal.value = result.total;
                 if (request.signal.aborted)
                     return;
-                clipDimMap.value = result.dimensions || {};
-                clipCoverage.value = result.coverage || {};
                 clipQuality.value = result.quality || {};
                 clipEvidence.value = result.evidence_status || {};
             }
