@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import {useRoute} from "vue-router";
 import { ref,computed,onMounted,onUnmounted,watch } from "vue";
+const route=useRoute();
+const composing=ref(!route.query.screenJob);
 const props=defineProps<{projects:any[],mode:string}>();
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
 const custom=ref(false),target=ref(""),condition=ref(""),exclude=ref("");
@@ -46,6 +49,7 @@ async function open(id:string,p=1,pos=-1){
  }catch(e:any){if(seq===n)error.value=e.message}
 }
 const groups=ref<any[]>([]),group=ref(localStorage.getItem("screen-group")||"");
+const extraGroups=ref<string[]>([]),taskName=ref(""),submitted=ref("");
 const groupName=ref(""),creating=ref(false);
 const current=computed(()=>groups.value.find(g=>g.id===group.value));
 async function createGroup(){
@@ -57,8 +61,10 @@ async function createGroup(){
  }catch(e:any){error.value=e.message}
  finally{busy.value=false}
 }
+let firstLoad=true;
 async function init(){
- creating.value=false;
+ if(!firstLoad)composing.value=true;
+ creating.value=false;extraGroups.value=[];submitted.value="";
  picture.value="";region.value=null;
  const n=++seq;
  idx.value=-1;job.value=null;notice.value="";error.value="";
@@ -66,13 +72,15 @@ async function init(){
  const list=await api("?group=none");
  if(n!==seq)return;
  groups.value=list.projects;
+ if(!job.value&&route.query.screenJob&&route.query.group&&firstLoad)group.value=String(route.query.group);
  if(!current.value)group.value=groups.value[0]?.id||"";
  if(!group.value){creating.value=true;return}
  localStorage.setItem("screen-group",group.value);
  const r=await api("?group="+encodeURIComponent(group.value)+"&mode="+props.mode);
  if(n!==seq)return;
  jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
- if(jobs.value.length)await open(jobs.value[0].id);
+ const requested=firstLoad?route.query.screenJob:null;firstLoad=false;
+ if(jobs.value.length)await open(jobs.value.find(j=>j.id===requested)?.id||jobs.value[0].id);
  }catch(e:any){error.value=e.message}
 }
 watch(()=>props.mode,init);
@@ -125,11 +133,26 @@ async function action(name:string,data:any={}){
  Object.assign(body,{expand:expand.value,mode:props.mode,limit:limit.value,stride:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
+  const ids=[group.value,...extraGroups.value.filter(x=>x!==group.value)];
+  const completed:string[]=[],failed:string[]=[];
+  submitted.value="";
+  for(const id of ids){
+   const g=groups.value.find(item=>item.id===id);
+   try{
+    const response=await api("",{...body,group:id,task_name:taskName.value.trim()});
+    completed.push(g.name);
+    if(n===seq&&id===group.value){update(response.job);page.value=1;idx.value=-1}
+   }catch(e:any){failed.push(g.name+" · "+e.message)}
+  }
+  extraGroups.value=[];
+  if(completed.length&&!failed.length)composing.value=false;
+  if(completed.length)submitted.value="已提交 "+completed.length+" 个项目 · "+completed.join("、");
+  error.value=failed.join("；");return;
  }
  const r=await api("",body);
  if(n!==seq)return;
  update(r.job);
- if(name==="search"){page.value=1;idx.value=-1}
+
  if(name==="review"&&idx.value>=0&&data.decision)await move(1);
  }catch(e:any){error.value=e.message}
  finally{busy.value=false}
@@ -169,8 +192,17 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <select v-if="groups.length" aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
    <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
   </select>
+  <details v-if="composing&&!creating&&current&&group!=='legacy'&&groups.filter(g=>g.id!=='legacy').length>1">
+   <summary style="cursor:pointer">同时提交其他项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
+   <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
+    <input type="checkbox" v-model="extraGroups" :disabled="busy" :value="g.id"/> {{g.name}}
+   </label></div>
+  </details>
+  <input v-if="composing&&current&&!creating" maxlength="80" v-model="taskName" placeholder="任务名称（留空自动生成）" aria-label="任务名称" />
   <span class="path muted" v-if="current">{{current.directory||current.project}}</span>
-  <button class="btn secondary right" v-if="!creating" @click="creating=true">＋ 新建项目</button>
+  <router-link class="btn secondary right" to="/tasks?module=CLEAN">清洗任务</router-link>
+  <button class="btn" v-if="current&&!creating&&!composing" @click="composing=true">＋ 新建任务</button>
+  <button class="btn secondary" v-if="!creating" @click="creating=true">＋ 新建项目</button>
  </div>
  <template v-if="creating">
  <div class="line">
@@ -185,7 +217,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <button class="btn right" :disabled="busy||!!directoryError||!groupName.trim()||!(source==='directory'?directory.trim():project)" @click="createGroup">创建项目</button>
  </div>
  </template>
- <template v-else-if="current && group!=='legacy'">
+ <template v-else-if="composing && current && group!=='legacy'">
  <div v-if="imageMode" class="drop line" @drop.prevent="pick($event.dataTransfer?.files[0])" @dragover.prevent>
   <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref="input" @change="pick(input?.files?.[0]);if(input)input.value=''"/>
   <div v-if="picture" class="pic">
@@ -220,7 +252,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <label class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
   <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
-  <button class="btn primary right" :disabled="busy||!samplingValid" @click="action('search')">{{imageMode?'开始搜图':'开始筛帧'}}</button>
+  <button class="btn primary right" :disabled="busy||!samplingValid" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
  </div>
  <div class="sampling">
    <span>{{samplingHint}}</span>
@@ -229,19 +261,18 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  </div>
  </template>
 </div>
+<p class="muted" v-if="submitted">{{submitted}}</p>
 <p v-if="error" class="alert-box danger">{{error}}</p>
 <template v-if="job && !creating">
  <div class="line">
-  <select :value="job.id" @change="open(($event.target as HTMLSelectElement).value)" :disabled="busy">
-   <option v-for="j in jobs" :key="j.id" :value="j.id">{{new Date(j.created*1000).toLocaleString()}} · {{j.config.mode==='image'?'以图搜图':j.config.labels.join(' / ')}} · {{statuses[j.state]}}</option>
-  </select>
+  <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · 1/{{job.config.stride}}</strong>
   <span v-if="job.config.source_format">{{job.config.source_format==='image'?'图片':job.config.source_format}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
-  <span v-else-if="job.config.expand">扩展召回 · 冷启动</span>
-  <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
-  <span v-if="job.unreadable" class="muted">不可读 {{job.unreadable}}</span>
-  <button class="btn secondary right" v-if="['queued','running'].includes(job.state)" @click="action('stop')">停止检索</button>
-  <a class="btn right" v-else-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
+  <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
+  <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} {{job.fps?" · "+job.fps+" 张/秒":""}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
+
+
+  <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
   <button v-else-if="!locked" class="btn right" :disabled="!job.confirmed||busy" @click="action('export')">校验已确认原图 · {{job.confirmed}}</button>
  </div>
  <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>

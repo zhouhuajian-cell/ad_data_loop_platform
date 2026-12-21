@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 
 export interface TaskRow {
+  screen?: {mode:string;group:string;target:string;phase?:string;groupName:string;unreadable:number;fps?:number;stride:number;policy:string};
   job: string;
   displayName: string;
   customName?: string;

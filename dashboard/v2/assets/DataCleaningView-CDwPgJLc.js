@@ -1,4 +1,4 @@
-import { d as defineComponent, u as useRouter, a as useRoute, w as watch, c as createElementBlock, b as createBaseVNode, e as unref, n as normalizeClass, f as createCommentVNode, g as createBlock, F as Fragment, h as defineAsyncComponent, i as computed, r as ref, o as openBlock } from './index-DQpN7NBh.js';
+import { d as defineComponent, u as useRouter, a as useRoute, w as watch, c as createElementBlock, b as createBaseVNode, e as unref, n as normalizeClass, f as createCommentVNode, g as createBlock, F as Fragment, h as defineAsyncComponent, i as computed, r as ref, o as openBlock } from './index-B5b50Xjq.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -12,8 +12,8 @@ const _hoisted_6 = { key: 0 };
 const _sfc_main = defineComponent({
     __name: 'DataCleaningView',
     setup(__props) {
-        const ClipFlow = defineAsyncComponent(() => import('./ClipFlow-CU9GEcmJ.js'));
-        const FrameScreen = defineAsyncComponent(() => import('./FrameScreen-DqJPkZaS.js'));
+        const ClipFlow = defineAsyncComponent(() => import('./ClipFlow-B0VA2jiG.js'));
+        const FrameScreen = defineAsyncComponent(() => import('./FrameScreen-BDRK2PqV.js'));
         const router = useRouter(), route = useRoute();
         const special = computed(() => route.query.tab === "objects");
         const mode = computed(() => route.query.mode === "object" ? "object" : "image");
@@ -51,20 +51,20 @@ const _sfc_main = defineComponent({
                                 class: normalizeClass({ active: special.value }),
                                 onClick: _cache[1] || (_cache[1] = ($event) => (!special.value && unref(router).push('/cleaning?tab=objects')))
                             }, "特殊物体清洗", 2)
-                        ])
-                    ]),
-                    (special.value)
-                        ? (openBlock(), createElementBlock("div", _hoisted_5, [
-                            createBaseVNode("button", {
-                                class: normalizeClass({ active: mode.value === 'image' }),
-                                onClick: _cache[2] || (_cache[2] = ($event) => (unref(router).replace('/cleaning?tab=objects')))
-                            }, "以图搜图", 2),
-                            createBaseVNode("button", {
-                                class: normalizeClass({ active: mode.value === 'object' }),
-                                onClick: _cache[3] || (_cache[3] = ($event) => (unref(router).replace('/cleaning?tab=objects&mode=object')))
-                            }, "按物体筛帧", 2)
-                        ]))
-                        : createCommentVNode("v-if", true)
+                        ]),
+                        (special.value)
+                            ? (openBlock(), createElementBlock("div", _hoisted_5, [
+                                createBaseVNode("button", {
+                                    class: normalizeClass({ active: mode.value === 'image' }),
+                                    onClick: _cache[2] || (_cache[2] = ($event) => (unref(router).replace('/cleaning?tab=objects')))
+                                }, "以图搜图", 2),
+                                createBaseVNode("button", {
+                                    class: normalizeClass({ active: mode.value === 'object' }),
+                                    onClick: _cache[3] || (_cache[3] = ($event) => (unref(router).replace('/cleaning?tab=objects&mode=object')))
+                                }, "按物体筛帧", 2)
+                            ]))
+                            : createCommentVNode("v-if", true)
+                    ])
                 ]),
                 (!special.value)
                     ? (openBlock(), createBlock(unref(ClipFlow), {

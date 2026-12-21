@@ -68,22 +68,32 @@ def windows(w,h):
 
 def supplement(m,images,hits):
     import numpy as np
-    for im,row in zip(images,hits):
-        missing=set(m.cfg["labels"])-{h["label"] for h in row}
-        if not missing:continue
-        regions=windows(*im.size)
-        features=m.features([im.crop(box) for box in regions])
-        primary=(features@m.text.T).cpu().numpy()
-        secondary=(features@m.concepts.T).cpu().numpy()
-        for k,label in enumerate(m.names):
-            if label not in missing:continue
-            a,b=evidence(primary,secondary,k)
-            valid=(a>=.015)&(b>=.018)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
-            if not valid.any():continue
-            j=int(np.argmax(np.where(valid,a+b,-np.inf)))
-            row.append(dict(label=label,score=round(float(min(primary[j,k],secondary[j,k])),5),
-                            box=regions[j],region=True,expanded=True,priority=False,
-                            verification_margin=round(float(min(a[j],b[j])),5)))
+    # Encode two sets of seven regions per pass, with a small bounded batch.
+    for start in range(0,len(images),2):
+        crops=[]
+        work=[]
+        for im,row in zip(images[start:start+2],hits[start:start+2]):
+            missing=set(m.cfg["labels"])-{h["label"] for h in row}
+            if not missing:continue
+            regions=windows(*im.size)
+            work.append((len(crops),regions,row,missing))
+            crops.extend(im.crop(box) for box in regions)
+        if not work:continue
+        features=m.features(crops)
+        raw=(features@m.text.T).cpu().numpy()
+        concepts=(features@m.concepts.T).cpu().numpy()
+        for offset,regions,row,missing in work:
+            primary=raw[offset:offset+len(regions)]
+            secondary=concepts[offset:offset+len(regions)]
+            for k,label in enumerate(m.names):
+                if label not in missing:continue
+                a,b=evidence(primary,secondary,k)
+                valid=(a>=.015)&(b>=.018)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
+                if not valid.any():continue
+                j=int(np.argmax(np.where(valid,a+b,-np.inf)))
+                row.append(dict(label=label,score=round(float(min(primary[j,k],secondary[j,k])),5),
+                                box=regions[j],region=True,expanded=True,priority=False,
+                                verification_margin=round(float(min(a[j],b[j])),5)))
 
 
 def condition_bank(m,description):

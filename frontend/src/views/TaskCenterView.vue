@@ -190,15 +190,12 @@ const filtered = computed(() => {
     if (activeTab.value === "pending_review" && !isPendingReview(t)) return false;
     if (activeTab.value === "failed" && !isFailed(t)) return false;
 
-    // While viewing the live GPU queue, always include running/queued tasks
-    // from every module (e.g. CLEAN jobs) even if a module filter is active.
-    if (activeTab.value !== "running" && activeTab.value !== "queued" &&
-        activeModule.value !== "ALL" && t.module !== activeModule.value) return false;
+    if (activeModule.value !== "ALL" && t.module !== activeModule.value) return false;
     if (activeCountry.value !== "ALL" && t.country !== activeCountry.value) return false;
     if (minCreated > 0 && (t.created || 0) < minCreated) return false;
 
     if (!q) return true;
-    const hay = `${t.displayName} ${t.job} ${t.module} ${t.country} ${t.source} ${t.dataset || ""}`.toLowerCase();
+    const hay = `${t.screen?.target||""} ${t.screen?.groupName||""} ${t.displayName} ${t.job} ${t.module} ${t.country} ${t.source} ${t.dataset || ""}`.toLowerCase();
     return hay.includes(q);
   });
 });
@@ -227,6 +224,7 @@ function rowBadgeClass(t: TaskRow): string {
 }
 
 function rowBadgeText(t: TaskRow): string {
+  if(t.screen?.phase)return t.screen.phase;
   if (t.state === "running") return "运行中";
   if (t.state === "paused") return "已暂停";
   if (t.state === "queued") return "排队中";
@@ -326,7 +324,21 @@ function pct(v?: number | null): string {
   return v == null ? "—" : `${(v * 100).toFixed(1)}%`;
 }
 
+async function stopScreen(t:TaskRow){
+ if(!window.confirm("停止此清洗任务？未完成的检索无法续跑。"))return;
+ try{
+  const res=await fetch("/api/frame-screen",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:t.job,action:"stop"})});
+  const result=await res.json();
+  if(!result.ok)throw Error(result.error);
+  ui.toast("已请求停止","success");
+  await store.fetchAll(true);
+ }catch(e:any){ui.toast(e.message,"error")}
+}
 function openTaskDetail(t: TaskRow) {
+  if(t.screen){
+    router.push({path:"/cleaning",query:{tab:"objects",mode:t.screen.mode,group:t.screen.group,screenJob:t.job}});
+    return;
+  }
   if (t.module === "CLIP") {
     const p = (t as any).params || {};
     router.push({ path: "/warehouse", query: { tab: "clips", project: p.project } });
@@ -489,7 +501,7 @@ onUnmounted(() => {
         <button type="button" class="btn secondary" @click="openDelivery()">
           交付记录 · {{store.deliveryJobs.length}}
         </button>
-        <router-link class="btn" to="/workbench">
+        <router-link class="btn" :to="activeModule==='CLEAN'?'/cleaning?tab=objects&mode=object':'/workbench'">
           <SvgIcon name="plus" :size="15" />
           <span>新建任务</span>
         </router-link>
@@ -706,7 +718,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
+                :disabled="!!t.screen || t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -732,7 +744,11 @@ onUnmounted(() => {
               <span class="badge" :class="t.module.toLowerCase()">{{ t.module }}</span>
             </td>
 
-            <td :title="moduleFeatureSummary(t)">
+            <td v-if="t.screen" :title="t.source+' · 每 '+t.screen.stride+' 帧取 1 帧'">
+              <span>{{t.screen.target}} · <span class="mono">1/{{t.screen.stride}}</span></span>
+              <small v-if="t.screen.groupName!==t.screen.target" class="muted" style="display:block">{{t.screen.groupName}}</small>
+            </td>
+            <td v-else :title="moduleFeatureSummary(t)">
               <span class="muted" style="color: var(--text)">{{ moduleFeatureSummary(t) }}</span>
             </td>
 
@@ -748,7 +764,11 @@ onUnmounted(() => {
             <td>
               <div class="progress-cell">
                 <div class="progress-meta-row mono">
-                  <div class="progress-tags">
+                  <div v-if="t.screen" class="progress-tags" :title="t.screen.policy">
+                    已扫 {{t.done.toLocaleString()}}{{t.frames?' / '+t.frames.toLocaleString():''}}
+                    <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
+                  </div>
+                  <div v-else class="progress-tags">
                     <span v-if="t.frames > 0" class="pm-valid">
                       有效 <b>{{ t.state === "done" ? (t.n || t.frames) : t.done }}/{{ t.frames }}</b>
                     </span>
@@ -774,7 +794,7 @@ onUnmounted(() => {
             </td>
 
             <td>
-              <div class="num" style="font-weight: 600">{{ formatOutput(t) }}</div>
+              <div class="num" style="font-weight: 600">{{ t.screen ? t.n.toLocaleString()+' 张候选' : formatOutput(t) }}</div>
               <small v-if="t.outputJob" class="muted">{{t.module==='GND' ? (t.outputSyntheticFrames||0).toLocaleString()+' 标线帧' : (t.outputTargets||0).toLocaleString()+' 合成实例'}}</small>
               <div v-if="t.auto_qc_rate != null" class="muted mono" style="font-size: 11px">
                 QC {{ pct(t.auto_qc_rate) }}
@@ -784,7 +804,11 @@ onUnmounted(() => {
             <td class="mono muted">{{ formatTime(t.created) }}</td>
 
             <td class="col-sticky-right allow-overflow" @click.stop>
-              <div class="row-actions">
+              <div v-if="t.screen" class="row-actions">
+                <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>
+                <button v-if="!t.screen.phase&&['running','queued'].includes(t.state)" class="btn sm secondary" @click="stopScreen(t)">{{t.state==='queued'?'取消排队':'停止'}}</button>
+              </div>
+              <div v-else class="row-actions">
                 <button
                   v-if="t.state === 'running' || t.state === 'queued'"
                   type="button"

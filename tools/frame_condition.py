@@ -192,4 +192,7 @@ class ConditionMatcher:
                             grounded.append(hit)
                     hits[i]=grounded or [dict(h,priority=False,weak_context=True)
                                          for h in hits[i]]
+        if self.cfg.get("expand") and self.cfg.get("condition"):
+            from frame_supplement import filter_rows
+            filter_rows(images,hits,self.description,self.vlm)
         return hits

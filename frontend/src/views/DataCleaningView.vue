@@ -31,10 +31,10 @@ function sendSelection(project: string, ids: string[]) {
           <button :class="{active:!special}" @click="special && router.push('/cleaning')">场景清洗</button>
           <button :class="{active:special}" @click="!special && router.push('/cleaning?tab=objects')">特殊物体清洗</button>
         </div>
-      </div>
       <div v-if="special" class="tabs">
         <button :class="{active:mode==='image'}" @click="router.replace('/cleaning?tab=objects')">以图搜图</button>
         <button :class="{active:mode==='object'}" @click="router.replace('/cleaning?tab=objects&mode=object')">按物体筛帧</button>
+      </div>
       </div>
     </div>
     <ClipFlow v-if="!special" :key="route.fullPath" @pool="sendSelection"/>

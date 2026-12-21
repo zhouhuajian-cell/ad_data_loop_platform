@@ -1778,6 +1778,12 @@ class H(BaseHTTPRequestHandler):
                 except Exception:
                     unified_tasks=[]
                 try:
+                    import frame_screen
+                    unified_tasks.extend(frame_screen.task_rows())
+                except Exception:
+                    import traceback
+                    traceback.print_exc()
+                try:
                     import simulation_inventory
                     outputs=simulation_inventory.task_outputs(TSR_OUT_DIR)
                 except Exception:

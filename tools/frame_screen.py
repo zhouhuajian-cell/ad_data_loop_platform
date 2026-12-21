@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.5"
+POLICY="frame-screen-1.6"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -329,11 +329,48 @@ class Matcher:
         return hits
 
 
+def _read_candidate(path):
+    try:
+        raw,image,ext=read_image(path)
+    except (ValueError,OSError,RuntimeError):
+        return None
+    return image,dict(path=path,sha256=sha(raw),ext=ext,width=image.width,height=image.height)
+
+
+def prefetched(iterator, stop, workers=4):
+    """Pipeline disk reads and inference. Bound decoded frames and preserve sampling order."""
+    import itertools
+    import source_frames
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
+    with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=1) as video:
+        pending=deque()
+        while not stop.exists():
+            # Video references share a sequential decoder. Avoid parallel seeks.
+            for path in itertools.islice(iterator,12-len(pending)):
+                executor=video if source_frames.is_reference(path) else pool
+                pending.append(executor.submit(_read_candidate,path))
+            if not pending:
+                return
+            batch=[pending.popleft().result() for _ in range(min(6,len(pending)))]
+            if stop.exists():
+                return
+            yield batch
+
+
 def screen(folder,cfg,status):
     import itertools
     from mining_bridge import _dhash64
+    # Workers are fresh subprocesses. The dashboard may still hold an older
+    # module when a deployment happens while another search is running.
+    cfg["policy"]=POLICY
+    cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
     matcher=Matcher(cfg,folder)
     examples=reviewed_features(matcher,cfg)
+    if cfg.get("project"):
+        from mining_bridge import list_projects
+        count=next((p["asset_count"] for p in list_projects()["projects"] if p["name"]==cfg["project"]),0)
+        status["planned"]=(count+cfg["stride"]-1)//cfg["stride"]
     status["config"]=cfg
     dump(folder/"config.json",cfg)
     rows=[]
@@ -341,19 +378,12 @@ def screen(folder,cfg,status):
     seen=set()
     iterator=itertools.islice(inputs(cfg),0,None,cfg["stride"])
     if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
-    while not (folder/"stop").exists():
-        batch=list(itertools.islice(iterator,6))
-        if not batch:break
-        images=[];metadata=[]
-        for path in batch:
-            status["scanned"]+=1
-            try:
-                raw,im,ext=read_image(path)
-            except (ValueError,OSError,RuntimeError):
-                status["unreadable"]+=1
-                continue
-            images.append(im)
-            metadata.append(dict(path=path,sha256=sha(raw),ext=ext,width=im.width,height=im.height))
+    started=time.monotonic()
+    for batch in prefetched(iterator, folder/"stop"):
+        status["scanned"]+=len(batch)
+        status["unreadable"]+=batch.count(None)
+        images=[item[0] for item in batch if item is not None]
+        metadata=[item[1] for item in batch if item is not None]
         if images:
             matches=matcher.match(images)
             apply_feedback(matcher,examples,images,matches)
@@ -367,6 +397,7 @@ def screen(folder,cfg,status):
                 recent=(recent+[(labels,signature)])[-20:]
                 seen.add(meta["sha256"])
                 rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits)))
+        status["fps"]=round(status["scanned"]/max(.001,time.monotonic()-started),2)
         status["matched"]=len(rows)
         dump(folder/"status.json",status)
     if (folder/"stop").exists():raise InterruptedError()
@@ -488,6 +519,9 @@ def create(body):
              labels=body.get("labels") or [],limit=int(body.get("limit",500)),
              stride=int(body.get("stride",1)),confidence=float(body.get("confidence",.35)),
              similarity=float(body.get("similarity",.78)),encoder=MODEL)
+    name=str(body.get("task_name") or "").strip()
+    if len(name)>80 or (name and not name.isprintable()):raise ValueError("任务名称不合法")
+    cfg["task_name"]=name
     cfg["expand"]=body.get("expand") is True
     if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
             .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
@@ -599,6 +633,56 @@ def command(body):
         return detail(d,body.get("page",1))
 
 
+_sizes = {}
+
+
+def _project_size(project, job_id):
+    # Old jobs have no planned count. Never delay the dashboard for a warehouse query.
+    import threading
+    if job_id not in _sizes:
+        _sizes[job_id]=0
+        def resolve():
+            from mining_bridge import list_projects
+            _sizes[job_id]=next((p["asset_count"] for p in list_projects()["projects"] if p["name"]==project),0)
+        threading.Thread(target=resolve,daemon=True).start()
+    return _sizes[job_id]
+
+
+def task_rows():
+    """Read compact task state only. Never open candidate manifests or source images."""
+    rows=[]
+    for path in ROOT.glob("*/status.json"):
+        try:
+            s=status(path.parent)
+            c=s["config"]
+            state=s["state"]
+            title="以图搜图" if c["mode"]=="image" else "、".join(c["labels"]).strip()
+            group=c.get("group_name") or c.get("project") or Path(c["directory"]).name
+            target=c.get("reference_label") or title
+            name=c.get("task_name") or (f"{group} · {title}" if group!=title else group)
+            phase={"review":"待复核","empty":"无匹配","packing":"交付校验中","ready":"待下载","delivered":"已交付"}.get(state)
+            mapped=("running" if state=="packing" else "done" if phase else state)
+            scanned=s["scanned"]
+            frames=s.get("planned",0)
+            if not frames and c.get("project") and state in ("queued","running"):
+                frames=(_project_size(c["project"],s["id"])+c["stride"]-1)//c["stride"]
+            if not frames and c.get("source_format")=="image":
+                frames=(c["source_files"]+c["stride"]-1)//c["stride"]
+            if c.get("limit"):
+                frames=min(frames or c["limit"],c["limit"])
+            if phase:frames=scanned
+            rows.append(dict(job=s["id"],module="CLEAN",displayName=name,created=s["created"],
+                source=c.get("directory") or c["project"],country="",state=mapped,
+                done=scanned,frames=frames,n=s["matched"],error=s.get("error",""),
+                training_eligible=False if state=="review" else None,
+                screen=dict(mode=c["mode"],group=c.get("group") or "legacy",target=target,
+                    groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
+                    stride=c["stride"],limit=c["limit"],policy=c["policy"])))
+        except (OSError,KeyError,TypeError,ValueError):
+            continue
+    return rows
+
+
 def endpoint(handler,query,post=False):
     try:
         if post:
@@ -612,7 +696,14 @@ def endpoint(handler,query,post=False):
             jobs=[]
             legacy=False
             for path in sorted(ROOT.glob("*/status.json"),key=lambda p:p.stat().st_mtime,reverse=True):
-                cfg=load(path)["config"]
+                saved=load(path)
+                if "active" in query:
+                    if saved.get("state") in ("queued","running","packing"):
+                        active=status(path.parent)
+                        if active["state"] in ("queued","running","packing"):
+                            jobs.append(active)
+                    continue
+                cfg=saved["config"]
                 gid=cfg.get("group") or "legacy"
                 legacy |= gid=="legacy"
                 if group and gid!=group:continue
