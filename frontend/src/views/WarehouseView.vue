@@ -19,9 +19,24 @@ const miningProjectCount = ref(0);
 const cleanPoolsCount = ref(0);
 const cleanPoolsFrames = ref(0);
 
+const CLIP_DIMS = [
+  { key: "time", label: "时段" },
+  { key: "weather", label: "天气" },
+  { key: "scene", label: "道路场景" },
+  { key: "traffic_sign", label: "交通标志" },
+  { key: "objects", label: "交通参与者" },
+  { key: "static_obstacles", label: "静态障碍物" },
+  { key: "road_shape", label: "道路形态" },
+  { key: "road_surface", label: "路面状况" },
+  { key: "junction", label: "路口形态" },
+  { key: "events", label: "交通事件" },
+] as const;
+
 const clipProjects = ref<any[]>([]);
 const clipProject = ref("");
 const clipTotal = ref(0);
+const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
+const clipCoverage = ref<Record<string, number>>({});
 const clipQuality = ref<Record<string,Record<string,number>>>({});
 const qualityNames={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"冲突",unknown:"未知"};
 const clipEvidence = ref<any>({});
@@ -71,11 +86,23 @@ function makeConicDonut(items: { name: string; count: number }[]) {
   };
 }
 
+// Per-label counts from the API are count(DISTINCT clip id); percentage is
+// relative to total Clips in the project (multi-label Clips count once per label).
+function cleanFacets(list: { val: string; n: number }[], limit = 8) {
+  const arr = (list || []).filter((x) => x.val).slice(0, limit);
+  const max = Math.max(1, clipTotal.value);
+  return arr.map((x) => ({ name: x.val, count: x.n, pct: (x.n / max) * 100 }));
+}
+
 const realClipProjects = computed(() => {
   const list = clipProjects.value || [];
   const filtered = list.filter((p: any) => !/^E2E_SI_/i.test(String(p.project || "")));
   return filtered.length ? filtered : list;
 });
+
+const clipCards = computed(() =>
+  CLIP_DIMS.map((d) => ({ ...d, bars: cleanFacets(clipDimMap.value[d.key] || []) })),
+);
 
 // Simulation computed charts
 const simQuotaRate = computed(() => {
@@ -211,6 +238,8 @@ async function loadClipDims() {
     clipProject.value = result.project;
     clipTotal.value = result.total;
     if(request.signal.aborted) return;
+    clipDimMap.value = result.dimensions || {};
+    clipCoverage.value = result.coverage || {};
     clipQuality.value = result.quality || {};
     clipEvidence.value = result.evidence_status || {};
   } catch(e:any) {
@@ -369,6 +398,24 @@ onUnmounted(()=>{window.clearInterval(deliveryTimer);window.clearTimeout(dataset
         </span>
       </div>
 
+      <div class="wh-charts-grid">
+        <section v-for="card in clipCards" :key="card.key" class="panel wh-card">
+          <div class="wh-sec-head">
+            <strong>{{ card.label }}</strong>
+            <span class="muted mono">有标签 {{ (clipCoverage[card.key]||0).toLocaleString() + "/" + clipTotal.toLocaleString() }}</span>
+          </div>
+          <div v-if="clipQuality[card.key]" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px">
+            <button v-for="(label,key) in qualityNames" :key="key" class="btn secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
+          </div>
+          <div v-if="card.bars.length" style="display:grid;gap:8px;padding:12px">
+            <button v-for="x in card.bars" :key="x.name" class="btn secondary" style="display:grid;grid-template-columns: 1fr 80px 54px;gap:8px;text-align:left" @click="openFacet(card.key,x.name)">
+              <span>{{ x.name }}</span><span>{{ x.count.toLocaleString() }} Clip</span><span>{{x.pct<.01?'<0.01':x.pct.toFixed(x.pct<1?2:1)}}%</span>
+              <span style="grid-column:1/-1;background:#263649;height:4px"><span :style="{display:'block',height:'4px',background:'#5696ff',width:Math.min(100,x.pct)+'%'}"></span></span>
+            </button>
+          </div>
+          <div v-else class="muted" style="padding:28px;text-align:center;font-size:12px">暂无标签</div>
+        </section>
+      </div>
     </template>
 
     <!-- ==================== TAB 2: 仿真数据分布（TSR 具体标牌种类 + 配额 + 国家） ==================== -->
