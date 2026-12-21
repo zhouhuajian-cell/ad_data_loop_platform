@@ -17621,11 +17621,11 @@ const _sfc_main = defineComponent({
                                     (t.screen)
                                         ? (openBlock(), createElementBlock("td", {
                                             key: 0,
-                                            title: t.source + ' · 每 ' + t.screen.stride + ' 帧取 1 帧'
+                                            title: t.source + (t.screen.per_second ? ' · 每秒 1 帧，无时间信息按 10 抽 1' : ' · 每 ' + t.screen.stride + ' 帧取 1 帧')
                                         }, [
                                             createBaseVNode("span", null, [
                                                 createTextVNode(toDisplayString(t.screen.target) + " · ", 1),
-                                                createBaseVNode("span", _hoisted_38, "1/" + toDisplayString(t.screen.stride), 1)
+                                                createBaseVNode("span", _hoisted_38, toDisplayString(t.screen.per_second ? "1 帧/秒" : "1/" + t.screen.stride), 1)
                                             ]),
                                             (t.screen.groupName !== t.screen.target)
                                                 ? (openBlock(), createElementBlock("small", _hoisted_39, toDisplayString(t.screen.groupName), 1))
@@ -18205,9 +18205,9 @@ const router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-aWPQZlG1.js'),
+            component: () => import('./DataCleaningView-DlT2xD00.js'),
         },
-        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-CORf-Xvl.js') },
+        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-qBeyvwW8.js') },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
@@ -18218,32 +18218,32 @@ const router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-CdcgiCVm.js'),
+            component: () => import('./WarehouseView-B96jvKaP.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-BCGDs-9j.js'),
+            component: () => import('./AssetLibraryView-LEergQSa.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-D9yGPLRX.js'),
+            component: () => import('./AssetStudioView-DIPEJgAs.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-DgAiZYQU.js'),
+            component: () => import('./SystemSettingsView-CvqY2xnQ.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BdWjbJgq.js'),
+            component: () => import('./ResultView-mY0NRwrk.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-BQbAZTcF.js'),
+            component: () => import('./QualityReportView-v-UgZRTO.js'),
         },
     ],
 });

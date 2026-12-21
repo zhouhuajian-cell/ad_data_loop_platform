@@ -749,8 +749,8 @@ onUnmounted(() => {
               <span class="badge" :class="t.module.toLowerCase()">{{ t.module }}</span>
             </td>
 
-            <td v-if="t.screen" :title="t.source+' · 每 '+t.screen.stride+' 帧取 1 帧'">
-              <span>{{t.screen.target}} · <span class="mono">1/{{t.screen.stride}}</span></span>
+            <td v-if="t.screen" :title="t.source+(t.screen.per_second?' · 每秒 1 帧，无时间信息按 10 抽 1':' · 每 '+t.screen.stride+' 帧取 1 帧')">
+              <span>{{t.screen.target}} · <span class="mono">{{t.screen.per_second?"1 帧/秒":"1/"+t.screen.stride}}</span></span>
               <small v-if="t.screen.groupName!==t.screen.target" class="muted" style="display:block">{{t.screen.groupName}}</small>
             </td>
             <td v-else :title="moduleFeatureSummary(t)">

@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.6"
+POLICY="frame-screen-1.7"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -36,7 +36,37 @@ def source_dir(value):
     return path
 
 
+def sample_project(rows):
+    """Use original video time, even when the image index is already subsampled."""
+    last={}
+    fallback=0
+    for path,metadata in rows:
+        try:
+            src=json.loads(metadata or "{}")["video_source"]
+            video=src.get("video_path") or src.get("video_filename")
+            if not video:raise ValueError()
+            stamp=src.get("timestamp")
+            second=int(float(stamp)) if stamp is not None else int(src["frame_index"])//10
+            if second<0:raise ValueError()
+        except (AttributeError,KeyError,ValueError,TypeError,OverflowError):
+            if fallback%10==0:yield path
+            fallback+=1
+            continue
+        if second<=last.get(video,-1):continue
+        last[video]=second
+        yield path
+
+
 def inputs(cfg):
+    if cfg.get("project") and cfg.get("per_second"):
+        yield from sample_project(project_paths(cfg))
+    elif cfg.get("project"):
+        for path,_ in project_paths(cfg):yield path
+    else:
+        yield from directory_frames(source_dir(cfg["directory"]),cfg)
+
+
+def project_paths(cfg):
     if cfg.get("project"):
         from mining_bridge import _ro_conn, MINING_DB
         with contextlib.closing(_ro_conn(MINING_DB)) as db:
@@ -44,13 +74,11 @@ def inputs(cfg):
             if not p:raise ValueError("未知项目")
             cursor=0
             while True:
-                rows=db.execute("SELECT rowid,image_path FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
+                rows=db.execute("SELECT rowid,image_path,asset_metadata FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
                 if not rows:break
                 cursor=rows[-1][0]
-                for _,path in rows:
-                    if path:yield path
-        return
-    yield from directory_frames(source_dir(cfg["directory"]), cfg)
+                for _,path,metadata in rows:
+                    if path:yield path,metadata
 
 
 _FORMATS = {".jpg":0, ".jpeg":0, ".png":0, ".webp":0, ".vin":1, ".avi":2}
@@ -88,7 +116,7 @@ def directory_frames(root, cfg):
     cfg["source_files"] = len(files)
     cfg["selected_2m"] = not unmarked
     if kind == 0:
-        yield from files
+        yield from (files[::10] if cfg.get("per_second") else files)
         return
     import cv2
     import source_frames
@@ -98,6 +126,8 @@ def directory_frames(root, cfg):
         cap = reader.capture(path)
         try:
             count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if cap.isOpened() else 0
+            fps=cap.get(cv2.CAP_PROP_FPS) if cfg.get("per_second") else 1
+            if not 1<=fps<=240:fps=10
             if count < 1:
                 raise ValueError(f"视频无法打开或帧数为零，未切换其他来源 {path}")
             if reader.version(path) != stamp:
@@ -105,7 +135,10 @@ def directory_frames(root, cfg):
         finally:
             cap.release()
         key = reader.source_id(path)
-        for index in range(count):
+        import math
+        for sec in range(math.ceil(count/fps)):
+            index=math.ceil(sec*fps)
+            if index>=count:break
             yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
 
 
@@ -379,7 +412,7 @@ def screen(folder,cfg,status):
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
     matcher=Matcher(cfg,folder)
     examples=reviewed_features(matcher,cfg)
-    if cfg.get("project"):
+    if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
         count=next((p["asset_count"] for p in list_projects()["projects"] if p["name"]==cfg["project"]),0)
         status["planned"]=(count+cfg["stride"]-1)//cfg["stride"]
@@ -388,7 +421,7 @@ def screen(folder,cfg,status):
     rows=[]
     recent=[]
     seen=set()
-    iterator=itertools.islice(inputs(cfg),0,None,cfg["stride"])
+    iterator=itertools.islice(inputs(cfg),0,None,1 if cfg.get("per_second") else cfg["stride"])
     if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
     started=time.monotonic()
     for batch in prefetched(iterator, folder/"stop"):
@@ -533,6 +566,8 @@ def create(body):
              similarity=float(body.get("similarity",.78)),encoder=MODEL)
     name=str(body.get("task_name") or "").strip()
     if len(name)>80 or (name and not name.isprintable()):raise ValueError("任务名称不合法")
+    cfg["per_second"]=body.get("per_second","stride" not in body) is True
+    if cfg["per_second"]:cfg["stride"]=10
     cfg["task_name"]=name
     cfg["expand"]=body.get("expand") is True
     if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
@@ -599,12 +634,22 @@ def status(d):
     return s
 
 
-def detail(d,page):
+def detail(d,page,label=""):
     s=status(d)
     if (d/"approved.json").exists():
         items=load(d/"rows.json")
         approved=set(load(d/"approved.json"))
         excluded=set(load(d/"excluded.json")) if (d/"excluded.json").exists() else set()
+        counts=dict.fromkeys(s["config"].get("labels") or [],0)
+        filtered=[]
+        for row in items:
+            labels={hit["label"] for hit in row["hits"]}
+            for name in labels:
+                counts[name]=counts.get(name,0)+1
+            if not label or label in labels:filtered.append(row)
+        if label and label not in counts:raise ValueError("无效的目标类别")
+        items=filtered
+        s.update(label_counts=counts,filtered=len(items),filter_label=label)
         start_at=(max(1,int(page))-1)*15
         s.update(confirmed=len(approved),excluded=len(excluded),rows=[
             dict(r,decision=("yes" if r["sha256"] in approved else "no" if r["sha256"] in excluded else ""))
@@ -632,6 +677,15 @@ def command(body):
             s.update(state="packing")
             start(d,s,"export")
             return s
+        page=body.get("page",1)
+        label=body.get("filter_label","")
+        if action=="approve_page":
+            current=detail(d,page,label)
+            keys=[r["sha256"] for r in current["rows"] if not r["decision"]]
+            if not keys or body.get("pending")!=keys:
+                raise ValueError("本页复核状态已变化，请刷新后重试")
+            dump(d/"approved.json",sorted(approved.union(keys)))
+            return detail(d,page,label)
         if action!="review":raise ValueError("无效操作")
         key=body["sha256"]
         if key not in {r["sha256"] for r in load(d/"rows.json")}:raise ValueError("无效候选")
@@ -642,7 +696,7 @@ def command(body):
         elif body["decision"]!="":raise ValueError("无效复核状态")
         dump(d/"approved.json",sorted(approved))
         dump(d/"excluded.json",sorted(excluded))
-        return detail(d,body.get("page",1))
+        return detail(d,page,label)
 
 
 _sizes = {}
@@ -676,7 +730,7 @@ def task_rows():
             mapped=("running" if state=="packing" else "done" if phase else state)
             scanned=s["scanned"]
             frames=s.get("planned",0)
-            if not frames and c.get("project") and state in ("queued","running"):
+            if not frames and c.get("project") and not c.get("per_second") and state in ("queued","running"):
                 frames=(_project_size(c["project"],s["id"])+c["stride"]-1)//c["stride"]
             if not frames and c.get("source_format")=="image":
                 frames=(c["source_files"]+c["stride"]-1)//c["stride"]
@@ -689,7 +743,7 @@ def task_rows():
                 training_eligible=False if state=="review" else None,
                 screen=dict(mode=c["mode"],group=c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
-                    stride=c["stride"],limit=c["limit"],policy=c["policy"])))
+                    per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):
             continue
     return rows
@@ -761,7 +815,7 @@ def endpoint(handler,query,post=False):
                     import traceback
                     traceback.print_exc()
                 return
-        return handler._send(200,dict(ok=True,job=detail(d,query.get("page",[1])[0])))
+        return handler._send(200,dict(ok=True,job=detail(d,query.get("page",[1])[0],query.get("filter_label",[""])[0])))
     except (BrokenPipeError,ConnectionResetError):return
     except Exception as exc:return handler._send(400,dict(ok=False,error=str(exc)[:200]))
 

@@ -8,12 +8,13 @@ const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<strin
 const custom=ref(false),target=ref(""),condition=ref(""),exclude=ref("");
 const options=["减速带","锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
 const expand=ref(false);
-const limit=ref(500),stride=ref(1),similarity=ref(.72),confidence=ref(.35);
+const perSecond=ref(true),limit=ref(500),stride=ref(10),similarity=ref(.72),confidence=ref(.35);
 const directoryError=computed(()=>source.value==="directory" && /[\r\n]/.test(directory.value.trim())?"一次只能输入一个目录，长路径会自动换行":"");
-const samplingValid=computed(()=>Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000&&
+const samplingValid=computed(()=>(perSecond.value||(Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000))&&
  Number.isInteger(limit.value)&&limit.value>=0&&limit.value<=10000000);
 const samplingHint=computed(()=>{
  if(!samplingValid.value)return "间隔请输入 1 至 1000 的整数，送检上限请输入 0 至 1000 万的整数";
+ if(perSecond.value)return "按原视频时间每秒取 1 帧，10 fps 即 10 抽 1。已抽帧索引按原时间取样，无时间信息的图片按 10 抽 1";
  const n=limit.value,k=stride.value;
  const positions=Array.from({length:Math.min(n||3,3)},(_,i)=>1+i*k);
  const example="取第 "+positions.join("、")+(n===0||n>3?"…":"")+" 张";
@@ -25,7 +26,13 @@ let origin:number[]|null=null;
 const imageMode=computed(()=>props.mode==="image");
 const job=ref<any>(),jobs=ref<any[]>([]),page=ref(1),idx=ref(-1),busy=ref(false),error=ref(""),notice=ref("");
 const selected=computed(()=>job.value?.rows?.[idx.value]);
-const pages=computed(()=>Math.max(1,Math.ceil((job.value?.matched||0)/15)));
+const count=computed(()=>job.value?.filtered??job.value?.matched??0);
+const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
+const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
+function hitNames(row:any){return [...new Set(row.hits.map((h:any)=>h.label))].join("、")}
+function batchExport(){
+ if(window.confirm("导出此任务所有类别、所有页面已确认的 "+job.value.confirmed+" 张原图和清单？校验通过后将锁定复核结果。"))void action("export")
+}
 const locked=computed(()=>!job.value?.rows || !["review","failed"].includes(job.value.state));
 const statuses:Record<string,string>={queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",ready:"已校验，待下载",packing:"核验原图中",delivered:"已交付",failed:"失败",stopped:"已停止"};
 const base="/api/frame-screen";
@@ -40,10 +47,10 @@ function update(j:any){
  job.value=j;
  jobs.value=[j,...jobs.value.filter(t=>t.id!==j.id)];
 }
-async function open(id:string,p=1,pos=-1){
+async function open(id:string,p=1,pos=-1,label=job.value?.id===id?job.value.filter_label||"":"" ){
  const n=++seq;
  try{
- const result=await api("?id="+id+"&page="+p);
+ const result=await api("?id="+id+"&page="+p+"&filter_label="+encodeURIComponent(label));
  if(n!==seq)return;
  update(result.job);page.value=p;idx.value=pos;error.value="";
  }catch(e:any){if(seq===n)error.value=e.message}
@@ -126,12 +133,12 @@ async function action(name:string,data:any={}){
  busy.value=true;error.value="";notice.value="";
  const n=++seq;
  try{
- const body:any={id:job.value?.id,action:name,page:page.value,...data};
+ const body:any={id:job.value?.id,action:name,page:page.value,filter_label:job.value?.filter_label||"",...data};
  if(name==="search"){
  if(!current.value||group.value==="legacy")throw Error("请选择清洗项目");
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
- Object.assign(body,{expand:expand.value,mode:props.mode,limit:limit.value,stride:stride.value,similarity:similarity.value,confidence:confidence.value,
+ Object.assign(body,{expand:expand.value,mode:props.mode,limit:limit.value,per_second:perSecond.value,stride:perSecond.value?10:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
   const ids=[group.value,...extraGroups.value.filter(x=>x!==group.value)];
@@ -248,7 +255,8 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  </div>
  </template>
  <div class="line">
-  <label>抽帧间隔　每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
+  <label>抽帧策略 <select v-model="perSecond"><option :value="true">每秒 1 帧</option><option :value="false">自定义间隔</option></select></label>
+  <label v-if="!perSecond">每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
   <label>送检上限 <input type="number" min="0" max="10000000" v-model.number="limit"/> 张（0 不限）</label>
   <label class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
   <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
@@ -258,7 +266,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <div class="sampling">
    <span>{{samplingHint}}</span>
   <small v-if="expand" class="muted">{{imageMode?'增加类别核验，证据充分时补查至相似度 '+Math.min(similarity,Math.max(.6,similarity-.1)).toFixed(2):'结合画面语义复核，补查未检出的区域'}}。同项目同条件确认和排除各满 4 张且校验通过后，下次检索用反馈调整排序，耗时会增加。</small>
-   <small class="muted">{{current.directory?'一个主目录对应一个场景。按图片 → VIN → AVI 只选一种，有 2M 标记时只取该格式的 2M 文件。按目录、文件名和帧序连续抽帧':'按项目索引顺序连续计数'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
+   <small class="muted">{{current.directory?'一个主目录对应一个场景。按图片 → VIN → AVI 只选一种，有 2M 标记时只取该格式的 2M 文件。按目录、文件名和帧序连续抽帧':'按项目索引读取'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
  </div>
  </template>
 </div>
@@ -266,15 +274,16 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 <p v-if="error" class="alert-box danger">{{error}}</p>
 <template v-if="job && !creating">
  <div class="line">
-  <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · 1/{{job.config.stride}}</strong>
+  <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":"1/"+job.config.stride}}</strong>
   <span v-if="job.config.source_format">{{job.config.source_format==='image'?'图片':job.config.source_format}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
   <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} {{job.fps?" · "+job.fps+" 张/秒":""}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
 
 
+  <button v-if="!locked" class="btn secondary right" :disabled="busy||!pending.length" @click="action('approve_page',{pending})">一键确认本页 · {{pending.length}}</button>
   <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
-  <button v-else-if="!locked" class="btn right" :disabled="!job.confirmed||busy" @click="action('export')">校验已确认原图 · {{job.confirmed}}</button>
+  <button v-else-if="!locked" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
  </div>
  <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
  <span v-if="job.rows">{{job.config.target?'优先复核 '+job.priority+' 张 · 补充复核 '+(job.matched-job.priority)+' 张':(imageMode?(job.config.expand?'分组内按相似度':'相似度'):job.config.expand?'检测结果优先，补充区域按匹配分':'检测置信度')+'从高到低'}} · 仅交付人工确认的原图</span></div>
@@ -283,12 +292,17 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <p v-if="job.state==='running'" class="muted">扫描完成后按匹配分组排序，显示候选图片供人工复核。中途停止不会保存候选清单。</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
  <p v-if="job.state==='empty'" class="muted">没有符合条件的图片</p>
+ <div class="line" v-if="job.rows&&!imageMode&&Object.keys(job.label_counts||{}).length>1">
+  <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 {{job.matched}}</button>
+  <button v-for="(num,label) in job.label_counts" :key="label" class="btn sm" :class="{secondary:job.filter_label!==label}" :disabled="busy||!num" @click="open(job.id,1,-1,String(label))">{{label}} {{num}}</button>
+  <small class="muted">按图片计数，同一张可命中多类</small>
+ </div>
  <div class="grid" v-if="job.rows">
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
    <button class="photo" @click="idx=i">
     <span class="pic"><img :src="url(r,true)" loading="lazy"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
    </button>
-   <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':r.hits[0].label}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':hitNames(r)}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
@@ -297,7 +311,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  </div>
  <div v-if="pages>1&&job.rows" class="line pager"><button class="btn secondary" :disabled="page===1||busy" @click="open(job.id,page-1)">上一页</button>{{page}} / {{pages}}<button class="btn secondary" :disabled="page>=pages||busy" @click="open(job.id,page+1)">下一页</button></div>
  <div class="viewer" v-if="selected" @click.self="idx=-1">
-  <div class="line"><b>{{(page-1)*15+idx+1}} / {{job.matched}}</b><span v-for="(h,i) in selected.hits" :key="i">{{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
+  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">{{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="selected.hits.some((h:any)=>h.region)" class="muted">虚线表示检索区域，不能作为目标标注</div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
