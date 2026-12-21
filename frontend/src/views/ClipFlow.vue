@@ -44,8 +44,8 @@ function boxColor(lbl:string){
 }
 const SOURCE_BADGES: Record<string,{label:string;title:string;style:string}> = {
   GT: { label:"GT", title:"GT：有标注数据（XML 等）", style:"background:#166534;color:#dcfce7" },
-  Lidar: { label:"全量数据", title:"全量数据：无标注源数据（图片/视频或雷达）", style:"background:#0e7490;color:#e0f2fe" },
-  Image: { label:"全量数据", title:"全量数据：无标注源数据（图片/视频或雷达）", style:"background:#0e7490;color:#e0f2fe" },
+  Lidar: { label:"Lidar", title:"Lidar：有雷达点云，无标注数据", style:"background:#0e7490;color:#e0f2fe" },
+  Image: { label:"Image", title:"Image：纯图片数据", style:"background:#475569;color:#e2e8f0" },
 };
 function sourceBadge(kind?:string){
   return SOURCE_BADGES[kind||""] || SOURCE_BADGES.Image;
