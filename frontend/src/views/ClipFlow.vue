@@ -81,7 +81,7 @@ async function load(n=1) {
   finally{if(!current.signal.aborted) loading.value=false;}
 }
 const intakeOpen=ref(route.query.intake==="1"), intakePath=ref(""), intakeProject=ref(""), intakeStep=ref(10), intakeJobs=ref<any[]>([]);
-const intakeEvent=ref(false), intakeSampleEvery=ref(10), intakeWindowSeconds=ref(15), intakeStrideSeconds=ref(7.5);
+const intakeEvent=ref(true), intakeSampleEvery=ref(10), intakeWindowSeconds=ref(15), intakeStrideSeconds=ref(7.5);
 const registerOpen=ref(false), nativePath=ref(""), nativeModule=ref("gnd"), nativeProject=ref("原始多传感器片段"), nativeStep=ref(1);
 const lidarOpen=ref(false), lidarPath=ref(""), lidarProject=ref("Lidar原始数据"), lidarStep=ref(1);
 function toggleEntry(kind:string){
