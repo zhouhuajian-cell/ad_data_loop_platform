@@ -502,6 +502,8 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview",camera=False):
    audit=verify(Path(stage),Path(job_dir),report)
    save_json(os.path.join(stage,'pixel_audit.json'),audit)
    report['quality']['pixel_readback']=audit['policy']
+   if module=='obj':
+    report['material_revisions']=read_json(os.path.join(job_dir,'trajectory_manifest.json')).get('material_revisions',[])
    report['training_scope']=SCOPES[module]
    report['quality'].update(training_scope=SCOPES[module],sensor_fusion_eligible=False)
   save_json(os.path.join(stage,'quality_report.json'),report['quality'])

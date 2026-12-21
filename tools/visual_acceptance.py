@@ -25,7 +25,7 @@ def crops(root,d):
             group=ET.parse(root/(stem+".xml")).findall("LabelInfo/TrafficSign/Object")
             for node in group[-row["objects"]:]:
                 rect=tuple(int(float(node.get(k))) for k in ("edgePts00X","edgePts00Y","edgePts01X","edgePts01Y"))
-                yield stem,str(int(float(node.get("fValue")))),rgb.crop(rect)
+                yield stem,str(int(float(node.get("fValue")))),rgb.crop(rect),None
         else:
             camera=next(root.glob("*/cam*_sim"))
             frame=cv2.imread(str(camera/(stem+".jpg")))
@@ -51,7 +51,11 @@ def crops(root,d):
             r,b=np.minimum(frame.shape[1::-1],np.ceil(uv.max(0)).astype(int))
             if r<=x or b<=y or not np.any(cv2.absdiff(frame[y:b,x:r],raw[y:b,x:r])>35):
                 raise ValueError("no subject in projected region")
-            yield stem,obj.get("kind"),Image.fromarray(frame[y:b,x:r,::-1])
+            camera_center=-cv2.Rodrigues(params("rotation_vector",3))[0].T@params("translation_vector",3)
+            to_camera=camera_center-center
+            dot=float(np.dot(rot.as_matrix()[:,0],to_camera)/max(.01,np.linalg.norm(to_camera)))
+            orientation=("front" if dot>.8 else "rear" if dot<-.8 else None)
+            yield stem,obj.get("kind"),Image.fromarray(frame[y:b,x:r,::-1]),orientation
 
 
 def review(manifests,out):
@@ -74,11 +78,22 @@ def review(manifests,out):
                 models.PROMPTS["obj"]={c:"a real "+c.replace("_"," ")+" on a road" for c in CLASSES["obj"].split()}
                 models.PROMPTS["tsr"]={str(k):"a circular maximum speed limit sign displaying the number "+str(k) for k in range(5,151,5)}
                 models.PROMPTS["tsr"].update(other="a blurry sign without legible digits",end="end of speed restriction")
+                models.PROMPTS["heading"]={"front":"front view of a vehicle showing its grille and headlights",
+                                           "rear":"rear view of a vehicle with trunk and red tail lights",
+                                           "side":"side view of a vehicle or obscured vehicle"}
                 classifier=models.Classifier()
             batch=list(crops(root,d))
-            for (stem,expected,_),votes in zip(batch,classifier.score(kind,[b[2] for b in batch])):
+            images=[b[2] for b in batch]
+            directions=classifier.score("heading",images) if kind=="obj" else [[] for _ in batch]
+            labels=classifier.score(kind,images)
+            if not batch or len(labels)!=len(batch) or len(directions)!=len(batch):
+                raise ValueError("missing visual checks")
+            for (stem,expected,_,heading),votes,orientation in zip(batch,labels,directions):
                 ok=len(votes)>=2 and all(v["label"]==expected for v in votes)
-                print(json.dumps(dict(frame=stem,job=d["job"],expected=expected,votes=votes,review=not ok)),file=dest)
+                if heading is not None:
+                    ok=ok and len(orientation)>=2 and all(v["label"]==heading for v in orientation)
+                print(json.dumps(dict(frame=stem,job=d["job"],expected=expected,votes=votes,
+                    heading=heading,orientation=orientation,review=not ok)),file=dest)
 
 
 if __name__=="__main__":

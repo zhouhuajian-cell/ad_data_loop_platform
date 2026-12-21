@@ -88,6 +88,16 @@ def audit(job,module,files):
             and meta['track_count']==1 and meta['trajectory_mode'].startswith('kiss')
             and meta['plan_precheck'] and all(c['ok'] and c['collision_frames']==0
             and c['total']==len(rows) for c in meta['plan_precheck']),"unverified OBJ trajectory")
+    if "material_revisions" in meta:
+        from task_provenance import hash_file
+        expected={a["uid"]:a.get("model_sha256") for a in prov.get("assets",[])}
+        revisions={r["uid"]:r for r in meta["material_revisions"]}
+        require(len(revisions)==1,"missing or ambiguous model revision")
+        for uid,r in revisions.items():
+            require((not expected or uid in expected) and expected.get(uid) in (None,r["sha256"])
+                    and hash_file(r["path"])["sha256"]==r["sha256"],"OBJ asset revision mismatch")
+        require(all(o.get("asset_id") in revisions for row in rows for o in row["objects"]
+                    if o["source"]=="synthetic"),"unbound OBJ asset")
     root=Path(meta['source_clip'])
     ids=set()
     for row in rows:

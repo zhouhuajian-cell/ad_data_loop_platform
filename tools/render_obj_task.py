@@ -283,9 +283,13 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     harmonizer = ForegroundHarmonizer() if pp.get('harmonize', True) else None
     asset_specs=asset_specs or [{'sprite':sp,'class':cls}]
     from task_provenance import hash_file
+    material_revisions=[]
     for spec in asset_specs:
         model_path=spec["sprite"].get("path")
-        if model_path and hash_file(model_path)["sha256"]=="ad36bdfd8218f386f241cef999ae70d3d7cafc304eed021fec5324be404ede53":
+        if not model_path:raise ValueError("missing canonical asset path")
+        revision=hash_file(model_path)
+        material_revisions.append(dict(revision,uid=spec["sprite"]["uid"]))
+        if revision["sha256"]=="ad36bdfd8218f386f241cef999ae70d3d7cafc304eed021fec5324be404ede53":
             raise ValueError("asset audit rejected empty GLB")
     count=len(asset_specs)
     os.makedirs(out, exist_ok=True)
@@ -989,7 +993,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                 os.remove(stale)
         # LIGHTS-PASSTHRU: 透传帧号/fps/车灯参数给 Blender
         c = {"bg": und_p, "K": K, "T": T.tolist(),"lighting":clip_lighting,
-             "vehicles": vehicles, "out": fg_p,
+             "vehicles": [render_geometry(v,material_revisions) for v in vehicles], "out": fg_p,
              # DEPTH-ALL-FRAMES: 开启晴天后处理时需要每帧掩码，强制产出深度
              "depth_npy": dep_p,  # Body depth is required independently of occlusion/postprocessing.
              "daylight_post": daylight_post_enabled,
@@ -1164,7 +1168,11 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                 hidden = int(_occ.get('unknown_foreground_hidden',0))
                 if unresolved or hidden or _occ.get('occlusion_verified') is not True:
                     occlusion_review.append({'frame':_stem,'pixels':unresolved,'hidden_unknown':hidden})
+    for revision in material_revisions:
+        if hash_file(revision["path"])["sha256"]!=revision["sha256"]:
+            raise ValueError("asset changed during render")
     manifest = {
+        "material_revisions":material_revisions,
         "perception_release":release_record("obj-render"),
         "occlusion_policy":"hide",
         "occlusion_review_required":occlusion_review,
@@ -1197,6 +1205,18 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     if not manifest['alpha_coverage']['complete']:
         raise RuntimeError('Incomplete frame/alpha output; see trajectory_manifest.json alpha_coverage')
     print("canonical 产出 %d 帧, 轨迹模式=%s" % (n, trajectory_mode))
+
+
+def render_geometry(vehicle,revisions):
+    """Correct reviewed asset axes only in mesh space. Keep world boxes unchanged."""
+    digest=next((r["sha256"] for r in revisions if r["uid"]==vehicle["uid"]),None)
+    if digest!="be7817992c3dbd60447defb55add9dc5e5fad11b24024e9f3dfa0a1c5a69e4d2":
+        return vehicle
+    result=dict(vehicle,mesh_heading_offset_deg=180,world_yaw=vehicle["yaw"])
+    result["yaw"]=(vehicle["yaw"]+180)%360
+    if vehicle.get("rotation_matrix") is not None:
+        result["rotation_matrix"]=(np.asarray(vehicle["rotation_matrix"])@np.diag([-1.,-1.,1.])).tolist()
+    return result
 
 
 def bound_frames(available, out, limit):

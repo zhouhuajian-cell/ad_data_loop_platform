@@ -24,6 +24,15 @@ class Safety(unittest.TestCase):
                 if count:self.assertEqual(distance<rd[20,21],distance==8.)
                 else:self.assertTrue(np.isnan(rd[20,21]))
 
+    def test_heading(self):
+        from tools.render_obj_task import render_geometry
+        car=dict(uid="test",yaw=0.,rotation_matrix=np.eye(3).tolist())
+        self.assertEqual(render_geometry(car,[]),car)
+        result=render_geometry(car,[dict(uid="test",sha256="be7817992c3dbd60447defb55add9dc5e5fad11b24024e9f3dfa0a1c5a69e4d2")])
+        np.testing.assert_allclose(result["rotation_matrix"],np.diag([-1,-1,1]))
+        self.assertEqual(result["yaw"],180)
+        self.assertEqual(car["yaw"],0)
+
     def test_scales(self):
         a=dict(label="speed_limit",box=[.1,.1,.2,.2],score=.27)
         b=dict(a,score=.7)
