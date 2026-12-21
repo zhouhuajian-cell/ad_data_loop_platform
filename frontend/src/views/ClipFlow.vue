@@ -83,6 +83,12 @@ async function load(n=1) {
 const intakeOpen=ref(route.query.intake==="1"), intakePath=ref(""), intakeProject=ref(""), intakeStep=ref(1), intakeJobs=ref<any[]>([]);
 const intakeEvent=ref(false), intakeSampleEvery=ref(10), intakeWindowSeconds=ref(15), intakeStrideSeconds=ref(7.5);
 const registerOpen=ref(false), nativePath=ref(""), nativeModule=ref("gnd"), nativeProject=ref("原始多传感器片段"), nativeStep=ref(1);
+const lidarOpen=ref(false), lidarPath=ref(""), lidarProject=ref("Lidar原始数据"), lidarStep=ref(1);
+function toggleEntry(kind:string){
+  if(kind==="gt"){registerOpen.value=!registerOpen.value;intakeOpen.value=false;lidarOpen.value=false;}
+  else if(kind==="image"){intakeOpen.value=!intakeOpen.value;registerOpen.value=false;lidarOpen.value=false;}
+  else{lidarOpen.value=!lidarOpen.value;registerOpen.value=false;intakeOpen.value=false;}
+}
 async function loadIntake(){
   try{const d=await (await fetch("/api/clip-flow/intake")).json();if(d.ok)intakeJobs.value=d.jobs;}
   catch{}
@@ -107,6 +113,18 @@ async function registerSensor() {
     if(!d.ok) throw new Error(d.error);
     registerOpen.value=false;project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
     await load();await inspect({id:d.id,n:d.frames,tags:{},name:"原始片段"});
+  }catch(e:any){error.value=e.message;}finally{busy.value=false;}
+}
+async function registerLidar() {
+  if (!lidarPath.value.trim() || busy.value) return;
+  busy.value=true;
+  try {
+    const r=await fetch("/api/clip-flow/register_sensor",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({kind:"lidar",path:lidarPath.value.trim(),project:lidarProject.value.trim(),step:Math.max(1,Math.min(100,Number(lidarStep.value)||1))})});
+    const d=await r.json();
+    if(!d.ok) throw new Error(d.error);
+    lidarOpen.value=false;project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
+    await load();await inspect({id:d.id,n:d.frames,tags:{},name:"Lidar 原始片段"});
   }catch(e:any){error.value=e.message;}finally{busy.value=false;}
 }
 async function sensor(module: string) {
@@ -242,16 +260,10 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
   <div class="panel">
     <div class="bar">
       <select v-model="project" aria-label="项目" @change="reset"><option v-for="p in data?.projects" :key="p.project" :value="p.project">{{p.project}}</option></select>
-      <select v-model="dim" aria-label="分布维度" @change="val='';load()"><option v-for="(label,k) in dims" :key="k" :value="k">{{label}}</option></select>
-      <select v-model="status" aria-label="判定状态" @change="load()"><option value="">全部状态</option><option v-for="(count,key) in data?.statuses" :key="key" :value="key">{{labels[key] || key}} · {{count}}</option></select>
       <input v-model="q" placeholder="搜索视频路径或 Clip ID" @input="search" />
-      <button class="btn secondary" @click="intakeOpen=!intakeOpen">导入原始数据</button>
-      <button class="btn secondary" @click="registerOpen=!registerOpen">登记多传感器片段</button>
-      <button class="btn secondary" :disabled="busy||data?.syncing" title="每 15 分钟自动同步一次" @click="act('sync',[])">{{data?.syncing?'同步中…':'同步索引'}}</button>
-      <select v-if="job||Object.keys(data?.jobs||{}).length" v-model="job" @change="load()" aria-label="模型任务">
-        <option value="">全部判定任务</option>
-        <option v-for="state in ['queued','running','failed','done']" :key="state" :value="state">{{labels[state]||'已判定'}} {{data?.jobs?.[state]||0}}</option>
-      </select>
+      <button class="btn secondary" :class="{chosen:registerOpen}" title="有标注的 XML / 标定源数据" @click="toggleEntry('gt')">GT 入口</button>
+      <button class="btn secondary" :class="{chosen:intakeOpen}" title="纯图片 / 视频源数据" @click="toggleEntry('image')">图片入口</button>
+      <button class="btn secondary" :class="{chosen:lidarOpen}" title="有雷达点云但无标注的源数据" @click="toggleEntry('lidar')">Lidar 入口</button>
     </div>
     <div v-if="intakeOpen" style="display:grid;gap:8px">
       <div class="bar"><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="原始视频或图片目录" />
@@ -268,23 +280,43 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       <div v-for="j in intakeJobs" :key="j.id" class="bar"><strong>{{j.project}}</strong><span>{{labels[j.state]||j.state}}</span><small>{{j.files||0}} 个源文件 · {{j.frames||0}} 帧</small><small :title="j.current">{{j.error}}</small></div>
     </div>
     <div v-if="registerOpen" class="bar" style="margin-top:10px">
+      <strong>GT入口</strong>
       <input v-model="nativePath" placeholder="原始片段完整目录" style="flex:1" />
       <input v-model="nativeProject" placeholder="项目名称" />
       <select v-model="nativeModule"><option value="gnd">GND</option><option value="obj">OBJ</option></select>
       <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全帧">抽帧 <input v-model.number="nativeStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1（1=全帧）</label>
       <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
     </div>
-    <div v-if="data" class="bar"><strong>新标签</strong><small>扫描完成 {{data.evidence_status?.detection?.done||0}} 段 · 排队 {{data.evidence_status?.detection?.queued||0}} · 失败 {{data.evidence_status?.detection?.failed||0}} · 上下文候选 {{data.evidence_status?.context?.done||0}} 段 <template v-if="data.evidence_status?.recovered">· 已恢复源帧 {{data.evidence_status.recovered}} 段</template></small></div>
-    <div v-if="data?.quality" class="facets">
-      <button :class="{chosen:!quality}" @click="quality='';load()">全部状态</button>
-      <button v-for="(name,key) in qualityNames" :key="key" :class="{chosen:quality===key}" @click="quality=String(key);val='';selected={};load()">{{name}} {{data.quality[key]}}</button>
+    <div v-if="lidarOpen" class="bar" style="margin-top:10px">
+      <strong>Lidar入口</strong>
+      <span class="muted">无标注雷达数据</span>
+      <input v-model="lidarPath" placeholder="原始片段完整目录（含相机帧与 Lidar/雷达目录）" style="flex:1" />
+      <input v-model="lidarProject" placeholder="项目名称" />
+      <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全帧">抽帧 <input v-model.number="lidarStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1（1=全帧）</label>
+      <button class="btn" :disabled="busy||!lidarPath.trim()" @click="registerLidar">校验并登记</button>
     </div>
-    <div v-if="data" class="facets">
-      <button :class="{chosen:!val}" @click="val='';load()">全项目分布</button>
-      <button v-for="f in data.facets" :key="f.val" :class="{chosen:val===f.val}" @click="val=val===f.val?'':f.val;load()">{{f.val}} <b>{{f.n.toLocaleString()}}</b></button>
-      <small v-if="!data.facets.length">当前维度尚无标签</small>
-    </div>
-    <small class="muted">{{'新标签分布'}} · 同一片段可有多个标签</small>
+    <details style="margin-top:8px">
+      <summary style="cursor:pointer;color:var(--muted)">筛选、标签分布与判定进度</summary>
+      <div class="bar">
+        <select v-model="dim" aria-label="分布维度" @change="val='';load()"><option v-for="(label,k) in dims" :key="k" :value="k">{{label}}</option></select>
+        <select v-model="status" aria-label="判定状态" @change="load()"><option value="">全部状态</option><option v-for="(count,key) in data?.statuses" :key="key" :value="key">{{labels[key] || key}} · {{count}}</option></select>
+        <select v-if="job||Object.keys(data?.jobs||{}).length" v-model="job" @change="load()" aria-label="模型任务">
+          <option value="">全部判定任务</option>
+          <option v-for="state in ['queued','running','failed','done']" :key="state" :value="state">{{labels[state]||'已判定'}} {{data?.jobs?.[state]||0}}</option>
+        </select>
+      </div>
+      <div v-if="data" class="bar"><strong>新标签</strong><small>扫描完成 {{data.evidence_status?.detection?.done||0}} 段 · 排队 {{data.evidence_status?.detection?.queued||0}} · 失败 {{data.evidence_status?.detection?.failed||0}} · 上下文候选 {{data.evidence_status?.context?.done||0}} 段 <template v-if="data.evidence_status?.recovered">· 已恢复源帧 {{data.evidence_status.recovered}} 段</template></small></div>
+      <div v-if="data?.quality" class="facets">
+        <button :class="{chosen:!quality}" @click="quality='';load()">全部状态</button>
+        <button v-for="(name,key) in qualityNames" :key="key" :class="{chosen:quality===key}" @click="quality=String(key);val='';selected={};load()">{{name}} {{data.quality[key]}}</button>
+      </div>
+      <div v-if="data" class="facets">
+        <button :class="{chosen:!val}" @click="val='';load()">全项目分布</button>
+        <button v-for="f in data.facets" :key="f.val" :class="{chosen:val===f.val}" @click="val=val===f.val?'':f.val;load()">{{f.val}} <b>{{f.n.toLocaleString()}}</b></button>
+        <small v-if="!data.facets.length">当前维度尚无标签</small>
+      </div>
+      <small class="muted">新标签分布 · 同一片段可有多个标签</small>
+    </details>
   </div>
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div class="bar">

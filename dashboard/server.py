@@ -7482,9 +7482,38 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(400,{"ok":False,"error":str(exc)[:300]})
         if u.path == "/api/clip-flow/register_sensor":
             try:
-                from clip_task_api import inspect
                 import clip_flow
                 body = p or {}
+                if str(body.get("kind") or "").lower() == "lidar":
+                    from clip_task_api import CAMS
+                    root = os.path.realpath(str(body.get("path") or ""))
+                    if not root.startswith("/mnt/") or not os.path.isdir(root):
+                        raise ValueError("请输入 /mnt 下的 Lidar 片段目录")
+                    cams = [c for c in CAMS if os.path.isdir(os.path.join(root, c))]
+                    if len(cams) != 1:
+                        raise ValueError("需要且只能识别一个前向相机目录，当前：" + ",".join(cams))
+                    camera = os.path.join(root, cams[0])
+                    frames = sorted(os.path.join(camera, n) for n in os.listdir(camera)
+                                    if n.lower().endswith((".jpg", ".png")))
+                    if not frames:
+                        raise ValueError("相机目录没有图像")
+                    lidar_dirs = [n for n in os.listdir(root)
+                                  if ("lidar" in n.lower() or "radar" in n.lower())
+                                  and os.path.isdir(os.path.join(root, n))]
+                    if not lidar_dirs:
+                        raise ValueError("未找到 Lidar/雷达数据目录")
+                    if not any(f.lower().endswith((".bin", ".pcd", ".las", ".lid", ".ply"))
+                               for d in lidar_dirs for f in os.listdir(os.path.join(root, d))):
+                        raise ValueError("Lidar/雷达目录中没有点云文件")
+                    step = int(body.get("step") or 1)
+                    if not 1 <= step <= 100:
+                        raise ValueError("抽帧步长需在 1-100 之间（1=全帧）")
+                    frames = frames[::step]
+                    if len(frames) < 30:
+                        raise ValueError("抽帧后不足 30 帧，不能登记为一个 Clip")
+                    return self._send(200, clip_flow.register_sensor_clip(
+                        body.get("project") or "Lidar原始数据", root, frames))
+                from clip_task_api import inspect
                 module = str(body.get("module") or "")
                 if module not in ("obj", "gnd"):
                     raise ValueError("请选择 OBJ 或 GND")
