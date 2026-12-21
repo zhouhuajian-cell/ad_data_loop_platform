@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def feedback(examples, labels, candidates):
+def feedback(examples, labels, candidates, *, guard=False):
     """Fit on reviewed examples only. Choose a cutoff using leave-one-out predictions."""
     x = np.asarray(examples, dtype=np.float32)
     y = np.asarray(labels, dtype=np.float32)
@@ -25,6 +25,11 @@ def feedback(examples, labels, candidates):
     ends = np.r_[np.diff(loo[order]) != 0, True]
     best = np.argmax(f1 * ends)
     threshold = loo[order[best]]
+    if guard:
+        # Skip calibration if either class fails leave-one-out discrimination.
+        mask = loo >= threshold
+        if mask[y==1].mean() < .75 or mask[y==0].mean() > .25:
+            threshold = 0.
     return z @ (x.T @ alpha) + alpha.sum(), float(threshold)
 
 

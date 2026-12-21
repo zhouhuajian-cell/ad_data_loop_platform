@@ -1,6 +1,6 @@
 """Open vocabulary source-frame retrieval. Ranking scores are not probabilities."""
 
-NAMES={"停放":"parked without a rider","正在骑行":"a person riding a bicycle","骑行":"being ridden","倒地":"lying on its side on the ground","自行车":"bicycle","单车":"bicycle","摩托车":"motorcycle","电动车":"electric scooter",
+NAMES={"撑伞":"holding an umbrella","打伞":"holding an umbrella","停放":"parked without a rider","正在骑行":"a person riding a bicycle","骑行":"being ridden","倒地":"lying on its side on the ground","自行车":"bicycle","单车":"bicycle","摩托车":"motorcycle","电动车":"electric scooter",
        "行人":"person","货车":"truck","小车":"car","汽车":"car","狗":"dog","猫":"cat",
        "梯子":"ladder","纸箱":"cardboard box","石块":"rock","轮胎":"tire","树枝":"tree branch",
        "路牌":"traffic sign","交通标牌":"traffic sign","锥桶":"traffic cone","减速带":"speed bump"}
@@ -80,6 +80,22 @@ class ConditionMatcher:
                              "B. Only upright bicycles with vertical wheels, riding or parked. C. Motorbike, other object or unclear. Answer with one letter."
                              if self.bike else "Look at the scene around the central object. "+self.prompt)
         if self.bike and exclude:self.context_prompt+=" Choose B if the target matches: "+exclusions
+        self.related=None
+        self.contrast=None
+        if cfg.get("expand") and condition and not self.bike and not self.parked:
+            import re
+            related=re.fullmatch(r"(holding|carrying|wearing) (?:a |an |the )?([a-z -]+)",phrase[len(name):].strip().lower())
+            if related:
+                self.related=related[1]
+                prompts[2]=related[2]
+            # Compare against the subject alone. Otherwise a visible subject
+            # can dominate the score even when the requested attribute is missing.
+            prompts_pair=[template.format(x) for x in (phrase,name) for template in
+                          ("a photo of a {}","a {}","a {} on the street")]
+            tokens=parent.proc(text=prompts_pair,padding="max_length",return_tensors="pt")
+            with torch.inference_mode():
+                emb=parent.model.get_text_features(**{k:v.cuda() for k,v in tokens.items()})
+                self.contrast=torch.nn.functional.normalize(emb.float(),dim=-1)
         if cfg.get("expand"):
             from frame_recall import condition_bank,relation_bank
             self.description=BIKE_POS[0] if self.bike else "a parked bicycle without a rider" if self.parked else "a "+phrase
@@ -147,4 +163,33 @@ class ConditionMatcher:
             for i,row in enumerate(original):
                 if row and not hits[i]:
                     hits[i]=[dict(h,priority=False,weak_context=True) for h in row]
+        if self.contrast is not None:
+            for i,row in enumerate(hits):
+                if not row:continue
+                image=images[i]
+                patches=[]
+                for hit in row:
+                    x,y,u,v=hit["box"]
+                    pad=max(u-x,v-y)*.55
+                    patches.append(image.crop((max(0,x-pad),max(0,y-pad),min(image.width,u+pad),min(image.height,v+pad))))
+                z=np.vstack([(self.parent.features(patches[j:j+6])@self.contrast.T).cpu().numpy()
+                             for j in range(0,len(patches),6)])
+                delta=z[:,:3].mean(1)-z[:,3:].mean(1)
+                hits[i]=[dict(hit,attribute_margin=round(float(d),5)) for hit,d in zip(row,delta) if d>=0]
+                if self.related:
+                    from frame_zero_shot import Intent,retrieve
+                    detections=results[i].boxes.data.cpu().tolist()
+                    sx=image.width/views[i].width
+                    sy=image.height/views[i].height
+                    related=[[x*sx,y*sy,u*sx,v*sy,c,k] for x,y,u,v,c,k in detections if k==2]
+                    grounded=[]
+                    for hit in hits[i]:
+                        if hit.get("region"):
+                            anchors=[[x*sx,y*sy,u*sx,v*sy,c,0] for x,y,u,v,c,k in detections if k<2]
+                        else:
+                            anchors=[[*hit["box"],hit["detection"],0]]
+                        if retrieve(Intent((0,),2,self.related),anchors+related,z,0.):
+                            grounded.append(hit)
+                    hits[i]=grounded or [dict(h,priority=False,weak_context=True)
+                                         for h in hits[i]]
         return hits

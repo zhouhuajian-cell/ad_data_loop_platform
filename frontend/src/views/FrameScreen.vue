@@ -224,7 +224,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  </div>
  <div class="sampling">
    <span>{{samplingHint}}</span>
-  <small v-if="expand" class="muted">{{imageMode?'增加类别核验，证据充分时补查至相似度 '+Math.min(similarity,Math.max(.6,similarity-.1)).toFixed(2):'结合画面语义复核，补查未检出的区域'}}，耗时会增加</small>
+  <small v-if="expand" class="muted">{{imageMode?'增加类别核验，证据充分时补查至相似度 '+Math.min(similarity,Math.max(.6,similarity-.1)).toFixed(2):'结合画面语义复核，补查未检出的区域'}}。同项目同条件确认和排除各满 4 张且校验通过后，下次检索用反馈调整排序，耗时会增加。</small>
    <small class="muted">{{current.directory?'一个主目录对应一个场景。按图片 → VIN → AVI 只选一种，有 2M 标记时只取该格式的 2M 文件。按目录、文件名和帧序连续抽帧':'按项目索引顺序连续计数'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
  </div>
  </template>
@@ -236,7 +236,8 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
    <option v-for="j in jobs" :key="j.id" :value="j.id">{{new Date(j.created*1000).toLocaleString()}} · {{j.config.mode==='image'?'以图搜图':j.config.labels.join(' / ')}} · {{statuses[j.state]}}</option>
   </select>
   <span v-if="job.config.source_format">{{job.config.source_format==='image'?'图片':job.config.source_format}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
-  <span v-if="job.config.expand">扩展召回</span>
+  <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
+  <span v-else-if="job.config.expand">扩展召回 · 冷启动</span>
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
   <span v-if="job.unreadable" class="muted">不可读 {{job.unreadable}}</span>
   <button class="btn secondary right" v-if="['queued','running'].includes(job.state)" @click="action('stop')">停止检索</button>
@@ -253,7 +254,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
    <button class="photo" @click="idx=i">
     <span class="pic"><img :src="url(r,true)" loading="lazy"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
    </button>
-   <div class="line"><span v-if="job.config.target" :class="{muted:!r.hits[0].priority}">{{r.hits[0].priority?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':r.hits[0].label}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':r.hits[0].label}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>

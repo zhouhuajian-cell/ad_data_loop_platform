@@ -148,10 +148,19 @@ def verify_scene(m,images,hits):
         scores=z[:,:3].mean(1)
         margin=scores-z[:,3:].max(1)
         j=int(margin.argmax())
-        if margin[j]<.01 or scores[j]<.10:continue
+        if margin[j]<-.005 or scores[j]<.10:continue
+        cold = margin[j]<.01
         query="Is there clearly "+m.description+" visible in this image? A: yes. B: no, a different scene. C: unclear. Answer A, B or C."
         support=m.vlm.verify(image.crop(regions[j]),query)
         if support<.8:continue
+        if cold:
+            from frame_zero_shot import Intent,rank_candidate,visual_check
+            # A weak patch needs independent confirmation in full context.
+            check=visual_check(m.vlm,image,m.description)
+            local=(m.parent.features([image.crop(regions[j])])@m.text.T).cpu().numpy()
+            competing=np.column_stack((local[:,:2],local[:,3:]))
+            if check<1 or not rank_candidate(Intent((0,)),[],competing,0.,check):
+                continue
         row.append(dict(label=m.cfg["target"]+" "+m.cfg["condition"],score=round(support,5),
                         verification_margin=round(float(margin[j]),5),context_support=round(support,4),
                         box=regions[j],region=True,expanded=True,priority=False))

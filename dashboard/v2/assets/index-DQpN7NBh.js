@@ -18107,9 +18107,9 @@ const router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-DdpDnYQR.js'),
+            component: () => import('./DataCleaningView-B2xBRIAw.js'),
         },
-        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-U_7K_yu1.js') },
+        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-C0Dvv5M1.js') },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
@@ -18120,32 +18120,32 @@ const router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-scJaid8-.js'),
+            component: () => import('./WarehouseView-KKwX58K-.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-9YRHgnwe.js'),
+            component: () => import('./AssetLibraryView-zBh8PsjF.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-Dxugls94.js'),
+            component: () => import('./AssetStudioView-BUVOs0nt.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-Bw-mPzWz.js'),
+            component: () => import('./SystemSettingsView-rf_so9ej.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-BxmpfwP9.js'),
+            component: () => import('./ResultView-BR6qYFtP.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-DbILrnO_.js'),
+            component: () => import('./QualityReportView-mn4_FucB.js'),
         },
     ],
 });

@@ -1,4 +1,4 @@
-import { d as defineComponent, r as ref, w as watch, k as onMounted, l as onUnmounted, o as openBlock, c as createElementBlock, b as createBaseVNode, q as withDirectives, v as vModelSelect, F as Fragment, p as renderList, t as toDisplayString, f as createCommentVNode, s as vModelText, B as withModifiers, V as isRef, E as normalizeStyle, n as normalizeClass, D as createTextVNode, y as vModelCheckbox, i as computed } from './index-C38IUWsN.js';
+import { d as defineComponent, r as ref, w as watch, k as onMounted, l as onUnmounted, o as openBlock, c as createElementBlock, b as createBaseVNode, q as withDirectives, v as vModelSelect, F as Fragment, p as renderList, t as toDisplayString, f as createCommentVNode, s as vModelText, B as withModifiers, V as isRef, E as normalizeStyle, n as normalizeClass, D as createTextVNode, y as vModelCheckbox, i as computed } from './index-DQpN7NBh.js';
 
 const _hoisted_1 = { class: "screen" };
 const _hoisted_2 = { class: "panel form" };
@@ -52,77 +52,78 @@ const _hoisted_31 = ["value", "disabled"];
 const _hoisted_32 = ["value"];
 const _hoisted_33 = { key: 0 };
 const _hoisted_34 = { key: 1 };
-const _hoisted_35 = {
-    key: 2,
+const _hoisted_35 = { key: 2 };
+const _hoisted_36 = {
+    key: 3,
     class: "muted"
 };
-const _hoisted_36 = ["href"];
-const _hoisted_37 = ["disabled"];
-const _hoisted_38 = { class: "line muted" };
-const _hoisted_39 = { class: "path" };
-const _hoisted_40 = { key: 0 };
-const _hoisted_41 = {
+const _hoisted_37 = ["href"];
+const _hoisted_38 = ["disabled"];
+const _hoisted_39 = { class: "line muted" };
+const _hoisted_40 = { class: "path" };
+const _hoisted_41 = { key: 0 };
+const _hoisted_42 = {
     key: 0,
     class: "muted"
 };
-const _hoisted_42 = {
+const _hoisted_43 = {
     key: 1,
     class: "alert-box danger"
 };
-const _hoisted_43 = {
+const _hoisted_44 = {
     key: 2,
     class: "muted"
 };
-const _hoisted_44 = {
+const _hoisted_45 = {
     key: 3,
     class: "grid"
 };
-const _hoisted_45 = ["onClick"];
-const _hoisted_46 = { class: "pic" };
-const _hoisted_47 = ["src"];
-const _hoisted_48 = { class: "line" };
-const _hoisted_49 = { key: 1 };
-const _hoisted_50 = {
+const _hoisted_46 = ["onClick"];
+const _hoisted_47 = { class: "pic" };
+const _hoisted_48 = ["src"];
+const _hoisted_49 = { class: "line" };
+const _hoisted_50 = { key: 1 };
+const _hoisted_51 = {
     key: 0,
     class: "muted"
 };
-const _hoisted_51 = {
+const _hoisted_52 = {
     key: 1,
     class: "muted"
 };
-const _hoisted_52 = ["title"];
-const _hoisted_53 = {
+const _hoisted_53 = ["title"];
+const _hoisted_54 = {
     key: 2,
     class: "line"
 };
-const _hoisted_54 = ["disabled", "onClick"];
 const _hoisted_55 = ["disabled", "onClick"];
-const _hoisted_56 = {
+const _hoisted_56 = ["disabled", "onClick"];
+const _hoisted_57 = {
     key: 4,
     class: "line pager"
 };
-const _hoisted_57 = ["disabled"];
 const _hoisted_58 = ["disabled"];
-const _hoisted_59 = { class: "line" };
-const _hoisted_60 = {
+const _hoisted_59 = ["disabled"];
+const _hoisted_60 = { class: "line" };
+const _hoisted_61 = {
     key: 0,
     class: "alert-box danger"
 };
-const _hoisted_61 = {
+const _hoisted_62 = {
     key: 1,
     class: "muted"
 };
-const _hoisted_62 = {
+const _hoisted_63 = {
     key: 2,
     class: "muted"
 };
-const _hoisted_63 = { class: "pic" };
-const _hoisted_64 = ["src"];
-const _hoisted_65 = { class: "line" };
-const _hoisted_66 = { class: "path" };
-const _hoisted_67 = { class: "line pager" };
-const _hoisted_68 = ["disabled"];
+const _hoisted_64 = { class: "pic" };
+const _hoisted_65 = ["src"];
+const _hoisted_66 = { class: "line" };
+const _hoisted_67 = { class: "path" };
+const _hoisted_68 = { class: "line pager" };
 const _hoisted_69 = ["disabled"];
+const _hoisted_70 = ["disabled"];
 const base = "/api/frame-screen";
 const _sfc_main = defineComponent({
     __name: 'FrameScreen',
@@ -686,7 +687,7 @@ const _sfc_main = defineComponent({
                                 createBaseVNode("div", _hoisted_26, [
                                     createBaseVNode("span", null, toDisplayString(samplingHint.value), 1),
                                     (expand.value)
-                                        ? (openBlock(), createElementBlock("small", _hoisted_27, toDisplayString(imageMode.value ? '增加类别核验，证据充分时补查至相似度 ' + Math.min(similarity.value, Math.max(.6, similarity.value - .1)).toFixed(2) : '结合画面语义复核，补查未检出的区域') + "，耗时会增加", 1))
+                                        ? (openBlock(), createElementBlock("small", _hoisted_27, toDisplayString(imageMode.value ? '增加类别核验，证据充分时补查至相似度 ' + Math.min(similarity.value, Math.max(.6, similarity.value - .1)).toFixed(2) : '结合画面语义复核，补查未检出的区域') + "。同项目同条件确认和排除各满 4 张且校验通过后，下次检索用反馈调整排序，耗时会增加。", 1))
                                         : createCommentVNode("v-if", true),
                                     createBaseVNode("small", _hoisted_28, toDisplayString(current.value.directory ? '一个主目录对应一个场景。按图片 → VIN → AVI 只选一种，有 2M 标记时只取该格式的 2M 文件。按目录、文件名和帧序连续抽帧' : '按项目索引顺序连续计数') + "。读取失败也占用上限，命中后去重，人工确认后交付。", 1)
                                 ])
@@ -714,51 +715,53 @@ const _sfc_main = defineComponent({
                             (job.value.config.source_format)
                                 ? (openBlock(), createElementBlock("span", _hoisted_33, toDisplayString(job.value.config.source_format === 'image' ? '图片' : job.value.config.source_format) + toDisplayString(job.value.config.selected_2m ? ' · 2M' : '') + " · " + toDisplayString(job.value.config.source_files) + " 个文件", 1))
                                 : createCommentVNode("v-if", true),
-                            (job.value.config.expand)
-                                ? (openBlock(), createElementBlock("span", _hoisted_34, "扩展召回"))
-                                : createCommentVNode("v-if", true),
+                            (job.value.config.feedback_counts)
+                                ? (openBlock(), createElementBlock("span", _hoisted_34, "反馈校准 · 确认 " + toDisplayString(job.value.config.feedback_counts[0]) + " / 排除 " + toDisplayString(job.value.config.feedback_counts[1]), 1))
+                                : (job.value.config.expand)
+                                    ? (openBlock(), createElementBlock("span", _hoisted_35, "扩展召回 · 冷启动"))
+                                    : createCommentVNode("v-if", true),
                             createBaseVNode("span", null, toDisplayString(statuses[job.value.state]) + " · 已扫描 " + toDisplayString(job.value.scanned) + " · 候选 " + toDisplayString(job.value.matched) + " · 已确认 " + toDisplayString(job.value.confirmed || 0) + " · 已排除 " + toDisplayString(job.value.excluded || 0), 1),
                             (job.value.unreadable)
-                                ? (openBlock(), createElementBlock("span", _hoisted_35, "不可读 " + toDisplayString(job.value.unreadable), 1))
+                                ? (openBlock(), createElementBlock("span", _hoisted_36, "不可读 " + toDisplayString(job.value.unreadable), 1))
                                 : createCommentVNode("v-if", true),
                             (['queued', 'running'].includes(job.value.state))
                                 ? (openBlock(), createElementBlock("button", {
-                                    key: 3,
+                                    key: 4,
                                     class: "btn secondary right",
                                     onClick: _cache[27] || (_cache[27] = ($event) => (action('stop')))
                                 }, "停止检索"))
                                 : (['delivered', 'ready'].includes(job.value.state))
                                     ? (openBlock(), createElementBlock("a", {
-                                        key: 4,
+                                        key: 5,
                                         class: "btn right",
                                         href: base + '?id=' + job.value.id + '&download=1'
-                                    }, "下载原图与清单 · " + toDisplayString(job.value.delivered) + " 帧", 9, _hoisted_36))
+                                    }, "下载原图与清单 · " + toDisplayString(job.value.delivered) + " 帧", 9, _hoisted_37))
                                     : (!locked.value)
                                         ? (openBlock(), createElementBlock("button", {
-                                            key: 5,
+                                            key: 6,
                                             class: "btn right",
                                             disabled: !job.value.confirmed || busy.value,
                                             onClick: _cache[28] || (_cache[28] = ($event) => (action('export')))
-                                        }, "校验已确认原图 · " + toDisplayString(job.value.confirmed), 9, _hoisted_37))
+                                        }, "校验已确认原图 · " + toDisplayString(job.value.confirmed), 9, _hoisted_38))
                                         : createCommentVNode("v-if", true)
                         ]),
-                        createBaseVNode("div", _hoisted_38, [
-                            createBaseVNode("span", _hoisted_39, "来源 · " + toDisplayString(job.value.config.directory || job.value.config.project), 1),
+                        createBaseVNode("div", _hoisted_39, [
+                            createBaseVNode("span", _hoisted_40, "来源 · " + toDisplayString(job.value.config.directory || job.value.config.project), 1),
                             (job.value.rows)
-                                ? (openBlock(), createElementBlock("span", _hoisted_40, toDisplayString(job.value.config.target ? '优先复核 ' + job.value.priority + ' 张 · 补充复核 ' + (job.value.matched - job.value.priority) + ' 张' : (imageMode.value ? (job.value.config.expand ? '分组内按相似度' : '相似度') : job.value.config.expand ? '检测结果优先，补充区域按匹配分' : '检测置信度') + '从高到低') + " · 仅交付人工确认的原图", 1))
+                                ? (openBlock(), createElementBlock("span", _hoisted_41, toDisplayString(job.value.config.target ? '优先复核 ' + job.value.priority + ' 张 · 补充复核 ' + (job.value.matched - job.value.priority) + ' 张' : (imageMode.value ? (job.value.config.expand ? '分组内按相似度' : '相似度') : job.value.config.expand ? '检测结果优先，补充区域按匹配分' : '检测置信度') + '从高到低') + " · 仅交付人工确认的原图", 1))
                                 : createCommentVNode("v-if", true)
                         ]),
                         (job.value.config.target)
-                            ? (openBlock(), createElementBlock("div", _hoisted_41, "目标 · " + toDisplayString(job.value.config.target) + " " + toDisplayString(job.value.config.condition) + " " + toDisplayString(job.value.config.exclude ? ' · 排除 ' + job.value.config.exclude : '') + " · 分组内按综合分排序，请逐张确认", 1))
+                            ? (openBlock(), createElementBlock("div", _hoisted_42, "目标 · " + toDisplayString(job.value.config.target) + " " + toDisplayString(job.value.config.condition) + " " + toDisplayString(job.value.config.exclude ? ' · 排除 ' + job.value.config.exclude : '') + " · 分组内按综合分排序，请逐张确认", 1))
                             : createCommentVNode("v-if", true),
                         (job.value.error)
-                            ? (openBlock(), createElementBlock("p", _hoisted_42, toDisplayString(job.value.error), 1))
+                            ? (openBlock(), createElementBlock("p", _hoisted_43, toDisplayString(job.value.error), 1))
                             : createCommentVNode("v-if", true),
                         (job.value.state === 'empty')
-                            ? (openBlock(), createElementBlock("p", _hoisted_43, "没有符合条件的图片"))
+                            ? (openBlock(), createElementBlock("p", _hoisted_44, "没有符合条件的图片"))
                             : createCommentVNode("v-if", true),
                         (job.value.rows)
-                            ? (openBlock(), createElementBlock("div", _hoisted_44, [
+                            ? (openBlock(), createElementBlock("div", _hoisted_45, [
                                 (openBlock(true), createElementBlock(Fragment, null, renderList(job.value.rows, (r, i) => {
                                     return (openBlock(), createElementBlock("article", {
                                         key: r.sha256,
@@ -768,11 +771,11 @@ const _sfc_main = defineComponent({
                                             class: "photo",
                                             onClick: ($event) => (idx.value = i)
                                         }, [
-                                            createBaseVNode("span", _hoisted_46, [
+                                            createBaseVNode("span", _hoisted_47, [
                                                 createBaseVNode("img", {
                                                     src: url(r, true),
                                                     loading: "lazy"
-                                                }, null, 8, _hoisted_47),
+                                                }, null, 8, _hoisted_48),
                                                 (openBlock(true), createElementBlock(Fragment, null, renderList(r.hits, (h, k) => {
                                                     return (openBlock(), createElementBlock("i", {
                                                         key: k,
@@ -781,40 +784,40 @@ const _sfc_main = defineComponent({
                                                     }, null, 6));
                                                 }), 128))
                                             ])
-                                        ], 8, _hoisted_45),
-                                        createBaseVNode("div", _hoisted_48, [
-                                            (job.value.config.target)
+                                        ], 8, _hoisted_46),
+                                        createBaseVNode("div", _hoisted_49, [
+                                            (job.value.config.target || job.value.config.feedback_counts)
                                                 ? (openBlock(), createElementBlock("span", {
                                                     key: 0,
-                                                    class: normalizeClass({ muted: !r.hits[0].priority })
-                                                }, toDisplayString(r.hits[0].priority ? '优先复核' : '补充复核'), 3))
+                                                    class: normalizeClass({ muted: r.hits[0].priority === false })
+                                                }, toDisplayString(r.hits[0].priority !== false ? '优先复核' : '补充复核'), 3))
                                                 : createCommentVNode("v-if", true),
                                             createBaseVNode("b", null, toDisplayString(imageMode.value ? '相似度' : r.hits[0].label) + " " + toDisplayString((100 * r.score).toFixed(1)) + toDisplayString(job.value.config.target || (!imageMode.value && r.hits[0].region) ? ' 分' : '%'), 1),
                                             (r.decision)
-                                                ? (openBlock(), createElementBlock("span", _hoisted_49, toDisplayString(r.decision === 'yes' ? '已确认' : '已排除'), 1))
+                                                ? (openBlock(), createElementBlock("span", _hoisted_50, toDisplayString(r.decision === 'yes' ? '已确认' : '已排除'), 1))
                                                 : createCommentVNode("v-if", true)
                                         ]),
                                         (r.hits[0].weak_context)
-                                            ? (openBlock(), createElementBlock("small", _hoisted_50, "上下文不足 · 补充复核"))
+                                            ? (openBlock(), createElementBlock("small", _hoisted_51, "上下文不足 · 补充复核"))
                                             : (r.hits.some((h) => h.expanded))
-                                                ? (openBlock(), createElementBlock("small", _hoisted_51, "扩展匹配"))
+                                                ? (openBlock(), createElementBlock("small", _hoisted_52, "扩展匹配"))
                                                 : createCommentVNode("v-if", true),
                                         createBaseVNode("div", {
                                             class: "file muted",
                                             title: r.path
-                                        }, toDisplayString(r.path.split('/').pop()), 9, _hoisted_52),
+                                        }, toDisplayString(r.path.split('/').pop()), 9, _hoisted_53),
                                         (!locked.value)
-                                            ? (openBlock(), createElementBlock("div", _hoisted_53, [
+                                            ? (openBlock(), createElementBlock("div", _hoisted_54, [
                                                 createBaseVNode("button", {
                                                     class: "btn sm",
                                                     disabled: busy.value,
                                                     onClick: ($event) => (decide(r, 'yes'))
-                                                }, toDisplayString(r.decision === 'yes' ? '撤销确认' : '确认'), 9, _hoisted_54),
+                                                }, toDisplayString(r.decision === 'yes' ? '撤销确认' : '确认'), 9, _hoisted_55),
                                                 createBaseVNode("button", {
                                                     class: "btn sm secondary",
                                                     disabled: busy.value,
                                                     onClick: ($event) => (decide(r, 'no'))
-                                                }, toDisplayString(r.decision === 'no' ? '撤销排除' : '排除'), 9, _hoisted_55)
+                                                }, toDisplayString(r.decision === 'no' ? '撤销排除' : '排除'), 9, _hoisted_56)
                                             ]))
                                             : createCommentVNode("v-if", true)
                                     ], 2));
@@ -822,18 +825,18 @@ const _sfc_main = defineComponent({
                             ]))
                             : createCommentVNode("v-if", true),
                         (pages.value > 1 && job.value.rows)
-                            ? (openBlock(), createElementBlock("div", _hoisted_56, [
+                            ? (openBlock(), createElementBlock("div", _hoisted_57, [
                                 createBaseVNode("button", {
                                     class: "btn secondary",
                                     disabled: page.value === 1 || busy.value,
                                     onClick: _cache[29] || (_cache[29] = ($event) => (open(job.value.id, page.value - 1)))
-                                }, "上一页", 8, _hoisted_57),
+                                }, "上一页", 8, _hoisted_58),
                                 createTextVNode(toDisplayString(page.value) + " / " + toDisplayString(pages.value), 1),
                                 createBaseVNode("button", {
                                     class: "btn secondary",
                                     disabled: page.value >= pages.value || busy.value,
                                     onClick: _cache[30] || (_cache[30] = ($event) => (open(job.value.id, page.value + 1)))
-                                }, "下一页", 8, _hoisted_58)
+                                }, "下一页", 8, _hoisted_59)
                             ]))
                             : createCommentVNode("v-if", true),
                         (selected.value)
@@ -842,7 +845,7 @@ const _sfc_main = defineComponent({
                                 class: "viewer",
                                 onClick: _cache[37] || (_cache[37] = withModifiers(($event) => (idx.value = -1), ["self"]))
                             }, [
-                                createBaseVNode("div", _hoisted_59, [
+                                createBaseVNode("div", _hoisted_60, [
                                     createBaseVNode("b", null, toDisplayString((page.value - 1) * 15 + idx.value + 1) + " / " + toDisplayString(job.value.matched), 1),
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(selected.value.hits, (h, i) => {
                                         return (openBlock(), createElementBlock("span", { key: i }, toDisplayString(h.label) + " " + toDisplayString((100 * h.score).toFixed(1)) + toDisplayString(job.value.config.target || (!imageMode.value && h.region) ? ' 分' : '%'), 1));
@@ -853,18 +856,18 @@ const _sfc_main = defineComponent({
                                     }, "关闭")
                                 ]),
                                 (error.value)
-                                    ? (openBlock(), createElementBlock("p", _hoisted_60, toDisplayString(error.value), 1))
+                                    ? (openBlock(), createElementBlock("p", _hoisted_61, toDisplayString(error.value), 1))
                                     : createCommentVNode("v-if", true),
                                 (selected.value.hits.some((h) => h.region))
-                                    ? (openBlock(), createElementBlock("div", _hoisted_61, "虚线表示检索区域，不能作为目标标注"))
+                                    ? (openBlock(), createElementBlock("div", _hoisted_62, "虚线表示检索区域，不能作为目标标注"))
                                     : createCommentVNode("v-if", true),
                                 (job.value.config.target && !selected.value.hits[0].region)
-                                    ? (openBlock(), createElementBlock("div", _hoisted_62, toDisplayString(selected.value.hits[0].priority ? '优先复核' : '补充复核') + " · 检测 " + toDisplayString(selected.value.hits[0].detection) + " · 局部 " + toDisplayString(selected.value.hits[0].visual_support) + " · 周边 " + toDisplayString(selected.value.hits[0].context_support), 1))
+                                    ? (openBlock(), createElementBlock("div", _hoisted_63, toDisplayString(selected.value.hits[0].priority ? '优先复核' : '补充复核') + " · 检测 " + toDisplayString(selected.value.hits[0].detection) + " · 局部 " + toDisplayString(selected.value.hits[0].visual_support) + " · 周边 " + toDisplayString(selected.value.hits[0].context_support), 1))
                                     : createCommentVNode("v-if", true),
-                                createBaseVNode("div", _hoisted_63, [
+                                createBaseVNode("div", _hoisted_64, [
                                     createBaseVNode("img", {
                                         src: url(selected.value)
-                                    }, null, 8, _hoisted_64),
+                                    }, null, 8, _hoisted_65),
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(selected.value.hits, (h, i) => {
                                         return (openBlock(), createElementBlock("i", {
                                             key: i,
@@ -873,15 +876,15 @@ const _sfc_main = defineComponent({
                                         }, null, 6));
                                     }), 128))
                                 ]),
-                                createBaseVNode("div", _hoisted_65, [
-                                    createBaseVNode("span", _hoisted_66, toDisplayString(selected.value.path), 1),
+                                createBaseVNode("div", _hoisted_66, [
+                                    createBaseVNode("span", _hoisted_67, toDisplayString(selected.value.path), 1),
                                     createBaseVNode("button", {
                                         class: "btn sm secondary",
                                         onClick: _cache[32] || (_cache[32] = ($event) => (copy(selected.value.path)))
                                     }, "复制源路径"),
                                     createTextVNode(toDisplayString(notice.value), 1)
                                 ]),
-                                createBaseVNode("div", _hoisted_67, [
+                                createBaseVNode("div", _hoisted_68, [
                                     createBaseVNode("button", {
                                         class: "btn secondary",
                                         onClick: _cache[33] || (_cache[33] = ($event) => (move(-1)))
@@ -892,12 +895,12 @@ const _sfc_main = defineComponent({
                                                 class: "btn",
                                                 disabled: busy.value,
                                                 onClick: _cache[34] || (_cache[34] = ($event) => (decide(selected.value, 'yes')))
-                                            }, toDisplayString(selected.value.decision === 'yes' ? '撤销确认' : '确认交付'), 9, _hoisted_68),
+                                            }, toDisplayString(selected.value.decision === 'yes' ? '撤销确认' : '确认交付'), 9, _hoisted_69),
                                             createBaseVNode("button", {
                                                 class: "btn secondary",
                                                 disabled: busy.value,
                                                 onClick: _cache[35] || (_cache[35] = ($event) => (decide(selected.value, 'no')))
-                                            }, toDisplayString(selected.value.decision === 'no' ? '撤销排除' : '排除'), 9, _hoisted_69)
+                                            }, toDisplayString(selected.value.decision === 'no' ? '撤销排除' : '排除'), 9, _hoisted_70)
                                         ], 64))
                                         : createCommentVNode("v-if", true),
                                     createBaseVNode("button", {

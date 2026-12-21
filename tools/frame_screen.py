@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.4"
+POLICY="frame-screen-1.5"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -123,6 +123,73 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def reviewed_features(m, cfg):
+    """Use only explicit, same-query decisions. Never persist embeddings."""
+    if not cfg.get("expand") or not cfg.get("group"):
+        return None
+    fields = ("group","directory","project","mode","labels","target","condition",
+              "exclude","reference_sha256","encoder")
+    examples, labels, seen = [], [], set()
+    for path in sorted(ROOT.glob("*/approved.json"),key=lambda p:p.stat().st_mtime,reverse=True):
+        folder = path.parent
+        prior = load(folder/"config.json")
+        if any(prior.get(k)!=cfg.get(k) for k in fields):
+            continue
+        yes = set(load(path))
+        no = set(load(folder/"excluded.json")) if (folder/"excluded.json").exists() else set()
+        for row in load(folder/"rows.json"):
+            key = row["sha256"]
+            if key in seen or key not in yes | no:
+                continue
+            seen.add(key)
+            label = int(key in yes)
+            if key in yes & no or labels.count(label)>=24:
+                continue
+            try:
+                raw, image, _ = read_image(row["path"])
+            except (ValueError,RuntimeError,OSError):
+                continue
+            if sha(raw)!=key:
+                continue
+            image.thumbnail((768,768))
+            examples.append(image)
+            labels.append(label)
+        if len(labels)==48:
+            break
+    if min(labels.count(0),labels.count(1))<4:
+        return None
+    import numpy as np
+    x=np.vstack([m.features(examples[j:j+6]).cpu().numpy() for j in range(0,len(labels),6)])
+    from frame_feedback import feedback
+    _,cut=feedback(x,labels,x[:0],guard=True)
+    if cut<=0:
+        return None
+    cfg["feedback_counts"]=[labels.count(1),labels.count(0)]
+    return x,labels
+
+
+def apply_feedback(m, examples, images, hits):
+    if examples is None:
+        return
+    from frame_feedback import feedback
+    chosen=[i for i,row in enumerate(hits) if row]
+    if not chosen:
+        return
+    views=[]
+    for i in chosen:
+        view=images[i].copy()
+        view.thumbnail((768,768))
+        views.append(view)
+    scores,cut=feedback(*examples,m.features(views).cpu().numpy())
+    if cut<=0:
+        return
+    for i,value in zip(chosen,scores):
+        for hit in hits[i]:
+            hit["feedback_margin"]=round(float(value)-cut,5)
+            if value<cut:
+                hit["priority"]=False
+
+
 class Matcher:
     def __init__(self,cfg,folder):
         import torch
@@ -187,6 +254,13 @@ class Matcher:
                     if standard or (self.expand and min(u-x,v-y)>=12):
                         windows.append((int(x),int(y),int(u),int(v)))
                         base.append(standard)
+                boxes=proposed[i].boxes.data.cpu().tolist()
+                if self.expand:
+                    from frame_reference_rank import views,rerank
+                    for window in views(im,boxes):
+                        if window not in windows:
+                            windows.append(window)
+                            base.append(False)
                 import torch
                 features=torch.cat([self.features([im.crop(box) for box in windows[j:j+12]]) for j in range(0,len(windows),12)])
                 scores=(features@self.reference).cpu().numpy()
@@ -199,6 +273,22 @@ class Matcher:
                         original &= frame_recall.evidence(checks,checks,self.original_cls)[0]>=.004
                     concepts=(features@self.concepts.T).cpu().numpy()
                     valid=frame_recall.select(scores,checks,concepts,np.array(base),self.cls,self.cfg["similarity"],True)
+                    if self.cls is not None:
+                        from frame_zero_shot import Intent,rank_candidate
+                        k=self.cls
+                        evidence=np.column_stack((checks[:,k],concepts[:,k],np.delete(checks,k,axis=1).max(1),np.delete(concepts,k,axis=1).max(1)))
+                        # Detector-only grounding. No scene or VLM score is available here.
+                        channel=rank_candidate(Intent((k,)),boxes,evidence,0.,0.)
+                        if channel=="localized":
+                            for j,window in enumerate(windows):
+                                if not base[j] and any(int(b[5])==k and b[4]>=.65 and
+                                    window[0]<=b[0] and window[1]<=b[1] and window[2]>=b[2] and window[3]>=b[3]
+                                    for b in boxes):
+                                    match=rerank([scores[j]],channel,0.,0.,minimum=self.cfg["similarity"])
+                                    if match and evidence[j,:2].mean()>=evidence[j,2:].max()-.01:
+                                        valid[j]=True
+                    else:
+                        valid |= scores>=self.cfg["similarity"]
                     if not valid.any() and original.any():
                         valid=original
                         fallback=True
@@ -207,7 +297,7 @@ class Matcher:
                 if valid.any():
                     best=int(np.argmax(np.where(valid,scores,-np.inf)))
                     hits[i].append(dict(label=self.cfg.get("reference_label","参考图相似区域"),
-                        score=round(float(scores[best]),5),box=windows[best],region=best<7,priority=not fallback,weak_context=fallback,
+                        score=round(float(scores[best]),5),box=windows[best],region=best<7 or not base[best],priority=not fallback,weak_context=fallback,
                         expanded=bool(scores[best]<self.cfg["similarity"] or not base[best])))
             return hits
         results=self.detector.predict([np.asarray(im)[:,:,::-1].copy() for im in images],
@@ -243,6 +333,7 @@ def screen(folder,cfg,status):
     import itertools
     from mining_bridge import _dhash64
     matcher=Matcher(cfg,folder)
+    examples=reviewed_features(matcher,cfg)
     status["config"]=cfg
     dump(folder/"config.json",cfg)
     rows=[]
@@ -264,7 +355,9 @@ def screen(folder,cfg,status):
             images.append(im)
             metadata.append(dict(path=path,sha256=sha(raw),ext=ext,width=im.width,height=im.height))
         if images:
-            for im,meta,hits in zip(images,metadata,matcher.match(images)):
+            matches=matcher.match(images)
+            apply_feedback(matcher,examples,images,matches)
+            for im,meta,hits in zip(images,metadata,matches):
                 if not hits:continue
                 signature=_dhash64(im)
                 labels=sorted(set(x["label"] for x in hits))
