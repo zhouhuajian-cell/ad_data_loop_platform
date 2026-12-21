@@ -42,6 +42,14 @@ function boxColor(lbl:string){
   if(l.includes("car")||l.includes("truck")||l.includes("bus")||l.includes("车")) return "#38bdf8";
   return "#22c55e";
 }
+const SOURCE_BADGES: Record<string,{label:string;title:string;style:string}> = {
+  GT: { label:"GT", title:"GT：有标注数据（XML 等）", style:"background:#166534;color:#dcfce7" },
+  Lidar: { label:"Lidar", title:"Lidar：有雷达点云，无标注数据", style:"background:#0e7490;color:#e0f2fe" },
+  Image: { label:"Image", title:"Image：纯图片数据", style:"background:#475569;color:#e2e8f0" },
+};
+function sourceBadge(kind?:string){
+  return SOURCE_BADGES[kind||""] || SOURCE_BADGES.Image;
+}
 let playTimer=0;
 let playToken=0;
 const ids=computed(()=>Object.keys(selected.value));
@@ -295,7 +303,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
     <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}" style="cursor:pointer" @click="inspect(x)">
       <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @click.stop @change="pick(x)" />
         <span>{{labels[x.state]||labels[x.status]||x.status}} · {{dims[dim]}} {{qualityNames[x.quality]||"未知"}}</span><small class="muted">{{x.n}} 帧</small>
-        <span v-if="x.has_lidar" title="GT：含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">GT</span>
+        <span v-if="x.data_kind" :title="sourceBadge(x.data_kind).title" :style="'font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;'+sourceBadge(x.data_kind).style">{{sourceBadge(x.data_kind).label}}</span>
       </div>
       <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" />
       <div :title="x.video">{{x.name}}</div>
@@ -305,7 +313,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
   </div>
   <div v-if="detail" class="shade" @click.self="close">
     <section class="panel review" role="dialog" aria-label="片段复核">
-      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.has_lidar" title="GT：含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">GT</span><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
+      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.data_kind" :title="sourceBadge(detail.data_kind).title" :style="'font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;'+sourceBadge(detail.data_kind).style">{{sourceBadge(detail.data_kind).label}}</span><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
         <button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
         <button class="btn secondary prev" @click="close">关闭</button></div>
       <small>{{detail.source_mapping?.resolved_video||detail.video}} · {{detail.start||detail.end?`${detail.start} – ${detail.end} 秒`:'时间未记录'}}</small>

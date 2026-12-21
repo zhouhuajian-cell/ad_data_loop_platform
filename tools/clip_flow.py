@@ -10,6 +10,51 @@ else:
 
 ROOT = Path(os.environ.get("CLIP_FLOW_DIR", "/data/avsynth/state/clip_flow"))
 SOURCE = Path("/opt/ad_mining/index_store")
+_DATA_KIND_CACHE = {}
+
+
+def data_kind(source):
+    """Classify a Clip source as GT (annotated), Lidar (unlabelled radar), or Image."""
+    source = source or {}
+    if source.get("annotation_paths") or source.get("annotations") or source.get("label_paths"):
+        return "GT"
+    root = source.get("sensor_root")
+    if root:
+        cached = _DATA_KIND_CACHE.get(str(root))
+        if cached:
+            return cached
+        kind = "Image"
+        has_lidar = False
+        try:
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    low = entry.name.lower()
+                    if entry.is_file() and low.endswith((".xml", ".json", ".label")):
+                        kind = "GT"
+                        break
+                    if not entry.is_dir():
+                        continue
+                    if low.startswith(("label", "annotation")) or low in ("labels", "annotations"):
+                        try:
+                            with os.scandir(entry.path) as labels:
+                                if any(f.name.lower().endswith((".xml", ".json", ".label")) for f in labels):
+                                    kind = "GT"
+                                    break
+                        except OSError:
+                            pass
+                    if "lidar" in low or "radar" in low:
+                        has_lidar = True
+        except OSError:
+            pass
+        if kind != "GT" and has_lidar:
+            kind = "Lidar"
+        if kind == "Image" and source.get("native_sensor"):
+            # Legacy native-sensor clips were validated with XML annotations at intake.
+            kind = "GT"
+        _DATA_KIND_CACHE[str(root)] = kind
+        return kind
+    return "GT" if source.get("native_sensor") else "Image"
+
 DIMS = (
     "time",
     "weather",
@@ -765,11 +810,14 @@ def _browse_uncached(q):
             info["tags"] = json.loads(info["tags"])
             if x.get("source_mapping"):
                 info["start"],info["end"]=x.get("start_timestamp"),x.get("end_timestamp")
+            kind = data_kind(x)
             return dict(
                 **info,
                 evidence=evidence_detail(c,uid),
                 native_sensor=bool(x.get("native_sensor")),
-                has_lidar=bool(x.get("sensor_root")),
+                data_kind=kind,
+                has_lidar=kind in ("GT", "Lidar"),
+                has_annotations=kind == "GT",
                 source_mapping=x.get("source_mapping"),
                 ok=True,
                 model=MODEL if local else "历史判定",
@@ -881,7 +929,10 @@ def _browse_uncached(q):
             except Exception:
                 source_meta={}
             item["native_sensor"]=bool(source_meta.get("native_sensor"))
-            item["has_lidar"]=bool(source_meta.get("sensor_root"))
+            kind=data_kind(source_meta)
+            item["data_kind"]=kind
+            item["has_lidar"]=kind in ("GT", "Lidar")
+            item["has_annotations"]=kind == "GT"
             ev=c.execute("SELECT confirmed,pending FROM evidence_records WHERE id=? AND policy='clip-evidence-v2' AND source_hash=(SELECT src_hash FROM clips WHERE id=evidence_records.id AND active=1)",(r["id"],)).fetchone()
             item["evidence_checked"]=bool(ev)
             decision=c.execute("SELECT k.state"+QUALITY_JOIN+"WHERE c.id=?",(quality.QUALITY_VERSION,dim,r["id"])).fetchone()
