@@ -257,7 +257,9 @@ def sensor_companions(root, module):
         directory = os.path.join(root, name)
         if not os.path.isdir(directory):
             continue
-        if name == "parameter_yaml":
+        if name=="seg_lane" and module=="gnd":
+            paths.extend(glob.glob(directory+"/*.png"))
+        elif name == "parameter_yaml":
             paths.extend(p for p in glob.glob(directory+"/**/*", recursive=True)
                          if os.path.isfile(p) and p.lower().endswith((".yaml",".yml")))
         elif name.startswith("label_lidar") and not name.endswith("_align"):
@@ -415,6 +417,13 @@ def start_tsr(body, source_path):
     pool_bytes, pool = load_pool_snapshot(pool_id, 'TSR', country) if pool_id else (None, None)
     if pool is None and (not source_path or not os.path.isdir(source_path)):raise ValueError('数据路径不存在')
     library='/data/tsr_library_v2'
+    pin=str(body.get('pin_material') or '')
+    if pin and pin==os.path.basename(pin) and not os.path.isfile(os.path.join(library,country,pin)):
+        from tsr_shape_guard import VERIFIED_SPEED
+        from task_provenance import hash_file
+        fallback=os.path.join('/data/tsr_library',country,pin)
+        if os.path.isfile(fallback) and (country,hash_file(fallback)['sha256']) in VERIFIED_SPEED:
+            library='/data/tsr_library'
     quotas=body.get('quotas',{})
     if isinstance(quotas,dict) and isinstance(quotas.get('classes'),list):
         if quotas.get('country')!=country:raise ValueError('配额文件国家与任务不一致')
@@ -476,7 +485,18 @@ def start_tsr(body, source_path):
         json.dump({'schema': 1, 'files': [{'path': p} for p in source_images]},
                   open(fast_manifest, 'w', encoding='utf-8'), ensure_ascii=False)
         cfg['image_manifest'] = fast_manifest
-    provenance = write_provenance(out, job, 'tsr', source_path, cfg, versions(), pool_id, pool_bytes, source_paths=prov_paths)
+    from task_provenance import hash_file
+    assets=[]
+    material=cfg['pin_material']
+    if material and os.path.basename(material)==material:
+        candidate=os.path.join(library,country,material)
+        if os.path.isfile(candidate):
+            assets.append(hash_file(candidate))
+    inputs=[f['path'] for f in pool['frames']] if pool else (prov_paths or [])
+    labels=[os.path.splitext(path)[0]+'.xml' for path in inputs if '/.ad-ref-v1/' not in path]
+    provenance = write_provenance(out, job, 'tsr', source_path, cfg, versions(), pool_id, pool_bytes,
+                                  source_paths=prov_paths,assets=assets,
+                                  companion_paths=[path for path in labels if os.path.isfile(path)])
     config=os.path.join(out,'config.json');_write_json(config,cfg)
     json.dump({'phase':'queued','done':0,'total':_pf,'ok':0},open(progress,'w'))
     meta={'job':job,'module':'tsr','country':country,'source':source_path,'created':time.time(),

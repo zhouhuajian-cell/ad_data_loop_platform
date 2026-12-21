@@ -174,7 +174,7 @@ def sign_attributes(obj,country=None):
   return {'shape':shape,'firstAttribute':'PROHIBIT','semanticClass':cls}
  raise ValueError('素材缺少可核实的交付语义，不能默认当成限速牌：'+cls)
 
-def export_tsr_frame(job,ann_path,out):
+def export_tsr_frame(job,ann_path,out,camera=False):
  ann=read_json(ann_path);image=ann.get('image');source=ann.get('source_path')
  if not image or os.path.basename(image)!=image or not source:raise ValueError('TSR 缺少同帧来源/输出图像')
  sim=os.path.join(job,image);img=cv2.imread(sim)
@@ -203,11 +203,26 @@ def export_tsr_frame(job,ann_path,out):
  from tsr_xml_review import export_annotation
  os.makedirs(out,exist_ok=True)
  if not ann.get("objects"):raise ValueError("Empty TSR annotation")
+ if camera:
+  # Detector proposals cannot become ground truth in a formal package.
+  ann=dict(ann,existing_objects=[],detections_after=[])
  row=export_annotation(ann,Path(out),country=country)
+ if camera:
+  if row['status']!='source_matched' or row['real_backfilled'] or row['matched']!=len(ann['objects']):
+   raise ValueError('incomplete original sign merge')
+  path=Path(out)/row['xml']
+  tree=ET.parse(path)
+  nodes=tree.findall('LabelInfo/TrafficSign/Object')[-row['matched']:]
+  for node,obj in zip(nodes,ann['objects']):
+   if node.get('fValue')!=obj['class'].split('_')[-1] or node.get('LimitType')!='SPEED':
+    raise ValueError('incorrect merged speed')
+   node.set('type','MAXSPEED')
+   node.set('verification','camera_geometry_and_asset_v1')
+  tree.write(path,encoding='utf-8',xml_declaration=True)
  complete=row["status"]=="source_matched"
  copy_file(sim,os.path.join(out,stem+'.jpg'));frame_et(source,os.path.join(out,stem+'.jpg'))
  record=dict(frame=stem,objects=row["targets"],label_status=row["status"],labels_complete=complete,
-             training_eligible=bool(ann.get('training_eligible',False)) and complete)
+             training_eligible=(camera or bool(ann.get('training_eligible',False))) and complete)
  save_json(os.path.join(out,stem+'_export.json'),dict(record,source_image=source,source_xml=row['source_xml'],
            existing_detector_proposals=row['real_candidates'],target_classes=[o.get('class') for o in ann['objects']]))
  return record
@@ -261,6 +276,28 @@ def export_gnd_frame(job,ann_path,out,ctx):
   yy,xx=np.indices((h,w),dtype=np.float32);coords=np.stack((xx,yy),-1).reshape(-1,1,2);uv=cv2.undistortPoints(coords,K,D,P=K).reshape(h,w,2)
   sim=cv2.remap(sim,uv[:,:,0],uv[:,:,1],cv2.INTER_LINEAR);seg=cv2.remap(seg,uv[:,:,0],uv[:,:,1],cv2.INTER_NEAREST)
   valid=(uv[:,:,0]>=0)&(uv[:,:,0]<=w-1)&(uv[:,:,1]>=0)&(uv[:,:,1]<=h-1);sim[~valid]=raw[~valid];seg[~valid]=0
+ # Only merge same-camera, same-timestamp labels bound to this task.
+ complete=False
+ gt=Path(source)/'seg_lane'/(s+'.png')
+ snapshot=Path(job)/'source_files.json'
+ if gt.is_file() and snapshot.is_file():
+  if 'companions' not in ctx:
+   ctx['companions']={e['path'] for e in read_json(snapshot).get('companions',[])}
+  if str(gt) in ctx['companions']:
+   from gnd_lane_delivery import merge
+   erase=np.zeros_like(mask)
+   if ann.get('erased_pixels'):
+    erase=cv2.imread(os.path.join(job,'erase_masks',s+'.png'),0)
+    if erase is None or erase.shape!=mask.shape or np.count_nonzero(erase)!=ann['erased_pixels']:
+     raise ValueError('erase mask mismatch')
+   paint=labels
+   if len(D) and np.any(D):
+    paint=cv2.remap(labels,uv[:,:,0],uv[:,:,1],cv2.INTER_NEAREST)
+    erase=cv2.remap(erase,uv[:,:,0],uv[:,:,1],cv2.INTER_NEAREST)
+    paint[~valid]=0
+    erase[~valid]=0
+   seg=merge(cv2.imread(str(gt)),paint,erase)
+   complete=True
  packet=os.path.join(out,s)
  for d in ('img_ori','img_rec','seg_lane'):os.makedirs(os.path.join(packet,d),exist_ok=True)
  copy_file(rawpath,os.path.join(packet,'img_ori',s+'.jpg'));frame_et(rawpath,os.path.join(packet,'img_ori',s+'.jpg'))
@@ -274,13 +311,12 @@ def export_gnd_frame(job,ann_path,out,ctx):
   xmls=glob.glob(os.path.join(source,'label_lidar*',s+'.xml'))
   if len(xmls)!=1:raise ValueError('GND 原始标定缺失或不唯一')
   copy_file(xmls[0],os.path.join(packet,'calibration.xml'))
- complete=False  # Existing GND jobs have labels_complete=false; do not lie.
- meta={'frame':s,'source_image':rawpath,'image_space':'original_distorted','calibration_preserved':True,'mask_source':'same-placement world projection, intersected with original visible mask','palette_rgb':{'background':[0,0,0],'edge':[0,255,0],'dash_or_marking':[244,35,232]},'labels_complete':complete,'training_eligible':False,'training_blockers':['original_ground_truth_not_merged'],'original_pose_info':ctx['manifest'].get('pose_info')}
+ meta={'frame':s,'source_image':rawpath,'image_space':'original_distorted','calibration_preserved':True,'mask_source':'same-placement world projection, intersected with original visible mask','palette_rgb':{'background':[0,0,0],'edge':[0,255,0],'dash_or_marking':[244,35,232]},'labels_complete':complete,'training_eligible':False,'training_blockers':['world_projection_review'] if complete else ['original_ground_truth_not_merged'],'original_pose_info':ctx['manifest'].get('pose_info')}
  save_json(os.path.join(packet,'export_metadata.json'),meta)
  return {'frame':s,'labels_complete':complete,'training_eligible':False,'synthetic_pixels':int(visible.sum())}
 
 
-def export_job(module,job_dir,out_root,limit=0,mode="preview"):
+def export_job(module,job_dir,out_root,limit=0,mode="preview",camera=False):
  if module not in ('obj','tsr','gnd'):raise ValueError('unknown module')
  job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir)
  from task_provenance import verify_source_files
@@ -291,7 +327,9 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
  if os.path.isfile(task_file) and read_json(task_file).get('failure'):
   raise ValueError('任务执行失败，无法导出')
  if mode not in ("preview","formal"):raise ValueError("未知交付模式")
- if mode=="formal":
+ if camera:
+  if mode!='formal' or limit or not perception_record:raise ValueError('full camera task and evidence required')
+ elif mode=="formal":
   if module!="tsr" or limit:raise ValueError("当前模块或抽样任务尚不具备正式交付资格")
   summary=read_json(os.path.join(job_dir,"summary.json"))
   rate=float(summary.get("auto_qc_rate") or 0)
@@ -330,6 +368,9 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
    manifest=Path(job_dir)/"dataset.json"
    if not manifest.is_file() or not validate(job_dir,manifest)["structural_pass"]:
     raise ValueError("TSR 配额未满足或结构检查失败")
+ if camera:
+  from camera_acceptance import audit,SCOPES
+  audit(job_dir,module,files)
  if limit:files=files[:limit]
  if not files:raise ValueError('无逐帧标注，不能导出空包')
  stage=tempfile.mkdtemp(prefix='.'+job+'-',dir=base);records=[];errors=[];ctx=None
@@ -346,12 +387,15 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
    m=read_json(os.path.join(job_dir,'trajectory_manifest.json'));source=m['source_clip'];packet=os.path.join(stage,os.path.basename(source));os.makedirs(packet)
    if os.path.commonpath([os.path.realpath(source),os.path.realpath(base)])==os.path.realpath(source):raise ValueError('交付输出不能位于网盘源片段内部')
    for name in ('unitTaskFilesIdx.json',):copy_file(os.path.join(source,name),os.path.join(packet,name),False)
-  elif module=='gnd':ctx=_gnd_context(job_dir)
+  elif module=='gnd' and not camera:ctx=_gnd_context(job_dir)
   seen=set()
   for ap in files:
    try:
     if module=='obj':r=export_obj_frame(job_dir,ap,packet)
-    elif module=='tsr':r=export_tsr_frame(job_dir,ap,stage)
+    elif module=='tsr':r=export_tsr_frame(job_dir,ap,stage,camera)
+    elif camera:
+     from gnd_lane_delivery import export_frame
+     r=export_frame(job_dir,read_json(ap),stage,read_json(Path(job_dir)/'config.json'))
     else:r=export_gnd_frame(job_dir,ap,stage,ctx)
     ann=read_json(ap)
     flags=[]
@@ -369,6 +413,17 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
     elif module=='gnd':
      if not r['synthetic_pixels']:flags.append('empty_marking')
     elif (ann.get('quality') or {}).get('passed') is not True:flags.append('visual_qc_unconfirmed')
+    if camera:
+     r['scope']=SCOPES[module]
+     if module=='obj':
+      if r['synthetic_objects']!=1 or not r['capture_info_preserved']:raise ValueError('OBJ XML merge failed')
+      detail=Path(packet)/'label_lidar_hs_pandar128_topmiddle_sim'/(r['frame']+'_export.json')
+      frame_info=read_json(detail)
+      frame_info.update(training_scope=SCOPES[module],training_eligible=True,sensor_fusion_eligible=False)
+      save_json(detail,frame_info)
+      r.update(labels_complete=True,training_eligible=True)
+     if flags:raise ValueError(str(flags))
+    if module=='gnd' and r.get('labels_complete') and not camera:flags.append('world_projection_review')
     if r.get('labels_complete') is not True:flags.append('labels_incomplete')
     r['review_reasons']=sorted(set(flags))
     if r['frame'] in seen:raise ValueError('重复时间戳输出，拒绝覆盖同名帧')
@@ -442,6 +497,10 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
   report['quality']={'schema':1,'structural_pass':True,'review_frames':sum(bool(row['review_reasons']) for row in records),
                      'reasons':dict(counts),'training_eligible':eligible,'mode':mode,'module':module,
                      'frames':len(records),'scope':'exported_frames_only','job':job}
+  if camera:
+   verify_source_files(job_dir)
+   report['training_scope']=SCOPES[module]
+   report['quality'].update(training_scope=SCOPES[module],sensor_fusion_eligible=False)
   save_json(os.path.join(stage,'quality_report.json'),report['quality'])
   from task_provenance import hash_file
   files_index=[]
@@ -457,7 +516,7 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
    target=os.path.join(base,job)
    if os.path.exists(target):target+='_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns()%1000000)
    os.replace(stage,target)
-  return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'quality':report['quality'],'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':eligible,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
+  return {'ok':True,'module':module,'job':job,'count':len(records),'total':len(files),'training_scope':report.get('training_scope'),'quality':report['quality'],'out':target,'manifest':os.path.join(target,'export_manifest.json'),'training_eligible':eligible,'warning':'导出结构/来源已校验；训练资格与原始标注完整性请查看 export_manifest.json'}
  except BaseException:
   if os.path.isdir(stage):
    try:shutil.rmtree(stage)
@@ -466,8 +525,8 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview"):
 
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('--module',required=True,choices=['obj','tsr','gnd']);p.add_argument('--job-dir',required=True);p.add_argument('--out',required=True);p.add_argument('--limit',type=int,default=0);p.add_argument('--mode',choices=['preview','formal'],default='preview');a=p.parse_args()
- try:r=export_job(a.module,a.job_dir,a.out,a.limit,a.mode)
+ p=argparse.ArgumentParser();p.add_argument('--module',required=True,choices=['obj','tsr','gnd']);p.add_argument('--job-dir',required=True);p.add_argument('--out',required=True);p.add_argument('--limit',type=int,default=0);p.add_argument('--mode',choices=['preview','formal'],default='preview');p.add_argument('--camera-only',action='store_true');a=p.parse_args()
+ try:r=export_job(a.module,a.job_dir,a.out,a.limit,a.mode,a.camera_only)
  except Exception as e:r={'ok':False,'error':str(e),'module':a.module}
  print(json.dumps(r,ensure_ascii=False));return 0 if r.get('ok') else 1
 

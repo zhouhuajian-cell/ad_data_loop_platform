@@ -480,9 +480,14 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                                   relative_speed_mps=float(pp.get('relative_speed_mps',1.0)),image_pair_clear=_pair_clear,
                                   visible_y_max=max(lat+2.0,8.0))
     else:
+        offsets = (12,18,25,30)
+        if _tmode == 'follow_road' and ('dist_min' in pp or 'dist_max' in pp):
+            if not np.isfinite([dmin,dmax]).all() or not 0 < dmin <= dmax:
+                raise ValueError("invalid follow-road range")
+            offsets = tuple(sorted({dmin,dmax,*(d for d in offsets if dmin<=d<=dmax)}))
         _plan=plan_smooth_track(
             ego_poses, stems, _obst_by_stem, _planes_by_stem, lwh,
-            offset_candidates=((12,18,25,30) if _tmode=='follow_road' else (25,)),
+            offset_candidates=(offsets if _tmode=='follow_road' else (25,)),
             lateral_candidates=tuple(float(v) for v in pp.get('lateral_candidates',(0.,-3.5,3.5))),
             max_collision_ratio=(0.0 if _tmode=='follow_road' else float(pp.get('max_collision_ratio',0.20))),
             world_speed_mps=float(pp.get('world_speed_mps',8.0)),
@@ -645,7 +650,9 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                 else:
                     fail_reason = "no_clip_level_track"
                     continue
-                yaw = (yaw + 180.0) % 360.0
+                # Canonical vehicle noses are +X. The planner already supplies
+                # heading in LiDAR coordinates, including opposite travel.
+                yaw = yaw % 360.0
                 # 道路门禁与真实物体门禁分离。3D 数据齐全时允许自然的
                 # 2D 重叠；数据缺失时退回保守的像素级拒绝。
                 if _checker is not None:
@@ -989,8 +996,8 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                                                   radial_to_camera_z,
                                                   composite)
                     segmented = _checker.veh.astype(bool)
-                    adjacent = cv2.dilate(segmented.astype(np.uint8), np.ones((5,5),np.uint8)).astype(bool)
-                    foreground = segmented | (visual_protection & adjacent)
+                    # All protected detections participate in measured depth comparison.
+                    foreground = segmented | visual_protection
                     prior_xyz, prior_transform = None, None
                     if temporal_lidar_support is not None:
                         prior_stem, cloud = temporal_lidar_support
@@ -1007,14 +1014,14 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                     sd = radial_to_camera_z(_depth, Kn)
                     comp, occ_stat = composite(bg, fg, sd, rd, foreground, harmonizer=harmonizer,
                                                opacity_strength=float(pp.get("opacity_strength", 1.0)),
-                                               unknown_policy='retain_unverified')
+                                               unknown_policy='hide')
                     if clip_lighting['mode']=='night' and (pp.get('lights') or {}).get('enabled',True):
                         from obj_surface_lights import add_lamp_glow
                         _valid=np.isfinite(sd)&(sd>.05)&(sd<200.)
                         _real_ok=np.isfinite(rd)&(rd>.05)
                         from obj_occlusion_3d import visibility_gate
                         _allowed, _ = visibility_gate(sd, rd, foreground,
-                                                      unknown_policy='retain_unverified')
+                                                      unknown_policy='hide')
                         comp=add_lamp_glow(comp,fg,_allowed,_valid,vehicles,Kn,Rr,tv_)
                     print("  [%s] 3D门禁+遮挡 visible=%.3f lidar=%d" % (
                         stem, occ_stat["visible_ratio"], rd_stat["samples"]))
@@ -1027,7 +1034,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                             bg.astype(np.float32) * (1 - a))
                 body_alpha = visible_body_alpha(fg, sd, rd, foreground,
                                                 opacity_strength=float(pp.get('opacity_strength', 1.0)),
-                                                unknown_policy='retain_unverified')
+                                                unknown_policy='hide')
                 if occ_stat is not None:
                     unsupported = visual_protection & ~foreground & (body_alpha > 0)
                     occ_stat['perception_unresolved_pixels'] = int(unsupported.sum())
@@ -1041,11 +1048,22 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                 comp = np.clip(comp, 0, 255).astype(np.uint8)
                 comp = postprocess(comp, body_alpha, enabled=daylight_post_enabled)
                 comp = apply_profile(comp, body_alpha, sd, appearance)
-                cv2.imwrite(os.path.join(out, stem + "_obj.jpg"),
+                if occ_stat is not None:
+                    from obj_occlusion_3d import visibility_gate
+                    allowed, unresolved = visibility_gate(sd,rd,foreground,unknown_policy='hide')
+                    comp[~allowed] = bg[~allowed]
+                    occ_stat['protected_visible_conflicts'] = int(((body_alpha>0) & ~allowed).sum())
+                    if occ_stat['protected_visible_conflicts']:
+                        raise ValueError('OBJ alpha disagrees with depth gate')
+                if not cv2.imwrite(os.path.join(out, stem + "_obj.jpg"),
                             comp,
                             [cv2.IMWRITE_JPEG_QUALITY, 98,
                              cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
-                             cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])
+                             cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]):
+                    raise IOError("OBJ image write failed")
+                import hashlib as _digest
+                with open(os.path.join(out,stem+"_obj.jpg"),"rb") as rendered:
+                    render_sha256=_digest.sha256(rendered.read()).hexdigest()
                 synth_objects = [o for o in ann_objects if o.get("source") == "synthetic"]
                 if len(synth_objects) == 1 and occ_stat:
                     synth = synth_objects[0]
@@ -1064,7 +1082,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                           encoding="utf-8") as f:
                     json.dump({"frame": stem, "width": K["W"],
                                "height": K["H"], "objects": ann_objects,
-                               "frame_status": "synthetic",
+                               "frame_status": "synthetic", "render_sha256":render_sha256,
                                "source_perception":frame_reference(source_perception),
                                "alpha_file":os.path.basename(alpha_path),
                                "alpha_status":"visible" if np.any(body_alpha) else "empty_occluded",
@@ -1089,11 +1107,12 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
             with open(_ap, encoding='utf8') as _f:
                 _occ = (json.load(_f).get('occlusion') or {})
                 unresolved = int(_occ.get('unverified_visible_pixels', 0)) + int(_occ.get('perception_unresolved_pixels', 0))
-                if unresolved:
-                    occlusion_review.append({'frame':_stem, 'pixels':unresolved})
+                hidden = int(_occ.get('unknown_foreground_hidden',0))
+                if unresolved or hidden or _occ.get('occlusion_verified') is not True:
+                    occlusion_review.append({'frame':_stem,'pixels':unresolved,'hidden_unknown':hidden})
     manifest = {
         "perception_release":release_record("obj-render"),
-        "occlusion_policy":"retain_unverified",
+        "occlusion_policy":"hide",
         "occlusion_review_required":occlusion_review,
         "training_blockers":['occlusion_depth_unresolved'] if occlusion_review else [],
         "image_encoding":{"background":"lossless_png", "output":"jpeg_98_444"},

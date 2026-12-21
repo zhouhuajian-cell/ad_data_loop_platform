@@ -1843,7 +1843,7 @@ def record_delivery(result, source_job):
 def enqueue_delivery(target, mode, items):
     """Persist a batch before returning to the browser; workers use a unique batch destination."""
     import uuid
-    if mode not in ("preview","formal") or not items or len(items)>100:
+    if mode not in ("preview","formal","camera") or not items or len(items)>100:
         raise ValueError("请选择 1 至 100 个待交付任务")
     init()
     uid=uuid.uuid4().hex
@@ -1886,13 +1886,25 @@ def delivery_work():
                     expected=Path(target)/item["module"].upper()/Path(item["dir"]).name/"export_manifest.json"
                     if expected.is_file():
                         report=json.loads(expected.read_text(encoding="utf8"))
-                        if not report.get("complete") or (row["mode"]=="formal" and report.get("training_eligible") is not True):
+                        if row["mode"]=="camera" and not report.get("training_scope"):
+                            raise ValueError("旧交付包缺少相机专项验收记录")
+                        if not report.get("complete") or (row["mode"] in ("formal","camera") and report.get("training_eligible") is not True):
                             raise ValueError("已有交付清单未通过验证")
+                        if row["mode"]=="camera":
+                            from task_provenance import hash_file
+                            if not report.get("payload_files") or report.get("module")!=item["module"]:
+                                raise ValueError("交付清单缺失或模块不匹配")
+                            for entry in report["payload_files"]:
+                                path=(expected.parent/entry["path"]).resolve()
+                                if expected.parent.resolve() not in path.parents or hash_file(str(path))["sha256"]!=entry["sha256"]:
+                                    raise ValueError("交付文件已变更")
                         result=dict(ok=True,job=item["job"],module=item["module"],count=report["frames_exported"],
-                                    manifest=str(expected),out=str(expected.parent),training_eligible=report.get("training_eligible",False))
+                                    manifest=str(expected),out=str(expected.parent),training_eligible=report.get("training_eligible",False),training_scope=report.get("training_scope"))
                     else:
                         cmd=["/opt/ad_mining/venv/bin/python",str(Path(__file__).with_name("delivery_export.py")),
-                             "--module",item["module"],"--job-dir",item["dir"],"--out",target,"--mode",row["mode"]]
+                             "--module",item["module"],"--job-dir",item["dir"],"--out",target,"--mode","formal" if row["mode"]=="camera" else row["mode"]]
+                        if row["mode"]=="camera":
+                            cmd.append("--camera-only")
                         completed=subprocess.run(cmd,capture_output=True,text=True,timeout=7200,
                                                  env=dict(os.environ,OPENBLAS_NUM_THREADS="1"))
                         lines=completed.stdout.splitlines()

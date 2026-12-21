@@ -930,7 +930,8 @@ onUnmounted(() => {
     <SlideDrawer :open="deliveryOpen" title="数据交付" :subtitle="deliverySelection.length ? '选中 '+deliverySelection.length+' 项仿真产出' : '交付任务记录'" @close="deliveryOpen=false">
       <div v-if="deliverySelection.length" class="panel" style="padding:14px">
         <label>目标目录</label><input v-model="deliveryPath" style="width:100%;margin:8px 0" placeholder="/mnt/Data_Platform/delivery 或网盘路径" />
-        <label>交付模式</label><select v-model="deliveryMode" style="width:100%;margin:8px 0"><option value="preview">预览包</option><option value="formal">正式训练包（后端预检）</option></select>
+        <label>交付模式</label><select v-model="deliveryMode" style="width:100%;margin:8px 0"><option value="preview">预览包</option><option value="formal">正式训练包（后端预检）</option><option value="camera">正式交付 · 单相机专项</option></select>
+        <p v-if="deliveryMode==='camera'">仅用于标牌检测、单相机三维目标或车道线分割。逐帧校验原始标注和仿真结果，不含合成雷达回波。</p>
         <div class="muted" style="max-height:120px;overflow:auto">{{deliverySelection.join('、')}}</div>
         <button class="btn" :disabled="deliveryBusy" style="margin-top:12px" @click="submitDelivery">{{deliveryBusy?'提交中…':'提交交付任务'}}</button>
       </div>

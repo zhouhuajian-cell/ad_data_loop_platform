@@ -4,6 +4,16 @@ from functools import lru_cache
 import os
 
 
+# Audited image content, independent of potentially misleading material names.
+VERIFIED_SPEED = {("DE","08e5405f36e15ebbb898e7783c7f3f59eb4693f9032171cad39783a90ae3c610"):70}
+MISLABELED = {"2b5b7b0dfb7aeb4820da2c4d202828954246f21152f281c2e97ba2bcdb807d04"}
+
+def allowed_material(path):
+    import hashlib
+    from pathlib import Path
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest() not in MISLABELED
+
+
 def correct_asset_semantics(name, path):
     """Correct a verified library naming error for the blue roundabout sign."""
     if os.path.basename(str(path)).lower() == "warning_roundabout_v2.png":
@@ -264,6 +274,20 @@ def fit_face(image, box, asset, shape, with_mask=False):
         if valid.sum()>=48:
             hits = coords[np.arange(len(t)),peaks][valid]
             center,axes,angle = cv2.fitEllipse(np.float32(hits))
+            # Refit using angularly distributed inliers only. Keep the original
+            # support test and footprint guard against all sampled edge hits.
+            if min(axes)>1:
+                basis = cv2.getRotationMatrix2D((0,0),-angle,1)[:,:2]
+                residual = np.abs(np.linalg.norm((hits-center)@basis/(np.asarray(axes)/2),axis=1)-1)
+                good = residual < .09
+                if good.sum() >= 48 and len(set(np.flatnonzero(valid)[good]//12)) == 8:
+                    candidate = cv2.fitEllipse(np.float32(hits[good]))
+                    c,ax,ang = candidate
+                    if min(ax)>1:
+                        rot = cv2.getRotationMatrix2D((0,0),-ang,1)[:,:2]
+                        err = np.abs(np.linalg.norm((hits-c)@rot/(np.asarray(ax)/2),axis=1)-1)
+                        if np.median(err)<np.median(residual) and (err<.09).sum()>=good.sum():
+                            center,axes,angle = candidate
             rotation = cv2.getRotationMatrix2D((0,0),-angle,1)[:,:2]
             dist = np.linalg.norm((hits-center)@rotation/(np.array(axes)/2),axis=1)
             if np.mean(np.abs(dist-1)<.09)>.67 and min(axes)>.70*max(axes):

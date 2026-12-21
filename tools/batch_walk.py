@@ -337,7 +337,9 @@ def main():
         print("  已随机打乱顺序（种子 42）")
     print("  找到 %d 个图片文件（%.1fs）" % (len(files), time.time() - t0), flush=True)
 
-    table = list_signs(a.signs_dir, a.country)
+    from tsr_shape_guard import allowed_material
+    table = {name:path for name,path in list_signs(a.signs_dir,a.country).items()
+             if allowed_material(path)}
     # Country must be explicit; never silently use _common or a flat library.
     # COMMON-FALLBACK: 国家级素材优先，_common 作为全球通用包兜底
     _country_only = {key: path for key, path in table.items()
@@ -1158,6 +1160,7 @@ def main():
                 "objects": objects,
                 "existing_objects": existing_objects,
                 # 标签完整性：只有检测提议，未做真实标签合并
+                "render_sha256": __import__("hashlib").sha256(encoded.tobytes()).hexdigest(),
                 "label_completeness": "detector_proposals_only",
                 "quality": {
                     "policy": "pixel_and_position_v1",
