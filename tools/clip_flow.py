@@ -131,6 +131,7 @@ def init():
         CREATE TABLE IF NOT EXISTS facet(id TEXT,project TEXT,dim TEXT,val TEXT,PRIMARY KEY(id,dim,val)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS counts ON facet(project,dim,val,id);
         CREATE TABLE IF NOT EXISTS snapshots(project TEXT PRIMARY KEY,stamp TEXT,updated REAL);
+        CREATE TABLE IF NOT EXISTS deleted_projects(project TEXT PRIMARY KEY,deleted_at REAL);
         CREATE TABLE IF NOT EXISTS history(id TEXT,at REAL,action TEXT,note TEXT);
         CREATE INDEX IF NOT EXISTS trace ON history(id,at);
         CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY,state TEXT,at REAL,error TEXT);
@@ -317,6 +318,8 @@ def sync():
             project = path.parent.name
             version = stamp(path)
             with db() as c:
+                if c.execute("SELECT 1 FROM deleted_projects WHERE project=?", (project,)).fetchone():
+                    continue
                 if c.execute(
                     "SELECT 1 FROM snapshots WHERE project=? AND stamp=?",
                     (project, version),
@@ -493,6 +496,7 @@ def register_intake_records(project, records):
     init()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM deleted_projects WHERE project=?", (project,))
         old=c.execute("SELECT stamp FROM snapshots WHERE project=?", (project,)).fetchone()
         if old and old[0] != "native_intake":
             raise ValueError("项目名已被其他来源占用")
@@ -538,6 +542,7 @@ def register_sensor_clip(project, root, frames):
     init()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM deleted_projects WHERE project=?", (project,))
         old = c.execute("SELECT stamp FROM snapshots WHERE project=?", (project,)).fetchone()
         if old and old[0] != "native_sensor":
             raise ValueError("该项目已由旧索引管理，请使用独立多传感器项目名")
@@ -1540,6 +1545,7 @@ def intake_enqueue(project, root, step=1, event_window=False, sample_every=10,
     uid = hashlib.sha256((project + "\0" + root).encode()).hexdigest()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM deleted_projects WHERE project=?", (project,))
         snap = c.execute("SELECT stamp FROM snapshots WHERE project=?",(project,)).fetchone()
         if snap and snap[0] != "native_intake":
             raise ValueError("项目名已被其他来源使用")
@@ -1649,6 +1655,7 @@ def delete_project(project):
         cur = c.execute("DELETE FROM clips WHERE project=?", (project,))
         counts["clips"] = cur.rowcount
         c.execute("DELETE FROM clips WHERE active=0 AND project=?", (project,))
+        c.execute("INSERT OR REPLACE INTO deleted_projects(project,deleted_at) VALUES(?,?)", (project, time.time()))
         return dict(ok=True, project=project, clips=total, deleted=counts)
 
 

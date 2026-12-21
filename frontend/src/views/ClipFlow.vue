@@ -44,8 +44,8 @@ function boxColor(lbl:string){
 }
 const SOURCE_BADGES: Record<string,{label:string;title:string;style:string}> = {
   GT: { label:"GT", title:"GT：有标注数据（XML 等）", style:"background:#166534;color:#dcfce7" },
-  Lidar: { label:"Lidar", title:"Lidar：有雷达点云，无标注数据", style:"background:#0e7490;color:#e0f2fe" },
-  Image: { label:"Image", title:"Image：纯图片数据", style:"background:#475569;color:#e2e8f0" },
+  Lidar: { label:"全量数据", title:"全量数据：无标注源数据（图片/视频或雷达）", style:"background:#0e7490;color:#e0f2fe" },
+  Image: { label:"全量数据", title:"全量数据：无标注源数据（图片/视频或雷达）", style:"background:#0e7490;color:#e0f2fe" },
 };
 function sourceBadge(kind?:string){
   return SOURCE_BADGES[kind||""] || SOURCE_BADGES.Image;
@@ -86,8 +86,7 @@ const registerOpen=ref(false), nativePath=ref(""), nativeModule=ref("gnd"), nati
 const lidarOpen=ref(false), lidarPath=ref(""), lidarProject=ref("Lidar原始数据"), lidarStep=ref(1);
 function toggleEntry(kind:string){
   if(kind==="gt"){registerOpen.value=!registerOpen.value;intakeOpen.value=false;lidarOpen.value=false;}
-  else if(kind==="image"){intakeOpen.value=!intakeOpen.value;registerOpen.value=false;lidarOpen.value=false;}
-  else{lidarOpen.value=!lidarOpen.value;registerOpen.value=false;intakeOpen.value=false;}
+  else{intakeOpen.value=!intakeOpen.value;registerOpen.value=false;lidarOpen.value=false;}
 }
 async function loadIntake(){
   try{const d=await (await fetch("/api/clip-flow/intake")).json();if(d.ok)intakeJobs.value=d.jobs;}
@@ -101,6 +100,23 @@ async function submitIntake(){
       body:JSON.stringify({path:intakePath.value.trim(),project:intakeProject.value.trim(),step:Math.max(1,Math.min(100,Number(intakeStep.value)||1)),event_window:intakeEvent.value,sample_every:Math.max(1,Number(intakeSampleEvery.value)||10),window_seconds:Number(intakeWindowSeconds.value)||15,stride_seconds:Number(intakeStrideSeconds.value)||7.5})})).json();
     if(!d.ok)throw new Error(d.error);
     intakePath.value="";await loadIntake();
+  }catch(e:any){error.value=e.message;}finally{busy.value=false;}
+}
+async function submitFull(){
+  if(!intakePath.value.trim()||!intakeProject.value.trim()||busy.value)return;
+  busy.value=true;
+  try{
+    const d=await (await fetch("/api/clip-flow/register_full",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({path:intakePath.value.trim(),project:intakeProject.value.trim(),step:Math.max(1,Math.min(100,Number(intakeStep.value)||1)),event_window:intakeEvent.value,sample_every:Math.max(1,Number(intakeSampleEvery.value)||10),window_seconds:Number(intakeWindowSeconds.value)||15,stride_seconds:Number(intakeStrideSeconds.value)||7.5})})).json();
+    if(!d.ok)throw new Error(d.error);
+    project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
+    intakePath.value="";
+    if(d.frames){
+      intakeOpen.value=false;
+      await load();await inspect({id:d.id,n:d.frames,tags:{},name:"全量数据片段"});
+    }else{
+      await loadIntake();await load();
+    }
   }catch(e:any){error.value=e.message;}finally{busy.value=false;}
 }
 async function registerSensor() {
@@ -262,14 +278,13 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       <select v-model="project" aria-label="项目" @change="reset"><option v-for="p in data?.projects" :key="p.project" :value="p.project">{{p.project}}</option></select>
       <input v-model="q" placeholder="搜索视频路径或 Clip ID" @input="search" />
       <button class="btn secondary" :class="{chosen:registerOpen}" title="有标注的 XML / 标定源数据" @click="toggleEntry('gt')">GT 入口</button>
-      <button class="btn secondary" :class="{chosen:intakeOpen}" title="纯图片 / 视频源数据" @click="toggleEntry('image')">图片入口</button>
-      <button class="btn secondary" :class="{chosen:lidarOpen}" title="有雷达点云但无标注的源数据" @click="toggleEntry('lidar')">Lidar 入口</button>
+      <button class="btn secondary" :class="{chosen:intakeOpen}" title="图片 / 视频 / Lidar 无标注源数据" @click="toggleEntry('full')">全量数据</button>
     </div>
     <div v-if="intakeOpen" style="display:grid;gap:8px">
-      <div class="bar"><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="原始视频或图片目录" />
+      <div class="bar"><strong>全量数据</strong><span class="muted">图片/视频或 Lidar 片段，自动识别</span><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="图片/视频目录，或含相机帧与 Lidar/雷达目录的片段目录" />
         <input v-model="intakeProject" placeholder="项目名称" />
         <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全收/default 0.5s sampling"><template v-if="!intakeEvent">抽帧 <input v-model.number="intakeStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1</template><template v-else>事件窗口</template></label>
-        <button class="btn" :disabled="busy||!intakePath||!intakeProject" @click="submitIntake">入库与抽帧</button>
+        <button class="btn" :disabled="busy||!intakePath||!intakeProject" @click="submitFull">入库</button>
         <button class="btn secondary" @click="loadIntake">刷新任务</button></div>
       <div v-if="intakeEvent" class="bar" style="margin-top:-2px">
         <label class="muted">每 <input v-model.number="intakeSampleEvery" type="number" min="1" max="100" style="width:56px" /> 帧取 1</label>
@@ -286,14 +301,6 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       <select v-model="nativeModule"><option value="gnd">GND</option><option value="obj">OBJ</option></select>
       <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全帧">抽帧 <input v-model.number="nativeStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1（1=全帧）</label>
       <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
-    </div>
-    <div v-if="lidarOpen" class="bar" style="margin-top:10px">
-      <strong>Lidar入口</strong>
-      <span class="muted">无标注雷达数据</span>
-      <input v-model="lidarPath" placeholder="原始片段完整目录（含相机帧与 Lidar/雷达目录）" style="flex:1" />
-      <input v-model="lidarProject" placeholder="项目名称" />
-      <label class="muted" style="display:inline-flex;align-items:center;gap:4px" title="每 N 帧取 1 帧；1 = 全帧">抽帧 <input v-model.number="lidarStep" type="number" min="1" max="100" style="width:64px" /> 帧取 1（1=全帧）</label>
-      <button class="btn" :disabled="busy||!lidarPath.trim()" @click="registerLidar">校验并登记</button>
     </div>
     <details style="margin-top:8px">
       <summary style="cursor:pointer;color:var(--muted)">筛选、标签分布与判定进度</summary>

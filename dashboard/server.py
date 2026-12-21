@@ -7480,6 +7480,41 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(200,clip_flow.enqueue_delivery(target,str(body.get("mode") or "preview"),items))
             except Exception as exc:
                 return self._send(400,{"ok":False,"error":str(exc)[:300]})
+        if u.path == "/api/clip-flow/register_full":
+            try:
+                import clip_flow
+                from clip_task_api import CAMS
+                body = p or {}
+                root = normalize_net_path(str(body.get("path") or "").strip())
+                project = str(body.get("project") or "").strip()
+                if not project:
+                    raise ValueError("请输入项目名称")
+                step = max(1, min(100, int(body.get("step") or 1)))
+                cams = [c for c in CAMS if os.path.isdir(os.path.join(root, c))]
+                lidar_dirs = [n for n in os.listdir(root)
+                              if ("lidar" in n.lower() or "radar" in n.lower())
+                              and os.path.isdir(os.path.join(root, n))]
+                if len(cams) == 1 and lidar_dirs:
+                    camera = os.path.join(root, cams[0])
+                    frames = sorted(os.path.join(camera, n) for n in os.listdir(camera)
+                                    if n.lower().endswith((".jpg", ".png")))
+                    if not frames:
+                        raise ValueError("相机目录没有图像")
+                    if not any(f.lower().endswith((".bin", ".pcd", ".las", ".lid", ".ply"))
+                               for d in lidar_dirs for f in os.listdir(os.path.join(root, d))):
+                        raise ValueError("Lidar/雷达目录中没有点云文件")
+                    frames = frames[::step]
+                    if len(frames) < 30:
+                        raise ValueError("抽帧后不足 30 帧，不能登记为一个 Clip")
+                    return self._send(200, clip_flow.register_sensor_clip(project, root, frames))
+                return self._send(200, clip_flow.intake_enqueue(
+                    project, root, step,
+                    event_window=bool(body.get("event_window")),
+                    sample_every=body.get("sample_every") or 10,
+                    window_seconds=body.get("window_seconds") or 15,
+                    stride_seconds=body.get("stride_seconds") or 7.5))
+            except Exception as exc:
+                return self._send(400, {"ok": False, "error": str(exc)[:300]})
         if u.path == "/api/clip-flow/register_sensor":
             try:
                 import clip_flow
