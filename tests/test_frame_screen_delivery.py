@@ -11,6 +11,49 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 import frame_screen as screen
 
 
+class SceneSourceTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+
+    def add(self, name):
+        p = self.root / name
+        p.parent.mkdir(exist_ok=True)
+        p.touch()
+        return str(p)
+
+    def test_whole_scene(self):
+        self.add("a/2M.avi")
+        self.add("b/2M.vin")
+        other = self.add("c/12M.jpg")
+        self.assertEqual(list(screen.directory_frames(self.root, {})), [other])
+        two = [self.add("z/M57-2M_1.JPG"), self.add("z/M57-2M_2.png")]
+        self.assertEqual(list(screen.directory_frames(self.root, {})), two)
+
+    def test_video_order_and_frame_numbers(self):
+        from unittest.mock import patch
+        import itertools
+        self.add("a/front.avi")
+        self.assertEqual(screen.scene_files(self.root)[0][0], 2)
+        self.add("b/8M.vin")
+        path = self.add("2M/front.VIN")
+        cfg = {}
+        with patch("source_frames.reader") as reader:
+            ref = reader.return_value
+            ref.capture.return_value.get.return_value = 5
+            ref.video_ref.side_effect = lambda p, stamp, i, name: (p, i)
+            sampled = list(itertools.islice(screen.directory_frames(self.root, cfg), 0, None, 2))
+            self.assertEqual(sampled, [(path, 0), (path, 2), (path, 4)])
+            ref.capture.assert_called_once_with(path)
+            ref.capture.return_value.release.assert_called_once()
+            self.assertEqual(cfg["source_format"], "VIN")
+
+    def test_empty(self):
+        with self.assertRaises(ValueError):
+            screen.scene_files(self.root)
+
+
 class DeliveryTest(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()

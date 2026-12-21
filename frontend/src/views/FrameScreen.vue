@@ -176,7 +176,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <div class="line">
   <input v-model="groupName" placeholder="清洗项目名称" maxlength="80"/>
   <select v-model="source"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
-  <textarea v-if="source==='directory'" class="source-path" v-model.trim="directory" rows="2" aria-label="网盘或挂载目录" placeholder="粘贴一个网盘目录或服务器挂载路径，例如 /mnt/logs_new/022_Mexico"></textarea>
+  <textarea v-if="source==='directory'" class="source-path" v-model.trim="directory" rows="2" aria-label="网盘或挂载目录" placeholder="粘贴一个场景主目录，支持网盘或服务器挂载路径，例如 /mnt/logs_new/022_Mexico"></textarea>
   <select class="grow" v-else v-model="project"><option value="">选择项目</option><option v-for="p in projects" :key="p.name" :value="p.name">{{p.display_name||p.name}} · {{p.asset_count}} 帧</option></select>
  </div>
  <div class="line">
@@ -225,7 +225,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <div class="sampling">
    <span>{{samplingHint}}</span>
   <small v-if="expand" class="muted">{{imageMode?'增加类别核验，证据充分时补查至相似度 '+Math.min(similarity,Math.max(.6,similarity-.1)).toFixed(2):'结合画面语义复核，补查未检出的区域'}}，耗时会增加</small>
-   <small class="muted">{{current.directory?'按目录和文件名顺序递归读取 JPG、PNG、WebP，跨目录连续计数，不解码视频':'按项目索引顺序连续计数'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
+   <small class="muted">{{current.directory?'一个主目录对应一个场景。按图片 → VIN → AVI 只选一种，有 2M 标记时只取该格式的 2M 文件。按目录、文件名和帧序连续抽帧':'按项目索引顺序连续计数'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
  </div>
  </template>
 </div>
@@ -235,6 +235,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <select :value="job.id" @change="open(($event.target as HTMLSelectElement).value)" :disabled="busy">
    <option v-for="j in jobs" :key="j.id" :value="j.id">{{new Date(j.created*1000).toLocaleString()}} · {{j.config.mode==='image'?'以图搜图':j.config.labels.join(' / ')}} · {{statuses[j.state]}}</option>
   </select>
+  <span v-if="job.config.source_format">{{job.config.source_format==='image'?'图片':job.config.source_format}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
   <span v-if="job.config.expand">扩展召回</span>
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
   <span v-if="job.unreadable" class="muted">不可读 {{job.unreadable}}</span>

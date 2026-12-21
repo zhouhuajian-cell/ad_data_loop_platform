@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.3"
+POLICY="frame-screen-1.4"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -32,7 +32,7 @@ def source_dir(value):
     if text.startswith("//192.168.20.206/"):text="/mnt/"+text.split("/",3)[3]
     path=Path(text).resolve()
     if not any(str(path).startswith(prefix) for prefix in ("/mnt/","/data/test_data/","/opt/ad_mining/workspace/")) or not path.is_dir():
-        raise ValueError("请选择挂载的源图片子目录")
+        raise ValueError("请选择挂载的场景主目录")
     return path
 
 
@@ -50,13 +50,61 @@ def inputs(cfg):
                 for _,path in rows:
                     if path:yield path
         return
-    root=source_dir(cfg["directory"])
-    for folder,dirs,files in os.walk(root):
+    yield from directory_frames(source_dir(cfg["directory"]), cfg)
+
+
+_FORMATS = {".jpg":0, ".jpeg":0, ".png":0, ".webp":0, ".vin":1, ".avi":2}
+_TWO_M = re.compile(r"(?<![a-z0-9])2m(?:p)?(?![a-z0-9])", re.I)
+
+
+def scene_files(root):
+    """One representation for the whole scene, including sibling folders."""
+    best = (3, True)
+    chosen = []
+    def fail(error):
+        raise error
+    for folder, dirs, files in os.walk(root, onerror=fail):
         dirs.sort()
         for name in sorted(files):
-            p=Path(folder)/name
-            if p.suffix.lower() in (".jpg",".jpeg",".png",".webp") and not p.is_symlink() and root in p.resolve().parents:
-                yield str(p)
+            path = Path(folder) / name
+            kind = _FORMATS.get(path.suffix.lower())
+            if kind is None or kind > best[0] or path.is_symlink():
+                continue
+            rank = (kind, not bool(_TWO_M.search(str(path.relative_to(root)))))
+            if rank > best or not path.is_file() or root not in path.resolve().parents:
+                continue
+            if rank < best:
+                best = rank
+                chosen.clear()
+            chosen.append(str(path))
+    if not chosen:
+        raise ValueError("主目录中没有图片、VIN 或 AVI")
+    return best, chosen
+
+
+def directory_frames(root, cfg):
+    (kind, unmarked), files = scene_files(root)
+    cfg["source_format"] = ("image", "VIN", "AVI")[kind]
+    cfg["source_files"] = len(files)
+    cfg["selected_2m"] = not unmarked
+    if kind == 0:
+        yield from files
+        return
+    import cv2
+    import source_frames
+    reader = source_frames.reader()
+    for path in files:
+        stamp = reader.version(path)
+        cap = reader.capture(path)
+        try:
+            count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if cap.isOpened() else 0
+            if count < 1 or reader.version(path) != stamp:
+                raise ValueError(f"视频不可读或已变化，未切换其他来源 {path}")
+        finally:
+            cap.release()
+        key = reader.source_id(path)
+        for index in range(count):
+            yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
 
 
 def read_image(path):
