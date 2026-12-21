@@ -6780,8 +6780,13 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     if not jid:
                         continue
                     try:
-                        r = delete_task(jid)
-                        ok_list.append({'job': jid, 'deleted': r.get('deleted') or []})
+                        if jid.startswith("clip:"):
+                            import clip_flow
+                            r = clip_flow.delete_project(jid[5:])
+                            ok_list.append({'job': jid, 'deleted': r.get('deleted') or {}})
+                        else:
+                            r = delete_task(jid)
+                            ok_list.append({'job': jid, 'deleted': r.get('deleted') or []})
                     except ValueError as ve:
                         fail_list.append({'job': jid, 'error': str(ve)[:160]})
                     except Exception as ee:

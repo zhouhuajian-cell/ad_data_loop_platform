@@ -1169,12 +1169,13 @@ def candidates(project, ids, stride, require_verified=False):
 _thumb_slots = threading.BoundedSemaphore(3)
 
 
-def thumbnail(uid, index, size=None):
-    from PIL import Image
+def thumbnail(uid, index, size=None, paths=None):
+    from PIL import ImageOps
     import io
 
-    with db() as c:
-        paths = source(c, uid).get("frame_paths") or []
+    if paths is None:
+        with db() as c:
+            paths = source(c, uid).get("frame_paths") or []
     if not paths or index >= len(paths) or index < -1:
         raise ValueError("帧不可用")
     path = Path(paths[len(paths) // 2 if index == -1 else index])
@@ -1192,10 +1193,12 @@ def thumbnail(uid, index, size=None):
     with _thumb_slots:
         import source_frames
         with source_frames.image(path) as im:
-            im.draft("RGB", size)
-            im.thumbnail(size)
+            orientation = im.getexif().get(274, 1)
+            im.draft("RGB", size[::-1] if orientation in (5, 6, 7, 8) else size)
+            preview = ImageOps.exif_transpose(im) if orientation != 1 else im
+            preview.thumbnail(size)
             buf = io.BytesIO()
-            im.convert("RGB").save(buf, format="JPEG", quality=83)
+            preview.convert("RGB").save(buf, format="JPEG", quality=76 if index == -1 or size == (720, 405) else 83)
             data = buf.getvalue()
     with _preview_lock:
         _preview_mem[stamp_key] = data
@@ -1203,6 +1206,32 @@ def thumbnail(uid, index, size=None):
         while len(_preview_mem)>256:
             _preview_mem.popitem(last=False)
     return data
+
+
+def thumbnail_batch(uid, indices):
+    """Return length-prefixed JPEGs in request order, decoding sequentially."""
+    import struct
+    if not 1 <= len(indices) <= 8:
+        raise ValueError("预览帧数量应为 1–8")
+    with db() as c:
+        paths = source(c, uid).get("frame_paths") or []
+    if any(i < 0 or i >= len(paths) for i in indices):
+        raise ValueError("帧不可用")
+    payload = bytearray()
+    try:
+        for index in indices:
+            try:
+                data = thumbnail(uid, index, (720, 405), paths=paths)
+            except (OSError, ValueError):
+                data = b""
+            payload.extend(struct.pack(">I", len(data)))
+            payload.extend(data)
+    finally:
+        # The video reader retains its sequential decoder in the request thread.
+        if any("/.ad-ref-v1/" in paths[i] for i in indices):
+            import source_frames
+            source_frames.reader().close_decoder()
+    return payload
 
 
 from collections import OrderedDict
@@ -1214,17 +1243,20 @@ def frame_boxes(uid):
     """Return evidence-backed track boxes when a fresh record exists."""
     with db() as c:
         row=c.execute("SELECT evidence,confirmed,context FROM evidence_records e JOIN clips c USING(id) WHERE e.id=? AND c.active=1 AND e.source_hash=c.src_hash",(uid,)).fetchone()
+        paths=(source(c,uid).get("frame_paths") or []) if row else []
     if row:
         data=json.loads(zlib.decompress(row[0]))
         accepted=json.loads(row["confirmed"])
-        frames={str(f["index"]):dict(width=f.get("width",0),height=f.get("height",0),boxes=[]) for f in data["detection"]["frames"]}
+        frames={str(f["index"]):dict(width=f.get("width",0),height=f.get("height",0),boxes=[])
+                for f in data["detection"]["frames"]
+                if 0 <= f["index"] < len(paths) and str(f.get("path")) == str(paths[f["index"]])}
         for dim in ("objects","traffic_sign"):
             for label,tracks in data["summary"]["proof"].get(dim,{}).items():
                 if label not in accepted.get(dim,[]):continue
                 for track in tracks:
                     for i,box,score in zip(track["frames"],track["boxes"],track.get("scores",[track["max_conf"]]*len(track["frames"]))):
-                        f=frames[str(i)]
-                        if not f["width"] or not f["height"]:continue
+                        f=frames.get(str(i))
+                        if not f or not f["width"] or not f["height"]:continue
                         f["boxes"].append(dict(label=label,confidence=score,box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(box)],
                                                _source=track.get("source") or "vision", _dim=dim))
         # YOLO-World static-obstacle boxes (verified). Stored on the context record; newer
@@ -1249,24 +1281,43 @@ def frame_boxes(uid):
                 f["boxes"].append(dict(label=label,confidence=b.get("score",obs.get("score",0)) or 0,
                                        box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(bn)],
                                        static_obstacle=True,_source="static",_dim="static_obstacles"))
-        # XML annotations are the first source for cars/trucks/buses. Vision
-        # vehicle boxes that duplicate an XML box are hidden; XML-less frames
-        # and non-vehicle classes (pedestrian/two-wheeler/construction) still
-        # use the normal vision pipeline.
+        # Camera detections outline visible pixels more tightly than projected
+        # 3D annotations. Preserve unmatched projection evidence separately.
         vehicle_labels={"小车","大车","公交车"}
         def overlap(a,b):
             ix=max(0.0,min(a[2],b[2])-max(a[0],b[0])); iy=max(0.0,min(a[3],b[3])-max(a[1],b[1]))
             inter=ix*iy; aa=max(0.0,(a[2]-a[0])*(a[3]-a[1])); ab=max(0.0,(b[2]-b[0])*(b[3]-b[1]))
             if inter<=0 or min(aa,ab)<=0:return False
             return inter/min(aa,ab)>=.55 or inter/(aa+ab-inter)>=.25
-        for f in frames.values():
-            xml_boxes=[b for b in f["boxes"] if b.get("_dim")=="objects" and b.get("_source")=="xml_annotation" and b.get("label") in vehicle_labels]
-            if xml_boxes:
+        from clip_evidence import object_detections, overlap as box_iou
+        detection_by_index={str(f["index"]):f for f in data["detection"]["frames"]}
+        accepted_objects=set(accepted.get("objects") or [])
+        for index,f in frames.items():
+            if not f["width"] or not f["height"]:
+                continue
+            # A track can omit a real single-frame detection, for example when
+            # a vehicle changes detector class. Show strong direct pixel boxes as
+            # candidates without promoting them to verified Clip labels.
+            vision_boxes=[b for b in f["boxes"] if b.get("_dim")=="objects" and b.get("_source")!="xml_annotation"]
+            for det in object_detections(detection_by_index[index]):
+                raw_label=det["label"]
+                vehicle=raw_label in vehicle_labels
+                if det["score"]<.65 or not (raw_label in accepted_objects or vehicle and accepted_objects & vehicle_labels):
+                    continue
+                box=[v*(f["width"] if j%2==0 else f["height"]) for j,v in enumerate(det["box"])]
+                if any(box_iou(box,b["box"])>=.5 for b in vision_boxes):
+                    continue
+                candidate=dict(label="机动车" if vehicle else raw_label,confidence=det["score"],box=box,
+                               _source="vision_candidate",_dim="objects")
+                f["boxes"].append(candidate)
+                vision_boxes.append(candidate)
+            vehicle_boxes=[b for b in vision_boxes if b.get("label") in vehicle_labels or b.get("label")=="机动车"]
+            if vehicle_boxes:
                 f["boxes"]=[b for b in f["boxes"] if not (
-                    b.get("_dim")=="objects" and b.get("_source")!="xml_annotation" and b.get("label") in vehicle_labels
-                    and any(overlap(b["box"],x["box"]) for x in xml_boxes))]
+                    b.get("_dim")=="objects" and b.get("_source")=="xml_annotation" and b.get("label") in vehicle_labels
+                    and any(overlap(b["box"],x["box"]) for x in vehicle_boxes))]
             for b in f["boxes"]:
-                b.pop("_source",None); b.pop("_dim",None)
+                b["source"]=b.pop("_source",None); b.pop("_dim",None)
         # TSR candidates are no longer a separate tier: detections are written into
         # the traffic_sign tag list directly (see clip_evidence.raw_sign_labels).
         return dict(ok=True,frames=frames,raw_sign_frames={},total_boxes=sum(len(f["boxes"]) for f in frames.values()),scope="verified")
@@ -1500,6 +1551,54 @@ def intake_jobs():
     with db() as c:
         return [dict(r) for r in c.execute(
             "SELECT intake.*,coalesce(p.files,0) files,coalesce(p.frames,0) frames,coalesce(p.current,'') current FROM intake LEFT JOIN intake_progress p USING(id) ORDER BY intake.updated DESC LIMIT 50")]
+
+
+def delete_project(project):
+    """Delete all platform-side state of a CLIP project; source files stay untouched."""
+    project = str(project or "").strip()
+    if not project:
+        raise ValueError("缺少 CLIP 项目名")
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        total = c.execute("SELECT count(*) FROM clips WHERE project=?", (project,)).fetchone()[0]
+        if not total:
+            raise ValueError("CLIP 项目不存在或已删除")
+        busy = c.execute("""SELECT count(*) FROM evidence_queue q JOIN clips c ON c.id=q.id
+            WHERE c.project=? AND (q.state='running' OR q.context_state='running')""", (project,)).fetchone()[0]
+        if busy:
+            raise ValueError("该项目仍有判定任务在运行，请先暂停或等待完成")
+        ids = [r[0] for r in c.execute("SELECT id FROM clips WHERE project=?", (project,))]
+        intake_ids = [r[0] for r in c.execute("SELECT id FROM intake WHERE project=?", (project,))]
+        counts = {}
+        if ids:
+            ph = ",".join("?" * len(ids))
+            # Delete every table that is keyed by the Clip id (queue, evidence,
+            # versions, facets, quality, history, detail, refresh, legacy queue...).
+            tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+            for table in tables:
+                cols = [r[1] for r in c.execute('PRAGMA table_info("' + table.replace('"', '""') + '")')]
+                if "id" in cols and table not in ("clips", "intake", "snapshots", "clip_task_controls"):
+                    cur = c.execute('DELETE FROM "' + table.replace('"', '""') + '" WHERE id IN (' + ph + ')', ids)
+                    if cur.rowcount > 0:
+                        counts[table] = counts.get(table, 0) + cur.rowcount
+                if "clip_uid" in cols:
+                    cur = c.execute('DELETE FROM "' + table.replace('"', '""') + '" WHERE clip_uid IN (' + ph + ')', ids)
+                    if cur.rowcount > 0:
+                        counts[table] = counts.get(table, 0) + cur.rowcount
+                if "project" in cols and table not in ("clips", "intake", "snapshots", "clip_task_controls"):
+                    cur = c.execute('DELETE FROM "' + table.replace('"', '""') + '" WHERE project=?', (project,))
+                    if cur.rowcount > 0:
+                        counts[table] = counts.get(table, 0) + cur.rowcount
+        if intake_ids:
+            ph2 = ",".join("?" * len(intake_ids))
+            c.execute('DELETE FROM intake_progress WHERE id IN (' + ph2 + ')', intake_ids)
+        c.execute("DELETE FROM intake WHERE project=?", (project,))
+        c.execute("DELETE FROM snapshots WHERE project=?", (project,))
+        c.execute("DELETE FROM clip_task_controls WHERE project=?", (project,))
+        cur = c.execute("DELETE FROM clips WHERE project=?", (project,))
+        counts["clips"] = cur.rowcount
+        c.execute("DELETE FROM clips WHERE active=0 AND project=?", (project,))
+        return dict(ok=True, project=project, clips=total, deleted=counts)
 
 
 def record_delivery(result, source_job):

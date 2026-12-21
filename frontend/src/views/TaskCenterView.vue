@@ -61,7 +61,11 @@ const pickedDeleteIds = computed(() => Object.keys(pickedDelete.value).filter((k
 async function deleteSelectedTasks(jobs?: string[]) {
   const list = jobs || pickedDeleteIds.value;
   if (!list.length || deletingBatch.value) return;
-  if (!window.confirm(`确认删除 ${list.length} 个任务？产出目录与标注将一并删除，不可恢复。`)) return;
+  const hasClip = list.some((j) => String(j).startsWith("clip:"));
+  const confirmText = hasClip
+    ? `确认删除所选 CLIP 项目？将清除平台内该项目的全部 Clip、判定证据、索引与关联记录，原始数据不删除，不可恢复。`
+    : `确认删除 ${list.length} 个任务？产出目录与标注将一并删除，不可恢复。`;
+  if (!window.confirm(confirmText)) return;
   deletingBatch.value = true;
   openMenuJob.value = "";
   try {
@@ -823,7 +827,7 @@ onUnmounted(() => {
                       {{ t.archived ? "取消归档" : "归档" }}
                     </button>
                     <button
-                      v-if="t.module !== 'CLIP' && t.state !== 'running' && t.state !== 'paused' && t.state !== 'queued'"
+                      v-if="t.state !== 'running' && t.state !== 'queued' && (t.module !== 'CLIP' || t.state === 'paused' || t.state === 'done' || t.state === 'failed')"
                       type="button"
                       style="color: var(--danger)"
                       @click="deleteSelectedTasks([t.job])"
