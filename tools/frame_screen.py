@@ -1,0 +1,418 @@
+"""Standalone original-frame retrieval. No Clip mutations, pool writes or rendering."""
+import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uuid, zipfile
+from pathlib import Path
+
+ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
+POLICY="frame-screen-1.0"
+LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
+        "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
+        "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
+MODEL="google/siglip-so400m-patch14-384"
+PYTHON="/opt/ad_mining/venv/bin/python"
+
+
+def dump(path,data):
+    tmp=path.with_suffix("."+uuid.uuid4().hex+".tmp")
+    tmp.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding="utf8")
+    os.replace(tmp,path)
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def job(key):
+    if not re.fullmatch("[0-9a-f]{32}",str(key)):raise ValueError("无效任务")
+    return ROOT/key
+
+
+def source_dir(value):
+    from mining_bridge import _win_to_linux_path
+    text=_win_to_linux_path(value)
+    if text.startswith("//192.168.20.206/"):text="/mnt/"+text.split("/",3)[3]
+    path=Path(text).resolve()
+    if not any(str(path).startswith(prefix) for prefix in ("/mnt/","/data/test_data/","/opt/ad_mining/workspace/")) or not path.is_dir():
+        raise ValueError("请选择挂载的源图片子目录")
+    return path
+
+
+def inputs(cfg):
+    if cfg.get("project"):
+        from mining_bridge import _ro_conn, MINING_DB
+        with contextlib.closing(_ro_conn(MINING_DB)) as db:
+            p=db.execute("SELECT id FROM projects WHERE name=?",(cfg["project"],)).fetchone()
+            if not p:raise ValueError("未知项目")
+            cursor=0
+            while True:
+                rows=db.execute("SELECT rowid,image_path FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
+                if not rows:break
+                cursor=rows[-1][0]
+                for _,path in rows:
+                    if path:yield path
+        return
+    root=source_dir(cfg["directory"])
+    for folder,dirs,files in os.walk(root):
+        dirs.sort()
+        for name in sorted(files):
+            p=Path(folder)/name
+            if p.suffix.lower() in (".jpg",".jpeg",".png",".webp") and not p.is_symlink() and root in p.resolve().parents:
+                yield str(p)
+
+
+def read_image(path):
+    import source_frames
+    from PIL import Image
+    raw=source_frames.read_bytes(path)
+    with Image.open(io.BytesIO(raw)) as im:
+        if im.format not in ("JPEG","PNG","WEBP") or im.width*im.height>45000000:
+            raise ValueError("图片格式或尺寸无效")
+        return raw,im.convert("RGB"),{"JPEG":"jpg","PNG":"png","WEBP":"webp"}[im.format]
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Matcher:
+    def __init__(self,cfg,folder):
+        import torch
+        from transformers import SiglipModel,SiglipProcessor
+        self.cfg=cfg
+        self.device="cuda" if torch.cuda.is_available() else "cpu"
+        self.dtype=torch.float16 if self.device=="cuda" else torch.float32
+        self.proc=SiglipProcessor.from_pretrained(MODEL,local_files_only=True)
+        self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
+        from clip_static_obstacle_worker import load_static_model
+        self.detector,_=load_static_model(list(LABELS.values()))
+        self.names=list(LABELS)
+        prompts=list(LABELS.values())
+        negatives=["flat asphalt road","painted lane markings","zebra crossing","vehicle","road sign","shadow on road","guardrail","roadside building","pedestrian","red and white striped construction warning panel","painted road lines","thin flexible lane delineator post","fire hydrant","street lamp","trash can","traffic sign","flag pole"]
+        encoded=self.proc(text=["a photograph of a "+n for n in prompts+negatives],padding="max_length",return_tensors="pt")
+        with torch.inference_mode():
+            self.text=torch.nn.functional.normalize(self.model.get_text_features(**{k:v.to(self.device) for k,v in encoded.items()}).float(),dim=-1)
+
+        if cfg["mode"]=="image":
+            from PIL import Image
+            image=Image.open(folder/"reference.jpg").convert("RGB")
+            self.reference=self.features([image])[0]
+            values=(self.reference@self.text.T).cpu().numpy()
+            order=values.argsort()
+            self.cls=int(order[-1]) if values[order[-1]]-values[order[-2]]>=.008 and order[-1]<len(self.names) else None
+            if self.cls is not None:cfg["reference_label"]=self.names[self.cls]
+
+    def features(self,images):
+        import torch
+        with torch.inference_mode():
+            pixels=self.proc(images=images,return_tensors="pt")["pixel_values"].to(self.device,dtype=self.dtype)
+            return torch.nn.functional.normalize(self.model.get_image_features(pixel_values=pixels).float(),dim=-1)
+
+    def match(self,images):
+        import numpy as np
+        hits=[[] for _ in images]
+        if self.cfg["mode"]=="image":
+            proposed=self.detector.predict([np.asarray(im)[:,:,::-1].copy() for im in images],
+                imgsz=1280,conf=.25,verbose=False,device=self.device)
+            for i,im in enumerate(images):
+                w,h=im.size
+                windows=[(0,0,w,h)]+[(x,y,x+w//2,y+h//2) for y in (h//4,h//2) for x in (0,w//4,w//2)]
+                for x,y,u,v,score,k in proposed[i].boxes.data.cpu().tolist()[:8]:
+                    if min(u-x,v-y)>=20:windows.append((int(x),int(y),int(u),int(v)))
+                features=self.features([im.crop(box) for box in windows])
+                scores=(features@self.reference).cpu().numpy()
+                checks=(features@self.text.T).cpu().numpy()
+                for best in np.argsort(-scores):
+                    if scores[best]<self.cfg["similarity"]:break
+                    if self.cls is not None:
+                        values=checks[best]
+                        if values[self.cls]-np.max(np.delete(values,self.cls))<.004:continue
+                    hits[i].append(dict(label=self.cfg.get("reference_label","参考图相似区域"),
+                        score=round(float(scores[best]),5),box=windows[best]))
+                    break
+            return hits
+        results=self.detector.predict([np.asarray(im)[:,:,::-1].copy() for im in images],
+            imgsz=1280,conf=.25,verbose=False,device=self.device)
+        if len(results)!=len(images):raise ValueError("检测输出帧数不匹配")
+        crops=[]
+        for i,(im,r) in enumerate(zip(images,results)):
+            w,h=im.size
+            for x,y,u,v,conf,k in r.boxes.data.cpu().tolist():
+                label=self.names[int(k)]
+                if label not in self.cfg["labels"] or conf<self.cfg["confidence"]:continue
+                if min(u-x,v-y)<16 or x<=1 or y<=1 or u>=w-1 or v>=h-1:continue
+                if label=="减速带" and (v<h*.38 or u-x<v-y):continue
+                pad=int(max(u-x,v-y)*.15)
+                crop=im.crop((max(0,x-pad),max(0,y-pad),min(w,u+pad),min(h,v+pad)))
+                import cv2
+                gray=np.asarray(im.crop((x,y,u,v)).convert("L"))
+                if np.std(gray)<14 or cv2.Laplacian(gray,cv2.CV_64F).var()<18:continue
+                crops.append((crop,i,int(k),dict(label=label,score=round(conf,4),box=[round(n) for n in (x,y,u,v)])))
+        for start in range(0,len(crops),12):
+            batch=crops[start:start+12]
+            scores=(self.features([row[0] for row in batch])@self.text.T).cpu().numpy()
+            for (_,i,k,hit),row in zip(batch,scores):
+                margin=float(row[k]-np.max(np.delete(row,k)))
+                if margin>=.005:hits[i].append(dict(hit,verification_margin=round(margin,5)))
+        return hits
+
+
+def screen(folder,cfg,status):
+    import itertools
+    from mining_bridge import _dhash64
+    matcher=Matcher(cfg,folder)
+    status["config"]=cfg
+    dump(folder/"config.json",cfg)
+    rows=[]
+    recent=[]
+    seen=set()
+    iterator=itertools.islice(inputs(cfg),0,None,cfg["stride"])
+    if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
+    while not (folder/"stop").exists():
+        batch=list(itertools.islice(iterator,6))
+        if not batch:break
+        images=[];metadata=[]
+        for path in batch:
+            status["scanned"]+=1
+            try:
+                raw,im,ext=read_image(path)
+            except (ValueError,OSError,RuntimeError):
+                status["unreadable"]+=1
+                continue
+            images.append(im)
+            metadata.append(dict(path=path,sha256=sha(raw),ext=ext,width=im.width,height=im.height))
+        if images:
+            for im,meta,hits in zip(images,metadata,matcher.match(images)):
+                if not hits:continue
+                signature=_dhash64(im)
+                labels=sorted(set(x["label"] for x in hits))
+                if meta["sha256"] in seen or any(labels==old and bin(signature^val).count("1")<=3 for old,val in recent):
+                    status["duplicates"]+=1
+                    continue
+                recent=(recent+[(labels,signature)])[-20:]
+                seen.add(meta["sha256"])
+                rows.append(dict(meta,hits=hits,score=max(x["score"] for x in hits)))
+        status["matched"]=len(rows)
+        dump(folder/"status.json",status)
+    if (folder/"stop").exists():raise InterruptedError()
+    if status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
+    rows.sort(key=lambda r:-r["score"])
+    dump(folder/"rows.json",rows)
+    dump(folder/"approved.json",[])
+    status["state"]="review" if rows else "empty"
+
+
+def package(folder,cfg,status):
+    import source_frames
+    approved=set(load(folder/"approved.json"))
+    rows=[r for r in load(folder/"rows.json") if r["sha256"] in approved]
+    if not rows or len(rows)!=len(approved):raise ValueError("请先确认候选帧")
+    tmp=folder/"delivery.part"
+    try:
+        with zipfile.ZipFile(tmp,"w",allowZip64=True) as archive:
+            for i,row in enumerate(rows):
+                if (folder/"stop").exists():raise InterruptedError()
+                data=source_frames.read_bytes(row["path"])
+                if sha(data)!=row["sha256"]:raise ValueError("源帧已变化，停止交付")
+                row["file"]="frames/%06d_%s.%s"%(i+1,row["sha256"][:12],row["ext"])
+                archive.writestr(row["file"],data)
+            archive.writestr("manifest.json",json.dumps(dict(job=folder.name,policy=POLICY,source=cfg,
+                human_confirmed=True,annotation_ground_truth=False,frames=rows),ensure_ascii=False,indent=2).encode())
+        with zipfile.ZipFile(tmp) as archive:
+            if len(archive.namelist())!=len(rows)+1 or archive.testzip() or any(sha(archive.read(r["file"]))!=r["sha256"] for r in rows):
+                raise ValueError("交付包内容校验失败")
+        os.replace(tmp,folder/"delivery.zip")
+        status.update(state="delivered",delivered=len(rows))
+    finally:
+        if tmp.exists():tmp.unlink()
+
+
+def worker(key,action):
+    import fcntl
+    folder=job(key)
+    state=folder/"status.json"
+    for _ in range(200):
+        if state.exists() and load(state).get("pid")==os.getpid():break
+        time.sleep(.05)
+    else:raise RuntimeError("任务状态未就绪")
+    s=load(state)
+    try:
+        cfg=load(folder/"config.json")
+        if action=="export":
+            package(folder,cfg,s)
+        else:
+            with open("/data/render_hybrid/.objtask.lock","a") as lock:
+                while True:
+                    if (folder/"stop").exists():raise InterruptedError()
+                    try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                    except BlockingIOError:time.sleep(1)
+                s.update(state="running")
+                dump(state,s)
+                screen(folder,cfg,s)
+    except InterruptedError:s.update(state="stopped")
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        s.update(state="failed",error=str(exc)[:220])
+    dump(state,s)
+
+
+def create(body):
+    from PIL import Image
+    mode=body.get("mode")
+    if mode not in ("object","image"):raise ValueError("请选择检索模式")
+    project=str(body.get("project") or "").strip()
+    directory=str(body.get("directory") or "").strip()
+    if bool(project)==bool(directory):raise ValueError("请选择项目或指定一个源数据路径")
+    cfg=dict(mode=mode,project=project,directory=directory,policy=POLICY,
+             labels=body.get("labels") or [],limit=int(body.get("limit",500)),
+             stride=int(body.get("stride",1)),confidence=float(body.get("confidence",.35)),
+             similarity=float(body.get("similarity",.78)),encoder=MODEL)
+    if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
+            .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
+        raise ValueError("检索参数超出范围")
+    if directory:cfg["source_root"]=str(source_dir(directory))
+    if mode=="object":
+        if not cfg["labels"] or not isinstance(cfg["labels"],list) or any(k not in LABELS for k in cfg["labels"]):
+            raise ValueError("请选择目标物体")
+        cfg["detector"]="yolov8l-worldv2.pt"
+    else:
+        raw=base64.b64decode(body["reference"],validate=True)
+        if len(raw)>5*1024**2:raise ValueError("参考图不能超过 5 MB")
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ("JPEG","PNG","WEBP") or not 32<=min(im.size) or im.width*im.height>24000000:
+                raise ValueError("请上传有效的 JPG、PNG、WebP 参考图")
+            image=im.convert("RGB")
+            image.thumbnail((1024,1024))
+    d=job(uuid.uuid4().hex)
+    d.mkdir(parents=True,mode=0o700)
+    if mode=="image":
+        image.save(d/"reference.jpg",quality=95)
+        cfg["reference_sha256"]=sha((d/"reference.jpg").read_bytes())
+    dump(d/"config.json",cfg)
+    state=dict(id=d.name,created=time.time(),state="queued",scanned=0,matched=0,unreadable=0,
+               duplicates=0,config=cfg)
+    start(d,state,"search")
+    return state
+
+
+def start(d,state,action):
+    state.pop("error",None)
+    with (d/"worker.log").open("ab") as log:
+        p=subprocess.Popen([PYTHON,os.path.abspath(__file__),d.name,action],cwd=str(d),
+            stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,
+            env=dict(os.environ,HF_HUB_OFFLINE="1",TOKENIZERS_PARALLELISM="false"))
+        state["pid"]=p.pid
+        dump(d/"status.json",state)
+
+
+def status(d):
+    s=load(d/"status.json")
+    if s["state"] in ("queued","running","packing"):
+        try:live=d.name.encode() in Path("/proc/%d/cmdline"%s["pid"]).read_bytes()
+        except OSError:live=False
+        if not live:
+            s=load(d/"status.json")
+            if s["state"] in ("queued","running","packing"):
+                s.update(state="failed",error="进程已中断，请重新筛选或重试打包")
+    return s
+
+
+def detail(d,page):
+    s=status(d)
+    if (d/"approved.json").exists():
+        items=load(d/"rows.json")
+        approved=set(load(d/"approved.json"))
+        excluded=set(load(d/"excluded.json")) if (d/"excluded.json").exists() else set()
+        start_at=(max(1,int(page))-1)*15
+        s.update(confirmed=len(approved),excluded=len(excluded),rows=[
+            dict(r,decision=("yes" if r["sha256"] in approved else "no" if r["sha256"] in excluded else ""))
+            for r in items[start_at:start_at+15]])
+    return s
+
+
+def command(body):
+    import fcntl
+    action=body.get("action")
+    if action=="search":return create(body)
+    d=job(body.get("id"))
+    with (d/"review.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        s=status(d)
+        if action=="stop" and s["state"] in ("queued","running"):
+            (d/"stop").touch()
+            return s
+        if s["state"] not in ("review","failed") or not (d/"approved.json").exists():
+            raise ValueError("当前任务不可修改")
+        approved=set(load(d/"approved.json"))
+        if action=="export":
+            if not approved:raise ValueError("请先确认原图")
+            s.update(state="packing")
+            start(d,s,"export")
+            return s
+        if action!="review":raise ValueError("无效操作")
+        key=body["sha256"]
+        if key not in {r["sha256"] for r in load(d/"rows.json")}:raise ValueError("无效候选")
+        excluded=set(load(d/"excluded.json")) if (d/"excluded.json").exists() else set()
+        approved.discard(key);excluded.discard(key)
+        if body["decision"]=="yes":approved.add(key)
+        elif body["decision"]=="no":excluded.add(key)
+        elif body["decision"]!="":raise ValueError("无效复核状态")
+        dump(d/"approved.json",sorted(approved))
+        dump(d/"excluded.json",sorted(excluded))
+        return detail(d,body.get("page",1))
+
+
+def endpoint(handler,query,post=False):
+    import shutil
+    try:
+        if post:
+            if int(handler.headers.get("Content-Length") or 0)>7500000:raise ValueError("请求过大")
+            return handler._send(200,dict(ok=True,job=command(handler._body())))
+        key=query.get("id",[""])[0]
+        if not key:
+            jobs=[status(p.parent) for p in sorted(ROOT.glob("*/status.json"),key=lambda p:p.stat().st_mtime,reverse=True)[:60]]
+            return handler._send(200,dict(ok=True,jobs=jobs))
+        d=job(key)
+        if "reference" in query:
+            raw=(d/"reference.jpg").read_bytes()
+            handler.send_response(200)
+            handler.send_header("Content-Type","image/jpeg")
+            handler.send_header("Content-Length",str(len(raw)))
+            handler.end_headers()
+            handler.wfile.write(raw)
+            return
+        if "image" in query:
+            key=query["image"][0]
+            r=next(r for r in load(d/"rows.json") if r["sha256"]==key)
+            raw,im,ext=read_image(r["path"])
+            if sha(raw)!=key:raise ValueError("源图片已发生变化")
+            if "thumb" in query:
+                im.thumbnail((480,320))
+                stream=io.BytesIO()
+                im.save(stream,format="JPEG",quality=88)
+                raw=stream.getvalue()
+                ext="jpg"
+            handler.send_response(200)
+            handler.send_header("Content-Type","image/"+("jpeg" if ext=="jpg" else ext))
+            handler.send_header("Cache-Control","private, max-age=120")
+            handler.send_header("Content-Length",str(len(raw)))
+            handler.end_headers()
+            handler.wfile.write(raw)
+            return
+        if "download" in query:
+            if status(d)["state"]!="delivered":raise ValueError("尚未完成交付")
+            path=d/"delivery.zip"
+            with path.open("rb") as stream:
+                handler.send_response(200)
+                handler.send_header("Content-Type","application/zip")
+                handler.send_header("Content-Disposition","attachment; filename=frames-"+key+".zip")
+                handler.send_header("Content-Length",str(path.stat().st_size))
+                handler.end_headers()
+                shutil.copyfileobj(stream,handler.wfile,1024*1024)
+            return
+        return handler._send(200,dict(ok=True,job=detail(d,query.get("page",[1])[0])))
+    except (BrokenPipeError,ConnectionResetError):return
+    except Exception as exc:return handler._send(400,dict(ok=False,error=str(exc)[:200]))
+
+
+if __name__=="__main__":
+    worker(sys.argv[1],sys.argv[2])

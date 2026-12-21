@@ -2,16 +2,16 @@ import { createRouter, createWebHistory } from "vue-router";
 import WorkbenchView from "./views/WorkbenchView.vue";
 import TaskCenterView from "./views/TaskCenterView.vue";
 
-export default createRouter({
+const router=createRouter({
   history: createWebHistory("/v2/"),
   routes: [
     { path: "/", redirect: "/warehouse" },
     {
       path: "/cleaning",
       name: "cleaning",
-      beforeEnter:to=>to.query.tab==="clips"||to.query.tab==="analytics"?{path:"/warehouse",query:{...to.query,tab:to.query.tab==="clips"?"clips":"real"}}:true,
       component: () => import("./views/DataCleaningView.vue"),
     },
+    { path: "/workbench/prepare", component: () => import("./views/ProductionPreparation.vue") },
     { path: "/workbench", name: "workbench", component: WorkbenchView },
     { path: "/tasks", name: "tasks", component: TaskCenterView },
     {
@@ -51,3 +51,13 @@ export default createRouter({
     },
   ],
 });
+
+router.beforeEach(({path,query})=>{
+  if(path==="/warehouse" && query.tab==="clips")return {path:"/cleaning",query};
+  if(path==="/cleaning"){
+    if(query.tab==="analytics")return {path:"/warehouse",query:{...query,tab:"real"}};
+    if(query.pool_id || query.selection || query.create || (query.project && !query.tab))
+      return {path:"/workbench/prepare",query};
+  }
+});
+export default router;

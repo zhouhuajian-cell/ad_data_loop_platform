@@ -1,0 +1,203 @@
+<script setup lang="ts">
+import { ref,computed,onMounted,onUnmounted,watch } from "vue";
+const props=defineProps<{projects:any[],mode:string}>();
+const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
+const options=["减速带","锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
+const limit=ref(500),stride=ref(1),similarity=ref(.72),confidence=ref(.35);
+const picture=ref(""),input=ref<HTMLInputElement>(),preview=ref<HTMLImageElement>();
+const region=ref<number[]|null>(null);
+let origin:number[]|null=null;
+const imageMode=computed(()=>props.mode==="image");
+const job=ref<any>(),jobs=ref<any[]>([]),page=ref(1),idx=ref(-1),busy=ref(false),error=ref(""),notice=ref("");
+const selected=computed(()=>job.value?.rows?.[idx.value]);
+const pages=computed(()=>Math.max(1,Math.ceil((job.value?.matched||0)/15)));
+const locked=computed(()=>!job.value?.rows || !["review","failed"].includes(job.value.state));
+const statuses:Record<string,string>={queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",packing:"打包校验中",delivered:"已交付",failed:"失败",stopped:"已停止"};
+const base="/api/frame-screen";
+let timer:number,seq=0;
+async function api(query="",body?:any){
+ const res=await fetch(base+query,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+ const value=await res.json();
+ if(!value.ok)throw Error(value.error||"加载失败");
+ return value;
+}
+function update(j:any){
+ job.value=j;
+ jobs.value=[j,...jobs.value.filter(t=>t.id!==j.id)];
+}
+async function open(id:string,p=1,pos=-1){
+ const n=++seq;
+ try{
+ const result=await api("?id="+id+"&page="+p);
+ if(n!==seq)return;
+ update(result.job);page.value=p;idx.value=pos;error.value="";
+ }catch(e:any){if(seq===n)error.value=e.message}
+}
+async function init(){
+ const n=++seq;
+ idx.value=-1;job.value=null;notice.value="";error.value="";
+ try{
+ const r=await api();
+ if(n!==seq)return;
+ jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
+ if(jobs.value.length)await open(jobs.value[0].id);
+ }catch(e:any){error.value=e.message}
+}
+watch(()=>props.mode,init);
+function pick(file?:File){
+ if(!file)return;
+ if(!["image/jpeg","image/png","image/webp"].includes(file.type)){error.value="请使用 JPG、PNG 或 WebP";return}
+ const url=URL.createObjectURL(file),img=new Image();
+ img.onload=()=>{
+ URL.revokeObjectURL(url);
+ if(Math.min(img.width,img.height)<32){error.value="参考图短边至少 32 像素";return}
+ const c=document.createElement("canvas"),scale=Math.min(1,1600/Math.max(img.width,img.height));
+ c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
+ c.getContext("2d")!.drawImage(img,0,0,c.width,c.height);
+ picture.value=c.toDataURL("image/jpeg",.96);region.value=null;error.value="";
+ };
+ img.onerror=()=>{URL.revokeObjectURL(url);error.value="参考图无法读取"};
+ img.src=url;
+}
+function point(e:PointerEvent){
+ const b=preview.value!.getBoundingClientRect();
+ return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(v=>Math.min(1,Math.max(0,v)));
+}
+function begin(e:PointerEvent){
+ preview.value!.setPointerCapture(e.pointerId);origin=point(e);region.value=null;
+}
+function draw(e:PointerEvent){
+ if(!origin)return;
+ const [a,b]=origin,[x,y]=point(e);
+ region.value=[Math.min(a,x),Math.min(b,y),Math.abs(x-a),Math.abs(y-b)];
+}
+function reference(){
+ const im=preview.value;
+ if(!im||!im.naturalWidth)throw Error("请先上传参考图");
+ const [x,y,w,h]=region.value||[0,0,1,1];
+ const c=document.createElement("canvas");c.width=im.naturalWidth*w;c.height=im.naturalHeight*h;
+ if(Math.min(c.width,c.height)<32)throw Error("框选区域过小，请放大选区");
+ c.getContext("2d")!.drawImage(im,im.naturalWidth*x,im.naturalHeight*y,c.width,c.height,0,0,c.width,c.height);
+ return c.toDataURL("image/jpeg",.96).split(",")[1];
+}
+async function action(name:string,data:any={}){
+ if(busy.value)return;
+ busy.value=true;error.value="";notice.value="";
+ const n=++seq;
+ try{
+ const body:any={id:job.value?.id,action:name,page:page.value,...data};
+ if(name==="search"){
+ if(source.value==="directory"?!directory.value.trim():!project.value)throw Error("请填写源数据路径或选择项目");
+ if(!imageMode.value&&!labels.value.length)throw Error("请至少选择一种物体");
+ Object.assign(body,{mode:props.mode,limit:limit.value,stride:stride.value,similarity:similarity.value,confidence:confidence.value,
+ project:source.value==="project"?project.value:"",directory:source.value==="directory"?directory.value.trim():"",
+ labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
+ }
+ const r=await api("",body);
+ if(n!==seq)return;
+ update(r.job);
+ if(name==="search"){page.value=1;idx.value=-1}
+ if(name==="review"&&idx.value>=0&&data.decision)await move(1);
+ }catch(e:any){error.value=e.message}
+ finally{busy.value=false}
+}
+function decide(row:any,d:string){return action("review",{sha256:row.sha256,decision:row.decision===d?"":d})}
+async function move(step:number){
+ const j=idx.value+step;
+ if(j>=0&&j<job.value.rows.length)idx.value=j;
+ else if(page.value+step>=1&&page.value+step<=pages.value)await open(job.value.id,page.value+step,step<0?14:0);
+}
+function keys(e:KeyboardEvent){
+ if(!selected.value||busy.value)return;
+ if(e.key==="Escape")idx.value=-1;
+ if(e.key==="ArrowLeft")void move(-1);
+ if(e.key==="ArrowRight")void move(1);
+}
+function paste(e:ClipboardEvent){if(imageMode.value&&idx.value<0&&e.clipboardData?.files[0])pick(e.clipboardData.files[0])}
+function url(row:any,thumb=false){return base+"?id="+job.value.id+"&image="+row.sha256+(thumb?"&thumb=1":"")}
+function box(row:any,h:any){
+ const [x,y,r,b]=h.box;
+ return {left:100*x/row.width+"%",top:100*y/row.height+"%",width:100*(r-x)/row.width+"%",height:100*(b-y)/row.height+"%"};
+}
+function copy(text:string){
+ const el=document.createElement("textarea");el.value=text;document.body.appendChild(el);el.select();
+ notice.value=document.execCommand("copy")?"已复制源路径":"请选中路径复制";el.remove();
+}
+onMounted(()=>{
+ void init();window.addEventListener("paste",paste);window.addEventListener("keydown",keys);
+ timer=window.setInterval(()=>{if(!document.hidden&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value)},3000);
+});
+onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",paste);window.removeEventListener("keydown",keys)});
+</script>
+<template>
+<section class="screen">
+<div class="panel form">
+ <div class="line">
+  <select v-model="source"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
+  <input class="grow" v-if="source==='directory'" v-model="directory" placeholder="粘贴服务器挂载目录或网盘路径，例如 /mnt/logs_new/022_Mexico"/>
+  <select class="grow" v-else v-model="project"><option value="">选择项目</option><option v-for="p in projects" :key="p.name" :value="p.name">{{p.display_name||p.name}} · {{p.asset_count}} 帧</option></select>
+ </div>
+ <div v-if="imageMode" class="drop line" @drop.prevent="pick($event.dataTransfer?.files[0])" @dragover.prevent>
+  <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref="input" @change="pick(input?.files?.[0]);if(input)input.value=''"/>
+  <div v-if="picture" class="pic">
+   <img ref="preview" :src="picture" draggable="false" @pointerdown.prevent="begin" @pointermove="draw" @pointerup="origin=null" @pointercancel="origin=null"/>
+   <i v-if="region" :style="{left:region[0]*100+'%',top:region[1]*100+'%',width:region[2]*100+'%',height:region[3]*100+'%'}"/>
+  </div>
+  <button class="btn secondary" @click="input?.click()">{{picture?'换图':'上传参考图'}}</button>
+  <button class="btn secondary" v-if="region" @click="region=null">使用整图</button>
+  <span class="muted">{{picture?'在图上拖动框选目标，或直接用整图搜索':'可拖入图片或 Ctrl + V 粘贴，支持 JPG、PNG、WebP'}}</span>
+ </div>
+ <div v-else class="line">
+  <button v-for="k in options" :key="k" class="btn sm" :class="{secondary:!labels.includes(k)}" @click="labels=labels.includes(k)?labels.filter(x=>x!==k):[...labels,k]">{{k}}</button>
+  <span class="muted">多选匹配任一物体</span>
+ </div>
+ <div class="line">
+  <label>扫描上限 <input type="number" min="0" v-model.number="limit"/> 帧，0 为全部</label>
+  <label>每 <input type="number" min="1" v-model.number="stride"/> 帧取 1 帧</label>
+  <label v-if="imageMode">最低相似度 <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
+  <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
+  <button class="btn primary right" :disabled="busy" @click="action('search')">{{imageMode?'开始搜图':'开始筛帧'}}</button>
+ </div>
+</div>
+<p v-if="error" class="alert-box danger">{{error}}</p>
+<template v-if="job">
+ <div class="line">
+  <select :value="job.id" @change="open(($event.target as HTMLSelectElement).value)" :disabled="busy">
+   <option v-for="j in jobs" :key="j.id" :value="j.id">{{new Date(j.created*1000).toLocaleString()}} · {{j.config.mode==='image'?'以图搜图':j.config.labels.join(' / ')}} · {{statuses[j.state]}}</option>
+  </select>
+  <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
+  <span v-if="job.unreadable" class="muted">不可读 {{job.unreadable}}</span>
+  <button class="btn secondary right" v-if="['queued','running'].includes(job.state)" @click="action('stop')">停止检索</button>
+  <a class="btn right" v-else-if="job.state==='delivered'" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
+  <button v-else-if="!locked" class="btn right" :disabled="!job.confirmed||busy" @click="action('export')">打包已确认原图 · {{job.confirmed}}</button>
+ </div>
+ <div class="line muted"><img v-if="imageMode" :src="base+'?id='+job.id+'&reference=1'" alt="本次检索参考图" style="max-width:100px;max-height:64px"/><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
+ <span v-if="job.rows">{{imageMode?'相似度':'检测置信度'}}从高到低 · 仅交付人工确认的原图</span></div>
+ <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
+ <p v-if="job.state==='empty'" class="muted">没有符合条件的图片</p>
+ <div class="grid" v-if="job.rows">
+  <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
+   <button class="photo" @click="idx=i">
+    <span class="pic"><img :src="url(r,true)" loading="lazy"/><i v-for="(h,k) in r.hits" :key="k" :style="box(r,h)"/></span>
+   </button>
+   <div class="line"><b>{{imageMode?'相似度':r.hits[0].label}} {{(100*r.score).toFixed(1)}}%</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
+   <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认'}}</button><button class="btn sm secondary" :disabled="busy" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+  </article>
+ </div>
+ <div v-if="pages>1&&job.rows" class="line pager"><button class="btn secondary" :disabled="page===1||busy" @click="open(job.id,page-1)">上一页</button>{{page}} / {{pages}}<button class="btn secondary" :disabled="page>=pages||busy" @click="open(job.id,page+1)">下一页</button></div>
+ <div class="viewer" v-if="selected" @click.self="idx=-1">
+  <div class="line"><b>{{(page-1)*15+idx+1}} / {{job.matched}}</b><span v-for="(h,i) in selected.hits" :key="i">{{h.label}} {{(100*h.score).toFixed(1)}}%</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
+  <p v-if="error" class="alert-box danger">{{error}}</p>
+  <div class="pic"><img :src="url(selected)"/><i v-for="(h,i) in selected.hits" :key="i" :style="box(selected,h)"/></div>
+  <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
+  <div class="line pager"><button class="btn secondary" @click="move(-1)">← 上一张</button>
+   <template v-if="!locked"><button class="btn" :disabled="busy" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
+   <button class="btn secondary" @click="move(1)">下一张 →</button></div>
+ </div>
+</template>
+</section>
+</template>
+<style scoped>
+.screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:74vh}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>

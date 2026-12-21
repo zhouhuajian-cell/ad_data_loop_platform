@@ -1330,7 +1330,12 @@ onUnmounted(() => {
 <template>
   <div class="page">
     <div class="page-head">
-      <h1>仿真工作台</h1>
+      <div class="head-actions"><h1>仿真工作台</h1>
+        <div class="tabs">
+          <button @click="router.push({path:'/workbench/prepare',query:{module:moduleName}})">准备数据</button>
+          <button class="active">新建仿真</button>
+        </div>
+      </div>
       <div class="head-actions">
         <div class="tabs">
           <button type="button" :class="{ active: workMode === 'quick' }" @click="workMode = 'quick'">

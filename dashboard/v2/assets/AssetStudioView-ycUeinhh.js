@@ -1,4 +1,4 @@
-import { d as defineComponent, s as ref, w as watch, o as onMounted, a as onUnmounted, A as openBlock, c as createElementBlock, e as createBaseVNode, F as Fragment, r as renderList, n as normalizeClass, t as toDisplayString, h as withDirectives, N as vShow, b as createCommentVNode, m as withModifiers, C as createTextVNode, p as createBlock, S as resolveDynamicComponent, v as vModelSelect, i as vModelText, k as vModelCheckbox, G as withKeys, x as computed, O as useAssetsStore, u as useUiStore, g as createVNode, l as withCtx, f as unref, P as _sfc_main$2, q as useRouter, y as resolveComponent, z as useRoute, B as _sfc_main$3, R as readableObjGroup, T as nextTick } from './index-BpGkDOLH.js';
+import { d as defineComponent, r as ref, w as watch, k as onMounted, l as onUnmounted, o as openBlock, c as createElementBlock, b as createBaseVNode, F as Fragment, p as renderList, n as normalizeClass, t as toDisplayString, q as withDirectives, I as vShow, f as createCommentVNode, B as withModifiers, D as createTextVNode, g as createBlock, S as resolveDynamicComponent, v as vModelSelect, s as vModelText, y as vModelCheckbox, H as withKeys, i as computed, a as useRoute, u as useRouter, O as useAssetsStore, j as useUiStore, C as resolveComponent, m as createVNode, z as withCtx, _ as _sfc_main$2, e as unref, R as readableObjGroup, P as _sfc_main$3, T as nextTick } from './index-DArLrrzW.js';
 
 const _hoisted_1$1 = { class: "studio-ingest" };
 const _hoisted_2$1 = {
@@ -1171,7 +1171,7 @@ const _sfc_main = defineComponent({
                     createBaseVNode("div", _hoisted_5, [
                         createBaseVNode("a", _hoisted_6, [
                             _cache[14] || (_cache[14] = createTextVNode(" 3D 网格编辑器 ", -1)),
-                            createVNode(_sfc_main$3, {
+                            createVNode(_sfc_main$2, {
                                 name: "external",
                                 size: 13
                             })
@@ -1211,7 +1211,7 @@ const _sfc_main = defineComponent({
                                     ? (openBlock(), createElementBlock("div", _hoisted_12, [
                                         createBaseVNode("div", _hoisted_13, [
                                             createBaseVNode("div", _hoisted_14, [
-                                                createVNode(_sfc_main$2, {
+                                                createVNode(_sfc_main$3, {
                                                     src: selectedGlbUrl.value,
                                                     label: selectedAsset.value.uid
                                                 }, null, 8, ["src", "label"])

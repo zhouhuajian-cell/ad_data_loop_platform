@@ -2244,6 +2244,10 @@ class H(BaseHTTPRequestHandler):
                 return
             except Exception as exc:
                 return self._send(400,{"ok":False,"error":str(exc)[:200]})
+        if u.path == "/api/frame-screen":
+            if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
+            import frame_screen
+            return frame_screen.endpoint(self,q,False)
         if u.path == "/api/mining/projects":
             try:
                 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
@@ -5534,6 +5538,11 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
         # POST-U-DEF: 解析 URL（do_POST 里必须重新定义）
         u = urlparse(self.path)
         q = parse_qs(u.query)
+
+        if u.path == "/api/frame-screen":
+            if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
+            import frame_screen
+            return frame_screen.endpoint(self,q,True)
 
         # API-IDEMPOTENCY: protect task-create endpoints from duplicate API
         # retries; the browser submit lock is only the first line of defense.

@@ -4,12 +4,11 @@ import { useRoute, useRouter } from "vue-router";
 import SvgIcon from "../components/SvgIcon.vue";
 import { defineAsyncComponent } from "vue";
 import { snapshot, lastProject, rememberProject, dimsUrl, projects, pools } from "../warehouseCache";
-const ClipFlow=defineAsyncComponent(()=>import("./ClipFlow.vue"));
 
 const route = useRoute();
 const router = useRouter();
 
-const tab = ref<"real" | "sim" | "clips">("real");
+const tab = ref<"real" | "sim">("real");
 const loading = ref(false);
 const error = ref("");
 
@@ -202,23 +201,19 @@ async function load(force=false) {
   }
 }
 
-function sendSelection(project: string, ids: string[]) {
-  sessionStorage.setItem("warehouse-clip-selection", JSON.stringify({project, ids}));
-  router.push({path:"/cleaning", query:{selection:"warehouse"}});
-}
 function openFacet(dim: string, val: string) {
-  router.push({path:"/warehouse", query:{tab:"clips",project:clipProject.value,dim,val,scope:clipScope.value}});
-  tab.value = "clips";
+  router.push({path:"/cleaning", query:{tab:"clips",project:clipProject.value,dim,val,scope:clipScope.value}});
+
 }
 watch(tab, () => void load());
 watch(()=>route.query.tab,(value)=>{
   if(value==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
-  if(value==="real"||value==="clips"||value==="sim")tab.value=value;
+  if(value==="real"||value==="sim")tab.value=value;
 });
 onMounted(() => {
   const qt = String(route.query.tab || "");
   if(qt==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
-  if(qt==="sim"||qt==="clips"){tab.value=qt;return;}
+  if(qt==="sim"){tab.value=qt;return;}
   load();
 });
 onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
@@ -233,9 +228,6 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
         <div class="tabs">
           <button type="button" :class="{ active: tab === 'real' }" @click="tab = 'real'">
             真实数据分布
-          </button>
-          <button type="button" :class="{ active: tab === 'clips' }" @click="tab = 'clips'">
-            Clip 检索与判定
           </button>
           <button type="button" :class="{ active: tab === 'sim' }" @click="tab = 'sim'">
             仿真产出
@@ -263,12 +255,12 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
           <strong class="wh-kpi-val">{{ projectsReady ? fmtCompact(miningTotalFrames) : "—" }}</strong>
           <span class="wh-kpi-sub">{{ projectsReady ? miningProjectCount : "—" }} 个区域项目</span>
         </div>
-        <div class="wh-kpi cyan wh-kpi-link" role="button" tabindex="0" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject}})" @keydown.enter="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject}})">
+        <div class="wh-kpi cyan wh-kpi-link" role="button" tabindex="0" @click="router.push({path:'/cleaning',query:{tab:'clips',project:clipProject}})" @keydown.enter="router.push({path:'/cleaning',query:{tab:'clips',project:clipProject}})">
           <span class="wh-kpi-lbl">当前项目 Clip</span>
           <strong class="wh-kpi-val">{{ dimsReady ? clipTotal.toLocaleString() : "—" }}</strong>
           <span class="wh-kpi-sub">{{ clipProject || "—" }}</span>
         </div>
-        <div class="wh-kpi emerald wh-kpi-link" role="button" tabindex="0" @click="router.push('/cleaning')" @keydown.enter="router.push('/cleaning')">
+        <div class="wh-kpi emerald wh-kpi-link" role="button" tabindex="0" @click="router.push('/workbench/prepare?pools=1')" @keydown.enter="router.push('/workbench/prepare?pools=1')">
           <span class="wh-kpi-lbl">全平台已完成清洗帧</span>
           <strong class="wh-kpi-val">{{ poolsReady ? cleanPoolsFrames.toLocaleString() : "—" }}</strong>
           <span class="wh-kpi-sub">{{ poolsReady ? cleanPoolsCount : "—" }} 个清洗池</span>
@@ -305,7 +297,7 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
             <span class="muted mono">有标签 {{ (clipCoverage[card.key]||0).toLocaleString() + "/" + clipTotal.toLocaleString() }}</span>
           </div>
           <div v-if="clipQuality[card.key]" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px">
-            <button v-for="(label,key) in qualityNames" v-show="clipQuality[card.key][key]>0" :key="key" class="btn sm secondary" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
+            <button v-for="(label,key) in qualityNames" v-show="clipQuality[card.key][key]>0" :key="key" class="btn sm secondary" @click="router.push({path:'/cleaning',query:{tab:'clips',project:clipProject,dim:card.key,quality:key,scope:clipScope}})">{{label}} {{clipQuality[card.key][key]}}</button>
           </div>
           <div v-if="card.slices.length" class="wh-real-chart">
             <div class="wh-real-ring">
@@ -419,10 +411,6 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
       </dialog>
     </template>
 
-    <!-- ==================== TAB 4: Clip 分布与判定 ==================== -->
-    <template v-else>
-      <ClipFlow :key="String(route.fullPath)" @pool="sendSelection" />
-    </template>
   </div>
 </template>
 
