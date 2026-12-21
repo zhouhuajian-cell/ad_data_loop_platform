@@ -3,7 +3,7 @@ import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uui
 from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
-POLICY="frame-screen-1.8"
+POLICY="frame-screen-1.9"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -38,7 +38,7 @@ def source_dir(value):
 
 def sample_project(rows):
     """Use original video time, even when the image index is already subsampled."""
-    last={}
+    sampled={}
     fallback=0
     for path,metadata in rows:
         try:
@@ -52,8 +52,11 @@ def sample_project(rows):
             if fallback%10==0:yield path
             fallback+=1
             continue
-        if second<=last.get(video,-1):continue
-        last[video]=second
+        # Project ingestion can revisit older seconds out of order.
+        key=(video,second//64)
+        bit=1<<(second%64)
+        if sampled.get(key,0)&bit:continue
+        sampled[key]=sampled.get(key,0)|bit
         yield path
 
 
@@ -417,6 +420,26 @@ def prefetched(iterator, stop, workers=4):
             yield batch
 
 
+def goal_names(cfg):
+    if cfg["mode"]=="image":return ["以图搜图"]
+    return [cfg["target"]] if cfg.get("target") else list(dict.fromkeys(cfg["labels"]))
+
+
+def validated_goals(cfg,body):
+    goals=body.get("goals",{})
+    if not isinstance(goals,dict):raise ValueError("各类别目标必须按名称填写")
+    if not goals:return {}
+    if cfg["limit"] or set(goals)!=set(goal_names(cfg)):
+        raise ValueError("请为每种所选物体设置目标，按目标挖掘不能设置扫描上限")
+    if any(type(n) is not int or not 1<=n<=10000000 for n in goals.values()):
+        raise ValueError("每类目标须为 1 到 1000 万的整数")
+    return goals
+
+
+def goal_reached(goals,counts):
+    return bool(goals) and all(counts[label]>=n for label,n in goals.items())
+
+
 def screen(folder,cfg,status):
     import itertools
     from mining_bridge import _dhash64
@@ -438,28 +461,65 @@ def screen(folder,cfg,status):
     iterator=itertools.islice(inputs(cfg),0,None,1 if cfg.get("per_second") else cfg["stride"])
     if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
     started=time.monotonic()
+    goals=cfg.get("goals",{})
+    counts=status["candidate_counts"]=dict.fromkeys(goal_names(cfg),0)
+    single=cfg["mode"]=="image" or bool(cfg.get("target"))
+    signatures={name:[] for name in goals}
+    published=0
+    last_update=started
     for batch in prefetched(iterator, folder/"stop"):
-        status["scanned"]+=len(batch)
-        status["unreadable"]+=batch.count(None)
         images=[item[0] for item in batch if item is not None]
-        metadata=[item[1] for item in batch if item is not None]
         if images:
             matches=matcher.match(images)
             apply_feedback(matcher,examples,images,matches)
-            for im,meta,hits in zip(images,metadata,matches):
+            if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
+        results=iter(matches if images else ())
+        for item in batch:
+            status["scanned"]+=1
+            if item is None:
+                status["unreadable"]+=1
+                continue
+            im,meta=item
+            hits=next(results)
+            if not hits:continue
+            labels=sorted(set(x["label"] for x in hits))
+            if goals and not single:
+                hits=[h for h in hits if counts[h["label"]]<goals[h["label"]]]
                 if not hits:continue
-                signature=_dhash64(im)
-                labels=sorted(set(x["label"] for x in hits))
-                if meta["sha256"] in seen or any(labels==old and bin(signature^val).count("1")<=3 for old,val in recent):
-                    status["duplicates"]+=1
-                    continue
-                recent=(recent+[(labels,signature)])[-20:]
-                seen.add(meta["sha256"])
-                rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits)))
+            signature=_dhash64(im)
+            if goals:
+                def distinct(label):
+                    return all(bin(signature^val).count("1")>3 for val in signatures[label])
+                if single:
+                    if not distinct(next(iter(goals))):hits=[]
+                else:
+                    unique={label for label in {h["label"] for h in hits} if distinct(label)}
+                    hits=[h for h in hits if h["label"] in unique]
+            if not hits or meta["sha256"] in seen or (not goals and any(labels==old and bin(signature^val).count("1")<=3 for old,val in recent)):
+                status["duplicates"]+=1
+                continue
+            recent=(recent+[(labels,signature)])[-20:]
+            seen.add(meta["sha256"])
+            for label in (counts.keys() if single else {h["label"] for h in hits}):
+                counts[label]+=1
+                if goals:signatures[label].append(signature)
+            rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits)))
+            if goal_reached(goals,counts):break
         status["fps"]=round(status["scanned"]/max(.001,time.monotonic()-started),2)
         status["matched"]=len(rows)
+        if goal_reached(goals,counts):break
+        # Publish an append-only view for long searches. Only metadata is persisted.
+        if len(rows)>published and (not published or time.monotonic()-last_update>=60):
+            dump(folder/"rows.json",rows)
+            if not published:dump(folder/"approved.json",[])
+            published=status["published"]=len(rows)
+            last_update=time.monotonic()
         dump(folder/"status.json",status)
-    if (folder/"stop").exists():raise InterruptedError()
+    stopped=(folder/"stop").exists()
+    if stopped and not rows:raise InterruptedError()
+    status["finish_reason"]=("goal" if goal_reached(goals,counts) else "stopped" if stopped else
+                             "limit" if cfg["limit"] and status["scanned"]>=cfg["limit"] else "exhausted")
+    status["published"]=len(rows)
     if status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
     rows.sort(key=lambda r:(not r["hits"][0].get("priority",True),-r["score"]))
     if cfg.get("target"):
@@ -575,7 +635,7 @@ def create(body):
     directory=str(body.get("directory") or "").strip()
     if bool(project)==bool(directory):raise ValueError("请选择项目或指定一个源数据路径")
     cfg=dict(group=group["id"] if group else "",group_name=group["name"] if group else "",mode=mode,project=project,directory=directory,policy=POLICY,
-             labels=body.get("labels") or [],limit=int(body.get("limit",500)),
+             labels=body.get("labels") or [],limit=int(body.get("limit",0)),
              stride=int(body.get("stride",1)),confidence=float(body.get("confidence",.35)),
              similarity=float(body.get("similarity",.78)),encoder=MODEL)
     name=str(body.get("task_name") or "").strip()
@@ -608,6 +668,7 @@ def create(body):
                 raise ValueError("请上传有效的 JPG、PNG、WebP 参考图")
             image=im.convert("RGB")
             image.thumbnail((1024,1024))
+    cfg["goals"]=validated_goals(cfg,body)
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
     if mode=="image":
@@ -757,6 +818,7 @@ def task_rows():
                 training_eligible=False if state=="review" else None,
                 screen=dict(mode=c["mode"],group=c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
+                    goals=c.get("goals",{}),counts=s.get("candidate_counts",{}),reason=s.get("finish_reason"),
                     per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):
             continue

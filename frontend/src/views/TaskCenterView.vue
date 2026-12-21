@@ -330,7 +330,7 @@ function pct(v?: number | null): string {
 }
 
 async function stopScreen(t:TaskRow){
- if(!window.confirm("停止此清洗任务？未完成的检索无法续跑。"))return;
+ if(!window.confirm("停止此清洗任务？停止后无法续跑。"))return;
  try{
   const res=await fetch("/api/frame-screen",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:t.job,action:"stop"})});
   const result=await res.json();
@@ -771,6 +771,8 @@ onUnmounted(() => {
                 <div class="progress-meta-row mono">
                   <div v-if="t.screen" class="progress-tags" :title="t.screen.policy">
                     已扫 {{t.done.toLocaleString()}}{{t.frames?' / '+t.frames.toLocaleString():''}}
+                    <small v-if="t.screen.reason">{{({goal:"目标达成",exhausted:"遍历完成",stopped:"手动停止",limit:"达到上限"} as Record<string,string>)[t.screen.reason]}}</small>
+                    <small v-else-if="t.screen.goals && Object.keys(t.screen.goals).length">{{Object.entries(t.screen.goals).map(([k,n])=>k+' '+(t.screen?.counts?.[k]||0)+'/'+n).join(' · ')}}</small>
                     <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
                   </div>
                   <div v-else class="progress-tags">
