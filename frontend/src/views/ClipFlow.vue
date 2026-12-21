@@ -9,7 +9,8 @@ const quality=ref(String(route.query.quality||""));
 const qualityNames:Record<string,string>={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"互斥冲突",unknown:"未知"};
 const router=useRouter();
 const job=ref(String(route.query.job||""));
-const project=ref(String(route.query.project||"")), dim=ref(String(route.query.dim||"time")), val=ref(String(route.query.val||"")), status=ref(""), q=ref("");
+const project=ref(String(route.query.project||"")), dim=ref(String(route.query.dim||"time")), status=ref(""), q=ref("");
+const tagFilters=ref<{dim:string,val:string}[]>([]);
 const scope=ref("verified"), verifyDim=ref("scene"), verifyValues=ref(""), verifyFrames=ref(""), verifyNote=ref("");
 const page=ref(1), data=ref<any>(null), selected=ref<Record<string,any>>({});
 const detail=ref<any>(null), frame=ref(0), note=ref(""), error=ref(""), busy=ref(false), loading=ref(false);
@@ -66,8 +67,8 @@ async function load(n=1) {
   loading.value=true;
   window.clearTimeout(timer);
   try {
-    const query=new URLSearchParams({quality:quality.value,scope:scope.value,job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),page:String(n)});
-    const filters=JSON.stringify([quality.value,scope.value,job.value,project.value,dim.value,val.value,status.value,q.value.trim()]);
+    const query=new URLSearchParams({quality:quality.value,scope:scope.value,job:job.value,project:project.value,dim:dim.value,tag_filters:JSON.stringify(tagFilters.value),status:status.value,q:q.value.trim(),page:String(n)});
+    const filters=JSON.stringify([quality.value,scope.value,job.value,project.value,dim.value,tagFilters.value,status.value,q.value.trim()]);
     if(filters!==cursorFilters){ for(const key of Object.keys(pageCursors)) delete pageCursors[Number(key)]; cursorFilters=filters; }
     if(pageCursors[n]) query.set("after",pageCursors[n]);
     const r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
@@ -109,7 +110,7 @@ async function submitFull(){
     const d=await (await fetch("/api/clip-flow/register_full",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({path:intakePath.value.trim(),project:intakeProject.value.trim(),step:Math.max(1,Math.min(100,Number(intakeStep.value)||1)),event_window:intakeEvent.value,sample_every:Math.max(1,Number(intakeSampleEvery.value)||10),window_seconds:Number(intakeWindowSeconds.value)||15,stride_seconds:Number(intakeStrideSeconds.value)||7.5})})).json();
     if(!d.ok)throw new Error(d.error);
-    project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
+    project.value=d.project;tagFilters.value=[];status.value="";q.value="";selected.value={};
     intakePath.value="";
     if(d.frames){
       intakeOpen.value=false;
@@ -127,7 +128,7 @@ async function registerSensor() {
       body:JSON.stringify({path:nativePath.value.trim(),module:nativeModule.value,project:nativeProject.value.trim(),step:Math.max(1,Math.min(100,Number(nativeStep.value)||1))})});
     const d=await r.json();
     if(!d.ok) throw new Error(d.error);
-    registerOpen.value=false;project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
+    registerOpen.value=false;project.value=d.project;tagFilters.value=[];status.value="";q.value="";selected.value={};
     await load();await inspect({id:d.id,n:d.frames,tags:{},name:"原始片段"});
   }catch(e:any){error.value=e.message;}finally{busy.value=false;}
 }
@@ -139,7 +140,7 @@ async function registerLidar() {
       body:JSON.stringify({kind:"lidar",path:lidarPath.value.trim(),project:lidarProject.value.trim(),step:Math.max(1,Math.min(100,Number(lidarStep.value)||1))})});
     const d=await r.json();
     if(!d.ok) throw new Error(d.error);
-    lidarOpen.value=false;project.value=d.project;val.value="";status.value="";q.value="";selected.value={};
+    lidarOpen.value=false;project.value=d.project;tagFilters.value=[];status.value="";q.value="";selected.value={};
     await load();await inspect({id:d.id,n:d.frames,tags:{},name:"Lidar 原始片段"});
   }catch(e:any){error.value=e.message;}finally{busy.value=false;}
 }
@@ -154,7 +155,15 @@ async function sensor(module: string) {
   finally { busy.value=false; }
 }
 function search(){window.clearTimeout(debounce); debounce=window.setTimeout(()=>load(),300);}
-function reset(){job.value="";selected.value={};val.value="";status.value="";q.value="";data.value=null;load();}
+function reset(){job.value="";selected.value={};tagFilters.value=[];status.value="";q.value="";data.value=null;load();}
+function hasTag(d:string,v:string){return tagFilters.value.some(f=>f.dim===d&&f.val===v);}
+function toggleTag(v:string){
+  const d=dim.value, i=tagFilters.value.findIndex(f=>f.dim===d&&f.val===v);
+  if(i>=0)tagFilters.value.splice(i,1);else tagFilters.value.push({dim:d,val:v});
+  selected.value={};load();
+}
+function removeTag(i:number){tagFilters.value.splice(i,1);selected.value={};load();}
+function clearTagFilters(){tagFilters.value=[];selected.value={};load();}
 function pick(x:any){
   if(selected.value[x.id])delete selected.value[x.id];
   else if(ids.value.length<100)selected.value[x.id]=x;
@@ -305,7 +314,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
     <details style="margin-top:8px">
       <summary style="cursor:pointer;color:var(--muted)">筛选、标签分布与判定进度</summary>
       <div class="bar">
-        <select v-model="dim" aria-label="分布维度" @change="val='';load()"><option v-for="(label,k) in dims" :key="k" :value="k">{{label}}</option></select>
+        <select v-model="dim" aria-label="分布维度" @change="load()"><option v-for="(label,k) in dims" :key="k" :value="k">{{label}}</option></select>
         <select v-model="status" aria-label="判定状态" @change="load()"><option value="">全部状态</option><option v-for="(count,key) in data?.statuses" :key="key" :value="key">{{labels[key] || key}} · {{count}}</option></select>
         <select v-if="job||Object.keys(data?.jobs||{}).length" v-model="job" @change="load()" aria-label="模型任务">
           <option value="">全部判定任务</option>
@@ -315,11 +324,16 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
       <div v-if="data" class="bar"><strong>新标签</strong><small>扫描完成 {{data.evidence_status?.detection?.done||0}} 段 · 排队 {{data.evidence_status?.detection?.queued||0}} · 失败 {{data.evidence_status?.detection?.failed||0}} · 上下文候选 {{data.evidence_status?.context?.done||0}} 段 <template v-if="data.evidence_status?.recovered">· 已恢复源帧 {{data.evidence_status.recovered}} 段</template></small></div>
       <div v-if="data?.quality" class="facets">
         <button :class="{chosen:!quality}" @click="quality='';load()">全部状态</button>
-        <button v-for="(name,key) in qualityNames" :key="key" :class="{chosen:quality===key}" @click="quality=String(key);val='';selected={};load()">{{name}} {{data.quality[key]}}</button>
+        <button v-for="(name,key) in qualityNames" :key="key" :class="{chosen:quality===key}" @click="quality=String(key);tagFilters=[];selected={};load()">{{name}} {{data.quality[key]}}</button>
+      </div>
+      <div v-if="tagFilters.length" class="facets">
+        <span class="muted">已选条件：</span>
+        <button v-for="(f,i) in tagFilters" :key="f.dim+'|'+f.val" class="chosen" @click="removeTag(i)">{{dims[f.dim]||f.dim}} · {{f.val}} ×</button>
+        <button @click="clearTagFilters()">清除全部</button>
       </div>
       <div v-if="data" class="facets">
-        <button :class="{chosen:!val}" @click="val='';load()">全项目分布</button>
-        <button v-for="f in data.facets" :key="f.val" :class="{chosen:val===f.val}" @click="val=val===f.val?'':f.val;load()">{{f.val}} <b>{{f.n.toLocaleString()}}</b></button>
+        <button :class="{chosen:!tagFilters.length}" @click="clearTagFilters()">全部标签</button>
+        <button v-for="f in data.facets" :key="f.val" :class="{chosen:hasTag(dim,f.val)}" @click="toggleTag(f.val)">{{f.val}} <b>{{f.n.toLocaleString()}}</b></button>
         <small v-if="!data.facets.length">当前维度尚无标签</small>
       </div>
       <small class="muted">新标签分布 · 同一片段可有多个标签</small>

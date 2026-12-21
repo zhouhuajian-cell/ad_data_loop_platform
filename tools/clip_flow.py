@@ -878,6 +878,24 @@ def _browse_uncached(q):
         dim = q.get("dim") or "time"
         dim_members = DIM_GROUPS.get(dim, [dim])
         dim_ph = ",".join("?" for _ in dim_members)
+        tag_groups = {}
+        raw_tags = q.get("tag_filters")
+        if raw_tags:
+            try:
+                pairs = json.loads(raw_tags)
+            except (TypeError, ValueError):
+                raise ValueError("无效标签筛选")
+            if not isinstance(pairs, list) or len(pairs) > 30:
+                raise ValueError("无效标签筛选")
+            for pair in pairs:
+                if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                    raise ValueError("无效标签筛选")
+                td, tv = str(pair[0]), str(pair[1]).strip()
+                if td not in DIM_GROUPS or not tv or len(tv) > 120:
+                    raise ValueError("无效标签筛选")
+                tag_groups.setdefault(td, [])
+                if tv not in tag_groups[td]:
+                    tag_groups[td].append(tv)
         if q.get("quality"):
             if q["quality"] not in quality.STATES or dim not in DIM_GROUPS:
                 raise ValueError("无效质量筛选")
@@ -889,7 +907,16 @@ def _browse_uncached(q):
         if q.get("status"):
             where += " AND status=?"
             args.append(q["status"])
-        if q.get("val"):
+        for td, vals in tag_groups.items():
+            members = DIM_GROUPS.get(td, [td])
+            phd = ",".join("?" for _ in members)
+            phv = ",".join("?" for _ in vals)
+            where += (
+                " AND id IN (SELECT id FROM " + table + " WHERE project=? AND dim IN (" + phd +
+                ") AND val IN (" + phv + "))"
+            )
+            args.extend([project] + members + vals)
+        if q.get("val") and not tag_groups:
             where += (
                 " AND id IN (SELECT id FROM "+table+" WHERE project=? AND dim IN (" + dim_ph + ") AND val=?)"
             )
@@ -901,7 +928,7 @@ def _browse_uncached(q):
         if cursor and (len(cursor) != 64 or any(ch not in "0123456789abcdef" for ch in cursor)):
             raise ValueError("无效分页游标")
         indexed=None
-        if q.get("q") and not q.get("quality") and q.get("job") not in ("queued","running","failed","done"):
+        if q.get("q") and not q.get("quality") and q.get("job") not in ("queued","running","failed","done") and not tag_groups:
             try:
                 import clip_pg_business_read
                 indexed=clip_pg_business_read.search_page(c,project,table,dim_members,q.get("val") or "",
