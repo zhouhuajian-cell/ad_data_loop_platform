@@ -581,11 +581,11 @@ onUnmounted(() => {
       <div class="filter-right">
         <select v-model="activeModule" title="按感知模块筛选">
           <option value="ALL">模块：全部</option>
-          <option value="CLIP">Clip 自动判定 CLIP</option>
-          <option value="CLEAN">数据清洗 CLEAN</option>
-          <option value="TSR">交通标牌 TSR</option>
-          <option value="OBJ">目标障碍物 OBJ</option>
-          <option value="GND">道路标线 GND</option>
+          <option value="CLIP">CLIP</option>
+          <option value="CLEAN">CLEAN</option>
+          <option value="TSR">TSR</option>
+          <option value="OBJ">OBJ</option>
+          <option value="GND">GND</option>
         </select>
 
         <select v-model="activeCountry" title="按国家地区筛选">

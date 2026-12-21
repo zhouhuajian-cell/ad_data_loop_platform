@@ -6,6 +6,25 @@ import shutil
 from pathlib import Path
 
 
+# HARD RED LINE: source mounts are read-only. File deletion is allowed only
+# below platform-generated output roots, never below a source path such as /mnt.
+_GENERATED_OUTPUT_ROOTS = (Path('/data/render_hybrid'), Path('/data/render/manual_task_records'), Path('/tmp'))
+
+
+def _assert_generated_delete_path(path, allowed_roots=_GENERATED_OUTPUT_ROOTS):
+    """Refuse any filesystem deletion outside explicitly generated outputs."""
+    candidate = Path(path).resolve()
+    for root in allowed_roots:
+        base = Path(root).resolve()
+        try:
+            inside = os.path.commonpath([str(candidate), str(base)]) == str(base)
+        except ValueError:
+            inside = False
+        if inside:
+            return
+    raise ValueError('红线：源数据只读，只允许删除平台生成产物，拒绝删除: ' + str(path))
+
+
 def _audit(job, ok, msg):
     """DEL-AUDIT: 记录每次删除尝试，便于排查用户报错。"""
     try:
@@ -38,8 +57,10 @@ def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
                 raise ValueError('任务产出路径无效')
             deleted = []
             if out.is_dir():
+                _assert_generated_delete_path(out, (Path('/data/render_hybrid'),))
                 shutil.rmtree(out)
                 deleted.append(str(out))
+            _assert_generated_delete_path(record, (Path('/data/render/manual_task_records'),))
             record.unlink()
             return {'ok': True, 'deleted': deleted + [str(record)]}
     # MANUAL-RECORD-DEL: 单帧手工任务（tsr_/obj_ 记录），只清记录文件
@@ -53,6 +74,7 @@ def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
             if meta.get('state') not in ('done', 'failed'):
                 _audit(job, False, '手工任务仍在运行')
                 raise ValueError('任务仍在运行，请结束后再删除')
+            _assert_generated_delete_path(rec, (Path('/data/render/manual_task_records'),))
             rec.unlink()
             _audit(job, True, '删除 1 项')
             return {'ok': True, 'deleted': [str(rec)]}
@@ -101,6 +123,8 @@ def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
     for p in candidates + files:
         if not p.exists(): continue
         if p.is_symlink(): raise ValueError('不允许删除链接')
+        allowed = list(roots) if p in candidates else [Path('/tmp'), tsr_root]
+        _assert_generated_delete_path(p, allowed)
         if p.is_dir(): shutil.rmtree(p)
         else: p.unlink()
         deleted.append(str(p))
