@@ -1,4 +1,4 @@
-import { d as defineComponent, r as ref, o as onMounted, a as onUnmounted, A as openBlock, c as createElementBlock, e as createBaseVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, t as toDisplayString, l as vModelText, b as createCommentVNode, m as vModelCheckbox, h as createTextVNode, C as normalizeClass, q as withModifiers, n as createBlock, p as withCtx, D as normalizeStyle, x as useRoute, y as computed, z as resolveComponent, s as useRouter } from './index-BhVdU1-G.js';
+import { d as defineComponent, r as ref, o as onMounted, a as onUnmounted, A as openBlock, c as createElementBlock, e as createBaseVNode, i as withDirectives, v as vModelSelect, F as Fragment, j as renderList, t as toDisplayString, l as vModelText, b as createCommentVNode, m as vModelCheckbox, h as createTextVNode, C as normalizeClass, q as withModifiers, n as createBlock, p as withCtx, D as normalizeStyle, x as useRoute, y as computed, z as resolveComponent, s as useRouter } from './index-C78bRiRB.js';
 
 const _hoisted_1 = { class: "flow" };
 const _hoisted_2 = { class: "panel" };
@@ -133,30 +133,20 @@ const _hoisted_66 = {
 };
 const _hoisted_67 = {
     key: 0,
-    class: "panel",
-    style: { "margin": "10px 0" }
-};
-const _hoisted_68 = { class: "muted" };
-const _hoisted_69 = {
-    class: "muted",
-    style: { "font-size": "12px" }
-};
-const _hoisted_70 = {
-    key: 0,
     class: "muted"
 };
-const _hoisted_71 = {
+const _hoisted_68 = {
     key: 1,
     class: "muted"
 };
-const _hoisted_72 = {
+const _hoisted_69 = {
     key: 2,
     class: "muted"
 };
-const _hoisted_73 = ["onClick"];
-const _hoisted_74 = { class: "bar" };
-const _hoisted_75 = ["disabled"];
-const _hoisted_76 = {
+const _hoisted_70 = ["onClick"];
+const _hoisted_71 = { class: "bar" };
+const _hoisted_72 = ["disabled"];
+const _hoisted_73 = {
     key: 3,
     class: "facets"
 };
@@ -169,7 +159,6 @@ const _sfc_main = defineComponent({
         const dims = { time: "时段", weather: "天气", scene: "场景", objects: "交通参与者", static_obstacles: "静态障碍物", events: "事件", traffic_sign: "交通标志", road_shape: "道路形态", road_surface: "路面", junction: "路口" };
         const route = useRoute();
         const quality = ref(String(route.query.quality || ""));
-        const vlmOnly = ref(route.query.vlm === "1");
         const qualityNames = { verified: "已验证", confident: "校准高置信", pending: "待确认", conflict: "互斥冲突", unknown: "未知" };
         const router = useRouter();
         const job = ref(String(route.query.job || ""));
@@ -232,8 +221,8 @@ const _sfc_main = defineComponent({
             loading.value = true;
             window.clearTimeout(timer);
             try {
-                const query = new URLSearchParams({ quality: quality.value, scope: scope.value, job: job.value, project: project.value, dim: dim.value, val: val.value, status: status.value, q: q.value.trim(), vlm: vlmOnly.value ? "1" : "", page: String(n) });
-                const filters = JSON.stringify([quality.value, scope.value, job.value, project.value, dim.value, val.value, status.value, q.value.trim(), vlmOnly.value]);
+                const query = new URLSearchParams({ quality: quality.value, scope: scope.value, job: job.value, project: project.value, dim: dim.value, val: val.value, status: status.value, q: q.value.trim(), page: String(n) });
+                const filters = JSON.stringify([quality.value, scope.value, job.value, project.value, dim.value, val.value, status.value, q.value.trim()]);
                 if (filters !== cursorFilters) {
                     for (const key of Object.keys(pageCursors))
                         delete pageCursors[Number(key)];
@@ -571,7 +560,7 @@ const _sfc_main = defineComponent({
                             "aria-label": "判定状态",
                             onChange: _cache[4] || (_cache[4] = ($event) => (load()))
                         }, [
-                            _cache[44] || (_cache[44] = createBaseVNode("option", { value: "" }, "全部状态", -1)),
+                            _cache[43] || (_cache[43] = createBaseVNode("option", { value: "" }, "全部状态", -1)),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(data.value?.statuses, (count, key) => {
                                 return (openBlock(), createElementBlock("option", {
                                     key: key,
@@ -609,7 +598,7 @@ const _sfc_main = defineComponent({
                                 onChange: _cache[10] || (_cache[10] = ($event) => (load())),
                                 "aria-label": "模型任务"
                             }, [
-                                _cache[45] || (_cache[45] = createBaseVNode("option", { value: "" }, "全部判定任务", -1)),
+                                _cache[44] || (_cache[44] = createBaseVNode("option", { value: "" }, "全部判定任务", -1)),
                                 (openBlock(), createElementBlock(Fragment, null, renderList(['queued', 'running', 'failed', 'done'], (state) => {
                                     return createBaseVNode("option", {
                                         key: state,
@@ -631,7 +620,7 @@ const _sfc_main = defineComponent({
                                     }, null, 512), [
                                         [vModelCheckbox, intakeEvent.value]
                                     ]),
-                                    _cache[46] || (_cache[46] = createTextVNode(" 事件窗口", -1))
+                                    _cache[45] || (_cache[45] = createTextVNode(" 事件窗口", -1))
                                 ]),
                                 withDirectives(createBaseVNode("input", {
                                     "onUpdate:modelValue": _cache[12] || (_cache[12] = ($event) => ((intakePath).value = $event)),
@@ -649,7 +638,7 @@ const _sfc_main = defineComponent({
                                 createBaseVNode("label", _hoisted_12, [
                                     (!intakeEvent.value)
                                         ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
-                                            _cache[47] || (_cache[47] = createTextVNode("抽帧 ", -1)),
+                                            _cache[46] || (_cache[46] = createTextVNode("抽帧 ", -1)),
                                             withDirectives(createBaseVNode("input", {
                                                 "onUpdate:modelValue": _cache[14] || (_cache[14] = ($event) => ((intakeStep).value = $event)),
                                                 type: "number",
@@ -664,7 +653,7 @@ const _sfc_main = defineComponent({
                                                     { number: true }
                                                 ]
                                             ]),
-                                            _cache[48] || (_cache[48] = createTextVNode(" 帧取 1", -1))
+                                            _cache[47] || (_cache[47] = createTextVNode(" 帧取 1", -1))
                                         ], 64))
                                         : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
                                             createTextVNode("事件窗口")
@@ -683,7 +672,7 @@ const _sfc_main = defineComponent({
                             (intakeEvent.value)
                                 ? (openBlock(), createElementBlock("div", _hoisted_14, [
                                     createBaseVNode("label", _hoisted_15, [
-                                        _cache[49] || (_cache[49] = createTextVNode("每 ", -1)),
+                                        _cache[48] || (_cache[48] = createTextVNode("每 ", -1)),
                                         withDirectives(createBaseVNode("input", {
                                             "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => ((intakeSampleEvery).value = $event)),
                                             type: "number",
@@ -698,10 +687,10 @@ const _sfc_main = defineComponent({
                                                 { number: true }
                                             ]
                                         ]),
-                                        _cache[50] || (_cache[50] = createTextVNode(" 帧取 1", -1))
+                                        _cache[49] || (_cache[49] = createTextVNode(" 帧取 1", -1))
                                     ]),
                                     createBaseVNode("label", _hoisted_16, [
-                                        _cache[51] || (_cache[51] = createTextVNode("窗口 ", -1)),
+                                        _cache[50] || (_cache[50] = createTextVNode("窗口 ", -1)),
                                         withDirectives(createBaseVNode("input", {
                                             "onUpdate:modelValue": _cache[16] || (_cache[16] = ($event) => ((intakeWindowSeconds).value = $event)),
                                             type: "number",
@@ -716,10 +705,10 @@ const _sfc_main = defineComponent({
                                                 { number: true }
                                             ]
                                         ]),
-                                        _cache[52] || (_cache[52] = createTextVNode(" 秒", -1))
+                                        _cache[51] || (_cache[51] = createTextVNode(" 秒", -1))
                                     ]),
                                     createBaseVNode("label", _hoisted_17, [
-                                        _cache[53] || (_cache[53] = createTextVNode("步长 ", -1)),
+                                        _cache[52] || (_cache[52] = createTextVNode("步长 ", -1)),
                                         withDirectives(createBaseVNode("input", {
                                             "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => ((intakeStrideSeconds).value = $event)),
                                             type: "number",
@@ -734,9 +723,9 @@ const _sfc_main = defineComponent({
                                                 { number: true }
                                             ]
                                         ]),
-                                        _cache[54] || (_cache[54] = createTextVNode(" 秒", -1))
+                                        _cache[53] || (_cache[53] = createTextVNode(" 秒", -1))
                                     ]),
-                                    _cache[55] || (_cache[55] = createBaseVNode("small", { class: "muted" }, "事件窗口：10抽1 + 15秒窗口 + 7.5秒步长 = 50%重叠", -1))
+                                    _cache[54] || (_cache[54] = createBaseVNode("small", { class: "muted" }, "事件窗口：10抽1 + 15秒窗口 + 7.5秒步长 = 50%重叠", -1))
                                 ]))
                                 : createCommentVNode("v-if", true),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(intakeJobs.value, (j) => {
@@ -771,14 +760,14 @@ const _sfc_main = defineComponent({
                             ]),
                             withDirectives(createBaseVNode("select", {
                                 "onUpdate:modelValue": _cache[20] || (_cache[20] = ($event) => ((nativeModule).value = $event))
-                            }, [...(_cache[56] || (_cache[56] = [
+                            }, [...(_cache[55] || (_cache[55] = [
                                     createBaseVNode("option", { value: "gnd" }, "GND", -1),
                                     createBaseVNode("option", { value: "obj" }, "OBJ", -1)
                                 ]))], 512), [
                                 [vModelSelect, nativeModule.value]
                             ]),
                             createBaseVNode("label", _hoisted_20, [
-                                _cache[57] || (_cache[57] = createTextVNode("抽帧 ", -1)),
+                                _cache[56] || (_cache[56] = createTextVNode("抽帧 ", -1)),
                                 withDirectives(createBaseVNode("input", {
                                     "onUpdate:modelValue": _cache[21] || (_cache[21] = ($event) => ((nativeStep).value = $event)),
                                     type: "number",
@@ -793,7 +782,7 @@ const _sfc_main = defineComponent({
                                         { number: true }
                                     ]
                                 ]),
-                                _cache[58] || (_cache[58] = createTextVNode(" 帧取 1（1=全帧）", -1))
+                                _cache[57] || (_cache[57] = createTextVNode(" 帧取 1（1=全帧）", -1))
                             ]),
                             createBaseVNode("button", {
                                 class: "btn",
@@ -804,7 +793,7 @@ const _sfc_main = defineComponent({
                         : createCommentVNode("v-if", true),
                     (data.value)
                         ? (openBlock(), createElementBlock("div", _hoisted_22, [
-                            _cache[59] || (_cache[59] = createBaseVNode("strong", null, "新标签", -1)),
+                            _cache[58] || (_cache[58] = createBaseVNode("strong", null, "新标签", -1)),
                             createBaseVNode("small", null, [
                                 createTextVNode("扫描完成 " + toDisplayString(data.value.evidence_status?.detection?.done || 0) + " 段 · 排队 " + toDisplayString(data.value.evidence_status?.detection?.queued || 0) + " · 失败 " + toDisplayString(data.value.evidence_status?.detection?.failed || 0) + " · 上下文候选 " + toDisplayString(data.value.evidence_status?.context?.done || 0) + " 段 ", 1),
                                 (data.value.evidence_status?.recovered)
@@ -827,18 +816,14 @@ const _sfc_main = defineComponent({
                                     class: normalizeClass({ chosen: quality.value === key }),
                                     onClick: ($event) => { quality.value = String(key); val.value = ''; selected.value = {}; load(); }
                                 }, toDisplayString(name) + " " + toDisplayString(data.value.quality[key]), 11, _hoisted_24);
-                            }), 64)),
-                            createBaseVNode("button", {
-                                class: normalizeClass({ chosen: vlmOnly.value }),
-                                onClick: _cache[23] || (_cache[23] = ($event) => { vlmOnly.value = !vlmOnly.value; selected.value = {}; load(); })
-                            }, "Qwen复核候选", 2)
+                            }), 64))
                         ]))
                         : createCommentVNode("v-if", true),
                     (data.value)
                         ? (openBlock(), createElementBlock("div", _hoisted_25, [
                             createBaseVNode("button", {
                                 class: normalizeClass({ chosen: !val.value }),
-                                onClick: _cache[24] || (_cache[24] = ($event) => { val.value = ''; load(); })
+                                onClick: _cache[23] || (_cache[23] = ($event) => { val.value = ''; load(); })
                             }, "全项目分布", 2),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(data.value.facets, (f) => {
                                 return (openBlock(), createElementBlock("button", {
@@ -855,14 +840,14 @@ const _sfc_main = defineComponent({
                                 : createCommentVNode("v-if", true)
                         ]))
                         : createCommentVNode("v-if", true),
-                    _cache[60] || (_cache[60] = createBaseVNode("small", { class: "muted" }, toDisplayString('新标签分布') + " · 同一片段可有多个标签", -1))
+                    _cache[59] || (_cache[59] = createBaseVNode("small", { class: "muted" }, toDisplayString('新标签分布') + " · 同一片段可有多个标签", -1))
                 ]),
                 (error.value || data.value?.sync_error)
                     ? (openBlock(), createElementBlock("div", _hoisted_28, [
                         createTextVNode(toDisplayString(error.value || '索引更新失败，仍使用上次快照') + " ", 1),
                         createBaseVNode("button", {
                             class: "btn secondary",
-                            onClick: _cache[25] || (_cache[25] = ($event) => (load(page.value)))
+                            onClick: _cache[24] || (_cache[24] = ($event) => (load(page.value)))
                         }, "刷新")
                     ]))
                     : createCommentVNode("v-if", true),
@@ -870,7 +855,7 @@ const _sfc_main = defineComponent({
                     createBaseVNode("strong", null, toDisplayString(loading.value ? '加载中…' : (data.value?.total || 0).toLocaleString() + ' 段'), 1),
                     createBaseVNode("button", {
                         class: "btn secondary",
-                        onClick: _cache[26] || (_cache[26] = ($event) => (data.value.items.forEach((x) => { if (!selected.value[x.id])
+                        onClick: _cache[25] || (_cache[25] = ($event) => (data.value.items.forEach((x) => { if (!selected.value[x.id])
                             pick(x); }))),
                         disabled: !data.value || loading.value
                     }, "选本页", 8, _hoisted_30),
@@ -878,7 +863,7 @@ const _sfc_main = defineComponent({
                         ? (openBlock(), createElementBlock("button", {
                             key: 0,
                             class: "btn secondary",
-                            onClick: _cache[27] || (_cache[27] = ($event) => (selected.value = {}))
+                            onClick: _cache[26] || (_cache[26] = ($event) => (selected.value = {}))
                         }, "清空已选 " + toDisplayString(ids.value.length), 1))
                         : createCommentVNode("v-if", true),
                     (ids.value.length)
@@ -886,7 +871,7 @@ const _sfc_main = defineComponent({
                             key: 1,
                             class: "btn secondary",
                             disabled: busy.value || !ids.value.length,
-                            onClick: _cache[28] || (_cache[28] = ($event) => (act('judge', ids.value)))
+                            onClick: _cache[27] || (_cache[27] = ($event) => (act('judge', ids.value)))
                         }, "逐帧核验", 8, _hoisted_31))
                         : createCommentVNode("v-if", true),
                     (ids.value.length)
@@ -895,7 +880,7 @@ const _sfc_main = defineComponent({
                             class: "btn",
                             disabled: !ready.value,
                             title: "仅通过的片段可建池",
-                            onClick: _cache[29] || (_cache[29] = ($event) => (emit('pool', project.value, ids.value)))
+                            onClick: _cache[28] || (_cache[28] = ($event) => (emit('pool', project.value, ids.value)))
                         }, "按选段建池", 8, _hoisted_32))
                         : createCommentVNode("v-if", true),
                     (ids.value.length && !ready.value)
@@ -904,18 +889,18 @@ const _sfc_main = defineComponent({
                     createBaseVNode("button", {
                         class: "btn secondary prev",
                         disabled: page.value <= 1 || loading.value,
-                        onClick: _cache[30] || (_cache[30] = ($event) => (load(page.value - 1)))
+                        onClick: _cache[29] || (_cache[29] = ($event) => (load(page.value - 1)))
                     }, "上一页", 8, _hoisted_34),
                     createBaseVNode("span", null, toDisplayString(page.value) + " / " + toDisplayString(Math.max(1, Math.ceil((data.value?.total || 0) / 12))), 1),
                     createBaseVNode("button", {
                         class: "btn secondary",
                         disabled: !data.value || page.value * 12 >= data.value.total || loading.value,
-                        onClick: _cache[31] || (_cache[31] = ($event) => (load(page.value + 1)))
+                        onClick: _cache[30] || (_cache[30] = ($event) => (load(page.value + 1)))
                     }, "下一页", 8, _hoisted_35)
                 ]),
                 (data.value && !data.value.total && !loading.value)
                     ? (openBlock(), createElementBlock("div", _hoisted_36, [
-                        _cache[61] || (_cache[61] = createTextVNode("当前条件没有匹配片段 ", -1)),
+                        _cache[60] || (_cache[60] = createTextVNode("当前条件没有匹配片段 ", -1)),
                         createBaseVNode("button", {
                             class: "btn secondary",
                             onClick: reset
@@ -935,7 +920,7 @@ const _sfc_main = defineComponent({
                                     type: "checkbox",
                                     "aria-label": x.name,
                                     checked: !!selected.value[x.id],
-                                    onClick: _cache[32] || (_cache[32] = withModifiers(() => { }, ["stop"])),
+                                    onClick: _cache[31] || (_cache[31] = withModifiers(() => { }, ["stop"])),
                                     onChange: ($event) => (pick(x))
                                 }, null, 40, _hoisted_40),
                                 createBaseVNode("span", null, toDisplayString(labels[x.state] || labels[x.status] || x.status) + " · " + toDisplayString(dims[dim.value]) + " " + toDisplayString(qualityNames[x.quality] || "未知"), 1),
@@ -959,7 +944,7 @@ const _sfc_main = defineComponent({
                                     key: 0,
                                     class: "btn secondary",
                                     to: { path: '/results/' + x.sim[0].job },
-                                    onClick: _cache[33] || (_cache[33] = withModifiers(() => { }, ["stop"]))
+                                    onClick: _cache[32] || (_cache[32] = withModifiers(() => { }, ["stop"]))
                                 }, {
                                     default: withCtx(() => [
                                         createTextVNode("仿真结果 · " + toDisplayString(labels[x.sim[0].status] || x.sim[0].status), 1)
@@ -987,7 +972,7 @@ const _sfc_main = defineComponent({
                                         key: 1,
                                         class: "btn secondary",
                                         disabled: busy.value,
-                                        onClick: _cache[34] || (_cache[34] = ($event) => (sensor('obj')))
+                                        onClick: _cache[33] || (_cache[33] = ($event) => (sensor('obj')))
                                     }, "OBJ 仿真", 8, _hoisted_49))
                                     : createCommentVNode("v-if", true),
                                 (detail.value.native_sensor && detail.value.evidence && ['APPROVED', 'AUTO_PASS'].includes(detail.value.status))
@@ -995,7 +980,7 @@ const _sfc_main = defineComponent({
                                         key: 2,
                                         class: "btn secondary",
                                         disabled: busy.value,
-                                        onClick: _cache[35] || (_cache[35] = ($event) => (sensor('gnd')))
+                                        onClick: _cache[34] || (_cache[34] = ($event) => (sensor('gnd')))
                                     }, "GND 仿真", 8, _hoisted_50))
                                     : createCommentVNode("v-if", true),
                                 createBaseVNode("button", {
@@ -1054,9 +1039,9 @@ const _sfc_main = defineComponent({
                                     onClick: togglePlay
                                 }, toDisplayString(buffering.value ? `缓冲中 ${bufferDone.value}/${detail.value.n}` : playing.value ? "暂停" : "播放"), 9, _hoisted_58),
                                 withDirectives(createBaseVNode("select", {
-                                    "onUpdate:modelValue": _cache[36] || (_cache[36] = ($event) => ((playSpeed).value = $event)),
+                                    "onUpdate:modelValue": _cache[35] || (_cache[35] = ($event) => ((playSpeed).value = $event)),
                                     "aria-label": "播放帧率"
-                                }, [...(_cache[62] || (_cache[62] = [
+                                }, [...(_cache[61] || (_cache[61] = [
                                         createBaseVNode("option", { value: 2 }, "2 fps", -1),
                                         createBaseVNode("option", { value: 6 }, "6 fps", -1),
                                         createBaseVNode("option", { value: 10 }, "10 fps", -1)
@@ -1071,7 +1056,7 @@ const _sfc_main = defineComponent({
                                 createBaseVNode("label", _hoisted_59, [
                                     withDirectives(createBaseVNode("input", {
                                         type: "checkbox",
-                                        "onUpdate:modelValue": _cache[37] || (_cache[37] = ($event) => ((showBoxes).value = $event))
+                                        "onUpdate:modelValue": _cache[36] || (_cache[36] = ($event) => ((showBoxes).value = $event))
                                     }, null, 512), [
                                         [vModelCheckbox, showBoxes.value]
                                     ]),
@@ -1081,7 +1066,7 @@ const _sfc_main = defineComponent({
                                     type: "range",
                                     min: "0",
                                     max: Math.max(0, detail.value.n - 1),
-                                    "onUpdate:modelValue": _cache[38] || (_cache[38] = ($event) => ((frame).value = $event)),
+                                    "onUpdate:modelValue": _cache[37] || (_cache[37] = ($event) => ((frame).value = $event)),
                                     style: { "flex": "1" },
                                     onInput: stopPlay
                                 }, null, 40, _hoisted_60), [
@@ -1097,7 +1082,7 @@ const _sfc_main = defineComponent({
                                 ]),
                                 createTextVNode(" " + toDisplayString(frame.value + 1) + " / " + toDisplayString(detail.value.n), 1)
                             ]),
-                            _cache[68] || (_cache[68] = createBaseVNode("div", {
+                            _cache[66] || (_cache[66] = createBaseVNode("div", {
                                 class: "bar",
                                 style: { "font-size": "11px", "margin-top": "-2px" }
                             }, [
@@ -1105,7 +1090,7 @@ const _sfc_main = defineComponent({
                             ], -1)),
                             (showBoxes.value)
                                 ? (openBlock(), createElementBlock("div", _hoisted_61, [
-                                    _cache[63] || (_cache[63] = createBaseVNode("span", { class: "muted" }, "当前帧检出：", -1)),
+                                    _cache[62] || (_cache[62] = createBaseVNode("span", { class: "muted" }, "当前帧检出：", -1)),
                                     (openBlock(true), createElementBlock(Fragment, null, renderList(currentFrameSummary.value, ([lbl, cnt]) => {
                                         return (openBlock(), createElementBlock("span", {
                                             key: lbl,
@@ -1122,7 +1107,7 @@ const _sfc_main = defineComponent({
                                 : createCommentVNode("v-if", true),
                             createBaseVNode("div", _hoisted_64, [
                                 withDirectives(createBaseVNode("input", {
-                                    "onUpdate:modelValue": _cache[39] || (_cache[39] = ($event) => ((note).value = $event)),
+                                    "onUpdate:modelValue": _cache[38] || (_cache[38] = ($event) => ((note).value = $event)),
                                     placeholder: "复核意见（可选）",
                                     maxlength: "500"
                                 }, null, 512), [
@@ -1139,29 +1124,7 @@ const _sfc_main = defineComponent({
                             ]),
                             (detail.value.evidence)
                                 ? (openBlock(), createElementBlock("div", _hoisted_66, [
-                                    _cache[66] || (_cache[66] = createBaseVNode("strong", null, "十维证据核验", -1)),
-                                    (detail.value.evidence.context?.vlm_review?.length)
-                                        ? (openBlock(), createElementBlock("div", _hoisted_67, [
-                                            _cache[64] || (_cache[64] = createBaseVNode("strong", null, "Qwen2-VL 未知字段复核", -1)),
-                                            (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.evidence.context.vlm_review, (v, vi) => {
-                                                return (openBlock(), createElementBlock("div", {
-                                                    key: vi,
-                                                    style: { "margin-top": "6px" }
-                                                }, [
-                                                    (openBlock(true), createElementBlock(Fragment, null, renderList(v.labels, (vals, dim) => {
-                                                        return (openBlock(), createElementBlock("span", {
-                                                            key: dim,
-                                                            style: { "background": "rgba(255,255,255,0.06)", "padding": "2px 7px", "border-radius": "4px", "margin-right": "6px" }
-                                                        }, [
-                                                            createTextVNode(toDisplayString(dims[dim] || dim) + "：" + toDisplayString((vals || []).join('、')) + " ", 1),
-                                                            createBaseVNode("small", _hoisted_68, toDisplayString(typeof v.confidence === 'object' ? (v.confidence?.[dim] || '') : v.confidence), 1)
-                                                        ]));
-                                                    }), 128)),
-                                                    createBaseVNode("div", _hoisted_69, "依据：" + toDisplayString(v.reason) + " · 抽帧索引（0起）：" + toDisplayString((v.frames || []).join(', ')), 1)
-                                                ]));
-                                            }), 128))
-                                        ]))
-                                        : createCommentVNode("v-if", true),
+                                    _cache[64] || (_cache[64] = createBaseVNode("strong", null, "十维证据核验", -1)),
                                     (openBlock(), createElementBlock(Fragment, null, renderList(dims, (label, k) => {
                                         return createBaseVNode("div", {
                                             key: k,
@@ -1171,7 +1134,7 @@ const _sfc_main = defineComponent({
                                             createBaseVNode("strong", null, toDisplayString(label) + " · " + toDisplayString(qualityNames[detail.value.evidence.quality?.[k]?.state] || "未知"), 1),
                                             createBaseVNode("span", null, toDisplayString(dimensionValue(k)), 1),
                                             (dimensionCandidates(k))
-                                                ? (openBlock(), createElementBlock("span", _hoisted_70, "候选：" + toDisplayString(dimensionCandidates(k)) + "（尚未确认）", 1))
+                                                ? (openBlock(), createElementBlock("span", _hoisted_67, "候选：" + toDisplayString(dimensionCandidates(k)) + "（尚未确认）", 1))
                                                 : createCommentVNode("v-if", true),
                                             (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.evidence.context?.ten_checks?.[k]?.review, (why, name) => {
                                                 return (openBlock(), createElementBlock("span", {
@@ -1180,37 +1143,37 @@ const _sfc_main = defineComponent({
                                                 }, "建议复核 " + toDisplayString(name) + " · " + toDisplayString(why), 1));
                                             }), 128)),
                                             (k === 'events')
-                                                ? (openBlock(), createElementBlock("span", _hoisted_71, "当前自动事件主要覆盖横穿，空白不代表不存在其他事件"))
+                                                ? (openBlock(), createElementBlock("span", _hoisted_68, "当前自动事件主要覆盖横穿，空白不代表不存在其他事件"))
                                                 : createCommentVNode("v-if", true),
                                             (k === 'static_obstacles' && !detail.value.evidence.context?.static_obstacle_observations)
-                                                ? (openBlock(), createElementBlock("span", _hoisted_72, "暂无静态障碍物专项检测记录"))
+                                                ? (openBlock(), createElementBlock("span", _hoisted_69, "暂无静态障碍物专项检测记录"))
                                                 : createCommentVNode("v-if", true),
                                             createBaseVNode("button", {
                                                 class: "btn secondary",
                                                 onClick: ($event) => { verifyDim.value = k; verifyValues.value = (detail.value.evidence.confirmed[k] || []).join('、'); verifyFrames.value = String(frame.value + 1); }
-                                            }, "复核", 8, _hoisted_73)
+                                            }, "复核", 8, _hoisted_70)
                                         ]);
                                     }), 64)),
-                                    createBaseVNode("div", _hoisted_74, [
+                                    createBaseVNode("div", _hoisted_71, [
                                         createBaseVNode("strong", null, toDisplayString(dims[verifyDim.value]), 1),
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[40] || (_cache[40] = ($event) => ((verifyValues).value = $event)),
+                                            "onUpdate:modelValue": _cache[39] || (_cache[39] = ($event) => ((verifyValues).value = $event)),
                                             placeholder: "标签（用顿号分隔）"
                                         }, null, 512), [
                                             [vModelText, verifyValues.value]
                                         ]),
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[41] || (_cache[41] = ($event) => ((verifyFrames).value = $event)),
+                                            "onUpdate:modelValue": _cache[40] || (_cache[40] = ($event) => ((verifyFrames).value = $event)),
                                             placeholder: "证据帧号（逗号分隔）"
                                         }, null, 512), [
                                             [vModelText, verifyFrames.value]
                                         ]),
                                         createBaseVNode("button", {
                                             class: "btn secondary",
-                                            onClick: _cache[42] || (_cache[42] = ($event) => (verifyFrames.value = [...new Set([...verifyFrames.value.split(/[,，]/).filter(Boolean), String(frame.value + 1)])].join(',')))
+                                            onClick: _cache[41] || (_cache[41] = ($event) => (verifyFrames.value = [...new Set([...verifyFrames.value.split(/[,，]/).filter(Boolean), String(frame.value + 1)])].join(',')))
                                         }, "引用当前帧"),
                                         withDirectives(createBaseVNode("input", {
-                                            "onUpdate:modelValue": _cache[43] || (_cache[43] = ($event) => ((verifyNote).value = $event)),
+                                            "onUpdate:modelValue": _cache[42] || (_cache[42] = ($event) => ((verifyNote).value = $event)),
                                             placeholder: "复核理由"
                                         }, null, 512), [
                                             [vModelText, verifyNote.value]
@@ -1219,14 +1182,14 @@ const _sfc_main = defineComponent({
                                             class: "btn",
                                             disabled: busy.value || !verifyNote.value.trim() || !verifyFrames.value,
                                             onClick: verifyDimension
-                                        }, "保存复核", 8, _hoisted_75)
+                                        }, "保存复核", 8, _hoisted_72)
                                     ]),
                                     createBaseVNode("details", null, [
-                                        _cache[65] || (_cache[65] = createBaseVNode("summary", null, "逐帧检测、轨迹及复核证据", -1)),
+                                        _cache[63] || (_cache[63] = createBaseVNode("summary", null, "逐帧检测、轨迹及复核证据", -1)),
                                         createBaseVNode("pre", null, toDisplayString(JSON.stringify({ policy: detail.value.evidence.policy, object_policy: detail.value.evidence.object_policy, models: detail.value.evidence.models, source_hash: detail.value.evidence.source_hash, source_lineage: detail.value.evidence.source_lineage, source_mapping: detail.value.source_mapping, proof: detail.value.evidence.proof, manual: detail.value.evidence.manual, context: detail.value.evidence.context }, null, 2)), 1)
                                     ])
                                 ]))
-                                : (openBlock(), createElementBlock("div", _hoisted_76, [...(_cache[67] || (_cache[67] = [
+                                : (openBlock(), createElementBlock("div", _hoisted_73, [...(_cache[65] || (_cache[65] = [
                                         createBaseVNode("span", null, "待逐帧核验", -1)
                                     ]))])),
                             (openBlock(true), createElementBlock(Fragment, null, renderList(detail.value.history, (h) => {

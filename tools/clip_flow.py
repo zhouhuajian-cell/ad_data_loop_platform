@@ -830,11 +830,6 @@ def _browse_uncached(q):
                 raise ValueError("无效质量筛选")
             where+=" AND id IN (SELECT c.id"+QUALITY_JOIN+"WHERE c.project=? AND coalesce(k.state,'unknown')=?)"
             args.extend([quality.QUALITY_VERSION,dim,project,q["quality"]])
-        if q.get("vlm") == "1":
-            # Only Clips where the VLM unknown-review worker actually produced a
-            # valid candidate; abstention rows stay out of this inspection view.
-            where += " AND EXISTS (SELECT 1 FROM clip_vlm_reviews v WHERE v.id=clips.id" \
-                     " AND v.result LIKE '%\"labels\": {%' AND v.result NOT LIKE '%\"labels\": {}%')"
         if q.get("job") in ("queued", "running", "failed", "done"):
             where += " AND id IN (SELECT id FROM evidence_queue WHERE state=?)"
             args.append(q["job"])

@@ -6,7 +6,6 @@ const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场�
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
 const quality=ref(String(route.query.quality||""));
-const vlmOnly=ref(route.query.vlm==="1");
 const qualityNames:Record<string,string>={verified:"已验证",confident:"校准高置信",pending:"待确认",conflict:"互斥冲突",unknown:"未知"};
 const router=useRouter();
 const job=ref(String(route.query.job||""));
@@ -59,8 +58,8 @@ async function load(n=1) {
   loading.value=true;
   window.clearTimeout(timer);
   try {
-    const query=new URLSearchParams({quality:quality.value,scope:scope.value,job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),vlm:vlmOnly.value?"1":"",page:String(n)});
-    const filters=JSON.stringify([quality.value,scope.value,job.value,project.value,dim.value,val.value,status.value,q.value.trim(),vlmOnly.value]);
+    const query=new URLSearchParams({quality:quality.value,scope:scope.value,job:job.value,project:project.value,dim:dim.value,val:val.value,status:status.value,q:q.value.trim(),page:String(n)});
+    const filters=JSON.stringify([quality.value,scope.value,job.value,project.value,dim.value,val.value,status.value,q.value.trim()]);
     if(filters!==cursorFilters){ for(const key of Object.keys(pageCursors)) delete pageCursors[Number(key)]; cursorFilters=filters; }
     if(pageCursors[n]) query.set("after",pageCursors[n]);
     const r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
@@ -271,7 +270,6 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
     <div v-if="data?.quality" class="facets">
       <button :class="{chosen:!quality}" @click="quality='';load()">全部状态</button>
       <button v-for="(name,key) in qualityNames" :key="key" :class="{chosen:quality===key}" @click="quality=String(key);val='';selected={};load()">{{name}} {{data.quality[key]}}</button>
-      <button :class="{chosen:vlmOnly}" @click="vlmOnly=!vlmOnly;selected={};load()">Qwen复核候选</button>
     </div>
     <div v-if="data" class="facets">
       <button :class="{chosen:!val}" @click="val='';load()">全项目分布</button>
@@ -368,16 +366,6 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
         <strong>十维证据核验</strong>
-        <div v-if="detail.evidence.context?.vlm_review?.length" class="panel" style="margin:10px 0">
-          <strong>Qwen2-VL 未知字段复核</strong>
-          <div v-for="(v,vi) in detail.evidence.context.vlm_review" :key="vi" style="margin-top:6px">
-            <span v-for="(vals,dim) in v.labels" :key="dim" style="background:rgba(255,255,255,0.06);padding:2px 7px;border-radius:4px;margin-right:6px">
-              {{dims[dim]||dim}}：{{(vals||[]).join('、')}}
-              <small class="muted">{{typeof v.confidence==='object' ? (v.confidence?.[dim]||'') : v.confidence}}</small>
-            </span>
-            <div class="muted" style="font-size:12px">依据：{{v.reason}} · 抽帧索引（0起）：{{(v.frames||[]).join(', ')}}</div>
-          </div>
-        </div>
         <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
           <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span>{{dimensionValue(k)}}</span>
           <span v-if="dimensionCandidates(k)" class="muted">候选：{{dimensionCandidates(k)}}（尚未确认）</span>
