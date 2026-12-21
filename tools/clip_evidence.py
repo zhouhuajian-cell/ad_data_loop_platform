@@ -7,9 +7,9 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
-    from .perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
+    from .perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives, fuse_speed_scales
 else:
-    from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
+    from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives, fuse_speed_scales
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
            "dog": "犬", "cat": "猫", "horse": "马", "sheep": "羊", "cow": "牛", "bird": "鸟",
@@ -45,7 +45,8 @@ def frame_version(path):
 
 
 class Detector:
-    def __init__(self, batch=24):
+    def __init__(self, batch=24, speed_multiscale=False):
+        self.speed_multiscale=speed_multiscale
         import cv2
         import torch
         from ultralytics import YOLO
@@ -137,8 +138,8 @@ class Detector:
         norm=lambda arr:(arr/max(arr.sum(),1)).tolist()
         return [round(v,4) for v in norm(hs)+norm(val)]
 
-    def _detect(self, model, frames, classes=None):
-        args=dict(conf=.25,imgsz=960,device=self.device,verbose=False,batch=len(frames),**self.precision)
+    def _detect(self, model, frames, classes=None, size=960):
+        args=dict(conf=.25,imgsz=size,device=self.device,verbose=False,batch=len(frames),**self.precision)
         if classes is not None:args["classes"]=classes
         results=model.predict(frames,**args)
         detections=[]
@@ -175,6 +176,11 @@ class Detector:
                 imgs=[decoded[j] for j in ok]
                 obj=self._detect(self.obj,imgs,[0,1,2,3,5,6,7,9,11,14,15,16,17,18,19])
                 sign=self._detect(self.tsr,imgs)
+                if self.speed_multiscale:
+                    for start in range(0,len(imgs),4):
+                        detail=self._detect(self.tsr,imgs[start:start+4],size=1280)
+                        for idx,items in enumerate(detail,start):
+                            sign[idx]=fuse_speed_scales(sign[idx],items,overlap)
             actual={j:(obj[k],sign[k]) for k,j in enumerate(ok)}
             for j,path in enumerate(group):
                 if j not in actual:

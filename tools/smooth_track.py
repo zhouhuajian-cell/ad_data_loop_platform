@@ -308,7 +308,7 @@ def plan_smooth_track(poses, stems, obst_by_stem, planes_by_stem,
                       lwh, offset_candidates=(12, 15, 18, 21),
                       lateral_candidates=(0.0, -3.5, 3.5),
                       max_collision_ratio=0.20, max_pts=15,
-                      world_speed_mps=8.0, trajectory_kind='straight', relative_speed_mps=1.0):
+                      world_speed_mps=8.0, trajectory_kind='straight', relative_speed_mps=1.0, image_risk=None):
     """一次性规划并锁死整条轨迹（不逐帧重采样）。
 
     Returns: dict(track, lock, precheck) or None
@@ -328,10 +328,14 @@ def plan_smooth_track(poses, stems, obst_by_stem, planes_by_stem,
                                  max_collision_ratio=max_collision_ratio,
                                  max_pts=max_pts)
             # PLAN-RANK-FIX: 优先通过 + 碰撞率最低 + offset 适中（12~18）
+            risk=image_risk(lid) if image_risk and chk["ok"] else (0,0.,0.)
+            if image_risk:
+                chk["image_risk"]=risk
             _off_pen = abs(off - 15.0)
             rank = (1 if chk["ok"] else 0,
                     -chk["ratio"],
                     chk["total"],
+                    *(-v for v in risk),
                     -abs(lat),
                     -_off_pen)
             if best is None or rank > best[0]:

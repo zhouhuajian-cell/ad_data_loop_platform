@@ -28,6 +28,8 @@ from obj_render_fixes import (crop_sprite_by_alpha, solidify_alpha,
                              contact_shadow)
 from data_source import list_clips
 from label_gate import list_clip_frames, load_frame_labels
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import smooth_track
 from perception_pipeline import release_record
 from real_calib import body_to_pixel_real
 
@@ -442,6 +444,8 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
 
     # Every requested asset gets its own clip-level track and unique ID.
     from obj_asset_motion import asset_motion_group
+    from production_perception import frame_evidence_lookup, frame_reference, protected_regions
+    perception_frames = frame_evidence_lookup(out)
     contains_static = any(asset_motion_group(spec['class'],spec['sprite'].get('fixed_pose')) == 'static' for spec in asset_specs)
     if _tmode == 'manual_world':
         from smooth_track import plan_manual_tracks
@@ -490,8 +494,45 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
             if not np.isfinite([dmin,dmax]).all() or not 0 < dmin <= dmax:
                 raise ValueError("invalid follow-road range")
             offsets = tuple(sorted({dmin,dmax,*(d for d in offsets if dmin<=d<=dmax)}))
+        image_risk=None
+        if _tmode=="follow_road" and perception_frames and len(stems)>1:
+            from obj_track_projection import projected_bbox
+            from PIL import Image
+            from lidar_depth_core import ground_z
+            views={}
+            for im,xml in frames:
+                key=os.path.splitext(os.path.basename(im))[0]
+                item=perception_frames.get(os.path.realpath(im))
+                if not item or not xml:continue
+                with Image.open(im) as src:size=(src.height,src.width)
+                camera=load_frame_labels(clip_root,xml_path=xml)["camera"]
+                # Fixed-memory occupancy map in the original distorted image grid.
+                mask=protected_regions(item,(180,320))
+                views[key]=(camera,size,cv2.integral(mask.astype(np.uint8)))
+            def image_risk(track):
+                fractions=[]
+                for key,(camera,size,integral) in views.items():
+                    pos=track.get(key)
+                    if pos is None:continue
+                    z=_gz_by_stem.get(key)
+                    plane=_planes_by_stem.get(key)
+                    if plane:
+                        at=ground_z(plane,pos["x"],pos["y"])
+                        z=at if z is None else z+at-ground_z(plane,15.,0.)
+                    box=projected_bbox(pos,lwh,camera,size,z or 0.)
+                    if not box:
+                        fractions.append(1.)
+                        continue
+                    h,w=size
+                    x,y,r,b=box
+                    left,top=int(x*320/w),int(y*180/h)
+                    right,bottom=int(r*320/w)+1,int(b*180/h)+1
+                    occupied=integral[bottom,right]-integral[top,right]-integral[bottom,left]+integral[top,left]
+                    fractions.append(float(occupied)/((right-left)*(bottom-top)))
+                return (sum(v>.05 for v in fractions),max(fractions,default=0.),sum(fractions))
         _plan=plan_smooth_track(
             ego_poses, stems, _obst_by_stem, _planes_by_stem, lwh,
+            image_risk=image_risk,
             offset_candidates=(offsets if _tmode=='follow_road' else (25,)),
             lateral_candidates=tuple(float(v) for v in pp.get('lateral_candidates',(0.,-3.5,3.5))),
             max_collision_ratio=(0.0 if _tmode=='follow_road' else float(pp.get('max_collision_ratio',0.20))),
@@ -529,8 +570,6 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     os.makedirs(lighting_dir, exist_ok=True)
     previous_lidar_context = None
     preview_first_frame = pp.get('preview_first_frame') is True
-    from production_perception import frame_evidence_lookup, frame_reference, protected_regions
-    perception_frames = frame_evidence_lookup(out)
     for frame_idx, (img_p, xml_n) in enumerate(frames[:1] if preview_first_frame else frames):
         stem = os.path.splitext(os.path.basename(img_p))[0]
         clip_dir = os.path.dirname(os.path.dirname(img_p))
@@ -966,8 +1005,14 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
             json.dump(c, f, ensure_ascii=False)
 
         try:
-            result = subprocess.run([BL, "--background", "--python-exit-code", "7", "--python", RP, "--", cfp],
-                                    capture_output=True, timeout=900)
+            import time as retry_clock
+            for attempt in range(3):
+                result = subprocess.run([BL, "--background", "--python-exit-code", "7", "--python", RP, "--", cfp],
+                                        capture_output=True, timeout=900)
+                if not result.returncode or b"out of gpu memory" not in (result.stderr+result.stdout).lower() or attempt==2:
+                    break
+                print("  [%s] GPU memory exhausted, retry %d" % (stem,attempt+1),flush=True)
+                retry_clock.sleep(15*(attempt+1))
             if result.returncode:
                 print("  [%s] Blender exit %d: %s" % (stem, result.returncode,
                       result.stderr.decode("utf-8", "replace")[-400:]))
@@ -1017,6 +1062,10 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
                     if _depth.shape != bg.shape[:2]:
                         _depth = cv2.resize(_depth, (bg.shape[1], bg.shape[0]), interpolation=cv2.INTER_NEAREST)
                     sd = radial_to_camera_z(_depth, Kn)
+                    from obj_range_support import support
+                    rd_stat["bounded_order_pixels"]=support(rd,sd,foreground,lidar_xyz,Kn,Rr,tv_,
+                            os.path.join(clip_dir,"label_lidar_hs_pandar128_topmiddle",os.path.basename(xml_n)),
+                            os.path.basename(os.path.dirname(img_p)))
                     comp, occ_stat = composite(bg, fg, sd, rd, foreground, harmonizer=harmonizer,
                                                opacity_strength=float(pp.get("opacity_strength", 1.0)),
                                                unknown_policy='hide')

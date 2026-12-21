@@ -25,6 +25,17 @@ def border_person(box, score, width, height):
                 and (x1 <= .02 or x2 >= .98) and (x2-x1)*width >= 1.35*(y2-y1)*height)
 
 
+def fuse_speed_scales(primary, detail, overlap):
+    """Native resolution is authoritative except for weak, unsupported speed hits."""
+    high=[d for d in detail if d["label"]=="speed_limit" and valid_detection(d)]
+    result=[d for d in primary if d["label"]!="speed_limit" or d["score"]>=.35 or
+            any(overlap(d["box"],h["box"])>=.4 for h in high)]
+    for d in high:
+        if d["score"]>=.6 and all(overlap(d["box"],p["box"])<.4 for p in result if p["label"]=="speed_limit"):
+            result.append(dict(d,scale_support="1280"))
+    return result
+
+
 def valid_detection(d):
     import math
     try:
