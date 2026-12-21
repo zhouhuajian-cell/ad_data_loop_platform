@@ -255,14 +255,44 @@ def worker(key,action):
     dump(state,s)
 
 
+def projects():
+    path=ROOT/"projects.json"
+    return load(path) if path.exists() else {}
+
+
+def create_project(body):
+    import fcntl
+    name=str(body.get("name") or "").strip()
+    directory=str(body.get("directory") or "").strip()
+    project=str(body.get("project") or "").strip()
+    if not name or len(name)>80 or not name.isprintable():raise ValueError("请输入有效的项目名称")
+    if bool(directory)==bool(project):raise ValueError("请选择一个数据来源")
+    if directory:
+        if not directory.isprintable():raise ValueError("一次只能输入一个目录")
+        source_dir(directory)
+    elif next(inputs(dict(project=project)),None) is None:raise ValueError("仓库项目无图片")
+    ROOT.mkdir(parents=True,exist_ok=True)
+    with (ROOT/"projects.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        data=projects()
+        if any(p["name"].casefold()==name.casefold() for p in data.values()):raise ValueError("已存在同名项目")
+        item=dict(id=uuid.uuid4().hex,name=name,directory=directory,project=project)
+        data[item["id"]]=item
+        dump(ROOT/"projects.json",data)
+        return item
+
+
 def create(body):
+    group=projects().get(body.get("group"))
+    if body.get("group") and not group:raise ValueError("找不到清洗项目")
+    if group:body=dict(body,project=group["project"],directory=group["directory"])
     from PIL import Image
     mode=body.get("mode")
     if mode not in ("object","image"):raise ValueError("请选择检索模式")
     project=str(body.get("project") or "").strip()
     directory=str(body.get("directory") or "").strip()
     if bool(project)==bool(directory):raise ValueError("请选择项目或指定一个源数据路径")
-    cfg=dict(mode=mode,project=project,directory=directory,policy=POLICY,
+    cfg=dict(group=group["id"] if group else "",group_name=group["name"] if group else "",mode=mode,project=project,directory=directory,policy=POLICY,
              labels=body.get("labels") or [],limit=int(body.get("limit",500)),
              stride=int(body.get("stride",1)),confidence=float(body.get("confidence",.35)),
              similarity=float(body.get("similarity",.78)),encoder=MODEL)
@@ -332,6 +362,7 @@ def detail(d,page):
 def command(body):
     import fcntl
     action=body.get("action")
+    if action=="new_project":return create_project(body)
     if action=="search":return create(body)
     d=job(body.get("id"))
     with (d/"review.lock").open("a") as lock:
@@ -369,8 +400,20 @@ def endpoint(handler,query,post=False):
             return handler._send(200,dict(ok=True,job=command(handler._body())))
         key=query.get("id",[""])[0]
         if not key:
-            jobs=[status(p.parent) for p in sorted(ROOT.glob("*/status.json"),key=lambda p:p.stat().st_mtime,reverse=True)[:60]]
-            return handler._send(200,dict(ok=True,jobs=jobs))
+            groups=list(projects().values())
+            group=query.get("group",[""])[0]
+            mode=query.get("mode",[""])[0]
+            jobs=[]
+            legacy=False
+            for path in sorted(ROOT.glob("*/status.json"),key=lambda p:p.stat().st_mtime,reverse=True):
+                cfg=load(path)["config"]
+                gid=cfg.get("group") or "legacy"
+                legacy |= gid=="legacy"
+                if group and gid!=group:continue
+                if mode and cfg["mode"]!=mode:continue
+                if group or len(jobs)<60:jobs.append(status(path.parent))
+            if legacy:groups.append(dict(id="legacy",name="历史未分组任务"))
+            return handler._send(200,dict(ok=True,jobs=jobs,projects=groups))
         d=job(key)
         if "reference" in query:
             raw=(d/"reference.jpg").read_bytes()

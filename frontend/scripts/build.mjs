@@ -87,6 +87,7 @@ const vueSfcPlugin = {
       cssChunks.push(compiledStyle.code);
     }
 
+    const scopeCode = descriptor.styles.some(style => style.scoped) ? `_sfc_main.__scopeId = "data-v-${scopeId}";` : "";
     let scriptCode = "const _sfc_main = {};";
     let bindingMetadata = undefined;
     if (descriptor.script || descriptor.scriptSetup) {
@@ -110,7 +111,7 @@ const vueSfcPlugin = {
       if (!scriptCode.includes("const _sfc_main")) {
         scriptCode += "\nconst _sfc_main = {};";
       }
-      return `${scriptCode}\nexport default _sfc_main;\n`;
+      return `${scriptCode}\n${scopeCode}\nexport default _sfc_main;\n`;
     }
 
     if (descriptor.template) {
@@ -121,10 +122,10 @@ const vueSfcPlugin = {
         compilerOptions: { bindingMetadata },
       });
       if (compiledTpl.errors.length) throw compiledTpl.errors[0];
-      return `${scriptCode}\n${compiledTpl.code}\n_sfc_main.render = render;\nexport default _sfc_main;\n`;
+      return `${scriptCode}\n${compiledTpl.code}\n\n_sfc_main.render = render;\n${scopeCode}\nexport default _sfc_main;\n`;
     }
 
-    return `${scriptCode}\nexport default _sfc_main;\n`;
+    return `${scriptCode}\n${scopeCode}\nexport default _sfc_main;\n`;
   },
   transform(code, id) {
     let out = code;

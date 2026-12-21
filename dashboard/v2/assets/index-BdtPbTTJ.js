@@ -18107,9 +18107,9 @@ const router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-C3z_8cBD.js'),
+            component: () => import('./DataCleaningView-BqmAKBbk.js'),
         },
-        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-DRh0SUAg.js') },
+        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-BSJ6clYj.js') },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
@@ -18120,32 +18120,32 @@ const router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-DOSyOsrK.js'),
+            component: () => import('./WarehouseView-D5lolVne.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-DWRLX2Un.js'),
+            component: () => import('./AssetLibraryView-CIH5fSAV.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-ycUeinhh.js'),
+            component: () => import('./AssetStudioView-CWr8xbYV.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-CZS9peIr.js'),
+            component: () => import('./SystemSettingsView-CeIGP6Sd.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-SoJlcnw3.js'),
+            component: () => import('./ResultView-31sb8y_G.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-DvZg0luh.js'),
+            component: () => import('./QualityReportView-BdlAjZaY.js'),
         },
     ],
 });

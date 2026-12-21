@@ -4,6 +4,16 @@ const props=defineProps<{projects:any[],mode:string}>();
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
 const options=["减速带","锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
 const limit=ref(500),stride=ref(1),similarity=ref(.72),confidence=ref(.35);
+const directoryError=computed(()=>source.value==="directory" && /[\r\n]/.test(directory.value.trim())?"一次只能输入一个目录，长路径会自动换行":"");
+const samplingValid=computed(()=>Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000&&
+ Number.isInteger(limit.value)&&limit.value>=0&&limit.value<=10000000);
+const samplingHint=computed(()=>{
+ if(!samplingValid.value)return "间隔请输入 1 至 1000 的整数，送检上限请输入 0 至 1000 万的整数";
+ const n=limit.value,k=stride.value;
+ const positions=Array.from({length:Math.min(n||3,3)},(_,i)=>1+i*k);
+ const example="取第 "+positions.join("、")+(n===0||n>3?"…":"")+" 张";
+ return example+(n?"，最多送检 "+n.toLocaleString()+" 张"+(n>3?"（源图足够时最后取第 "+(1+(n-1)*k).toLocaleString()+" 张）":""):"，一直取到末尾");
+});
 const picture=ref(""),input=ref<HTMLInputElement>(),preview=ref<HTMLImageElement>();
 const region=ref<number[]|null>(null);
 let origin:number[]|null=null;
@@ -33,11 +43,31 @@ async function open(id:string,p=1,pos=-1){
  update(result.job);page.value=p;idx.value=pos;error.value="";
  }catch(e:any){if(seq===n)error.value=e.message}
 }
+const groups=ref<any[]>([]),group=ref(localStorage.getItem("screen-group")||"");
+const groupName=ref(""),creating=ref(false);
+const current=computed(()=>groups.value.find(g=>g.id===group.value));
+async function createGroup(){
+ busy.value=true;
+ try{
+  const r=await api("",{action:"new_project",name:groupName.value.trim(),directory:source.value==="directory"?directory.value.trim():"",project:source.value==="project"?project.value:""});
+  group.value=r.job.id;groupName.value="";directory.value="";project.value="";
+  await init();
+ }catch(e:any){error.value=e.message}
+ finally{busy.value=false}
+}
 async function init(){
+ creating.value=false;
+ picture.value="";region.value=null;
  const n=++seq;
  idx.value=-1;job.value=null;notice.value="";error.value="";
  try{
- const r=await api();
+ const list=await api("?group=none");
+ if(n!==seq)return;
+ groups.value=list.projects;
+ if(!current.value)group.value=groups.value[0]?.id||"";
+ if(!group.value){creating.value=true;return}
+ localStorage.setItem("screen-group",group.value);
+ const r=await api("?group="+encodeURIComponent(group.value)+"&mode="+props.mode);
  if(n!==seq)return;
  jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
  if(jobs.value.length)await open(jobs.value[0].id);
@@ -87,10 +117,10 @@ async function action(name:string,data:any={}){
  try{
  const body:any={id:job.value?.id,action:name,page:page.value,...data};
  if(name==="search"){
- if(source.value==="directory"?!directory.value.trim():!project.value)throw Error("请填写源数据路径或选择项目");
+ if(!current.value||group.value==="legacy")throw Error("请选择清洗项目");
  if(!imageMode.value&&!labels.value.length)throw Error("请至少选择一种物体");
  Object.assign(body,{mode:props.mode,limit:limit.value,stride:stride.value,similarity:similarity.value,confidence:confidence.value,
- project:source.value==="project"?project.value:"",directory:source.value==="directory"?directory.value.trim():"",
+ group:group.value,
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
  }
  const r=await api("",body);
@@ -133,10 +163,26 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 <section class="screen">
 <div class="panel form">
  <div class="line">
+  <select v-if="groups.length" aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
+   <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
+  </select>
+  <span class="path muted" v-if="current">{{current.directory||current.project}}</span>
+  <button class="btn secondary right" v-if="!creating" @click="creating=true">＋ 新建项目</button>
+ </div>
+ <template v-if="creating">
+ <div class="line">
+  <input v-model="groupName" placeholder="清洗项目名称" maxlength="80"/>
   <select v-model="source"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
-  <input class="grow" v-if="source==='directory'" v-model="directory" placeholder="粘贴服务器挂载目录或网盘路径，例如 /mnt/logs_new/022_Mexico"/>
+  <textarea v-if="source==='directory'" class="source-path" v-model.trim="directory" rows="2" aria-label="网盘或挂载目录" placeholder="粘贴一个网盘目录或服务器挂载路径，例如 /mnt/logs_new/022_Mexico"></textarea>
   <select class="grow" v-else v-model="project"><option value="">选择项目</option><option v-for="p in projects" :key="p.name" :value="p.name">{{p.display_name||p.name}} · {{p.asset_count}} 帧</option></select>
  </div>
+ <div class="line">
+  <span class="muted">{{directoryError||"创建项目仅保存来源，开始检索后才读取图片。"}}</span>
+  <button v-if="groups.length" class="btn secondary" :disabled="busy" @click="creating=false">取消</button>
+  <button class="btn right" :disabled="busy||!!directoryError||!groupName.trim()||!(source==='directory'?directory.trim():project)" @click="createGroup">创建项目</button>
+ </div>
+ </template>
+ <template v-else-if="current && group!=='legacy'">
  <div v-if="imageMode" class="drop line" @drop.prevent="pick($event.dataTransfer?.files[0])" @dragover.prevent>
   <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref="input" @change="pick(input?.files?.[0]);if(input)input.value=''"/>
   <div v-if="picture" class="pic">
@@ -152,15 +198,20 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <span class="muted">多选匹配任一物体</span>
  </div>
  <div class="line">
-  <label>扫描上限 <input type="number" min="0" v-model.number="limit"/> 帧，0 为全部</label>
-  <label>每 <input type="number" min="1" v-model.number="stride"/> 帧取 1 帧</label>
+  <label>抽帧间隔　每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
+  <label>送检上限 <input type="number" min="0" max="10000000" v-model.number="limit"/> 张（0 不限）</label>
   <label v-if="imageMode">最低相似度 <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
-  <button class="btn primary right" :disabled="busy" @click="action('search')">{{imageMode?'开始搜图':'开始筛帧'}}</button>
+  <button class="btn primary right" :disabled="busy||!samplingValid" @click="action('search')">{{imageMode?'开始搜图':'开始筛帧'}}</button>
  </div>
+ <div class="sampling">
+   <span>{{samplingHint}}</span>
+   <small class="muted">{{current.directory?'按目录和文件名顺序递归读取 JPG、PNG、WebP，跨目录连续计数，不解码视频':'按项目索引顺序连续计数'}}。读取失败也占用上限，命中后去重，人工确认后交付。</small>
+ </div>
+ </template>
 </div>
 <p v-if="error" class="alert-box danger">{{error}}</p>
-<template v-if="job">
+<template v-if="job && !creating">
  <div class="line">
   <select :value="job.id" @change="open(($event.target as HTMLSelectElement).value)" :disabled="busy">
    <option v-for="j in jobs" :key="j.id" :value="j.id">{{new Date(j.created*1000).toLocaleString()}} · {{j.config.mode==='image'?'以图搜图':j.config.labels.join(' / ')}} · {{statuses[j.state]}}</option>
@@ -199,5 +250,10 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 </section>
 </template>
 <style scoped>
+.source-path{box-sizing:border-box;flex:1 1 100%;min-width:0;width:100%;min-height:72px;resize:vertical;overflow-wrap:anywhere;border:1px solid #415878;border-radius:7px;background:#0d141e;color:inherit;padding:11px 14px;font:15px/1.55 monospace}
+.source-path:focus{outline:1px solid #3986ff}
+.sampling{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;line-height:1.6}
+.sampling small{font-size:12px}
+
 .screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:74vh}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

@@ -1,4 +1,4 @@
-import { d as defineComponent, u as useRouter, a as useRoute, w as watch, c as createElementBlock, b as createBaseVNode, e as unref, n as normalizeClass, f as createCommentVNode, g as createBlock, F as Fragment, h as defineAsyncComponent, i as computed, r as ref, o as openBlock } from './index-DArLrrzW.js';
+import { d as defineComponent, u as useRouter, a as useRoute, w as watch, c as createElementBlock, b as createBaseVNode, e as unref, n as normalizeClass, f as createCommentVNode, g as createBlock, F as Fragment, h as defineAsyncComponent, i as computed, r as ref, o as openBlock } from './index-BdtPbTTJ.js';
 
 const _hoisted_1 = { class: "page" };
 const _hoisted_2 = { class: "page-head" };
@@ -12,8 +12,8 @@ const _hoisted_6 = { key: 0 };
 const _sfc_main = defineComponent({
     __name: 'DataCleaningView',
     setup(__props) {
-        const ClipFlow = defineAsyncComponent(() => import('./ClipFlow-CpSpK55R.js'));
-        const FrameScreen = defineAsyncComponent(() => import('./FrameScreen-ANXgByb5.js'));
+        const ClipFlow = defineAsyncComponent(() => import('./ClipFlow-Bo3G0Dsm.js'));
+        const FrameScreen = defineAsyncComponent(() => import('./FrameScreen-0XpaMY2b.js'));
         const router = useRouter(), route = useRoute();
         const special = computed(() => route.query.tab === "objects");
         const mode = computed(() => route.query.mode === "object" ? "object" : "image");
