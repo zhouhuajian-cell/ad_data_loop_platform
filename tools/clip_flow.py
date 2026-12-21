@@ -830,6 +830,11 @@ def _browse_uncached(q):
                 raise ValueError("无效质量筛选")
             where+=" AND id IN (SELECT c.id"+QUALITY_JOIN+"WHERE c.project=? AND coalesce(k.state,'unknown')=?)"
             args.extend([quality.QUALITY_VERSION,dim,project,q["quality"]])
+        if q.get("vlm") == "1":
+            # Only Clips where the VLM unknown-review worker actually produced a
+            # valid candidate; abstention rows stay out of this inspection view.
+            where += " AND EXISTS (SELECT 1 FROM clip_vlm_reviews v WHERE v.id=clips.id" \
+                     " AND v.result LIKE '%\"labels\": {%' AND v.result NOT LIKE '%\"labels\": {}%')"
         if q.get("job") in ("queued", "running", "failed", "done"):
             where += " AND id IN (SELECT id FROM evidence_queue WHERE state=?)"
             args.append(q["job"])
@@ -1183,7 +1188,10 @@ def thumbnail(uid, index, size=None):
         (str(path) + stamp(path) + str(index == -1) + str(size)).encode()
     ).hexdigest()
     # Keep previews in memory only: playback/review never writes an extra frame copy.
-    cached = _preview_mem.get(stamp_key)
+    with _preview_lock:
+        cached = _preview_mem.get(stamp_key)
+        if cached is not None:
+            _preview_mem.move_to_end(stamp_key)
     if cached is not None:
         return cached
     with _thumb_slots:
@@ -1194,13 +1202,17 @@ def thumbnail(uid, index, size=None):
             buf = io.BytesIO()
             im.convert("RGB").save(buf, format="JPEG", quality=83)
             data = buf.getvalue()
-    if len(_preview_mem) > 96:
-        _preview_mem.clear()
-    _preview_mem[stamp_key] = data
+    with _preview_lock:
+        _preview_mem[stamp_key] = data
+        _preview_mem.move_to_end(stamp_key)
+        while len(_preview_mem)>256:
+            _preview_mem.popitem(last=False)
     return data
 
 
-_preview_mem = {}
+from collections import OrderedDict
+_preview_mem = OrderedDict()
+_preview_lock = threading.Lock()
 
 
 def frame_boxes(uid):
@@ -1651,6 +1663,17 @@ def startup():
             try:
                 if evidence_paused():
                     time.sleep(5)
+                    continue
+                # A dedicated supervisor may already own this worker. Its lock
+                # protects the GPU, but redundant Python launches waste CPU/I/O.
+                try:
+                    supervised=subprocess.run(['systemctl','is-active','--quiet',
+                        'clip-evidence-'+role+'.service'],stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,timeout=2).returncode==0
+                except (OSError,subprocess.TimeoutExpired):
+                    supervised=False
+                if supervised:
+                    time.sleep(10)
                     continue
                 with db() as c:pending=c.execute(query).fetchone()
                 if pending:
