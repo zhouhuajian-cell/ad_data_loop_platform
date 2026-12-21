@@ -295,7 +295,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
     <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}" style="cursor:pointer" @click="inspect(x)">
       <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @click.stop @change="pick(x)" />
         <span>{{labels[x.state]||labels[x.status]||x.status}} · {{dims[dim]}} {{qualityNames[x.quality]||"未知"}}</span><small class="muted">{{x.n}} 帧</small>
-        <span v-if="x.has_lidar" title="含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">含雷达</span>
+        <span v-if="x.has_lidar" title="GT：含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">GT</span>
       </div>
       <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" />
       <div :title="x.video">{{x.name}}</div>
@@ -305,7 +305,7 @@ onUnmounted(()=>{stopPlay();document.removeEventListener("visibilitychange",onVi
   </div>
   <div v-if="detail" class="shade" @click.self="close">
     <section class="panel review" role="dialog" aria-label="片段复核">
-      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.has_lidar" title="含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">含雷达</span><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
+      <div class="bar"><strong>{{detail.name}}</strong><span v-if="detail.has_lidar" title="GT：含原生雷达点云、逐帧标注与标定" style="font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;background:#0e7490;color:#e0f2fe">GT</span><button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('obj')">OBJ 仿真</button>
         <button v-if="detail.native_sensor&&detail.evidence&&['APPROVED','AUTO_PASS'].includes(detail.status)" class="btn secondary" :disabled="busy" @click="sensor('gnd')">GND 仿真</button>
         <button class="btn secondary prev" @click="close">关闭</button></div>
       <small>{{detail.source_mapping?.resolved_video||detail.video}} · {{detail.start||detail.end?`${detail.start} – ${detail.end} 秒`:'时间未记录'}}</small>
