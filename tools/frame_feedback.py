@@ -1,0 +1,52 @@
+"""In-memory relevance feedback for normalized image embeddings."""
+import numpy as np
+
+
+def feedback(examples, labels, candidates):
+    """Fit on reviewed examples only. Choose a cutoff using leave-one-out predictions."""
+    x = np.asarray(examples, dtype=np.float32)
+    y = np.asarray(labels, dtype=np.float32)
+    z = np.asarray(candidates, dtype=np.float32)
+    if x.ndim != 2 or y.shape != (len(x),) or z.ndim != 2 or x.shape[1] != z.shape[1]:
+        raise ValueError("incompatible feature dimensions")
+    if not np.isin(y, [0, 1]).all() or min(y.sum(), len(y)-y.sum()) < 4:
+        raise ValueError("need four confirmed examples of each class")
+    if not all(np.isfinite(a).all() for a in (x, z)):
+        raise ValueError("invalid features")
+    # Kernel ridge with intercept. LOO residual = alpha / diag(inverse).
+    kernel = x @ x.T + 1
+    kernel.flat[::len(x)+1] += .25
+    inverse = np.linalg.inv(kernel)
+    alpha = inverse @ y
+    loo = y - alpha / inverse.diagonal()
+    order = np.argsort(-loo)
+    tp = y[order].cumsum()
+    f1 = 2 * tp / (y.sum() + np.arange(1, len(x)+1))
+    ends = np.r_[np.diff(loo[order]) != 0, True]
+    best = np.argmax(f1 * ends)
+    threshold = loo[order[best]]
+    return z @ (x.T @ alpha) + alpha.sum(), float(threshold)
+
+
+def semantic_score(features, positive, negative, background):
+    """Calibrate each prompt against an independent background embedding sample."""
+    if not len(positive) or not len(negative) or len(background) < 2:
+        raise ValueError("missing concept or background examples")
+    bank = np.vstack((positive, negative))
+    control = background @ bank.T
+    spread = control.std(axis=0)
+    if not np.all(np.isfinite(spread)) or np.any(spread < 1e-6):
+        raise ValueError("invalid background variance")
+    z = (features @ bank.T - control.mean(axis=0)) / spread
+    return z[:, :len(positive)].mean(axis=1) - .45 * z[:, len(positive):].max(axis=1)
+
+
+def fuse_reference(scores, threshold, reference_pass):
+    """Use strong localized reference matches to recover borderline whole scenes."""
+    if threshold <= 0 or not np.isfinite(threshold):
+        raise ValueError("unusable feedback cutoff")
+    scores = np.asarray(scores)
+    reference_pass = np.asarray(reference_pass, dtype=bool)
+    if scores.shape != reference_pass.shape:
+        raise ValueError("expected one reference decision per image")
+    return (scores >= threshold) | (reference_pass & (scores >= .5 * threshold))
