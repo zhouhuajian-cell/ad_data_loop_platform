@@ -9,7 +9,7 @@ from collections import Counter
 
 POLICY = "qwen2vl-unknown-review-v1"
 MODEL = "Qwen/Qwen2-VL-2B-Instruct"
-MAX_NEW = 160
+MAX_NEW = 300
 # Compact review frames: 8 x 96 image tokens keeps Qwen2-VL-2B ~1GB under the
 # memory used by the concurrent context worker on the shared 12GB GPU.
 MAX_PIXELS = 96 * 28 * 28
@@ -69,7 +69,7 @@ def build_prompt(dims):
     ]
     for dim in dims:
         if dim == "objects":
-            lines.append("- objects: 数组，元素只能来自 小车、大车、公交车、行人、两轮车、施工机械、火车；没有清晰目标填 []")
+            lines.append("- objects: 必须是字符串数组，元素只能来自 小车、大车、公交车、行人、两轮车、施工机械、火车；例如 [\"小车\",\"行人\"]。禁止嵌套数组、禁止对象字典、每项不要写理由或置信度；没有清晰目标填 []")
         else:
             lines.append("- %s: 只能从 %s 中选一个；不确定填 null" % (dim, "、".join(ALLOWED[dim])))
     lines += [
@@ -90,10 +90,28 @@ def _norm_value(dim, value):
             if value.strip().lower() in ABSTAIN:
                 return []
             value = re.split(r"[,，、/;；\s]+", value)
-        if not isinstance(value, (list, tuple)):
+        def flatten(x):
+            if isinstance(x, dict):
+                item_conf = x.get("confidence")
+                if item_conf is not None and str(item_conf).strip().lower() not in ("high", "medium"):
+                    return []
+                v = x.get("type") or x.get("label") or x.get("name") or x.get("value") or ""
+                return flatten(v) if not isinstance(v, str) else ([v] if v.strip().lower() not in ABSTAIN else [])
+            if isinstance(x, (list, tuple)):
+                return [v for item in x for v in flatten(item)]
+            if not isinstance(x, str):
+                return []
+            return [x]
+        if not isinstance(value, (list, tuple, dict)):
             return []
         out = []
-        for x in value:
+        for x in flatten(value):
+            item_conf = None
+            if isinstance(x, dict):
+                item_conf = x.get("confidence")
+                x = x.get("type") or x.get("label") or x.get("name") or x.get("value") or ""
+            if item_conf is not None and str(item_conf).strip().lower() not in ("high", "medium"):
+                continue
             s = str(x).strip().lower()
             s = EN2ZH.get(s, EN2ZH.get(s.rstrip("s"), x.strip() if isinstance(x, str) else x))
             s = str(s).strip()
@@ -119,6 +137,19 @@ def normalize_result(raw):
         confidence = {d: confidence for d in SUPPORTED if d in parsed}
     if not isinstance(confidence, dict):
         confidence = {}
+    # Qwen2-VL-2B sometimes annotates confidence per object instead of a
+    # top-level objects entry. Promote only when those per-object confidences
+    # are high/medium and at least one valid object was returned.
+    if "objects" in parsed and "objects" not in confidence and isinstance(parsed.get("objects"), list):
+        def iter_dicts(v):
+            if isinstance(v, dict):
+                yield v
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    yield from iter_dicts(x)
+        item_confs = [str(x.get("confidence") or "").strip().lower() for x in iter_dicts(parsed["objects"])]
+        if any(c in ("high", "medium") for c in item_confs):
+            confidence["objects"] = "high" if any(c == "high" for c in item_confs) else "medium"
     reason = str(parsed.get("reason") or "").strip()[:300]
     for dim in SUPPORTED:
         if dim not in parsed:
