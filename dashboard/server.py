@@ -7489,7 +7489,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 project = str(body.get("project") or "").strip()
                 if not project:
                     raise ValueError("请输入项目名称")
-                step = max(1, min(100, int(body.get("step") or 1)))
+                step = max(1, min(100, int(body.get("step") or 10)))
                 cams = [c for c in CAMS if os.path.isdir(os.path.join(root, c))]
                 lidar_dirs = [n for n in os.listdir(root)
                               if ("lidar" in n.lower() or "radar" in n.lower())
