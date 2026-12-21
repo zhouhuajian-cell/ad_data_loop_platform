@@ -87,10 +87,14 @@ const pickedOutputs=computed(()=>allTasks.value.filter(t=>pickedDelete.value[t.j
 async function deleteSelectedTasks(jobs?: string[]) {
   const list = jobs || pickedDeleteIds.value;
   if (!list.length || deletingBatch.value) return;
-  const hasClip = list.some((j) => String(j).startsWith("clip:"));
-  const confirmText = hasClip
-    ? `确认删除所选 CLIP 项目？将清除平台内该项目的全部 Clip、判定证据、索引与关联记录，原始数据不删除，不可恢复。`
-    : `确认删除 ${list.length} 个任务？产出目录与标注将一并删除，不可恢复。`;
+  const screens = list.filter(j => /^[0-9a-f]{32}$/.test(j)).length;
+  const clips = list.filter(j => j.startsWith("clip:")).length;
+  const confirmText = [
+    `确认删除选中的 ${list.length} 项？此操作不可恢复。`,
+    screens && `${screens} 个清洗任务将删除记录、候选清单和复核结果。保留清洗项目、源数据和已下载文件。`,
+    clips && `${clips} 个 CLIP 项目将清除全部 Clip、判定证据、索引和关联记录，保留原始数据。`,
+    list.length > screens + clips && "其他任务的产出目录与标注将一并删除。",
+  ].filter(Boolean).join("\n");
   if (!window.confirm(confirmText)) return;
   deletingBatch.value = true;
   openMenuJob.value = "";
@@ -102,10 +106,11 @@ async function deleteSelectedTasks(jobs?: string[]) {
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "删除失败");
-    const okCount = (d.okJobs || []).length;
-    pickedDelete.value = {};
-    if (selectedJob.value && list.includes(selectedJob.value)) selectedJob.value = "";
-    ui.toast(`已删除 ${okCount} 个任务`, "success");
+    const removed = new Set<string>((d.okJobs || []).map((item: {job: string}) => item.job));
+    for (const id of removed) delete pickedDelete.value[id];
+    if (removed.has(selectedJob.value)) selectedJob.value = "";
+    if (d.failJobs?.length) ui.toast(`已删除 ${removed.size} 项，${d.failJobs.length} 项失败（${d.failJobs[0].error}）`, "error");
+    else ui.toast(`已删除 ${removed.size} 个任务`, "success");
     store.fetchAll(true);
   } catch (e) {
     ui.toast(String((e as Error).message || e), "error");
@@ -718,7 +723,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="!!t.screen || t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
+                :disabled="deletingBatch || t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -807,6 +812,7 @@ onUnmounted(() => {
               <div v-if="t.screen" class="row-actions">
                 <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>
                 <button v-if="!t.screen.phase&&['running','queued'].includes(t.state)" class="btn sm secondary" @click="stopScreen(t)">{{t.state==='queued'?'取消排队':'停止'}}</button>
+                <button v-if="['done','failed','stopped'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
               </div>
               <div v-else class="row-actions">
                 <button

@@ -123,6 +123,14 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _recent_files(name):
+    files=[]
+    for path in ROOT.glob("*/"+name):
+        with contextlib.suppress(FileNotFoundError):
+            files.append((path.stat().st_mtime,path))
+    return [path for _,path in sorted(files,reverse=True)]
+
+
 def reviewed_features(m, cfg):
     """Use only explicit, same-query decisions. Never persist embeddings."""
     if not cfg.get("expand") or not cfg.get("group"):
@@ -130,14 +138,18 @@ def reviewed_features(m, cfg):
     fields = ("group","directory","project","mode","labels","target","condition",
               "exclude","reference_sha256","encoder")
     examples, labels, seen = [], [], set()
-    for path in sorted(ROOT.glob("*/approved.json"),key=lambda p:p.stat().st_mtime,reverse=True):
+    for path in _recent_files("approved.json"):
         folder = path.parent
-        prior = load(folder/"config.json")
-        if any(prior.get(k)!=cfg.get(k) for k in fields):
+        try:
+            prior = load(folder/"config.json")
+            if any(prior.get(k)!=cfg.get(k) for k in fields):
+                continue
+            yes = set(load(path))
+            no = set(load(folder/"excluded.json")) if (folder/"excluded.json").exists() else set()
+            candidates = load(folder/"rows.json")
+        except FileNotFoundError:
             continue
-        yes = set(load(path))
-        no = set(load(folder/"excluded.json")) if (folder/"excluded.json").exists() else set()
-        for row in load(folder/"rows.json"):
+        for row in candidates:
             key = row["sha256"]
             if key in seen or key not in yes | no:
                 continue
@@ -695,8 +707,9 @@ def endpoint(handler,query,post=False):
             mode=query.get("mode",[""])[0]
             jobs=[]
             legacy=False
-            for path in sorted(ROOT.glob("*/status.json"),key=lambda p:p.stat().st_mtime,reverse=True):
-                saved=load(path)
+            for path in _recent_files("status.json"):
+                try:saved=load(path)
+                except FileNotFoundError:continue
                 if "active" in query:
                     if saved.get("state") in ("queued","running","packing"):
                         active=status(path.parent)
@@ -731,20 +744,23 @@ def endpoint(handler,query,post=False):
             handler.wfile.write(raw)
             return
         if "download" in query:
-            if status(d)["state"] not in ("ready","delivered"):raise ValueError("尚未完成交付校验")
-            handler.send_response(200)
-            handler.send_header("Content-Type","application/zip")
-            handler.send_header("Cache-Control","no-store")
-            handler.send_header("Connection","close")
-            handler.send_header("Content-Disposition","attachment; filename=frames-"+key+".zip")
-            handler.end_headers()
-            handler.close_connection=True
-            try:stream_package(d,handler.wfile)
-            except (BrokenPipeError,ConnectionResetError):return
-            except Exception:
-                import traceback
-                traceback.print_exc()
-            return
+            import fcntl
+            with (d/"review.lock").open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_SH)
+                if status(d)["state"] not in ("ready","delivered"):raise ValueError("尚未完成交付校验")
+                handler.send_response(200)
+                handler.send_header("Content-Type","application/zip")
+                handler.send_header("Cache-Control","no-store")
+                handler.send_header("Connection","close")
+                handler.send_header("Content-Disposition","attachment; filename=frames-"+key+".zip")
+                handler.end_headers()
+                handler.close_connection=True
+                try:stream_package(d,handler.wfile)
+                except (BrokenPipeError,ConnectionResetError):return
+                except Exception:
+                    import traceback
+                    traceback.print_exc()
+                return
         return handler._send(200,dict(ok=True,job=detail(d,query.get("page",[1])[0])))
     except (BrokenPipeError,ConnectionResetError):return
     except Exception as exc:return handler._send(400,dict(ok=False,error=str(exc)[:200]))

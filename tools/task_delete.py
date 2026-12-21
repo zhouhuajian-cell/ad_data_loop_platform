@@ -36,7 +36,51 @@ def _audit(job, ok, msg):
         pass
 
 
+def _delete_screen(key):
+    """Remove only files owned by a frame-screen job, never paths from rows."""
+    import fcntl
+    import frame_screen as screen
+
+    folder = screen.job(key)
+    root = screen.ROOT
+    if (root.resolve() != root.absolute() or folder.is_symlink()
+            or folder.resolve().parent != root.resolve() or not folder.is_dir()):
+        raise ValueError("清洗任务不存在或路径异常")
+    allowed = {"status.json", "config.json", "rows.json", "approved.json",
+               "excluded.json", "worker.log", "stop", "review.lock"}
+    _assert_generated_delete_path(folder, (Path("/data/avsynth/state/frame_screen"), Path("/tmp")))
+    if (folder / "status.json").is_symlink() or not (folder / "status.json").is_file():
+        raise ValueError("清洗任务记录异常")
+    if (folder / "review.lock").is_symlink():
+        raise ValueError("清洗任务锁异常")
+    with (folder / "review.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("任务正在复核或下载，请稍后再试")
+        files = list(folder.iterdir())
+        if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in files):
+            raise ValueError("清洗目录含异常文件，已取消删除")
+        record = screen.status(folder)
+        if record.get("id") != key or record.get("config", {}).get("mode") not in ("image", "object"):
+            raise ValueError("清洗任务身份校验失败")
+        if record["state"] not in {"stopped","failed","review","empty","ready","delivered"}:
+            raise ValueError("运行、排队或交付校验中的任务不能删除，请先停止")
+        for p in sorted(files, key=lambda p:p.name == "status.json"):
+            p.unlink()
+        folder.rmdir()
+    return {"ok": True, "deleted": [key]}
+
+
 def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
+    if re.fullmatch("[0-9a-f]{32}", job or ""):
+        try:
+            result = _delete_screen(job)
+        except Exception as exc:
+            _audit(job, False, str(exc))
+            raise
+        _audit(job, True, "frame screen records")
+        return result
     if (job or '').startswith('CLEAN_'):
         from mining_bridge import delete_clean_pool
         result = delete_clean_pool(job)

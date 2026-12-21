@@ -80,7 +80,8 @@ async function init(){
  if(n!==seq)return;
  jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
  const requested=firstLoad?route.query.screenJob:null;firstLoad=false;
- if(jobs.value.length)await open(jobs.value.find(j=>j.id===requested)?.id||jobs.value[0].id);
+ if(requested&&!jobs.value.some(j=>j.id===requested)){error.value="清洗任务已删除或不存在";return}
+ if(jobs.value.length)await open(String(requested||jobs.value[0].id));
  }catch(e:any){error.value=e.message}
 }
 watch(()=>props.mode,init);
@@ -279,6 +280,8 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <span v-if="job.rows">{{job.config.target?'优先复核 '+job.priority+' 张 · 补充复核 '+(job.matched-job.priority)+' 张':(imageMode?(job.config.expand?'分组内按相似度':'相似度'):job.config.expand?'检测结果优先，补充区域按匹配分':'检测置信度')+'从高到低'}} · 仅交付人工确认的原图</span></div>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}} · 分组内按综合分排序，请逐张确认</div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
+ <p v-if="job.state==='running'" class="muted">扫描完成后按匹配分组排序，显示候选图片供人工复核。中途停止不会保存候选清单。</p>
+ <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
  <p v-if="job.state==='empty'" class="muted">没有符合条件的图片</p>
  <div class="grid" v-if="job.rows">
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
