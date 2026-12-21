@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import SvgIcon from "../components/SvgIcon.vue";
-import ClipFlow from "./ClipFlow.vue";
+import { defineAsyncComponent } from "vue";
+import { snapshot, lastProject, rememberProject, dimsUrl, projects, pools } from "../warehouseCache";
+const ClipFlow=defineAsyncComponent(()=>import("./ClipFlow.vue"));
 
 const route = useRoute();
 const router = useRouter();
@@ -31,7 +33,7 @@ const CLIP_DIMS = [
 ] as const;
 
 const clipProjects = ref<any[]>([]);
-const clipProject = ref("");
+const clipProject = ref(String(route.query.project || lastProject));
 const clipTotal = ref(0);
 const clipDimMap = ref<Record<string, { val: string; n: number }[]>>({});
 const clipCoverage = ref<Record<string, number>>({});
@@ -39,7 +41,9 @@ const clipQuality = ref<Record<string,Record<string,number>>>({});
 const qualityNames={verified:"已验证",weak:"弱证据",none:"无",confident:"校准高置信",pending:"待确认",conflict:"冲突",unknown:"未知"};
 const clipEvidence = ref<any>({});
 const clipScope = ref("accepted");
-let clipRequest: AbortController | undefined;
+let clipSeq=0, simSeq=0, loadSeq=0;
+const dimsReady=ref(false), projectsReady=ref(false), poolsReady=ref(false);
+let shownProject="";
 const clipLoading = ref(false);
 
 // Simulation data state (TSR classes, quota, country, OBJ classes)
@@ -131,63 +135,70 @@ function openSimTasks(module="ALL",country=simCountry.value,cls=""){
   tsrDialog.value?.close();
   router.push({path:"/tasks",query:{output:"1",module,...(country?{country}:{}),...(cls?{class:cls}:{})}});
 }
-async function loadClipDims() {
-  clipRequest?.abort();
-  const request = clipRequest = new AbortController();
-  clipLoading.value = true;
+async function loadClipDims(force=false) {
+  const seq=++clipSeq;
+  const project=clipProject.value;
+  if(project!==shownProject)dimsReady.value=false;
+  clipLoading.value=true;
   try {
-    const p = clipProject.value ? `&project=${encodeURIComponent(clipProject.value)}` : "";
-    const response = await fetch(`/api/clip-flow?all_dims=1&scope=${clipScope.value}${p}`,{signal:request.signal});
-    const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || "分布加载失败");
-    clipProjects.value = result.projects || [];
-    clipProject.value = result.project;
-    clipTotal.value = result.total;
-    if(request.signal.aborted) return;
-    clipDimMap.value = result.dimensions || {};
-    clipCoverage.value = result.coverage || {};
-    clipQuality.value = result.quality || {};
-    clipEvidence.value = result.evidence_status || {};
+    await snapshot(dimsUrl(project,clipScope.value), result=>{
+      if(seq!==clipSeq)return;
+      clipProjects.value=result.projects||[];
+      clipProject.value=shownProject=result.project;
+      rememberProject(result.project);
+      clipTotal.value=result.total;
+      clipDimMap.value=result.dimensions||{};
+      clipCoverage.value=result.coverage||{};
+      clipQuality.value=result.quality||{};
+      clipEvidence.value=result.evidence_status||{};
+      dimsReady.value=true;
+    },force);
   } catch(e:any) {
-    if(!request.signal.aborted) error.value=e.message;
+    if(seq===clipSeq)error.value=e.message;
   } finally {
-    if(!request.signal.aborted) clipLoading.value = false;
+    if(seq===clipSeq)clipLoading.value=false;
   }
 }
 
-async function loadSimStats() {
-  simLoading.value = true;
+async function loadSimStats(force=false) {
+  const seq=++simSeq;
+  simLoading.value=true;
   try {
-    const q = simCountry.value ? `?country=${encodeURIComponent(simCountry.value)}` : "";
-    const r = await fetch(`/api/warehouse/sim_stats${q}`);
-    if (r.ok) simStats.value = await r.json();
+    const q=simCountry.value ? "?country="+encodeURIComponent(simCountry.value) : "";
+    await snapshot("/api/warehouse/sim_stats"+q,data=>{
+      if(seq===simSeq)simStats.value=data;
+    },force);
+  } catch(e:any) {
+    if(seq===simSeq)error.value=e.message;
   } finally {
-    simLoading.value = false;
+    if(seq===simSeq)simLoading.value=false;
   }
 }
 
-async function load() {
-  loading.value = true;
-  error.value = "";
+async function load(force=false) {
+  const seq=++loadSeq;
+  loading.value=true;
+  error.value="";
   try {
-    if (tab.value === "real") {
-      const [md, pd] = await Promise.all([
-        fetch("/api/mining/projects").then(r => r.json()),
-        fetch("/api/mining/pools").then(r => r.json()),
-        loadClipDims(),
+    if(tab.value==="real"){
+      const results=await Promise.allSettled([
+        snapshot(projects,md=>{
+          miningTotalFrames.value=Number(md.total_assets||0);
+          miningProjectCount.value=(md.projects||[]).length;
+          projectsReady.value=true;
+        },force),
+        snapshot(pools,pd=>{
+          const done=(pd.pools||[]).filter((p:any)=>p.state==="done");
+          cleanPoolsCount.value=done.length;
+          cleanPoolsFrames.value=done.reduce((sum:number,p:any)=>sum+Number(p.frame_count||0),0);
+          poolsReady.value=true;
+        },force),
+        loadClipDims(force)
       ]);
-      miningTotalFrames.value = Number(md.total_assets || 0);
-      miningProjectCount.value = (md.projects || []).length;
-      const pools = (pd.pools || []).filter((p: any) => p.state === "done");
-      cleanPoolsCount.value = pools.length;
-      cleanPoolsFrames.value = pools.reduce((sum: number, p: any) => sum + Number(p.frame_count || 0), 0);
-    } else if (tab.value === "sim") {
-      await loadSimStats();
-    }
-  } catch (e: any) {
-    error.value = e?.message || String(e);
+      for(const r of results)if(seq===loadSeq && r.status==="rejected")error.value=r.reason.message;
+    } else if(tab.value==="sim")await loadSimStats(force);
   } finally {
-    loading.value = false;
+    if(seq===loadSeq)loading.value=false;
   }
 }
 
@@ -207,10 +218,10 @@ watch(()=>route.query.tab,(value)=>{
 onMounted(() => {
   const qt = String(route.query.tab || "");
   if(qt==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
-  if(qt==="sim"||qt==="clips"||qt==="real")tab.value=qt;
+  if(qt==="sim"||qt==="clips"){tab.value=qt;return;}
   load();
 });
-onUnmounted(()=>clipRequest?.abort());
+onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
 </script>
 
 <template>
@@ -232,7 +243,7 @@ onUnmounted(()=>clipRequest?.abort());
         </div>
       </div>
       <div class="head-actions">
-        <button type="button" class="btn secondary" :disabled="loading" @click="load">
+        <button type="button" class="btn secondary" :disabled="loading" @click="load(true)">
           <SvgIcon name="refresh" :size="14" />
           <span>{{ loading ? "同步中…" : "刷新" }}</span>
         </button>
@@ -249,22 +260,22 @@ onUnmounted(()=>clipRequest?.abort());
       <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="wh-kpi blue">
           <span class="wh-kpi-lbl">全平台已索引原始帧</span>
-          <strong class="wh-kpi-val">{{ fmtCompact(miningTotalFrames) }}</strong>
-          <span class="wh-kpi-sub">{{ miningProjectCount }} 个区域项目</span>
+          <strong class="wh-kpi-val">{{ projectsReady ? fmtCompact(miningTotalFrames) : "—" }}</strong>
+          <span class="wh-kpi-sub">{{ projectsReady ? miningProjectCount : "—" }} 个区域项目</span>
         </div>
         <div class="wh-kpi cyan wh-kpi-link" role="button" tabindex="0" @click="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject}})" @keydown.enter="router.push({path:'/warehouse',query:{tab:'clips',project:clipProject}})">
           <span class="wh-kpi-lbl">当前项目 Clip</span>
-          <strong class="wh-kpi-val">{{ clipTotal.toLocaleString() }}</strong>
+          <strong class="wh-kpi-val">{{ dimsReady ? clipTotal.toLocaleString() : "—" }}</strong>
           <span class="wh-kpi-sub">{{ clipProject || "—" }}</span>
         </div>
         <div class="wh-kpi emerald wh-kpi-link" role="button" tabindex="0" @click="router.push('/cleaning')" @keydown.enter="router.push('/cleaning')">
           <span class="wh-kpi-lbl">全平台已完成清洗帧</span>
-          <strong class="wh-kpi-val">{{ cleanPoolsFrames.toLocaleString() }}</strong>
-          <span class="wh-kpi-sub">{{ cleanPoolsCount }} 个清洗池</span>
+          <strong class="wh-kpi-val">{{ poolsReady ? cleanPoolsFrames.toLocaleString() : "—" }}</strong>
+          <span class="wh-kpi-sub">{{ poolsReady ? cleanPoolsCount : "—" }} 个清洗池</span>
         </div>
         <div class="wh-kpi purple">
           <span class="wh-kpi-lbl">已接入 Clip 项目</span>
-          <strong class="wh-kpi-val">{{ clipProjects.length }}</strong>
+          <strong class="wh-kpi-val">{{ dimsReady ? clipProjects.length : "—" }}</strong>
           <span class="wh-kpi-sub">十维数据分布</span>
         </div>
       </div>
@@ -275,18 +286,19 @@ onUnmounted(()=>clipRequest?.abort());
         <select
           v-model="clipProject"
           class="wh-select"
-          @change="loadClipDims"
+          @change="loadClipDims()"
         >
           <option v-for="p in realClipProjects" :key="p.project" :value="p.project">
             {{ p.project }}
           </option>
         </select>
         <span class="muted mono" style="margin-left:auto;font-size:12px">
-          {{ clipLoading ? "同步中…" : `${clipTotal.toLocaleString()} 段 Clip · 检测 ${(clipEvidence.detection?.done||0).toLocaleString()} 段 · 上下文 ${(clipEvidence.context?.done||0).toLocaleString()} 段` }}
+          {{ clipLoading ? "同步中…" : !dimsReady ? "—" : `${clipTotal.toLocaleString()} 段 Clip · 检测 ${(clipEvidence.detection?.done||0).toLocaleString()} 段 · 上下文 ${(clipEvidence.context?.done||0).toLocaleString()} 段` }}
         </span>
       </div>
 
-      <div class="wh-charts-grid">
+      <div v-if="!dimsReady" class="panel muted" style="padding:24px">{{ clipLoading ? "正在加载项目分布…" : "项目分布暂不可用" }}</div>
+      <div v-else class="wh-charts-grid">
         <section v-for="card in clipCards" :key="card.key" class="panel wh-card">
           <div class="wh-sec-head">
             <strong>{{ card.label }}</strong>
@@ -329,7 +341,7 @@ onUnmounted(()=>clipRequest?.abort());
     <template v-else-if="tab === 'sim'">
       <div class="wh-proj-strip">
         <span class="wh-strip-lbl">国家 / 区域</span>
-        <select v-model="simCountry" class="wh-select" @change="loadSimStats">
+        <select v-model="simCountry" class="wh-select" @change="loadSimStats()">
           <option value="">全部国家（{{ (simStats?.countries || []).length }}）</option>
           <option v-for="c in simStats?.countries||[]" :key="c.name" :value="c.name">{{c.name}} · {{c.frames.toLocaleString()}} 帧</option>
         </select>

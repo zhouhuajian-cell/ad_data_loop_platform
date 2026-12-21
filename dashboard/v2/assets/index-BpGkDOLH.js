@@ -3556,11 +3556,207 @@ function invalidatePendingSetRef(rawRef) {
     pendingSetRefMap.delete(rawRef);
   }
 }
+const isComment = (node) => node.nodeType === 8;
 
 getGlobalThis().requestIdleCallback || ((cb) => setTimeout(cb, 1));
 getGlobalThis().cancelIdleCallback || ((id) => clearTimeout(id));
+function forEachElement(node, cb) {
+  if (isComment(node) && node.data === "[") {
+    let depth = 1;
+    let next = node.nextSibling;
+    while (next) {
+      if (next.nodeType === 1) {
+        const result = cb(next);
+        if (result === false) {
+          break;
+        }
+      } else if (isComment(next)) {
+        if (next.data === "]") {
+          if (--depth === 0) break;
+        } else if (next.data === "[") {
+          depth++;
+        }
+      }
+      next = next.nextSibling;
+    }
+  } else {
+    cb(node);
+  }
+}
 
 const isAsyncWrapper = (i) => !!i.type.__asyncLoader;
+// @__NO_SIDE_EFFECTS__
+function defineAsyncComponent(source) {
+  if (isFunction(source)) {
+    source = { loader: source };
+  }
+  const {
+    loader,
+    loadingComponent,
+    errorComponent,
+    delay = 200,
+    hydrate: hydrateStrategy,
+    timeout,
+    // undefined = never times out
+    suspensible = true,
+    onError: userOnError
+  } = source;
+  let pendingRequest = null;
+  let resolvedComp;
+  let retries = 0;
+  const retry = () => {
+    retries++;
+    pendingRequest = null;
+    return load();
+  };
+  const load = () => {
+    let thisRequest;
+    return pendingRequest || (thisRequest = pendingRequest = loader().catch((err) => {
+      err = err instanceof Error ? err : new Error(String(err));
+      if (userOnError) {
+        return new Promise((resolve, reject) => {
+          const userRetry = () => resolve(retry());
+          const userFail = () => reject(err);
+          userOnError(err, userRetry, userFail, retries + 1);
+        });
+      } else {
+        throw err;
+      }
+    }).then((comp) => {
+      if (thisRequest !== pendingRequest && pendingRequest) {
+        return pendingRequest;
+      }
+      if (comp && (comp.__esModule || comp[Symbol.toStringTag] === "Module")) {
+        comp = comp.default;
+      }
+      resolvedComp = comp;
+      return comp;
+    }));
+  };
+  return defineComponent({
+    name: "AsyncComponentWrapper",
+    __asyncLoader: load,
+    __asyncHydrate(el, instance, hydrate) {
+      const wasConnected = el.isConnected;
+      let patched = false;
+      (instance.bu || (instance.bu = [])).push(() => patched = true);
+      const performHydrate = () => {
+        if (patched) {
+          return;
+        }
+        if (!el.parentNode || wasConnected && !el.isConnected) return;
+        hydrate();
+      };
+      const doHydrate = hydrateStrategy ? () => {
+        const teardown = hydrateStrategy(
+          performHydrate,
+          (cb) => forEachElement(el, cb)
+        );
+        if (teardown) {
+          (instance.bum || (instance.bum = [])).push(teardown);
+        }
+      } : performHydrate;
+      if (resolvedComp) {
+        doHydrate();
+      } else {
+        load().then(() => !instance.isUnmounted && doHydrate());
+      }
+    },
+    get __asyncResolved() {
+      return resolvedComp;
+    },
+    setup() {
+      const instance = currentInstance;
+      markAsyncBoundary(instance);
+      if (resolvedComp) {
+        return () => createInnerComp(resolvedComp, instance);
+      }
+      const onError = (err) => {
+        pendingRequest = null;
+        handleError(
+          err,
+          instance,
+          13,
+          !errorComponent,
+          true
+        );
+      };
+      if (suspensible && instance.suspense || isInSSRComponentSetup) {
+        return load().then((comp) => {
+          return () => createInnerComp(comp, instance);
+        }).catch((err) => {
+          onError(err);
+          return () => errorComponent ? createVNode(errorComponent, {
+            error: err
+          }) : null;
+        });
+      }
+      const loaded = ref(false);
+      const error = ref();
+      const delayed = ref(!!delay);
+      let timeoutTimer;
+      let delayTimer;
+      onScopeDispose(() => {
+        if (timeoutTimer != null) clearTimeout(timeoutTimer);
+        if (delayTimer != null) clearTimeout(delayTimer);
+      });
+      if (delay) {
+        delayTimer = setTimeout(() => {
+          if (instance.isUnmounted) return;
+          delayed.value = false;
+        }, delay);
+      }
+      if (timeout != null) {
+        timeoutTimer = setTimeout(() => {
+          if (instance.isUnmounted) return;
+          if (!loaded.value && !error.value) {
+            const err = new Error(
+              `Async component timed out after ${timeout}ms.`
+            );
+            onError(err);
+            error.value = err;
+          }
+        }, timeout);
+      }
+      load().then(() => {
+        if (instance.isUnmounted) return;
+        loaded.value = true;
+        if (instance.parent && isKeepAlive(instance.parent.vnode)) {
+          instance.parent.update();
+        }
+      }).catch((err) => {
+        if (instance.isUnmounted) {
+          pendingRequest = null;
+          return;
+        }
+        onError(err);
+        error.value = err;
+      });
+      return () => {
+        if (loaded.value && resolvedComp) {
+          return createInnerComp(resolvedComp, instance);
+        } else if (error.value && errorComponent) {
+          return createVNode(errorComponent, {
+            error: error.value
+          });
+        } else if (loadingComponent && !delayed.value) {
+          return createInnerComp(
+            loadingComponent,
+            instance
+          );
+        }
+      };
+    }
+  });
+}
+function createInnerComp(comp, parent) {
+  const { ref: ref2, props, children, ce } = parent.vnode;
+  const vnode = createVNode(comp, props, children);
+  vnode.ref = ref2;
+  vnode.ce = ce;
+  delete parent.vnode.ce;
+  return vnode;
+}
 
 const isKeepAlive = (vnode) => vnode.type.__isKeepAlive;
 function onActivated(hook, target) {
@@ -9001,6 +9197,43 @@ idOrOptions, setup, setupOptions) {
     return useStore;
 }
 
+// Session-local snapshots. Never share a project or filter response under another key.
+const saved = new Map();
+const pending = new Map();
+let lastProject = "";
+function rememberProject(name) { lastProject = name; }
+const dimsUrl = (project, scope = "accepted") => "/api/clip-flow?all_dims=1&scope=" + encodeURIComponent(scope) + (project ? "&project=" + encodeURIComponent(project) : "");
+const projects = "/api/mining/projects", pools = "/api/mining/pools";
+async function snapshot(key, apply, force = false) {
+    const prev = saved.get(key);
+    if (prev && Date.now() - prev.time < 300000) {
+        apply(prev.data);
+        if (!force && Date.now() - prev.time < 20000)
+            return;
+    }
+    let request = pending.get(key);
+    if (!request) {
+        request = fetch(key, { signal: AbortSignal.timeout(20000) }).then(async (r) => {
+            const data = await r.json();
+            if (!r.ok || data.ok === false)
+                throw new Error(data.error || "加载失败");
+            const entry = { time: Date.now(), data };
+            saved.set(key, entry);
+            if (data.project && key === dimsUrl(""))
+                saved.set(dimsUrl(data.project), entry);
+            while (saved.size > 32)
+                saved.delete(saved.keys().next().value);
+            return data;
+        }).finally(() => pending.delete(key));
+        pending.set(key, request);
+    }
+    apply(await request);
+}
+function warmWarehouse() {
+    for (const key of [projects, pools, dimsUrl(lastProject)])
+        void snapshot(key, () => { }).catch(() => { });
+}
+
 /*!
  * vue-router v4.6.5
  * (c) 2026 Eduardo San Martin Morote
@@ -12283,6 +12516,8 @@ const _sfc_main$4 = defineComponent({
     __name: 'App',
     setup(__props) {
         const route = useRoute();
+        if (route.path === "/warehouse" && !route.query.tab && !route.query.project)
+            warmWarehouse();
         const router = useRouter();
         const ui = useUiStore();
         const tasksStore = useTasksStore();
@@ -12444,6 +12679,8 @@ const _sfc_main$4 = defineComponent({
                         createBaseVNode("nav", _hoisted_10$3, [
                             (openBlock(), createElementBlock(Fragment, null, renderList(primaryNav, (item) => {
                                 return createVNode(_component_router_link, {
+                                    onPointerenter: ($event) => (item.to === '/warehouse' && unref(warmWarehouse)()),
+                                    onFocus: ($event) => (item.to === '/warehouse' && unref(warmWarehouse)()),
                                     key: item.key,
                                     to: item.to,
                                     class: normalizeClass(["nav-item", { active: isNavActive(item.to) }]),
@@ -12462,7 +12699,7 @@ const _sfc_main$4 = defineComponent({
                                             : createCommentVNode("v-if", true)
                                     ]),
                                     _: 2
-                                }, 1032, ["to", "class", "title"]);
+                                }, 1032, ["onPointerenter", "onFocus", "to", "class", "title"]);
                             }), 64))
                         ]),
                         _cache[13] || (_cache[13] = createBaseVNode("div", { class: "nav-divider" }, null, -1)),
@@ -12510,15 +12747,7 @@ const _sfc_main$4 = defineComponent({
                     createBaseVNode("main", _hoisted_19$2, [
                         createVNode(_component_router_view, null, {
                             default: withCtx(({ Component }) => [
-                                createVNode(Transition, {
-                                    name: "page-fade",
-                                    mode: "out-in"
-                                }, {
-                                    default: withCtx(() => [
-                                        (openBlock(), createBlock(resolveDynamicComponent(Component)))
-                                    ]),
-                                    _: 2
-                                }, 1024)
+                                (openBlock(), createBlock(resolveDynamicComponent(Component)))
                             ]),
                             _: 1
                         })
@@ -17869,7 +18098,7 @@ var router = createRouter({
             path: "/cleaning",
             name: "cleaning",
             beforeEnter: to => to.query.tab === "clips" || to.query.tab === "analytics" ? { path: "/warehouse", query: { ...to.query, tab: to.query.tab === "clips" ? "clips" : "real" } } : true,
-            component: () => import('./DataCleaningView-B4lof4hK.js'),
+            component: () => import('./DataCleaningView-jrkXC2Z3.js'),
         },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
@@ -17881,36 +18110,36 @@ var router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-Cog7HJv6.js'),
+            component: () => import('./WarehouseView-B7geB3Jj.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-CsY7QIFP.js'),
+            component: () => import('./AssetLibraryView-BYTiFSQ-.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-C8C78JtN.js'),
+            component: () => import('./AssetStudioView-Ch2MR8te.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-AQjSFmhU.js'),
+            component: () => import('./SystemSettingsView-CLV4DtAL.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-CmOSDGJC.js'),
+            component: () => import('./ResultView-BEAzrv7A.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-BpV8_C4E.js'),
+            component: () => import('./QualityReportView-BN6jM9P5.js'),
         },
     ],
 });
 
 createApp(_sfc_main$4).use(createPinia()).use(router).mount("#app");
 
-export { openBlock as A, _sfc_main$8 as B, createTextVNode as C, normalizeStyle as D, withKeys as E, Fragment as F, vShow as G, nextTick as H, useAssetsStore as I, _sfc_main$2 as J, readableTsrCategory as K, readableObjGroup as L, resolveDynamicComponent as M, buildDefaultTaskName as N, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, withDirectives as h, vModelText as i, createStaticVNode as j, vModelCheckbox as k, withCtx as l, withModifiers as m, normalizeClass as n, onMounted as o, createBlock as p, useRouter as q, renderList as r, ref as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, computed as x, resolveComponent as y, useRoute as z };
+export { openBlock as A, _sfc_main$8 as B, createTextVNode as C, normalizeStyle as D, lastProject as E, Fragment as F, withKeys as G, defineAsyncComponent as H, snapshot as I, dimsUrl as J, rememberProject as K, projects as L, pools as M, vShow as N, useAssetsStore as O, _sfc_main$2 as P, readableTsrCategory as Q, readableObjGroup as R, resolveDynamicComponent as S, nextTick as T, buildDefaultTaskName as U, _sfc_main$7 as _, onUnmounted as a, createCommentVNode as b, createElementBlock as c, defineComponent as d, createBaseVNode as e, unref as f, createVNode as g, withDirectives as h, vModelText as i, createStaticVNode as j, vModelCheckbox as k, withCtx as l, withModifiers as m, normalizeClass as n, onMounted as o, createBlock as p, useRouter as q, renderList as r, ref as s, toDisplayString as t, useUiStore as u, vModelSelect as v, watch as w, computed as x, resolveComponent as y, useRoute as z };

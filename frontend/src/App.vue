@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { warmWarehouse } from "./warehouseCache";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useUiStore } from "./stores/ui";
@@ -9,6 +10,7 @@ import ToastHost from "./components/ToastHost.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 
 const route = useRoute();
+if(route.path==="/warehouse" && !route.query.tab && !route.query.project)warmWarehouse();
 const router = useRouter();
 const ui = useUiStore();
 const tasksStore = useTasksStore();
@@ -159,6 +161,8 @@ onUnmounted(() => {
         <nav class="nav-group">
           <router-link
             v-for="item in primaryNav"
+            @pointerenter="item.to === '/warehouse' && warmWarehouse()"
+            @focus="item.to === '/warehouse' && warmWarehouse()"
             :key="item.key"
             :to="item.to"
             class="nav-item"
@@ -207,9 +211,7 @@ onUnmounted(() => {
 
       <main class="content">
         <router-view v-slot="{ Component }">
-          <Transition name="page-fade" mode="out-in">
-            <component :is="Component" />
-          </Transition>
+          <component :is="Component" />
         </router-view>
       </main>
     </div>
