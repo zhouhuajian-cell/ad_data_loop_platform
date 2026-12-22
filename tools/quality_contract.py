@@ -174,6 +174,13 @@ def check_frame(
                         }
 
             record["model_check"] = best
+            if __package__:
+                from . import perception_visual as visual
+            else:
+                import perception_visual as visual
+            if visual.enabled():
+                record.update(visual.output_evidence(crop,[(x1-left)*sx,(y1-top)*sy,
+                                                            (x2-left)*sx,(y2-top)*sy]))
             if best is None or best["iou"] < min_iou:
                 # 模型检不出 ≠ 样本无价值。困难样本是 Recall 的来源，
                 # 转人工复核而不是直接丢弃。

@@ -7,8 +7,10 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
+    from . import perception_visual as visual
     from .perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
 else:
+    import perception_visual as visual
     from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
@@ -18,7 +20,7 @@ SIGNS = {"speed_limit": "限速", "prohibition": "禁令标志", "warning": "警
          "mandatory": "指示标志", "guide": "指路标志"}
 DIMENSIONS = ("time","weather","scene","road_shape","road_surface","junction","traffic_sign","objects","static_obstacles","events")
 EVENT_DIMENSIONS = ("traffic_sign", "objects", "events")
-POLICY = "clip-evidence-v2"
+POLICY = "clip-evidence-v2" + ("+"+visual.VERSION if visual.enabled() else "")
 
 
 def overlap(a, b):
@@ -187,6 +189,14 @@ class Detector:
                     gray=cv2.resize(cv2.cvtColor(decoded[j],cv2.COLOR_BGR2GRAY),(48,27))
                     out.append(dict(index=i+j,path=path,readable=True,objects=a,signs=b,
                                     source_version=observed[j][1],source_sha256=observed[j][2],luma=float(gray.mean()),sky=float(gray[:10].mean()),width=decoded[j].shape[1],height=decoded[j].shape[0]))
+                    if visual.enabled():
+                        proof = visual.observe(decoded[j])
+                        out[-1]["visual_evidence"] = proof
+                        for group,kind in ((a,None),(b,"sign")):
+                            for det in group:
+                                support = visual.corroborate(proof,det["box"],kind or det["label"])
+                                if support:
+                                    det["visual_support_score"] = support["score"]
         return dict(policy=POLICY,models=self.models,frames=out)
 
 

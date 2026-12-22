@@ -1,75 +1,20 @@
-"""Experimental shared grounding and reference reranking. Models are loaded once per worker."""
+"""Mining adapter for the shared perception engine."""
 import os
 import numpy as np
-
-PHRASES = {"三角警示牌":"red emergency warning triangle","减速带":"speed bump",
-           "防撞桶":"crash cushion barrel","锥桶":"traffic cone"}
-
-
-def overlap(a,b):
-    x = max(0,min(a[2],b[2])-max(a[0],b[0]))
-    y = max(0,min(a[3],b[3])-max(a[1],b[1]))
-    return x*y/max(1,(a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-x*y)
+from perception_visual import PHRASES, overlap, ground, shared
+from perception_features import similarities, rank
 
 
 class Fusion:
     def __init__(self, labels, device="cpu"):
-        import torch
-        from transformers import AutoProcessor, AutoModel, AutoModelForZeroShotObjectDetection
-        self.device = device
         self.labels = labels
-        detector = "IDEA-Research/grounding-dino-tiny"
-        encoder = os.environ.get("FRAME_DINO_PATH","facebook/dinov2-small")
-        self.proc = AutoProcessor.from_pretrained(detector,local_files_only=True)
-        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(
-            detector,local_files_only=True).eval().to(device)
-        self.pre = AutoProcessor.from_pretrained(encoder,local_files_only=True)
-        self.visual = AutoModel.from_pretrained(encoder,local_files_only=True).eval().to(device)
-        self.text = ". ".join(labels.values())+"."
-        self.spans = []
-        offset = 1
-        for phrase in labels.values():
-            length = len(self.proc.tokenizer.encode(phrase,add_special_tokens=False))
-            self.spans.append(slice(offset,offset+length))
-            offset += length+1
-        if offset>255:
-            raise ValueError("Grounding prompt too long")
-
-    def features(self,crops):
-        import torch
-        with torch.inference_mode():
-            pixels = self.pre(images=crops,return_tensors="pt").pixel_values.to(self.device)
-            vec = self.visual(pixel_values=pixels).last_hidden_state[:,0]
-            return torch.nn.functional.normalize(vec.float(),dim=-1).cpu().numpy()
+        self.device = device
 
     def detect(self,image,threshold):
-        import torch
-        from sahi.slicing import get_slice_bboxes
-        w,h = image.size
-        tiles = get_slice_bboxes(h,w,h,max(1,round(.58*w)),overlap_width_ratio=.2)
-        hits = []
-        for x,y,u,v in [(0,0,w,h)]+tiles:
-            view = image.crop((x,y,u,v))
-            data = self.proc(images=view,text=self.text,return_tensors="pt",
-                             size={"shortest_edge":480,"longest_edge":800}).to(self.device)
-            with torch.inference_mode():
-                out = self.model(**data)
-                prob = out.logits[0].sigmoid()
-                scores = torch.stack([prob[:,s].amax(1) for s in self.spans],1)
-                conf,idx = scores.max(1)
-                keep = conf>=threshold
-                boxes = out.pred_boxes[0,keep].cpu().tolist()
-            for (cx,cy,bw,bh),k,score in zip(boxes,idx[keep].tolist(),conf[keep].tolist()):
-                box = [max(x,round(x+(cx-bw/2)*(u-x))),max(y,round(y+(cy-bh/2)*(v-y))),
-                       min(u,round(x+(cx+bw/2)*(u-x))),min(v,round(y+(cy+bh/2)*(v-y)))]
-                if min(box[2]-box[0],box[3]-box[1])>=7:
-                    hits.append(dict(label=list(self.labels)[k],score=round(score,5),box=box,
-                                     source="grounding-dino" if u-x==w else "sahi"))
-        chosen = []
-        for hit in sorted(hits,key=lambda a:-a["score"]):
-            if not any(old["label"]==hit["label"] and overlap(old["box"],hit["box"])>.45 for old in chosen):
-                chosen.append(hit)
-        return chosen[:24]
+        return ground(image,self.labels,threshold,self.device)
+
+    def features(self,crops):
+        return shared(self.device).describe(crops)
 
     def configure(self, matcher, reference=None):
         self.reference = self.features([reference])[0] if reference is not None else None
@@ -86,7 +31,11 @@ class Fusion:
     def merge(self, image, row):
         """Only admit a new box with independent local semantic support."""
         m = self.matcher
-        candidates = self.detect(image,m.cfg["confidence"])
+        # An existing localized reference match already passed the detector and
+        # similarity gates. Reserve full-frame + tile inference for unresolved views.
+        localized = (self.reference is not None and row and row[0].get("region") is False
+                     and row[0].get("priority") and row[0]["score"]>=m.cfg["similarity"])
+        candidates = [] if localized else self.detect(image,m.cfg["confidence"])
         if not candidates and not row:
             return
         if self.reference is not None:
@@ -99,8 +48,13 @@ class Fusion:
             for start in range(0,len(crops),6):
                 batch = crops[start:start+6]
                 scores = (m.features(batch)@m.reference).cpu().numpy()
-                visual = self.features(batch)@self.reference
-                for j,(sim,appearance) in enumerate(zip(scores,visual)):
+                eligible = [j for j,s in enumerate(scores)
+                            if start+j>=len(candidates) or s>=m.cfg["similarity"]]
+                if not eligible:
+                    continue
+                visual,local = similarities(self.reference,self.features([batch[j] for j in eligible]))
+                for pos,j in enumerate(eligible):
+                    sim,appearance = scores[j],visual[pos]
                     index = start+j
                     if index<len(candidates) and sim<m.cfg["similarity"]:
                         continue
@@ -109,6 +63,9 @@ class Fusion:
                                   source=candidates[index]["source"],expanded=True)
                              if index<len(candidates) else dict(row[0]))
                     match["appearance"] = round(float(appearance),5)
+                    match["patch_support"] = round(float(local[pos]),5)
+                    match["patch_rank"] = round(float(rank(sim,appearance,local[pos])),5)
+                    # Patch scores remain diagnostic until cross-region validation passes.
                     match["rank_score"] = round(.7*float(sim)+.3*float(appearance),5)
                     ranked.append(match)
             if ranked:
@@ -139,7 +96,7 @@ def build(m, reference=None):
     from frame_screen import LABELS
     labels = {k:PHRASES.get(k,v) for k,v in LABELS.items()
               if reference is not None or k in m.cfg["labels"]}
-    engine = Fusion(labels,os.environ.get("FRAME_FUSION_DEVICE",m.device))
+    engine = Fusion(labels,os.environ.get("PERCEPTION_DEVICE",m.device))
     engine.configure(m,reference)
     return engine
 

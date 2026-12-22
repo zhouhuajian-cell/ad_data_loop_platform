@@ -252,7 +252,14 @@ def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
 
     if best < conf_min:
         return False, {"model_check": "low_conf_%.2f" % best}
-    return True, {"model_check": "ok", "pred_class": str(best_cls), "perception_release":release_record("tsr-output-qc",weights),
+    if __package__:
+        from . import perception_visual as visual
+    else:
+        import perception_visual as visual
+    extra = {}
+    if visual.enabled():
+        extra = visual.output_evidence(crop,expected)
+    return True, {**extra,"model_check": "ok", "pred_class": str(best_cls), "perception_release":release_record("tsr-output-qc",weights),
                   "pred_conf": round(best, 2)}
 
 

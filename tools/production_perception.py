@@ -25,6 +25,9 @@ def source_release():
              "clip_refresh.py", "clip_production_rules.py", "clip_context_fusion.py", "clip_dimension_completion.py",
              "clip_weak_evidence.py", "clip_sensor_manifest.py", "clip_lidar_events.py", "clip_visual_corrections.py",
              "clip_static_obstacle_worker.py", "clip_sign_panels.py")
+    import perception_visual
+    if perception_visual.enabled():
+        names += ("perception_visual.py","perception_features.py")
     import importlib.util
     files = {}
     for name in names:
@@ -410,6 +413,7 @@ def frame_evidence_lookup(out):
                     sign_by_index.setdefault(index, []).append(dict(label=label,box=box,score=score,track_support=len(set(frames))))
         for frame in record["frames"]:
             result[os.path.realpath(frame["path"])] = dict(
+                visual_evidence=frame.get("visual_evidence"),
                 revision=record["revision"], frame_index=frame["index"],
                 temporal_assessed=record.get("temporal_assessed", record["summary"].get("unique_frames", 0) >= 5),
                 confirmed=record["confirmed"], weak_tags=context.get("weak_tags", {}),
@@ -452,6 +456,13 @@ def sign_candidates(detections, item, width, height, min_side=16):
         if any(overlap(sign["box"],light)>=.5 for light in lights):
             continue
         result.append(dict(bbox=box,w=w,h=h,**{"class":labels[sign["label"]]},conf=sign["score"],source="fused_temporal_track"))
+    if item.get("visual_evidence"):
+        from perception_visual import corroborate
+        for candidate in result:
+            box = [v/side for v,side in zip(candidate["bbox"],(width,height,width,height))]
+            support = corroborate(item["visual_evidence"],box,"sign")
+            if support:
+                candidate["visual_support_score"] = support["score"]
     return result
 
 
@@ -467,13 +478,18 @@ def protected_regions(item, image_shape, K=None, D=None):
               "锥桶", "水马", "路桩", "防撞桶", "隔离墩", "施工围挡", "警示柱", "护栏", "停车挡车器", "路障", "隔离设施"}
     for det in item["objects"]:
         supported = det.get("track_support",0)>=3 and det.get("score",0)>=.45
-        if det.get("label") not in labels or (det.get("score", 0) < .8 and not supported):
+        if det.get("label") not in labels:
             continue
         box = np.asarray(det.get("box"), dtype=float)
         if box.shape != (4,) or not np.isfinite(box).all() or not np.isfinite(det.get("score",0)):
             continue
         x1, y1, x2, y2 = np.clip(box, 0, 1)
         if x2 <= x1 or y2 <= y1 or det.get("visual_rejection"):
+            continue
+        if item.get("visual_evidence") and det.get("score",0)>=.65 and not supported:
+            from perception_visual import corroborate
+            supported = bool(corroborate(item["visual_evidence"],box,det["label"]))
+        if det.get("score",0)<.8 and not supported:
             continue
         corners = np.array([[x1*width, y1*height], [x2*width, y1*height], [x2*width, y2*height], [x1*width, y2*height]], dtype=np.float32)
         if K is not None and D is not None and len(D):
