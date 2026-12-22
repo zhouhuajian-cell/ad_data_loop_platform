@@ -517,6 +517,9 @@ def schedule(engine, images, ranked):
             from frame_fusion import verify_road_context
 
             verify_road_context(m, [images[i]], [rows[i]])
+    if reference and not road and cfg.get("visual_box"):
+        from perception_prompt import supplement
+        supplement(engine,images,rows,ranked)
     if reference:
         pending = [(i, hit) for i, row in enumerate(rows) for hit in row if "appearance" not in hit]
         for group in batches(pending, 6):
@@ -531,4 +534,9 @@ def schedule(engine, images, ranked):
         for row in rows:
             if row:
                 row[:] = [max(row, key=lambda hit: hit["rank_score"])]
+        if cfg.get("mask_preview"):
+            from perception_prompt import refine_masks
+            for image,row in zip(images,rows):
+                if row and row[0].get("source")=="yoloe-11s-seg":
+                    refine_masks(image,row)
     return rows

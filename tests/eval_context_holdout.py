@@ -7,8 +7,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
-os.environ.update(CUDA_VISIBLE_DEVICES="-1", YOLO_OFFLINE="1", HF_HUB_OFFLINE="1",
-                  OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+if __name__ == "__main__":
+    os.environ.update(CUDA_VISIBLE_DEVICES="-1", YOLO_OFFLINE="1", HF_HUB_OFFLINE="1",
+                      OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
 import numpy as np
 from PIL import Image
 

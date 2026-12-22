@@ -188,7 +188,7 @@ def reviewed_features(m, cfg):
     if not cfg.get("expand") or not cfg.get("group"):
         return None
     fields = ("group","directory","project","mode","labels","target","condition",
-              "exclude","reference_sha256","encoder")
+              "exclude","reference_sha256","visual_box","encoder")
     examples, labels, seen = [], [], set()
     for path in _recent_files("approved.json"):
         folder = path.parent
@@ -297,6 +297,9 @@ class Matcher:
             raw=sys.stdin.buffer.read()
             if sha(raw)!=cfg["reference_sha256"]:raise ValueError("参考图校验失败")
             image=Image.open(io.BytesIO(raw)).convert("RGB")
+            if cfg.get("visual_box"):
+                self.visual_prompt=(image,cfg["visual_box"])
+                image=image.crop(cfg["visual_box"])
             self.reference=self.features([image])[0]
             values=(self.reference@self.text.T).cpu().numpy()
             order=values.argsort()
@@ -503,7 +506,11 @@ def screen(folder,cfg,status):
         if cfg.get("project"):
             ranking=project_order(cfg,matcher.fusion.queries.cpu().numpy())
     if cfg.get("context_preview"):
-        cfg["policy"]="frame-screen-2.3-rc2"
+        cfg["policy"]="frame-screen-2.3-rc3" if cfg.get("mask_preview") else "frame-screen-2.3-rc2"
+        if cfg.get("mask_preview"):
+            cfg.setdefault("fusion_models",{})["mask"]="sam2.1_t"
+            if cfg.get("visual_box"):
+                cfg["fusion_models"]["visual_detector"]="yoloe-11s-seg"
     examples=reviewed_features(matcher,cfg)
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -726,6 +733,10 @@ def create_project(body):
         return item
 
 
+def visual_enabled():
+    return os.getenv("FRAME_PROMPT_PREVIEW")=="1" and os.getenv("FRAME_CONTEXT_PREVIEW")=="1"
+
+
 def create(body):
     group=projects().get(body.get("group"))
     if body.get("group") and not group:raise ValueError("找不到清洗项目")
@@ -778,9 +789,19 @@ def create(body):
             if im.format not in ("JPEG","PNG","WEBP") or not 32<=min(im.size) or im.width*im.height>24000000:
                 raise ValueError("请上传有效的 JPG、PNG、WebP 参考图")
             image=im.convert("RGB")
-            image.thumbnail((1024,1024))
+            if body.get("reference_region") is not None:
+                from perception_prompt import source_box
+                box=source_box(body["reference_region"],image.size)
+                if visual_enabled() and cfg.get("fusion_preview") and max(image.size)<=1600:
+                    cfg["visual_box"]=box
+                else:
+                    image=image.crop(box)
+            if not cfg.get("visual_box"):
+                image.thumbnail((1024,1024))
     if os.getenv("FRAME_CONTEXT_PREVIEW")=="1" and (cfg.get("fusion_preview") or (cfg.get("target") and cfg["expand"])):
         cfg["context_preview"]=True
+        if visual_enabled() and (cfg.get("target") or cfg.get("visual_box")):
+            cfg["mask_preview"]=True
     cfg["goals"]=validated_goals(cfg,body)
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
@@ -979,7 +1000,7 @@ def endpoint(handler,query,post=False):
                 if mode and cfg["mode"]!=mode:continue
                 if group or len(jobs)<60:jobs.append(status(path.parent))
             if legacy:groups.append(dict(id="legacy",name="历史未分组任务"))
-            return handler._send(200,dict(ok=True,jobs=jobs,projects=groups))
+            return handler._send(200,dict(ok=True,jobs=jobs,projects=groups,visual_prompt=visual_enabled() and os.getenv("FRAME_FUSION_PREVIEW")=="1"))
         if "tag_frame" in query:
             path,key=frame_tags.source(ROOT,query["tag_frame"][0])
             r={"path":path}

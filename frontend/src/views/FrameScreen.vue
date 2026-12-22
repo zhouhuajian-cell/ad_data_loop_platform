@@ -90,6 +90,7 @@ async function createGroup(){
  finally{busy.value=false}
 }
 let firstLoad=true;
+const visualPrompt=ref(false);
 async function init(){
  if(!firstLoad)composing.value=true;
  creating.value=false;extraGroups.value=[];submitted.value="";
@@ -99,6 +100,7 @@ async function init(){
  try{
  const list=await api("?group=none");
  if(n!==seq)return;
+ visualPrompt.value=list.visual_prompt===true;
  groups.value=list.projects;
  if(!job.value&&route.query.screenJob&&route.query.group&&firstLoad)group.value=String(route.query.group);
  if(!current.value)group.value=groups.value[0]?.id||"";
@@ -162,6 +164,10 @@ async function action(name:string,data:any={}){
  Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:perSecond.value,stride:perSecond.value?10:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
+ if(imageMode.value&&visualPrompt.value&&region.value){
+  body.reference=picture.value.split(",")[1];
+  body.reference_region=region.value;
+ }
   const ids=[group.value,...extraGroups.value.filter(x=>x!==group.value)];
   const completed:string[]=[],failed:string[]=[];
   submitted.value="";

@@ -10,7 +10,7 @@ def lateral_pose(description):
 
 def verify_pose(image, hit, subject, description, verifier):
     """A wide silhouette or a duplicate detector prompt is not pose evidence."""
-    x, y, r, b = hit["box"]
+    x, y, r, b = hit.get("sam2",{}).get("box",hit["box"])
     w, h = r-x, b-y
     if min(w, h) < 1:
         return None

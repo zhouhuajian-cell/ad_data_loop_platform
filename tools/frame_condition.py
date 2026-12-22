@@ -221,6 +221,9 @@ class ConditionMatcher:
                 from frame_supplement import lateral_pose, verify_pose
                 if lateral_pose(self.description):
                     for i,row in enumerate(hits):
+                        if self.cfg.get("mask_preview"):
+                            from perception_prompt import refine_masks
+                            refine_masks(images[i],row)
                         verified = [verify_pose(images[i],h,self.subject,self.description,self.vlm) for h in row]
                         hits[i] = [h for h in verified if h is not None]
         return hits

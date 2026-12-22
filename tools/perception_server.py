@@ -71,6 +71,11 @@ class Engine:
             )
             if op == "detect":
                 opts = dict({"conf": 0.25}, **opts)
+                if os.getenv("PERCEPTION_TRT_DIR") and not prompts:
+                    from perception_trt import predict_if_ready
+                    result = predict_if_ready(self, weight, arrays, opts)
+                    if result is not None:
+                        return result
             model = self.load(key, create)
             info = dict(names=[model.names[k] for k in range(len(model.names))])
             if op == "names":
@@ -140,6 +145,9 @@ class Engine:
                 result.class_queries_logits.cpu().numpy(),
                 result.masks_queries_logits.cpu().numpy(),
             ]
+        if op in ("visual_prompt","segment_prompt"):
+            from perception_prompt import infer
+            return infer(self,op,p,arrays)
         if op in ("describe", "ground"):
             import perception_visual as visual
             from PIL import Image
@@ -294,7 +302,7 @@ def main():
     ):
         raise RuntimeError("private runtime directory required")
     os.umask(0o077)
-    os.environ.update(HF_HUB_OFFLINE="1", YOLO_OFFLINE="1")
+    os.environ.update(HF_HUB_OFFLINE="1", YOLO_OFFLINE="1", YOLO_AUTOINSTALL="false")
     lock = open(str(path) + ".lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if path.is_socket():
