@@ -8,40 +8,49 @@ from lane_geo_training import records, junctions, Camera
 from lane_multitask import LABELS, input_tensor, network
 
 
-def pack(p):
+def targets(p):
+    cs = records(p)
+    types = (
+        "白色实线",
+        "白色虚线",
+        "黄色实线",
+        "黄色虚线",
+        "人行横道",
+        "停止线",
+        "纵向减速",
+        "导流区",
+    )
+    rows = [
+        (i, v) for _, name, v in cs for i, k in enumerate(types) if name.startswith(k)
+    ]
+    mapping = {"diverge": 8, "converge": 9, "trans_point": 10, "虚实变化点": 10}
+    rows.extend(
+        (mapping[j["kind"]], np.array([j["xyz"]]))
+        for j in junctions(p, cs)
+        if j["kind"] in mapping
+    )
+    xyz = np.concatenate([v for i, v in rows])
+    t = np.concatenate([np.full(len(v), i) for i, v in rows])
+    return xyz, t
+
+
+def pack(p, uniform=0):
     try:
         cam = Camera(p)
-        cs = records(p)
-        types = (
-            "白色实线",
-            "白色虚线",
-            "黄色实线",
-            "黄色虚线",
-            "人行横道",
-            "停止线",
-            "纵向减速",
-            "导流区",
-        )
-        rows = [
-            (i, v)
-            for _, name, v in cs
-            for i, k in enumerate(types)
-            if name.startswith(k)
-        ]
-        mapping = {"diverge": 8, "converge": 9, "trans_point": 10, "虚实变化点": 10}
-        rows.extend(
-            (mapping[j["kind"]], np.array([j["xyz"]]))
-            for j in junctions(p, cs)
-            if j["kind"] in mapping
-        )
-        xyz = np.concatenate([v for i, v in rows])
-        t = np.concatenate([np.full(len(v), i) for i, v in rows])
+        xyz, t = targets(p)
         frames = []
-        for pose in cam.pose[:: max(1, len(cam.pose) // 80)]:
+        poses = cam.pose[:: max(1, len(cam.pose) // 80)]
+        if uniform:
+            poses = cam.pose[
+                np.linspace(
+                    0, len(cam.pose) - 1, min(len(cam.pose), uniform), dtype=int
+                )
+            ]
+        for pose in poses:
             ix, uv = cam.project(xyz, pose)
             if len(ix) < 60:
                 continue
-            if len(frames) >= 8 and t[ix].max() < 8:
+            if not uniform and len(frames) >= 8 and t[ix].max() < 8:
                 continue
             path = p / "img_ori" / ("%.3f.jpg" % pose[0])
             if not path.is_file():
@@ -56,7 +65,7 @@ def pack(p):
             for channel in y[8:]:
                 channel[:] = cv2.dilate(channel, np.ones((5, 5), np.uint8))
             frames.append((input_tensor(im).astype(np.float16), y, str(path)))
-            if len(frames) >= 22:
+            if not uniform and len(frames) >= 22:
                 break
         return frames
     except (OSError, KeyError, ValueError, StopIteration, cv2.error) as e:

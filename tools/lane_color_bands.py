@@ -5,7 +5,7 @@ import numpy as np
 from collections import defaultdict
 
 
-def _bands(rgb, far):
+def _bands(rgb, far, faded=False):
     h, w = rgb.shape[:2]
     crop = (
         cv2.resize(rgb, (1920, 1080), interpolation=cv2.INTER_AREA)[445:712]
@@ -23,6 +23,10 @@ def _bands(rgb, far):
         [1, 2, 3, 4],
         0,
     ).astype(np.uint8)
+    if faded:
+        # Recover faded chroma only where paint contrasts with its local background.
+        floor = cv2.morphologyEx(sat, cv2.MORPH_OPEN, np.ones((1, 81), np.uint8))
+        sat = cv2.addWeighted(sat, 1.75, floor, -0.75, 0)
     color[(val < 72) | (sat < 43)] = 0
     if np.count_nonzero(np.bincount(color.ravel(), minlength=5)[1:] >= 100) < 3:
         return
@@ -64,6 +68,8 @@ def _bands(rgb, far):
         for track in tracks:
             if len(track) < 34:
                 continue
+            if faded and len(track) < 48:
+                continue
             y, l, m, r = np.array(track).T
             if y[-1] < (48 if far else 80) or len(y) < 0.62 * np.ptp(y):
                 continue
@@ -102,8 +108,8 @@ def _bands(rgb, far):
 
 
 def tricolor(rgb):
-    found = list(_bands(rgb, False))
-    if found:
-        yield from found
-    else:
-        yield from _bands(rgb, True)
+    for far, faded in [(False, False), (True, False), (False, True), (True, True)]:
+        found = list(_bands(rgb, far, faded))
+        if found:
+            yield from found
+            return

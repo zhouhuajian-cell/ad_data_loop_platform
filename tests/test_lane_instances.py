@@ -11,6 +11,32 @@ from PIL import Image
 
 
 class TestLaneInstances(unittest.TestCase):
+    def test_faded_bands_need_local_chroma(self):
+        from lane_color_bands import tricolor
+
+        rgb = np.full((540, 960, 3), 110, np.uint8)
+        for i in range(100):
+            width = 5 + i // 15
+            for k, value in enumerate(
+                [(139, 151, 164), (164, 155, 139), (139, 164, 151)]
+            ):
+                x = 400 + (k - 1) * 2 * width
+                rgb[280 + i, x : x + width] = value
+        self.assertEqual(next(tricolor(rgb))["bands"], ["blue", "yellow", "green"])
+        rgb[:] = [139, 151, 164]
+        self.assertFalse(list(tricolor(rgb)))
+
+    def test_lane_heat_components(self):
+        from benchmark_lane_heads import components
+
+        heat = np.zeros((11, 36, 128), np.float32)
+        heat[4, 10:12, 30:34] = 0.8
+        heat[6, 12:14, 30:33] = 0.9
+        heat[10, 15:17, 50:53] = 0.9
+        self.assertEqual(
+            [v[:5] for v in components(heat)], [[4, 30, 10, 4, 2], [10, 50, 15, 3, 2]]
+        )
+
     def test_transition_alignment_and_heat(self):
         from lane_transitions import transition_edges, supported_points
 
