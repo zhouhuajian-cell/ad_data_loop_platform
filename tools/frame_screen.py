@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
-FUSION_POLICY="frame-screen-2.1-rc1"
+FUSION_POLICY="frame-screen-2.2-rc1"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -487,13 +487,12 @@ def screen(folder,cfg,status):
     for batch in prefetched(iterator, folder/"stop"):
         images=[item[0] for item in batch if item is not None]
         if images:
-            matches=matcher.match(images)
             if cfg.get("fusion_preview"):
-                for image,row in zip(images,matches):
-                    matcher.fusion.merge(image,row)
-                if cfg["mode"]=="object":
-                    from frame_fusion import verify_road_context
-                    verify_road_context(matcher,images,matches)
+                ranked=[item[1]["path"] in ranking for item in batch if item is not None]
+                matches=matcher.fusion.schedule(images,ranked)
+                status["schedule_stats"]=dict(matcher.fusion.stats)
+            else:
+                matches=matcher.match(images)
             apply_feedback(matcher,examples,images,matches)
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
         results=iter(matches if images else ())

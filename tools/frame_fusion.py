@@ -1,4 +1,5 @@
 """Mining adapter for the shared perception engine."""
+from collections import Counter
 import os
 import numpy as np
 from perception_visual import PHRASES, overlap, ground, shared
@@ -10,6 +11,12 @@ class Fusion:
         self.labels = labels
         self.device = device
 
+        self.stats = Counter()
+
+    def schedule(self, images, ranked):
+        from perception_schedule import schedule
+        return schedule(self, images, ranked)
+
     def detect(self,image,threshold):
         return ground(image,self.labels,threshold,self.device)
 
@@ -19,7 +26,9 @@ class Fusion:
     def configure(self, matcher, reference=None):
         self.reference = self.features([reference])[0] if reference is not None else None
         self.matcher = matcher
+        from perception_schedule import VERSION
         matcher.cfg["fusion_models"] = {
+            "schedule":VERSION,
             "detector":"IDEA-Research/grounding-dino-tiny",
             "visual":"facebook/dinov2-small",
             "index":"SigLIP IndexFlatIP",
