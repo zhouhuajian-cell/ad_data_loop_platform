@@ -54,6 +54,7 @@ def instances(image, prob, weights, heat=None):
             dict(
                 id=i,
                 style=typ,
+                width=float(np.median(width)),
                 color=color,
                 bands=bands,
                 points=xy[:: max(1, len(xy) // 16)].tolist(),

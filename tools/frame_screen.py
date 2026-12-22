@@ -17,6 +17,12 @@ ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
 FUSION_POLICY="frame-screen-2.2-rc2"
 ROAD_EVIDENCE_POLICY="frame-screen-2.2-rc4"
 LANE_FORK="实线分叉虚线"
+def paint_catalog():
+    if __package__:
+        from .gnd_taxonomy import capabilities
+    else:
+        from gnd_taxonomy import capabilities
+    return capabilities()
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -551,10 +557,19 @@ def screen(folder,cfg,status):
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
     if cfg.get("perception_release"):
         core.check_release(cfg["perception_release"])
-    cfg["perception_release"]=(core.release_record("frame-clean") if cfg.get("labels")==[LANE_FORK]
+    cfg["perception_release"]=(core.release_record("frame-clean") if cfg.get("labels")==[LANE_FORK] or cfg.get("paint_trial")
                                else core.release_record("frame-clean",core.WORLD,MODEL))
     lane=None
-    if cfg["mode"]=="object" and not cfg.get("target") and LANE_FORK in cfg["labels"]:
+    if cfg.get("paint_trial"):
+        from perception_gnd import RoadPaint
+        definitions=paint_catalog()
+        if cfg["paint_trial"]!=definitions["version"] or not set(cfg["labels"])<={r["name"] for r in definitions["items"] if r["enabled"]}:
+            raise ValueError("道路标线试验配置已变更，请重新建任务")
+        matcher=RoadPaint(cfg["labels"])
+        cfg.update(policy=definitions["version"],detector=definitions["version"],expand=False,
+                   fusion_preview=False,road_evidence=False,validation_only=True)
+        cfg['fusion_models']={name:sha(Path(os.environ[name]).read_bytes()) for name in ('UE5_LANE_FORK_WEIGHTS','UE5_GND_HEADS','UE5_GND_PALETTE')}
+    elif cfg["mode"]=="object" and not cfg.get("target") and LANE_FORK in cfg["labels"]:
         from perception_lane_fork import ForkDetector, VERSION
         lane=ForkDetector()
         if lane.net is None:
@@ -632,6 +647,8 @@ def screen(folder,cfg,status):
                 status["schedule_stats"]=dict(matcher.fusion.stats)
             else:
                 matches=matcher.match(images) if matcher is not None else [[] for _ in images]
+                if cfg.get("paint_trial"):
+                    matches=[[h for h in row if h["score"]>=cfg["confidence"]] for row in matches]
             apply_feedback(matcher,examples,images,matches)
             if cfg.get("context_preview") and cfg["mode"]=="image" and cfg.get("project"):
                 from frame_context import rerank
@@ -734,6 +751,7 @@ def verified_source(row):
 
 
 def package(folder,cfg,status):
+    if cfg.get('paint_trial'):raise ValueError("标线试验候选仅供复核，未通过验收")
     rows=approved_rows(folder)
     for row in rows:verified_source(row)
     status.update(state="ready",delivered=len(rows))
@@ -871,9 +889,16 @@ def create(body):
         if not cfg["target"]:raise ValueError("请输入目标")
         cfg["labels"]=[cfg["target"]+" "+cfg["condition"]]
     elif mode=="object":
-        if not cfg["labels"] or not isinstance(cfg["labels"],list) or any(k not in LABELS and k!=LANE_FORK for k in cfg["labels"]):
+        if not cfg["labels"] or not isinstance(cfg["labels"],list) or any(not isinstance(k,str) for k in cfg["labels"]):
             raise ValueError("请选择目标物体")
         cfg["detector"]="yolov8l-worldv2.pt"
+        if any(k not in LABELS and k!=LANE_FORK for k in cfg["labels"]):
+            definitions=paint_catalog()
+            if not set(cfg["labels"])<={r["name"] for r in definitions["items"] if r["enabled"]}:
+                raise ValueError("标线试验请单独创建任务，且仅可选择已启用的类别")
+            cfg.update(paint_trial=definitions["version"],policy=definitions["version"],
+                       detector=definitions["version"],expand=False,validation_only=True,
+                       fusion_preview=False,road_evidence=False,reuse_tags=False)
         if LANE_FORK in cfg["labels"] and not os.environ.get("UE5_LANE_FORK_WEIGHTS"):
             raise ValueError("分叉检测模型尚未发布")
         if set(cfg["labels"])=={LANE_FORK}:
@@ -985,6 +1010,8 @@ def command(body):
             return s
         if s["state"] not in ("review","failed") or not (d/"approved.json").exists():
             raise ValueError("当前任务不可修改")
+        if s.get("config",{}).get("paint_trial") and action not in ("tag_frame","tag_hit"):
+            raise ValueError("标线试验仅支持逐目标复核")
         approved=set(load(d/"approved.json"))
         if action=="export":
             if not approved:raise ValueError("请先确认原图")
@@ -1077,6 +1104,8 @@ def endpoint(handler,query,post=False):
         if post:
             if int(handler.headers.get("Content-Length") or 0)>7500000:raise ValueError("请求过大")
             return handler._send(200,dict(ok=True,job=command(handler._body())))
+        if "paint_catalog" in query:
+            return handler._send(200,dict(ok=True,**paint_catalog()))
         if "tag_history" in query:
             return handler._send(200,dict(ok=True,reviews=frame_tags.history(ROOT,query["tag_history"][0])))
         if "tags" in query:

@@ -4,7 +4,11 @@ from pathlib import Path
 import json
 import cv2
 import numpy as np
-from gnd_layout import VERSION
+
+if __package__:
+    from .gnd_layout import VERSION, description
+else:
+    from gnd_layout import VERSION, description
 
 
 def audit(folder):
@@ -14,6 +18,8 @@ def audit(folder):
         return json.loads((folder / p).read_text())
 
     graph = read("layout.json")
+    if not graph.get("definition") or graph["definition"] != description(graph["spec"]):
+        raise ValueError("layout vocabulary mismatch")
     trajectory = read("ego_trajectory.json")
     frames = sorted((folder / "annotations").glob("*.json"))
     if (
@@ -32,6 +38,19 @@ def audit(folder):
     lines = {v["id"]: v for v in graph["lines"]}
     if not lines or list(lines) != list(range(1, len(graph["lines"]) + 1)):
         raise ValueError("invalid instance IDs")
+    spec = graph["spec"]
+    if spec["kind"] in ("paired", "corridor"):
+        kind = "boundary_pair" if spec["kind"] == "paired" else "lane_boundaries"
+        if len(lines) != 2 or graph["relations"] != [dict(kind=kind, left_to_right=[1,2])]:
+            raise ValueError("invalid pair relationship")
+        if [line["style"] for line in lines.values()] != spec["pattern"].split("_") or any(
+            line["color"] != spec["color"] for line in lines.values()
+        ):
+            raise ValueError("pair appearance mismatch")
+        delta = np.asarray(lines[1]["xyz"]) - np.asarray(lines[2]["xyz"])
+        distance = spec["width"] + spec["spacing"] if kind == "boundary_pair" else 3.5
+        if not np.allclose(np.linalg.norm(delta[:, :2], axis=1), distance, atol=.01):
+            raise ValueError("pair spacing mismatch")
     for node in graph["nodes"]:
         for key, endpoint, links, target in [
             ("incoming", -1, "successors", "outgoing"),
@@ -45,9 +64,10 @@ def audit(folder):
     for rel in graph["relations"]:
         ids = (
             rel["left_to_right"]
-            if rel["kind"] == "parallel"
+            if "left_to_right" in rel
             else [rel["boundary"], rel["markings"]]
         )
+        ids = ids + rel.get("fill", [])
         if len(set(ids)) != len(ids) or not set(ids) <= lines.keys():
             raise ValueError("invalid relationship")
     totals = np.zeros(len(lines) + 1, np.int64)
@@ -150,7 +170,9 @@ def supervision(graph, info, ids):
     target = np.zeros((len(LABELS), 36, 128), np.uint8)
     kind = graph["spec"]["kind"]
     for line in graph["lines"]:
-        if kind == "longitudinal" and line["style"] == "solid":
+        if kind == "gore":
+            name = "gore"
+        elif kind == "longitudinal" and line["style"] == "solid":
             name = line["color"] + "_solid"
         elif kind in ("tricolor", "longitudinal", "zebra", "stop"):
             name = {

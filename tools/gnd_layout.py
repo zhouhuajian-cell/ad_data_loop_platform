@@ -5,7 +5,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-VERSION = "gnd-layout-1.0-rc1"
+if __package__:
+    from .gnd_taxonomy import description
+else:
+    from gnd_taxonomy import description
+VERSION = "gnd-layout-1.0-rc2"
 COLORS = {
     "white": (226, 230, 229),
     "yellow": (45, 185, 226),
@@ -14,6 +18,9 @@ COLORS = {
     "red": (54, 64, 201),
 }
 TYPES = (
+    "paired",
+    "corridor",
+    "gore",
     "fork",
     "merge",
     "transition",
@@ -41,10 +48,11 @@ def validate(spec):
         wear=(0, 0.85, 0.12),
         spacing=(0.08, 0.75, 0.16),
     )
-    if set(spec) - set(bounds) - {"kind", "side", "order", "color", "bands"}:
+    if set(spec) - set(bounds) - {"kind", "side", "order", "color", "bands", "pattern"}:
         raise ValueError("unknown layout parameter")
     s = dict(
         kind=spec["kind"],
+        pattern=spec.get("pattern", "dash_solid"),
         side=spec.get("side", "right"),
         order=spec.get("order", "solid_to_dash"),
         color=spec.get("color", "white"),
@@ -52,6 +60,8 @@ def validate(spec):
     )
     if (
         s["side"] not in ("left", "right")
+        or s["pattern"] not in ("solid_solid", "dash_dash", "dash_solid", "solid_dash")
+        or s["color"] not in ("white", "yellow")
         or s["order"] not in ("solid_to_dash", "dash_to_solid")
         or not isinstance(s["color"], str)
         or s["color"] not in COLORS
@@ -167,6 +177,36 @@ def build(spec, path, smax):
                     )
                 )
         connect(inc, out)
+    elif k in ("paired", "corridor"):
+        sep = w + s["spacing"] if k == "paired" else 3.5
+        ids = [
+            add(a, end, y + (0.5 - i) * sep, style=style)
+            for i, style in enumerate(s["pattern"].split("_"))
+        ]
+        relations.append(
+            dict(
+                kind="boundary_pair" if k == "paired" else "lane_boundaries",
+                left_to_right=ids,
+            )
+        )
+    elif k == "gore":
+        spread = min(3.0, s["length"] * 0.25)
+        edges = [add(a, end, y, shift=sign * spread) for sign in (1, -1)]
+        bars = []
+        for t in np.arange(2.0, s["length"] - 0.5, 1.5):
+            half = spread * t / s["length"] - w
+            if half > 0.1:
+                bars.append(
+                    add(
+                        a + t,
+                        a + t + 0.45,
+                        y + half,
+                        style="hatch",
+                        width=w,
+                        shift=-2 * half,
+                    )
+                )
+        relations.append(dict(kind="gore", left_to_right=edges, fill=bars))
     elif k in ("tricolor", "double_yellow"):
         cols = s["bands"] if k == "tricolor" else ["yellow"] * 2
         ids = [
@@ -199,7 +239,14 @@ def build(spec, path, smax):
         add(a, a + 0.4, y, "stop", width=3.5)
     else:
         add(a, end, style=k)
-    return dict(version=VERSION, spec=s, lines=lines, nodes=nodes, relations=relations)
+    return dict(
+        version=VERSION,
+        definition=description(s),
+        spec=s,
+        lines=lines,
+        nodes=nodes,
+        relations=relations,
+    )
 
 
 def project(graph, shape, K, Tcb, Twb):

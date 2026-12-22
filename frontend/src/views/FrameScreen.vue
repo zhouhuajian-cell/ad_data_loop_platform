@@ -55,8 +55,8 @@ function batchExport(){
 const locked=computed(()=>!job.value?.rows || !["review","failed"].includes(job.value.state));
 const statuses:Record<string,string>={queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",ready:"已校验，待下载",packing:"核验原图中",delivered:"已交付",failed:"失败",stopped:"已停止"};
 const reuseTags=ref(true);
-function manualTag(t?:any){
- const label=t?.label||window.prompt("新增当前帧标签，如白天、雨天、倒地自行车")?.trim()
+function manualTag(t?:any,add?:string){
+ const label=t?.label||add||window.prompt("新增当前帧标签，如白天、雨天、倒地自行车")?.trim()
  if(label)void action("tag_frame",{sha256:selected.value.sha256,label,decision:t?"":"yes",revision:t?.revision||0})
 }
 function tagHit(hit:any,slot:number,d:string){
@@ -65,6 +65,27 @@ function tagHit(hit:any,slot:number,d:string){
  if(reason!==null)void action("tag_hit",{sha256:selected.value.sha256,slot,decision,revision:hit.revision||0,reason})
 }
 const base="/api/frame-screen";
+type Paint={name:string,key:string,rule:string,enabled:boolean,preset?:Record<string,string|number>}
+const paint=ref<Paint[]>([]),newTag=ref('')
+const trials=computed(()=>paint.value.filter(x=>x.enabled))
+const trialChosen=computed(()=>labels.value.some(k=>trials.value.some(x=>x.name===k)))
+onMounted(async()=>{
+ try{
+  const response=await fetch(base+'?paint_catalog=1')
+  if(response.ok) paint.value=(await response.json()).items||[]
+ }catch{ /* Free-form review remains available on older servers. */ }
+})
+function recipe(hit:any):Record<string,string|number>|undefined{
+ const p=paint.value.find(x=>x.name===hit.label)?.preset
+ if(p)return p
+ const kind=paintPresets[hit.label]
+ if(!kind||(['fork','merge'].includes(kind)&&!['left','right'].includes(hit.direction)))return
+ return {kind,side:hit.direction,color:kind==='solid'?'yellow':'white'}
+}
+function previewRoute(hit:any){
+ const {kind,...spec}=recipe(hit)!
+ return {path:'/workbench',query:{module:'gnd',layout:kind,...spec,referenceJob:job.value.id,referenceFrame:selected.value.sha256}}
+}
 let timer:number,seq=0;
 let request:AbortController|undefined;
 const targetPage=ref(0), shownPage=computed(()=>targetPage.value||page.value);
@@ -331,8 +352,11 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
      <div class="line"><b>指定物体</b><small class="muted">多选，匹配任一项</small>
       <button class="right picker-link" @click="labels=[];custom=false">清空</button></div>
      <div class="picker-options">
-      <label v-for="k in options" :key="k"><input type="checkbox" v-model="labels" :value="k" @change="custom=false"/>{{k}}</label>
+      <label v-for="k in options" :key="k"><input :disabled="trialChosen" type="checkbox" v-model="labels" :value="k" @change="custom=false"/>{{k}}</label>
      </div>
+     <details v-if="trials.length"><summary>道路标线 · 试验复核</summary>
+      <div class="picker-options"><label v-for="r in trials" :key="r.key" :title="r.rule"><input type="checkbox" v-model="labels" :value="r.name" :disabled="!!labels.length&&!trialChosen" @change="custom=false"/>{{r.name}}</label></div>
+     </details>
      <div class="line">
       <button class="picker-link" @click="custom=!custom;closePicker()">{{custom?'返回常用物体':'自定义条件'}}</button>
       <button class="btn sm right" @click="closePicker">完成</button>
@@ -353,7 +377,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  </div>
  <div v-if="advanced" class="line">
   <label class="line" v-if="!imageMode&&!custom"><input type="checkbox" v-model="reuseTags"/>复用已确认标签</label>
-  <label v-if="!forkOnly" class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
+  <label v-if="!forkOnly&&!trialChosen" class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
   <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
  </div>
@@ -378,9 +402,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
 
 
-  <button v-if="!locked" class="btn secondary right" :disabled="busy||!!targetPage||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>
+  <small v-if="job.config.paint_trial">试验候选 · 打开图片逐目标复核，不可交付</small>
+  <button v-else-if="!locked" class="btn secondary right" :disabled="busy||!!targetPage||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>
   <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
-  <button v-else-if="!locked" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
+  <button v-else-if="!locked&&!job.config.paint_trial" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
  </div>
  <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
 </div><span v-if="job.rows?.length">分数从高到低</span>
@@ -408,7 +433,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
-   <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+   <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
   </article>
  </div>
  <div v-if="pages>1&&job.rows" class="line pager pagebar">
@@ -432,14 +457,19 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>#{{Number(i)+1}} {{hitName(h)}}</b>
-    <router-link v-if="h.review==='yes' && paintPresets[h.label]" class="btn sm secondary"
-      :to="{path:'/workbench',query:{module:'gnd',layout:paintPresets[h.label],side:h.direction==='left'?'left':'right',referenceJob:job.id,referenceFrame:selected.sha256}}">用此类型仿真</router-link>
+    <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
    </div>
   </div>
   <div class="line" v-if="!locked">
-   <button v-for="t in selected.manual_tags" :key="t.label" class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag(t)" title="撤销">{{t.label}} ×</button>
+   <template v-for="t in selected.manual_tags" :key="t.label">
+    <button class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag(t)" title="撤销">{{t.label}} ×</button>
+    <router-link v-if="recipe(t)" class="btn sm secondary" :to="previewRoute(t)">预览{{t.label}}</router-link>
+   </template>
+   <select v-if="paint.length" v-model="newTag" aria-label="追加道路标线" :disabled="busy||!!targetPage||!images.has(url(selected))" @change="if(newTag){manualTag(null,newTag);newTag=''}">
+    <option value="">＋ 标线标签</option><option v-for="r in paint" :value="r.name" :key="r.key" :title="r.rule">{{r.name}}</option>
+   </select>
    <button class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag()">＋ 帧标签</button>
   </div>
   <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
@@ -449,7 +479,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" aria-label="放大" :disabled="scale>=8" @click="zoom(1.25)">＋</button>
    <button v-if="failed.has(url(selected))" class="btn secondary" @click="retry(url(selected))">重试原图</button>
    <span v-else-if="!images.has(url(selected))" class="muted">原图加载中</span>
-   <template v-if="!locked"><button class="btn" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
+   <template v-if="!locked&&!job.config.paint_trial"><button class="btn" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
    <button class="btn secondary" :disabled="busy||!!targetPage||(page===pages&&idx===job.rows.length-1)" @click="move(1)">下一张 →</button></div>
  </div>
 </template>

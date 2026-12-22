@@ -33,7 +33,8 @@ COMPONENTS = (
     "frame_screen", "frame_condition", "frame_fusion", "frame_supplement", "road_evidence",
     "clip_evidence", "clip_production_rules", "clip_sign_panels", "clip_static_obstacle_worker",
     "production_perception", "tsr_clean", "replace_sign", "render_obj_task", "gnd_clip_world",
-    "gnd_layout", "gnd_layout_qc",
+    "gnd_layout", "gnd_layout_qc", "gnd_taxonomy", "perception_gnd", "lane_instances",
+    "lane_transitions", "lane_paint", "lane_color_bands", "lane_multitask", "lane_net",
     "quality_contract", "auto_qc", "pipeline_sim", "batch_walk", "clip_review_worker",
     "frame_context", "frame_zero_shot", "clip_context_fusion", "clip_lidar_events",
     "frame_recall", "frame_road_objects", "frame_spatial", "clip_flow", "clip_visual_corrections",
@@ -82,6 +83,8 @@ def manifest():
     for name in COMPONENTS:
         p = Path(__file__).with_name(name+".py")
         code[name] = hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest() if p.is_file() else None
+    taxonomy = Path(__file__).resolve().parents[1] / "docs" / "gnd_cn_taxonomy.csv"
+    code["gnd_cn_taxonomy.csv"] = hashlib.sha256(taxonomy.read_bytes().replace(b"\r\n",b"\n")).hexdigest() if taxonomy.is_file() else None
     models = sorted(DETECTORS | set(ENCODERS + MASKS + (POSE, GROUND, DINO)))
     artifacts = {name:artifacts_for(name) for name in models}
     return dict(release=RELEASE, protocol=PROTOCOL, schema=RESULT_SCHEMA, code=code,

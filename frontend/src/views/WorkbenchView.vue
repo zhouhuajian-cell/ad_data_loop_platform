@@ -860,8 +860,8 @@ function onWorkbenchKey(ev: KeyboardEvent) {
 const gndMarkingMode = ref<"replace" | "add">("replace");
 const gndMaterial = ref("lane_dashed_white");
 const layoutKind = ref("");
-const layoutOptions = {fork:"大角度分叉",merge:"汇入",transition:"虚实变化",tricolor:"三色线",longitudinal:"纵向减速标线",double_yellow:"双黄线",zebra:"斑马线",stop:"停止线",solid:"单实线",dash:"单虚线"};
-const layoutParams = ref({side:"right",angle:26,start:18,offset:-1.6,width:0.16,length:25,order:"solid_to_dash",color:"white",spacing:0.16,dash:2,gap:2,wear:0.12});
+const layoutOptions = {paired:"同一边界双线",corridor:"车道两侧边界",gore:"导流区",fork:"大角度分叉",merge:"汇入",transition:"虚实变化",tricolor:"三色线",longitudinal:"纵向减速标线",double_yellow:"双黄线",zebra:"斑马线",stop:"停止线",solid:"单实线",dash:"单虚线"};
+const layoutParams = ref({pattern:"dash_solid",side:"right",angle:26,start:18,offset:-1.6,width:0.16,length:25,order:"solid_to_dash",color:"white",spacing:0.16,dash:2,gap:2,wear:0.12});
 const bandOrder = ref("blue,yellow,green");
 const gndLanes = ref(3);
 const showGndAdv = ref(false);
@@ -1245,8 +1245,11 @@ onMounted(async () => {
   if (qMod==="gnd" && Object.prototype.hasOwnProperty.call(layoutOptions,preset)){
     layoutKind.value=preset;
     layoutParams.value.side=route.query.side==="left"?"left":"right";
-    if (preset==="solid") layoutParams.value.color="yellow";
-    if (["longitudinal","zebra","stop"].includes(preset)) layoutParams.value.offset=0;
+    const pattern=String(route.query.pattern||"")
+    if(["dash_solid","solid_dash","solid_solid","dash_dash"].includes(pattern))layoutParams.value.pattern=pattern
+    layoutParams.value.color=route.query.color==="yellow"?"yellow":"white"
+    layoutParams.value.order=route.query.order==="dash_to_solid"?"dash_to_solid":"solid_to_dash"
+    if (["longitudinal","zebra","stop","corridor","gore"].includes(preset)) layoutParams.value.offset=0;
     path.value="";
     ui.toast("已载入标线类型，请选择有标定和点云的背景片段","success");
   }
@@ -2284,7 +2287,7 @@ onUnmounted(() => {
             </div>
 
             <label class="field-label">标线方案
-              <select v-model="layoutKind" @change="layoutParams.offset=['longitudinal','zebra','stop'].includes(layoutKind)?0:-1.6">
+              <select v-model="layoutKind" @change="layoutParams.offset=['longitudinal','zebra','stop','corridor','gore'].includes(layoutKind)?0:-1.6">
                 <option value="">常规车道线</option>
                 <option v-for="(title,key) in layoutOptions" :key="key" :value="key">{{title}}</option>
               </select>
@@ -2299,6 +2302,7 @@ onUnmounted(() => {
                 </template>
                 <label v-if="layoutKind==='transition'">沿行驶方向<select v-model="layoutParams.order"><option value="solid_to_dash">实转虚</option><option value="dash_to_solid">虚转实</option></select></label>
                 <label v-if="layoutKind==='tricolor'">从左到右<select v-model="bandOrder"><option value="blue,yellow,green">蓝黄绿</option><option value="green,yellow,blue">绿黄蓝</option><option value="red,yellow,blue">红黄蓝</option></select></label>
+                <label v-if="['paired','corridor'].includes(layoutKind)">行驶方向从左到右<select v-model="layoutParams.pattern"><option value="dash_solid">左虚右实</option><option value="solid_dash">左实右虚</option><option value="solid_solid">双实</option><option value="dash_dash">双虚</option></select></label>
                 <label v-if="!['tricolor','double_yellow'].includes(layoutKind)">颜色<select v-model="layoutParams.color"><option value="white">白色</option><option value="yellow">黄色</option></select></label>
               </div>
               <details><summary>尺寸与磨损</summary><div class="layout-fields">
@@ -2306,8 +2310,8 @@ onUnmounted(() => {
                   <label>线宽 (m)<input type="number" step=".01" v-model.number="layoutParams.width"/></label>
                   <label>延伸长度 (m)<input type="number" v-model.number="layoutParams.length"/></label>
                 </template>
-                <label v-if="['tricolor','double_yellow'].includes(layoutKind)">线间距 (m)<input type="number" step=".01" v-model.number="layoutParams.spacing"/></label>
-                <template v-if="['fork','merge','transition','dash'].includes(layoutKind)">
+                <label v-if="['tricolor','double_yellow','paired'].includes(layoutKind)">线间距 (m)<input type="number" step=".01" v-model.number="layoutParams.spacing"/></label>
+                <template v-if="['fork','merge','transition','dash','paired','corridor'].includes(layoutKind)">
                   <label>虚线段长 (m)<input type="number" step=".1" v-model.number="layoutParams.dash"/></label>
                   <label>间隔 (m)<input type="number" step=".1" v-model.number="layoutParams.gap"/></label>
                 </template>

@@ -170,11 +170,30 @@ def review(root, job, cfg, row, body):
             if not label or not label.isprintable() or len(label) > 50 or decision not in ("yes", ""):
                 raise ValueError("请填写 1–50 字的标签")
             slot = -1 - int(hashlib.sha256(label.encode()).hexdigest()[:14], 16)
+            existing = c.execute(
+                "SELECT hit FROM tag_evidence e JOIN frames f ON f.id=e.frame "
+                "WHERE e.job=? AND e.slot=? AND f.project=? AND f.path=? AND f.sha=?",
+                (job,slot,project(cfg),row["path"],row["sha256"]),
+            ).fetchone()
+            hit = dict(label=label, manual=True)
+            if existing:
+                # Revisions must preserve the definition used at first review.
+                original = json.loads(existing[0])
+                if original.get("definition"):
+                    hit["definition"] = original["definition"]
+            else:
+                if __package__:
+                    from .gnd_taxonomy import identity
+                else:
+                    from gnd_taxonomy import identity
+                definition = identity(label)
+                if definition:
+                    hit["definition"] = definition
             frame = register(
                 c,
                 job,
                 dict(cfg, detector="manual"),
-                dict(row, hits=[dict(label=label, manual=True)]),
+                dict(row, hits=[hit]),
                 slot,
             )
         else:
