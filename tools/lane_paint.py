@@ -129,7 +129,96 @@ def double_yellow(rgb):
         pairs = list(paired_tracks(rgb, 2))
     if not pairs:
         pairs = list(paired_tracks(rgb, 3))
+    if not pairs:
+        pairs = list(glared_pairs(rgb))
+    if not pairs:
+        pairs = list(glared_pairs(rgb, distant=True))
     yield from pairs
+
+
+def glared_pairs(rgb, distant=False):
+    """Rectify headlight-white paint with a yellow cast in both strokes."""
+    h, w = rgb.shape[:2]
+    if distant:
+        # Resolve shallow oblique pairs near the horizon without shortening
+        # the minimum track in the detector's working coordinates.
+        strip = rgb[h // 2 : round(h * 0.67)]
+        if not len(strip):
+            return
+        roi = cv2.resize(strip, (960, 184), interpolation=cv2.INTER_AREA)
+    else:
+        roi = cv2.resize(rgb, (960, 540), interpolation=cv2.INTER_AREA)[270:454]
+    r, g, b = cv2.split(roi.astype(np.int16))
+    lum = (r + 2 * g + b) // 4
+    # Peak luminance above local road, separated by a trough. Chroma alone
+    # can span both stripes when compression blends the gap.
+    floor = cv2.morphologyEx(lum, cv2.MORPH_OPEN, np.ones((1, 109), np.uint8))
+    fg = lum - floor
+    yellow = (
+        (np.minimum(r, g) - b >= 18) & (abs(r - g) <= 14) & (fg >= 35) & (lum > 100)
+    )
+    if yellow.sum() < 300:
+        return
+    tracks = []
+    for y, row in enumerate(yellow):
+        spans = np.flatnonzero(np.diff(np.r_[0, row, 0])).reshape(-1, 2)
+        runs = [(l, u) for l, u in spans if 2 <= u - l <= 48]
+        for (l, u), (v, d) in zip(runs, runs[1:]):
+            m, n = u - l, d - v
+            if not 0.55 < m / n < 1.82 or not 0.3 < (v - u) / ((m + n) / 2) < 2.5:
+                continue
+            if l < 6 or d > 954:
+                continue
+            gap = lum[y, u:v]
+            contrast = min(lum[y, l:u].mean(), lum[y, v:d].mean()) - max(
+                gap.mean(), lum[y, l - 6 : l].mean(), lum[y, d : d + 6].mean()
+            )
+            if contrast < 22:
+                continue
+            x = (l + u + v + d) / 4
+            a = (u + l) / 2
+            b0 = (v + d) / 2
+            near = []
+            for t in tracks:
+                delta = y - t[-1][0]
+                if not 0 < delta <= 5:
+                    continue
+                err = abs(t[-1][1] - x)
+                if err <= delta * 5 + 1 and abs(b0 - a - t[-1][3] + t[-1][2]) < max(
+                    4, 0.35 * (b0 - a)
+                ):
+                    near.append((err, t))
+            if near:
+                t = min(near, key=lambda z: z[0])[1]
+            else:
+                t = []
+                tracks.append(t)
+            t.append((y, x, a, b0))
+    for t in sorted(tracks, key=len, reverse=True):
+        if len(t) < 25:
+            break
+        y, x, a, b0 = np.asarray(t).T
+        if np.hypot(np.ptp(x), np.ptp(y)) < 98 or len(t) < 0.78 * np.ptp(y):
+            continue
+        gap = b0 - a
+        trend = np.polyfit(y, gap, 1)
+        if trend[0] < 0.05 or np.median(gap[-8:]) < 1.14 * np.median(gap[:8]):
+            continue
+        if np.percentile(abs(np.polyval(trend, y) - gap), 85) > max(
+            2, 0.15 * gap.mean()
+        ):
+            continue
+        fit = np.polyfit(y, x, 2)
+        if np.percentile(abs(x - np.polyval(fit, y)), 90) > 2.5 or abs(fit[0]) > 0.018:
+            continue
+        vanishing = np.polyval(np.polyfit(y, x, 1), 0)
+        if not 240 < vanishing < 720:
+            continue
+        rows = y * len(strip) / 184 + h // 2 if distant else (y + 270) * h / 540
+        yield [
+            np.rint(np.stack([axis * w / 960, rows], axis=1)).astype(int)
+            for axis in (a, b0)
+        ]
 
 
 def multicolor(rgb, xy, widths):

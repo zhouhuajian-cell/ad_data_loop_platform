@@ -2,6 +2,7 @@
 
 import numpy as np
 from lane_paint import classify, multicolor, double_yellow
+from lane_color_bands import tricolor
 
 
 def pair_relation(a, b):
@@ -23,7 +24,7 @@ def pair_relation(a, b):
     return "parallel"
 
 
-def instances(image, prob, weights):
+def instances(image, prob, weights, heat=None):
     from perception_lane_fork import segments
     from lane_net import infer_mask
 
@@ -63,26 +64,16 @@ def instances(image, prob, weights):
         for j in range(i + 1, len(strokes)):
             if pair_relation(a, strokes[j][1]):
                 edges.append(dict(left=i, right=j, relation="parallel"))
-    from perception_lane_fork import mask_pairs
+    from lane_transitions import topology_edges, transition_edges, supported_points
 
-    solids = [v for typ, v in strokes if typ == "solid"]
-    fragments = [v for typ, v in strokes if typ == "dash_fragment"]
-    index = {id(v[0]): i for i, (_, v) in enumerate(strokes)}
-    for side, sy, sx, sw, a, b, join, rate in mask_pairs(solids, fragments):
-        if not sy[0] <= join <= sy[-1] or rate < 0.18:
-            continue
-        edges.append(
-            dict(
-                relation="fork_candidate",
-                parent=index[id(sy)],
-                branch=[index[id(b[0])], index[id(a[0])]],
-                side="left" if side < 0 else "right",
-                point=[
-                    round(float(np.interp(join, sy, sx)) * w / 960),
-                    round(float(join) * h / 540),
-                ],
-            )
-        )
+    for edge in [*topology_edges(strokes), *transition_edges(strokes)]:
+        # A missing point response cannot veto the separate temporal detector.
+        # Keep geometry-only suggestions distinct from corroborated evidence.
+        if heat is not None:
+            match = next(supported_points(heat, [edge]), None)
+            edge = dict(match or edge, point_supported=match is not None)
+        x, y = edge["point"]
+        edges.append(dict(edge, point=[round(x * w / 960), round(y * h / 540)]))
     for pair in double_yellow(rgb):
         start = len(nodes)
         for points in pair:
@@ -97,6 +88,22 @@ def instances(image, prob, weights):
             )
         edges.append(
             dict(left=start, right=start + 1, relation="double_yellow_candidate")
+        )
+    for group in tricolor(rgb):
+        ids = []
+        for color, points in zip(group["bands"], group["polylines"]):
+            ids.append(len(nodes))
+            nodes.append(
+                dict(
+                    id=len(nodes),
+                    style="solid",
+                    color=color,
+                    points=points,
+                    source="ordered_bands",
+                )
+            )
+        edges.append(
+            dict(relation="tricolor_candidate", members=ids, support=group["support"])
         )
     return dict(strokes=nodes, relations=edges)
 
@@ -116,7 +123,21 @@ def replay():
     parser.add_argument("--training", type=Path, required=True)
     parser.add_argument("--bundle")
     parser.add_argument("--paint", type=Path)
+    parser.add_argument("--points", type=Path)
     args = parser.parse_args()
+    if args.points:
+        if not args.bundle:
+            parser.error("--points requires --bundle and --paint")
+        import torch
+        from lane_multitask import LABELS, network, predict
+
+        state = torch.load(args.points, map_location="cpu", weights_only=True)
+        if tuple(state["labels"]) != LABELS:
+            parser.error("Incompatible point labels")
+        net = network()
+        net.load_state_dict(state["net"])
+        net.eval()
+
     if bool(args.bundle) != bool(args.paint):
         parser.error("Supply both model files or neither")
     exclude = {package_key(p) for p in json.loads(args.training.read_text())}
@@ -148,7 +169,14 @@ def replay():
             frame = np.asarray(image.convert("L"))
             main = next(probabilities(detector.net, [frame]))
             edge = next(probabilities(detector.edge_net, [frame]))
-            result = instances(image, np.concatenate((main[:4], edge[4:5])), weights)
+            heat = (
+                predict(net, [np.asarray(image)[:, :, ::-1]])[0]
+                if args.points
+                else None
+            )
+            result = instances(
+                image, np.concatenate((main[:4], edge[4:5])), weights, heat
+            )
         else:
             rgb = cv2.imread(str(p), cv2.IMREAD_REDUCED_COLOR_2)
             if rgb is None:

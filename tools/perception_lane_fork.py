@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 LABEL = "实线分叉虚线"
-VERSION = "lane-fork-raw-1.0-rc26"
+VERSION = "lane-fork-raw-1.0-rc44"
 WIDTH = 960
 
 

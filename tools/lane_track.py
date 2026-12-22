@@ -187,6 +187,9 @@ class TrackWindow:
                 # Require a track that advances, with sustained divergence.
                 if not lateral and not advancing_fork(track, image.height):
                     continue
+                if getattr(self.detector, "topology", None) is not None:
+                    if not corroborated(track, heatmaps, image.size, lateral):
+                        continue
                 # Reject intermittent geometry along a long parallel painted axis.
                 nearby = [
                     o.get("gap_slope", 0)
@@ -211,6 +214,17 @@ class TrackWindow:
                     candidate = project(frames, t, hit)
                     if (
                         candidate is None
+                        and t >= 6
+                        and len(votes) >= 3
+                        and getattr(self.detector, "topology", None) is not None
+                    ):
+                        candidate = reanchor(frames, t, hit)
+                        if candidate and not junction_support(
+                            heatmaps(0), candidate, image.size
+                        ):
+                            candidate = None
+                    if (
+                        candidate is None
                         and t > 0
                         and getattr(self.detector, "topology", None) is not None
                         and not any(
@@ -224,6 +238,72 @@ class TrackWindow:
                     if candidate is not None:
                         best[key] = dict(candidate, neighbor_support=len(votes))
         return sorted(best.values(), key=lambda h: -h["score"])
+
+
+def corroborated(track, heatmaps, size, lateral):
+    """Do not back-project an isolated arrow, curb or repeated shoulder stripe."""
+    slopes = [obj.get("gap_slope", 0) for _, obj in track]
+    wide = sum(
+        (obj["box"][2] - obj["box"][0]) >= 2.1 * (obj["box"][3] - obj["box"][1])
+        for _, obj in track
+    )
+    # A strongly foreshortened exit has weak response on the vertical lane head.
+    outward = 1 if track[0][1]["direction"] == "left" else -1
+    x = np.asarray([(o["box"][0] + o["box"][2]) * 0.5 * outward for _, o in track])
+    moving = np.all(np.diff(x) > 0) and np.ptp(x) > 0.045 * size[1]
+    if (
+        (lateral or moving or wide >= len(track) - 1)
+        and wide >= 2
+        and 0.65 < np.median(slopes) < 2.8
+    ):
+        return True
+    if np.median(slopes) > 3.5:
+        return False
+    votes = 0
+    for i, obj in track:
+        if junction_support(heatmaps(i), obj, size):
+            votes += 1
+            if votes >= 2:
+                return True
+    return False
+
+
+def junction_support(maps, hit, size):
+    """Reject flow extrapolation unsupported by the target frame."""
+    w, h = size
+    x, y, r, b = hit["box"]
+    heat = maps[int(hit["direction"] == "right")]
+    section = heat[
+        max(0, int(y / h * 72 - 29) - 2) : max(0, int(b / h * 72 - 29) + 3),
+        max(0, int(x / w * 128) - 2) : int(r / w * 128) + 3,
+    ]
+    return bool(section.size and section.max() >= 0.6)
+
+
+def reanchor(frames, t, hit):
+    """Reacquire paint corners before weak features disappear at long range."""
+    if hit.get("curb_support") or hit.get("curb_contrast"):
+        return
+    mid = t // 2
+    shifted = {i - mid: frames[i] for i in range(mid, t + 1)}
+    bridge = project(shifted, t - mid, hit)
+    if not bridge:
+        return
+    result = project(frames, mid, bridge)
+    if not result:
+        return
+    # A second, independent split must land on the same patch of paint.
+    alt = mid + 2
+    shifted = {i - alt: frames[i] for i in range(alt, t + 1)}
+    bridge = project(shifted, t - alt, hit)
+    other = project(frames, alt, bridge) if bridge else None
+    if other is None:
+        return
+    l, u, r, b = result["box"]
+    tolerance = np.array([r - l, b - u] * 2) * 0.22
+    if np.any(abs(np.subtract(result["box"], other["box"])) > tolerance):
+        return
+    return dict(result, verification="flow-reanchor", offset_ms=t * 100)
 
 
 def project(frames, t, hit):

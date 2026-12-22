@@ -11,6 +11,39 @@ from PIL import Image
 
 
 class TestLaneInstances(unittest.TestCase):
+    def test_transition_alignment_and_heat(self):
+        from lane_transitions import transition_edges, supported_points
+
+        def stroke(y, length, x):
+            return np.arange(y, y + length), np.full(length, x), np.full(length, 6)
+
+        strokes = [
+            ("solid", stroke(300, 70, 480)),
+            ("dash_fragment", stroke(380, 12, 480)),
+            ("dash_fragment", stroke(404, 12, 481)),
+        ]
+        edges = list(transition_edges(strokes))
+        self.assertEqual([e["order"] for e in edges], ["dash_to_solid"])
+        heat = np.zeros((11, 36, 128))
+        self.assertFalse(list(supported_points(heat, edges)))
+        heat[10, 19:22, 63:66] = 1
+        self.assertEqual(len(list(supported_points(heat, edges))), 1)
+        strokes[2] = ("dash_fragment", stroke(404, 12, 508))
+        self.assertFalse(list(transition_edges(strokes)))
+
+    def test_far_three_bands(self):
+        from lane_color_bands import tricolor
+
+        rgb = np.zeros((1080, 1920, 3), np.uint8)
+        for i in range(65):
+            w = 4 + i // 18
+            for k, value in enumerate(np.eye(3, dtype=np.uint8) * 255):
+                x = 1400 + (k - 1) * w
+                rgb[451 + i, x : x + w] = value
+        self.assertEqual(next(tricolor(rgb))["bands"], ["red", "green", "blue"])
+        rgb[:, :, 1] = 0
+        self.assertFalse(list(tricolor(rgb)))
+
     def test_glare_gap(self):
         rgb = np.full((540, 960, 3), 70, np.uint8)
         for y in range(30, 165):
@@ -84,5 +117,9 @@ class TestLaneInstances(unittest.TestCase):
         self.assertEqual(links[0]["side"], "left")
         self.assertEqual(graph["strokes"][links[0]["parent"]]["style"], "solid")
         self.assertEqual(len(set(links[0]["branch"])), 2)
+        reverse = instances(image, prob[:, ::-1].copy(), {})
+        self.assertEqual(
+            [e["relation"] for e in reverse["relations"]], ["merge_candidate"]
+        )
         prob[4, :, :] = 1
         self.assertFalse(instances(image, prob, {})["relations"])
