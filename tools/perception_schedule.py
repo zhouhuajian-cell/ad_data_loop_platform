@@ -185,6 +185,8 @@ def road_checks(m, images, rows, labels, stats, prepared=None):
             w, h = im.size
             candidates = prepared[i].result() if prepared else propose_road(im, labels)
             if label == BUMP:
+                if m.cfg.get("bump_stream"):
+                    im._bump_proposal = (candidates[BUMP], candidates["ramp"])
                 if i in local:
                     continue
                 if candidates[BUMP] < 7 and not candidates["ramp"]:

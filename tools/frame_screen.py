@@ -148,6 +148,9 @@ def scene_files(root):
 
 def directory_frames(root, cfg):
     (kind, unmarked), files = scene_files(root)
+    if kind != 2:
+        cfg.pop("bump_stream", None)
+        cfg.pop("bump_resize", None)
     cfg["source_format"] = ("image", "VIN", None)[kind]
     if kind == 2:
         cfg["source_format"] = " / ".join(sorted({Path(p).suffix[1:].upper() for p in files}))
@@ -481,7 +484,7 @@ def _read_candidate(path):
     return image,dict(path=path if isinstance(path,IndexedPath) else str(path),asset_id=getattr(path,"asset_id",None),sha256=sha(raw),ext=ext,width=image.width,height=image.height)
 
 
-def prefetched(iterator, stop, workers=4):
+def prefetched(iterator, stop, workers=4, direct=False):
     """Pipeline disk reads and inference. Bound decoded frames and preserve sampling order."""
     import itertools
     import source_frames
@@ -493,7 +496,11 @@ def prefetched(iterator, stop, workers=4):
             # Video references share a sequential decoder. Avoid parallel seeks.
             for path in itertools.islice(iterator,12-len(pending)):
                 executor=video if source_frames.is_reference(path) else pool
-                pending.append(executor.submit(_read_candidate,path))
+                if direct and executor is video:
+                    from bump_stream import read
+                    pending.append(executor.submit(read,path,_read_candidate,direct if isinstance(direct,list) else None))
+                else:
+                    pending.append(executor.submit(_read_candidate,path))
             if not pending:
                 return
             batch=[pending.popleft().result() for _ in range(min(6,len(pending)))]
@@ -526,7 +533,8 @@ def reviewed_batches(iterator, stop, cfg, reuse):
     from contextlib import ExitStack
     with ExitStack() as stack:
         conn = None
-        for batch in prefetched(iterator, stop):
+        opts = {"direct": cfg.get("bump_resize", True)} if cfg.get("bump_stream") else {}
+        for batch in prefetched(iterator, stop, **opts):
             valid = [item for item in batch if item is not None]
             if reuse and conn is None and (ROOT / "frame-tags.sqlite3").exists():
                 conn = stack.enter_context(frame_tags.db(ROOT))
@@ -575,6 +583,8 @@ def screen(folder,cfg,status):
             cfg.setdefault("fusion_models",{})["mask"]="sam2.1_t"
             if cfg.get("visual_box"):
                 cfg["fusion_models"]["visual_detector"]="yoloe-11s-seg"
+    import bump_stream
+    bump_stream.configure(cfg,matcher)
     examples=reviewed_features(matcher,cfg) if matcher is not None else None
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -626,7 +636,8 @@ def screen(folder,cfg,status):
                 rerank(matcher, [meta for _, meta in pending], matches, status)
             if cfg.get("road_evidence"):
                 from road_evidence import verify
-                verify(matcher,images,[item[1] for item in pending],matches)
+                with bump_stream.current_batch(pending):
+                    verify(matcher,images,[item[1] for item in pending],matches)
             if lane:
                 fork_hits=[lane.match(im,meta["path"]) for im,meta in pending]
                 if len(fork_hits)!=len(images):raise ValueError("分叉结果数量不一致")
@@ -659,6 +670,8 @@ def screen(folder,cfg,status):
             if goals and not single:
                 hits=[h for h in hits if counts[h["label"]]<goals[h["label"]]]
                 if not hits:continue
+            if meta.get("raw_video"):
+                meta["sha256"]=bump_stream.delivery_digest(im)
             signature=_dhash64(im)
             if goals:
                 def distinct(label):

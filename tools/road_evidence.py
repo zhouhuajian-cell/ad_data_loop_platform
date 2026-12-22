@@ -63,7 +63,8 @@ def neighbors(path, im, extended=False):
                 continue
             ref = reader.video_ref(src, stamp, n, f"{key}_{n:010d}.jpg")
             try:
-                _, other, _ = read_image(ref)
+                from bump_stream import adjacent
+                other = adjacent(path, ref, read_image)
             except (OSError, ValueError, RuntimeError):
                 continue
             if other.size == im.size:
@@ -257,10 +258,26 @@ def hump_sign(im):
     return False
 
 
+def _ramp(im):
+    prior = getattr(im, "_bump_proposal", None)
+    if prior is not None:
+        return prior[1]
+    from perception_schedule import raised_crossing
+    return raised_crossing(im)
+
+
+def _transverse(im):
+    prior = getattr(im, "_bump_proposal", None)
+    if prior is not None:
+        return prior[0]
+    from frame_road_objects import transverse
+    return transverse(im)
+
+
 def structure(im):
     """Locate a transverse band of substantial paint. Thin box-junction lines are not enough."""
     import cv2
-    from perception_schedule import raised_crossing, striped_hump
+    from perception_schedule import striped_hump
 
     w, h = im.size
     rgb = np.asarray(
@@ -279,7 +296,7 @@ def structure(im):
     # Local contrast along a raised rubber strip, even at a side entrance.
     edge = pair.sum(1).max() >= 45 and (diff > 25).sum(1).max() >= 40
     return dict(
-        wide=length >= 7, diagonal=striped_hump(im), ramp=raised_crossing(im), edge=bool(edge), level=y
+        wide=length >= 7, diagonal=striped_hump(im), ramp=_ramp(im), edge=bool(edge), level=y
     )
 
 
@@ -298,8 +315,6 @@ def kind(s, values):
 
 
 def verify(m, images, metadata, rows):
-    from perception_schedule import raised_crossing
-    from frame_road_objects import transverse
     from perception_rpc import detector
     from perception_pipeline import OBJECT_MODEL
 
@@ -315,7 +330,10 @@ def verify(m, images, metadata, rows):
         row[:] = [h for h in row if h["label"] not in (BUMP, TRI)]
         for candidate in local:
             from bump_context import verify_local
+            alternate = candidate.pop("_alternate", None)
             checked = verify_local(m, im, candidate, lambda: neighbors(info["path"], im))
+            if not checked and alternate:
+                checked = verify_local(m, im, alternate, lambda: neighbors(info["path"], im))
             if checked:
                 row.append(checked)
         if tri:
@@ -332,7 +350,7 @@ def verify(m, images, metadata, rows):
                 delta = triangle_track(im, box, neighbors(info["path"], im))
                 if delta is not None:
                     row.append(dict(hit, structure="hollow-detached", neighbor_delta=delta))
-        if not local and BUMP in labels and (bump or transverse(im) >= 7 or raised_crossing(im)):
+        if not local and BUMP in labels and (bump or _transverse(im) >= 7 or _ramp(im)):
             bumps.append((i, bump, structure(im)))
     if not bumps:
         return
@@ -344,7 +362,7 @@ def verify(m, images, metadata, rows):
         if not decision and hit and s["wide"] and s["diagonal"]:
             decision = "band"
         # An independent roadside symbol must be corroborated on the pavement.
-        signed = s["edge"] and hump_sign(images[i]) and transverse(images[i]) >= 7
+        signed = s["edge"] and hump_sign(images[i]) and _transverse(images[i]) >= 7
         if not decision and signed:
             decision = "signed-band"
         if not decision:
@@ -356,7 +374,7 @@ def verify(m, images, metadata, rows):
             corroborated = (
                 signed
                 and 1 <= dy <= 70
-                and transverse(other) >= 7
+                and _transverse(other) >= 7
                 and (t["wide"] or (t["edge"] and hump_sign(other)))
             )
             if decision == "signed-band" and not corroborated:

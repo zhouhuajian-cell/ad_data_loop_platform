@@ -133,6 +133,7 @@ def supported(close, wide):
 def verify_local(m, im, hit, adjacent):
     from modular_bump import band, focus
 
+    peak = hit.pop("_band_peak", None)
     box = hit["box"]
     x, y, u, v = box
     depth = relief(im, box)
@@ -150,7 +151,7 @@ def verify_local(m, im, hit, adjacent):
         return dict(evidence, verification="road-context")
     if hit.get("structure") != "oriented-band":
         return None
-    peaks = band(im.crop(box))
+    peaks = [peak] if peak else band(im.crop(box))
     if not peaks:
         return None
     _, col, _, pitch, slope = peaks[0]

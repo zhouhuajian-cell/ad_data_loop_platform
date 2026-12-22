@@ -30,7 +30,7 @@ TEXTS = (
 )
 
 
-def band(im):
+def band(im, alternatives=False):
     import cv2
     import numpy as np
 
@@ -108,7 +108,21 @@ def band(im):
                         round(float(v - y) / (u - x), 2),
                     )
                 )
-    return sorted(out, reverse=True)[:1]
+    ordered = sorted(out, reverse=True)
+    if alternatives and ordered:
+        best = ordered[0]
+        center = best[1] + 2 * best[3]
+        if center < width / 4 or center > width * 3 / 4:
+            # Prefer a complete interior run with the same stripe spacing.
+            interior = [
+                p
+                for p in ordered[1:]
+                if p[0] >= 0.75 * best[0]
+                and width / 4 <= p[1] + 2 * p[3] <= width * 3 / 4
+            ]
+            if interior:
+                return [best, min(interior, key=lambda p: abs(p[3] - best[3]))]
+    return ordered[:1]
 
 
 def views(w, h):
@@ -172,14 +186,14 @@ def local_views(im, box):
     return [ImageOps.autocontrast(crop(t), cutoff=1) for t in (1.0, 1.4)]
 
 
-def pattern(im):
+def pattern(im, target_width=1920):
     import cv2
     import numpy as np
 
     w, h = im.size
     top = int(0.47 * h)
     a = np.asarray(im.crop((0, top, w, int(0.85 * h))))
-    scale = min(1.0, 1920 / w)
+    scale = min(1.0, target_width / w)
     if scale < 1:
         a = cv2.resize(a, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     r, g, b = cv2.split(a)
@@ -266,7 +280,7 @@ def prepared_batches(m, crops):
     size = (proc.size["width"], proc.size["height"])
     with ThreadPoolExecutor(max_workers=3) as pool:
         pending = []
-        for part in batches(crops):
+        for part in batches(crops, 24 if m.cfg.get("bump_stream") else 12):
             current = [pool.submit(im.resize, size, proc.resample) for im in part]
             if pending:
                 yield [f.result() for f in pending]
@@ -289,37 +303,63 @@ def scores(m, crops):
                 dim=-1,
             )
     for part in prepared_batches(m, crops):
-        for vector in (encode(m, part) @ m.module_bank.T).cpu().numpy():
+        if m.cfg.get("bump_stream"):
+            from bump_stream import unique_regions
+
+            unique, order = unique_regions(part)
+            m.bump_saved = getattr(m, "bump_saved", 0) + len(part) - len(unique)
+            m.bump_batches = getattr(m, "bump_batches", 0) + 1
+            vectors = (encode(m, unique) @ m.module_bank.T).cpu().numpy()[order]
+        else:
+            vectors = (encode(m, part) @ m.module_bank.T).cpu().numpy()
+        for vector in vectors:
             positive = float(vector[:5].max())
             yield positive, positive - float(vector[5:].max()), int(vector.argmax())
 
 
+def multiscale_pattern(im):
+    first = pattern(im)
+    if first or im.width <= 1920:
+        return first
+    return pattern(im, 2176)
+
+
 def detect(m, images, stats):
+    fn = multiscale_pattern if getattr(m, "cfg", {}).get("bump_stream") else pattern
     with ThreadPoolExecutor(max_workers=2) as pool:
         patterns = [
-            pool.submit(pattern, im) if min(im.size) >= 64 else None for im in images
+            pool.submit(fn, im) if min(im.size) >= 64 else None for im in images
         ]
         return _detect(m, images, stats, patterns)
 
 
-def _detect(m, images, stats, patterns):
+def active_windows(im):
     import cv2
+
+    for b in views(*im.size):
+        crop = im.crop(b)
+        gray = cv2.cvtColor(
+            cv2.resize(np.asarray(crop), (192, 80), interpolation=cv2.INTER_AREA),
+            cv2.COLOR_RGB2GRAY,
+        )
+        if np.count_nonzero(cv2.Canny(gray, 18, 40)) >= 80:
+            yield b, crop
+
+
+def _detect(m, images, stats, patterns):
     from frame_road_objects import BUMP
 
+    stream = getattr(m, "cfg", {}).get("bump_stream")
     windows = []
     crops = []
     for i, im in enumerate(images):
         if min(im.size) < 64:
             continue
-        for b in views(*im.size):
-            crop = im.crop(b)
-            # Skip featureless pavement before allocating an encoder slot.
-            gray = cv2.cvtColor(
-                cv2.resize(np.asarray(crop), (192, 80), interpolation=cv2.INTER_AREA),
-                cv2.COLOR_RGB2GRAY,
-            )
-            if np.count_nonzero(cv2.Canny(gray, 18, 40)) < 80:
-                continue
+        regions = getattr(im, "_bump_windows", None) if stream else None
+        if regions is not None:
+            del im._bump_windows
+            stats["bump_prefetched"] = stats.get("bump_prefetched", 0) + len(regions)
+        for b, crop in regions if regions is not None else active_windows(im):
             windows.append((i, b))
             crops.append(crop)
     stats["bump_windows"] = stats.get("bump_windows", 0) + len(crops)
@@ -328,22 +368,22 @@ def _detect(m, images, stats, patterns):
     for (i, box), crop, (score, gap, cls) in zip(windows, crops, scores(m, crops)):
         if score < 0.14 or gap < 0.005:
             continue
-        peaks = band(crop)
-        if not peaks:
-            continue
-        boxes = focus(images[i], box, peaks[0])
-        details.extend(images[i].crop(b) for b in boxes)
-        candidates.append((i, box, score, gap, cls))
+        peaks = band(images[i].crop(box), True) if stream else band(crop)
+        for peak in peaks:
+            boxes = focus(images[i], box, peak)
+            details.extend(images[i].crop(b) for b in boxes)
+            candidates.append((i, box, score, gap, cls, peak))
     for i, im in enumerate(images):
         if min(im.size) < 64:
             continue
         for count, box in patterns[i].result()[:1]:
             details.extend(local_views(im, box))
-            candidates.append((i, box, None, None, None))
+            candidates.append((i, box, None, None, None, None))
     stats["bump_details"] = stats.get("bump_details", 0) + len(details)
     verified = scores(m, details)
     hits = {}
-    for i, box, p, gap, cls in candidates:
+    backups = {}
+    for i, box, p, gap, cls, peak in candidates:
         a, ga, ca = next(verified)
         b, gb, cb = next(verified)
         if p is not None:
@@ -364,16 +404,29 @@ def _detect(m, images, stats, patterns):
                 continue
             score = (a + b) / 2
             kind = "modular-band"
+        hit = dict(
+            label=BUMP,
+            box=box,
+            score=round(score, 5),
+            region=True,
+            expanded=True,
+            priority=False,
+            structure=kind,
+            scale="local-rubber",
+            verification_margin=round(min(ga, gb), 5),
+        )
+        if stream and peak:
+            hit["_band_peak"] = peak
         if i not in hits or hits[i]["score"] < score:
-            hits[i] = dict(
-                label=BUMP,
-                box=box,
-                score=round(score, 5),
-                region=True,
-                expanded=True,
-                priority=False,
-                structure=kind,
-                scale="local-rubber",
-                verification_margin=round(min(ga, gb), 5),
-            )
+            if i in hits:
+                backups[i] = hits[i]
+            hits[i] = hit
+        elif i not in backups or backups[i]["score"] < score:
+            backups[i] = hit
+    if stream:
+        for i, alt in backups.items():
+            hits[i]["_alternate"] = alt
+    if getattr(m, "cfg", {}).get("bump_stream"):
+        stats["bump_reused_regions"] = getattr(m, "bump_saved", 0)
+        stats["bump_encoder_batches"] = getattr(m, "bump_batches", 0)
     return hits
