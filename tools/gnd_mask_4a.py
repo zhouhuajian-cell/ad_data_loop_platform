@@ -6,8 +6,13 @@ from PIL import Image
 from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
 
 
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
 class MapillaryMarkingExtractor:
-    def __init__(self, model_name="/data/models/mask2former_mapillary", device="cuda"):
+    def __init__(self, model_name=core.ROAD_MODEL, device="cuda"):
         self.device = device if torch.cuda.is_available() else "cpu"
         self.processor = AutoImageProcessor.from_pretrained(model_name, local_files_only=True)
         if __package__:

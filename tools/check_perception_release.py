@@ -1,0 +1,48 @@
+"""Offline release check. Never changes a running service, job, or model."""
+import argparse
+import json
+from pathlib import Path
+
+import perception_pipeline as core
+from production_perception import INTEGRATION_RELEASE
+
+
+def verify(require_models=False, probe=False):
+    versions=json.loads((Path(__file__).resolve().parents[1]/"dashboard"/"release_versions.json").read_bytes())["versions"]
+    if ("perception-"+versions["perception"] != core.RELEASE
+            or versions["production_perception"] != INTEGRATION_RELEASE):
+        raise ValueError("perception release metadata mismatch")
+    snapshot=core.manifest()
+    missing=[name for name,digest in snapshot["code"].items() if not digest]
+    if missing:
+        raise ValueError("missing code: "+", ".join(missing))
+    if require_models:
+        import importlib.util
+        for package in ("torch","transformers","ultralytics","sahi","cv2","faiss"):
+            if importlib.util.find_spec(package) is None:
+                raise RuntimeError("missing dependency: "+package)
+        missing=[]
+        for name in (core.OBJECT_MODEL,core.SIGN_MODEL,core.WORLD,core.WORLD_SMALL,
+                     core.ROAD_MODEL,core.SIGLIP,core.CLIP,core.POSE,core.GROUND,core.DINO):
+            files=[Path(path) for path,size,_ in snapshot["artifacts"][name] if size]
+            if not any(f.suffix in (".safetensors",".pt",".bin") for f in files):
+                missing.append(name)
+        if missing:
+            raise ValueError("missing model weights: "+", ".join(missing))
+    if probe:
+        import perception_rpc as rpc
+        if not rpc.endpoint():
+            raise ValueError("missing private socket")
+        info,_=rpc.call("health")
+        if info.get("manifest")!=snapshot:
+            raise ValueError("service and consumer manifests differ")
+    return dict(release=core.RELEASE,build=core.release_id(),protocol=core.PROTOCOL,
+                components=len(snapshot["code"]),models_checked=require_models,service_checked=probe)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--models",action="store_true")
+    parser.add_argument("--service",action="store_true")
+    args=parser.parse_args()
+    print(json.dumps(verify(args.models,args.service)))

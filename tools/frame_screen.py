@@ -6,6 +6,11 @@ if __package__:
 else:
     import frame_tags
 
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
@@ -14,7 +19,7 @@ ROAD_EVIDENCE_POLICY="frame-screen-2.2-rc3"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
-MODEL="google/siglip-so400m-patch14-384"
+MODEL=core.SIGLIP
 PYTHON="/opt/ad_mining/venv/bin/python"
 
 
@@ -267,12 +272,12 @@ class Matcher:
         self.dtype=torch.float16 if self.device=="cuda" else torch.float32
         self.proc=SiglipProcessor.from_pretrained(MODEL,local_files_only=True)
         cfg.pop("inference_service",None)  # A resumed task may use a different backend.
-        if os.getenv("PERCEPTION_SOCKET"):
+        if core.service_endpoint():
             from perception_rpc import RemoteEncoder
             self.model=RemoteEncoder()
             if not cfg.get("target"):
                 self.device="cpu"
-            cfg["inference_service"]="perception-ipc-v1"
+            cfg["inference_service"]=core.PROTOCOL
         else:
             self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
         from clip_static_obstacle_worker import load_static_model
@@ -498,6 +503,9 @@ def screen(folder,cfg,status):
     # module when a deployment happens while another search is running.
     cfg["policy"]=ROAD_PREVIEW_POLICY if cfg.get("road_preview") else POLICY
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
+    if cfg.get("perception_release"):
+        core.check_release(cfg["perception_release"])
+    cfg["perception_release"]=core.release_record("frame-clean",core.WORLD,MODEL)
     matcher=Matcher(cfg,folder)
     ranking={}
     if cfg.get("fusion_preview"):

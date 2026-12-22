@@ -210,9 +210,7 @@ def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
 
     model = _get_model(weights)
     if model is None:
-        if os.getenv("PERCEPTION_SOCKET"):
-            return False, {"model_check":"unavailable"}
-        return True, {"model_check": "skipped"}      # 模型不可用就不拦
+        return False, {"model_check":"unavailable","perception_release":release_record("tsr-output-qc",weights)}
 
     x1, y1, x2, y2 = [int(round(v)) for v in bbox]
     H, W = composed.shape[:2]
@@ -239,7 +237,7 @@ def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
     try:
         res = model(crop, conf=conf_min, verbose=False)[0]
     except Exception:
-        return not bool(os.getenv("PERCEPTION_SOCKET")), {"model_check": "infer_failed"}
+        return False, {"model_check": "infer_failed","perception_release":release_record("tsr-output-qc",weights)}
 
     if res.boxes is None or len(res.boxes) == 0:
         return False, {"model_check": "no_detection"}

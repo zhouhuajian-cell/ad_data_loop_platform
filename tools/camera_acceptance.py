@@ -26,6 +26,10 @@ def audit(job,module,files):
     require(prov['module'].lower()==module and cfg==prov['config'] and
             prov.get('perception_evidence_sha256') and prov.get('source_files_sha256'),
             "missing production evidence or changed configuration")
+    build=prov.get("perception_build")
+    if build:
+        from production_perception import verify_task_evidence
+        require(verify_task_evidence(job)["release"]["build"]==build,"source perception mismatch")
     images={Path(i['path']) for i in manifest['files']}
     aux={Path(i['path']) for i in manifest['companions']}
     rows=[load(Path(f)) for f in files]
@@ -52,6 +56,8 @@ def audit(job,module,files):
             checks=row['quality']['objects']
             require(len(checks)==len(row['objects']),"missing per-sign checks")
             for obj,check in zip(row['objects'],checks):
+                if build:
+                    require((check.get("perception_release") or {}).get("build")==build,"TSR quality build mismatch")
                 model=check.get('model_check') or check.get('full_frame_check') or {}
                 require(check['pixel_check']['passed'] and model.get('class_id')==0
                         and model.get('iou',0)>=.5 and model.get('confidence',0)>=.5,
@@ -71,6 +77,8 @@ def audit(job,module,files):
                         "material identity/semantics not verified")
         return
     meta=load(job/'trajectory_manifest.json')
+    if build:
+        require((meta.get("perception_release") or {}).get("build")==build,"renderer perception build mismatch")
     stems=[row['frame'] for row in rows]
     require(len(set(stems))==len(rows)==len(images)==meta['frames_requested']
             and set(stems)=={i.stem for i in images},"incomplete camera sequence")

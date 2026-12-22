@@ -129,6 +129,8 @@ def visual_check(verifier, image, description):
     """Return a yes/no logit difference, not a probability."""
     import torch
 
+    if getattr(verifier,"remote_pose",False) is True:
+        return verifier.score(image,description)
     prompt = "Does this photo clearly show " + description + "? Answer Yes or No only."
     msg = [dict(role="user", content=[dict(type="image"), dict(type="text", text=prompt)])]
     proc = verifier.proc

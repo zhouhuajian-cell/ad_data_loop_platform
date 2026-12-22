@@ -4,6 +4,7 @@ Only source references and evidence are persisted. The temporary evidence databa
 has its own queue and is never connected to the historical Clip database.
 """
 import argparse
+import perception_pipeline as core
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ import zlib
 
 from perception_pipeline import RELEASE, OBJECT_MODEL, SIGN_MODEL, release_record
 
-INTEGRATION_RELEASE = "1.2.0"
+INTEGRATION_RELEASE = "1.3.0"
 
 
 def source_release():
@@ -35,10 +36,10 @@ def source_release():
         if not path.is_file():
             path = Path(importlib.util.find_spec(path.stem).origin)
         files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-    result = release_record("production-source", OBJECT_MODEL, SIGN_MODEL, "/opt/ad_mining/yolov8l-worldv2.pt")
+    result = release_record("production-source", OBJECT_MODEL, SIGN_MODEL, core.WORLD)
     from huggingface_hub.constants import HF_HUB_CACHE
     context_models = []
-    for name in ("openai/clip-vit-large-patch14", "google/siglip-so400m-patch14-384"):
+    for name in (core.CLIP, core.SIGLIP):
         cached = Path(HF_HUB_CACHE) / ("models--"+name.replace("/","--"))
         ref = cached / "refs" / "main"
         revisions = [ref.read_text().strip()] if ref.is_file() else sorted(p.name for p in (cached/"snapshots").glob("*") if p.is_dir())
@@ -46,7 +47,7 @@ def source_release():
                                    for file in sorted((cached/"snapshots"/revision).glob("*")) if file.is_file()]))
     result.update(integration=INTEGRATION_RELEASE, code_sha256=files,
                   context_models=context_models,
-                  road_model_files=[model_identity(str(p)) for p in sorted(Path("/data/models/mask2former_mapillary").glob("*")) if p.is_file()])
+                  road_model_files=[model_identity(str(p)) for p in sorted(Path(core.ROAD_MODEL).glob("*")) if p.is_file()])
     return result
 
 
@@ -103,7 +104,7 @@ def load_indexed_evidence(lineages, paths):
             context = json.loads(zlib.decompress(row["context"]))
             origin = context.get("perception_release") or {"release":context.get("ru_focus_revision") or context.get("context_fusion_policy") or row["policy"]}
             reviewed = origin.get("release") == "ru-focus-reviewed-v1" and context.get("weak_review_policy") == "reviewed-weak-evidence-v2"
-            if origin.get("release") not in (RELEASE,"perception-2026.12.21-v4.4","perception-2026.12.21-v4.3") and not reviewed:
+            if not reviewed and (origin.get("release") != RELEASE or origin.get("build") != core.release_id()):
                 continue
             storage = json.loads(zlib.decompress(row["evidence"]))
             frames = [f for f in storage["detection"]["frames"] if os.path.realpath(f["path"]) in wanted]
@@ -176,6 +177,7 @@ def task_evidence(out):
         bound = read_json(provenance_path).get("perception_evidence_sha256") if provenance_path.is_file() else None
         if bound:
             verify_task_evidence(out)
+            core.check_release(existing["perception_release"])
             return existing
         if existing.get("source_manifest_sha256") == digest and existing.get("perception_release") == models:
             bind_task_evidence(out, target)
@@ -227,6 +229,7 @@ def bind_task_evidence(out, target):
     if previous and previous != digest:
         raise ValueError("existing production perception snapshot differs")
     provenance["perception_evidence_sha256"] = digest
+    provenance["perception_build"] = core.release_id()
     provenance["perception_release"] = RELEASE
     write_json(provenance_path, provenance)
 
@@ -237,12 +240,19 @@ def verify_task_evidence(out):
     provenance = read_json(out / "provenance.json") if (out / "provenance.json").is_file() else {}
     digest = provenance.get("perception_evidence_sha256")
     if not digest:
+        if provenance.get("perception_build"):
+            raise ValueError("missing perception evidence binding")
         return None
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError("production perception evidence snapshot missing or changed")
     value = read_json(path)
     if value.get("source_manifest_sha256") != provenance.get("source_files_sha256"):
         raise ValueError("production perception evidence does not match source manifest")
+    build = value["perception_release"].get("build")
+    if build and hashlib.sha256((out/"source_files.json").read_bytes()).hexdigest()!=value["source_manifest_sha256"]:
+        raise ValueError("source manifest changed after perception")
+    if provenance.get("perception_build") != build:
+        raise ValueError("perception build differs from provenance")
     return dict(sha256=digest, release=value["perception_release"], frame_count=value["frame_count"])
 
 
@@ -514,7 +524,8 @@ if __name__ == "__main__":
     parser.add_argument("path")
     args = parser.parse_args()
     if args.stage == "task":
-        task_evidence(args.path)
+        if not task_evidence(args.path):
+            raise ValueError("production source manifest missing or empty")
     elif args.stage == "clean":
         cleaning_evidence(args.path)
     else:

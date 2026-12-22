@@ -2368,6 +2368,10 @@ class H(BaseHTTPRequestHandler):
         if u.path == '/api/platform/versions':
             try:
                 with open('/opt/ue5_synth/dashboard/release_versions.json',encoding='utf8') as f: data=json.load(f)
+                if TOOLS_DIR not in sys.path: sys.path.insert(0,TOOLS_DIR)
+                from perception_pipeline import release_record, PROTOCOL
+                data["perception_runtime"] = dict(release_record("dashboard"), protocol=PROTOCOL,
+                    service_configured=bool(os.getenv("PERCEPTION_SOCKET")))
                 return self._send(200, {'ok':True, **data})
             except Exception as e: return self._send(500, {'ok':False,'error':str(e)[:200]})
         if u.path == '/api/platform/countries':

@@ -50,6 +50,7 @@ def pair(source,stem):
 def render(source,out,stems):
     from task_provenance import write_provenance
     from production_perception import prepare_task
+    from perception_pipeline import release_record
     source=source.resolve()
     if not stems or len(set(stems))!=len(stems):
         raise ValueError("missing or repeated frame")
@@ -70,7 +71,7 @@ def render(source,out,stems):
         ann=dict(frame=stem,image=stem+"_gnd.png",source_path=str(im),synthetic_pixels=int(np.count_nonzero(paint)),
                  image_space="original_distorted",profile=cfg['profile'])
         (out/'annotations'/(stem+'.json')).write_text(json.dumps(ann))
-    (out/'trajectory_manifest.json').write_text(json.dumps(dict(frames_requested=len(stems),profile=cfg['profile'])))
+    (out/'trajectory_manifest.json').write_text(json.dumps(dict(frames_requested=len(stems),profile=cfg['profile'],perception_release=release_record('gnd-lane'))))
 
 
 def export_frame(job,ann,stage,cfg):

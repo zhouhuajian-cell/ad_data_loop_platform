@@ -21,7 +21,7 @@ class ClipQualityTest(unittest.TestCase):
                 c.commit()
                 self.assertEqual(refresh.schedule(c,[uid,uid]),1)
                 self.assertEqual(refresh.schedule(c),0)
-            frame=dict(path=str(path),source_sha256="test",source_version=flow.quality.frame_version(path))
+            frame=dict(index=0,objects=[],signs=[],readable=True,path=str(path),source_sha256="test",source_version=flow.quality.frame_version(path))
             detection=dict(policy=flow.quality.POLICY,frames=[frame],models={})
             summary=dict(confirmed={"time":["白天"]},pending={},proof={},frames=1,motion_candidates=[])
             self.assertTrue(refresh.stage(uid,"hash",detection,summary))
@@ -38,9 +38,12 @@ class ClipQualityTest(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT tags FROM clips").fetchone()[0],"{}")
             refresh.publish(uid,"hash",payload,ctx)
             with flow.db() as c:
-                self.assertEqual(flow.evidence_detail(c,uid)["pending"]["scene"],["城市道路"])
+                detail=flow.evidence_detail(c,uid)
+                self.assertEqual(detail["context"]["geometry"]["proposals"]["scene"],["城市道路"])
+                self.assertEqual(detail["confirmed"]["scene"],[])
+                self.assertEqual(detail["pending"]["scene"],[])
                 self.assertEqual(c.execute("SELECT dim FROM verified_facet").fetchone()[0],"time")
-                self.assertEqual(c.execute("SELECT count(*) FROM facet").fetchone()[0],2)
+                self.assertEqual([tuple(r) for r in c.execute("SELECT dim,val FROM facet")],[("time","白天")])
 
     def test_invalid_timeline(self):
         for times in ([1,1],[2,1],[0,float("nan")],[1,3],[1]):
@@ -52,7 +55,8 @@ class ClipQualityTest(unittest.TestCase):
                 for m in ("a", "b")]
         result = flow.quality.quality({"objects":["小车"],"time":["白天"]},
                                      {"objects":["行人"],"time":["夜晚"]}, {}, {"runs":runs})
-        self.assertEqual(len(result), 9)
+        self.assertEqual(len(result), 10)
+        self.assertIn("static_obstacles",result)
         self.assertTrue(result["weather"]["dual"])
         self.assertEqual(result["weather"]["state"], "pending")
         self.assertEqual(result["time"]["state"], "conflict")

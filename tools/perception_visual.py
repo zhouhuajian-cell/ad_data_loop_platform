@@ -22,8 +22,8 @@ class VisualEngine:
         from transformers import AutoProcessor, AutoModel, AutoModelForZeroShotObjectDetection
         self.device = device
         self.labels = labels
-        detector = "IDEA-Research/grounding-dino-tiny"
-        encoder = os.environ.get("FRAME_DINO_PATH","facebook/dinov2-small")
+        detector = core.GROUND
+        encoder = core.DINO
         self.proc = AutoProcessor.from_pretrained(detector,local_files_only=True)
         self.model = AutoModelForZeroShotObjectDetection.from_pretrained(
             detector,local_files_only=True).eval().to(device)
@@ -97,7 +97,7 @@ def shared(device):
 
 
 def ground(image, labels, threshold=.35, device="cpu"):
-    if os.getenv("PERCEPTION_SOCKET"):
+    if core.service_endpoint():
         import numpy as np
         if __package__:
             from .perception_rpc import call
@@ -110,6 +110,11 @@ def ground(image, labels, threshold=.35, device="cpu"):
         engine.set_labels(labels)
         return engine.detect(image,threshold)
 
+
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
 
 def enabled():
     return os.environ.get("PERCEPTION_VISUAL_PREVIEW")=="1"
@@ -126,7 +131,7 @@ def observe(bgr, labels=None):
     boxes = ground(image,labels or SCENE,device=os.environ.get("PERCEPTION_DEVICE","cpu"))
     for hit in boxes:
         hit["box"] = [round(value/side,6) for value,side in zip(hit["box"],(w,h,w,h))]
-    return dict(version=VERSION,model="IDEA-Research/grounding-dino-tiny",detections=boxes)
+    return dict(version=VERSION,model=core.GROUND,detections=boxes)
 
 
 def corroborate(evidence, box, label, minimum=.40):

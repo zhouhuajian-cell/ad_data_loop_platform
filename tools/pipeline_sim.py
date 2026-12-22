@@ -32,7 +32,7 @@ import numpy as np
 
 sys.path.insert(0, "/opt/ue5_synth/tools")
 from asset_lib import OBJ_ROOT, pick, refresh
-from perception_pipeline import OBJECT_MODEL, release_record, border_person
+from perception_pipeline import OBJECT_MODEL, LANE_MODELS, release_record, border_person
 from data_source import list_clips
 from label_gate import list_clip_frames, load_frame_labels
 from real_calib import body_to_pixel_real, load_cam_real
@@ -61,9 +61,7 @@ def get_yolo():
         else:
             from perception_rpc import detector as YOLO
         # DET-V2: 用 done_data 训练的检测模型
-        for mp in ("/opt/ad_mining/lane_obj_v2.pt",
-                   "/opt/ad_mining/lane_obj_v1.pt",
-                   OBJECT_MODEL):
+        for mp in (*LANE_MODELS, OBJECT_MODEL):
             if os.path.isfile(mp):
                 _YOLO = YOLO(mp)
                 _YOLO_PATH = mp

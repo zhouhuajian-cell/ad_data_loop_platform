@@ -1,5 +1,6 @@
 """Mining adapter for the shared perception engine."""
 from collections import Counter
+import perception_pipeline as core
 import os
 import numpy as np
 from perception_visual import PHRASES, overlap, ground, shared
@@ -21,7 +22,7 @@ class Fusion:
         return ground(image,self.labels,threshold,self.device)
 
     def features(self,crops):
-        if os.getenv("PERCEPTION_SOCKET"):
+        if core.service_endpoint():
             from perception_rpc import describe
             return describe(crops)
         return shared(self.device).describe(crops)
@@ -32,8 +33,8 @@ class Fusion:
         from perception_schedule import VERSION
         matcher.cfg["fusion_models"] = {
             "schedule":VERSION,
-            "detector":"IDEA-Research/grounding-dino-tiny",
-            "visual":"facebook/dinov2-small",
+            "detector":core.GROUND,
+            "visual":core.DINO,
             "index":"SigLIP IndexFlatIP",
             "slicing":"SAHI",
         }

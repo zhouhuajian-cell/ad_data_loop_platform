@@ -9,6 +9,7 @@ import zlib
 from pathlib import Path
 
 import clip_flow as flow
+import perception_pipeline as core
 import clip_evidence as evidence
 import clip_refresh as refresh
 import clip_static_obstacle_worker as static_obstacles
@@ -90,6 +91,8 @@ def detect(rows):
         if not old:
             return None
         result=json.loads(zlib.decompress(old["evidence"]))["detection"]
+        if (result.get("perception_release") or {}).get("build") != core.release_id():
+            return None
         frames=result.get("frames",[])
         if result.get("policy")!=evidence.POLICY or result.get("models")!=expected_models or len(frames)!=len(paths):
             return None
@@ -234,6 +237,7 @@ def context(rows):
             recovery.analyze(source_item,source,summary,result)
             refresh.publish(row["id"],row["src_hash"],record[0],result)
         else:
+            result["perception_release"]=core.release_record("clip-context",core.CLIP,core.SIGLIP)
             flow.write_context(row["id"],row["src_hash"],result)
         print(row["id"],"reused" if reused else "inferred",result["candidate"],flush=True)
 
@@ -283,10 +287,12 @@ def context(rows):
                                     (row["id"],row["src_hash"],record[0])).fetchone()
                 flow.validate_source_revision(source_item)
                 source=json.loads(zlib.decompress(record[0]))["detection"]
+                core.check_release(source.get("perception_release") or {})
                 reused=None
                 if staged and cache:
                     prior=json.loads(zlib.decompress(cache[0]))
-                    if prior.get("policy")=="clip-context-dual-embedding-v2" and len(prior.get("runs",[]))==2:
+                    if (prior.get("policy")=="clip-context-dual-embedding-v2" and len(prior.get("runs",[]))==2
+                            and (prior.get("perception_release") or {}).get("build")==core.release_id()):
                         reused=prior
                 group.append((row,source_item,staged,record,source,reused))
             except Exception:

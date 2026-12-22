@@ -6,17 +6,32 @@ import socket
 import struct
 import numpy as np
 
-VERSION = "perception-ipc-v1"
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
+VERSION = core.PROTOCOL
 MAX_BYTES = 96 << 20
 MAX_BATCH = 8
-WEIGHTS = {
-    "/opt/ad_mining/" + name + ".pt"
-    for name in ("lane_obj_v1", "lane_obj_v2", "tsr_sign", "traffic-signs", "yolov8x", "yolov8l-worldv2", "yolov8s-worldv2")
-}
+WEIGHTS = core.DETECTORS
+
+
+def validate_boxes(names, boxes, images):
+    if not names or len(boxes)!=len(images):
+        raise ValueError("missing detection results")
+    for b, im in zip(boxes,images):
+        h,w = im.shape[:2]
+        if (b.ndim != 2 or b.shape[1]!=6 or not np.isfinite(b).all()
+                or (b[:, :2] < 0).any() or (b[:, 2:4] > [w,h]).any()
+                or (b[:, 2:4] <= b[:, :2]).any()
+                or (b[:, 4:] < 0).any() or (b[:,4]>1).any()
+                or (b[:,5]>=len(names)).any() or (b[:,5]%1!=0).any()):
+            raise ValueError("invalid detection result")
 
 
 def endpoint():
-    return os.getenv("PERCEPTION_SOCKET", "")
+    return core.service_endpoint()
 
 
 def send(sock, info, arrays=()):
@@ -79,11 +94,12 @@ def call(op, arrays=(), **params):
         sock.settimeout(120)
         sock.connect(endpoint())
         send(
-            sock, dict(op=op, params=params, priority=int(os.getenv("PERCEPTION_PRIORITY", "1"))), arrays
+            sock, dict(op=op, build=core.release_id(), params=params, priority=int(os.getenv("PERCEPTION_PRIORITY", "1"))), arrays
         )
         info, parts = receive(sock)
     if "error" in info:
         raise RuntimeError("GPU service: " + info["error"])
+    core.check_release(info.get("perception_release", {}))
     return info, parts
 
 
@@ -137,13 +153,12 @@ class RemoteYOLO:
             info, boxes = call(
                 "detect", arrays, weight=self.weight, prompts=self.prompts, options=kwargs
             )
-            if len(boxes) != len(arrays):
-                raise RuntimeError("missing detection result")
+            validate_boxes(info["names"], boxes, arrays)
             self._names = dict(enumerate(info["names"]))
-            results.extend(
-                Results(orig_img=im, path="", names=self._names, boxes=torch.from_numpy(b))
-                for im, b in zip(arrays, boxes)
-            )
+            for im,b in zip(arrays,boxes):
+                result = Results(orig_img=im,path="",names=self._names,boxes=torch.from_numpy(b))
+                result.perception_release = info["perception_release"]
+                results.append(result)
         return results
 
     __call__ = predict
@@ -160,8 +175,24 @@ def detector(weight, prompts=None):
     return model
 
 
+class RemotePose:
+    remote_pose = True
+
+    def english(self,text):
+        from frame_condition import NAMES
+        if text in NAMES or text.isascii():
+            return NAMES.get(text,text)
+        return call("translate",text=text)[0]["value"]
+
+    def score(self,image,description):
+        return call("score",[np.asarray(image.convert("RGB"))],text=description)[0]["value"]
+
+    def verify(self,crop,prompt):
+        return call("verify",[np.asarray(crop.convert("RGB"))],text=prompt)[0]["value"]
+
+
 class RemoteEncoder:
-    def __init__(self, name="google/siglip-so400m-patch14-384"):
+    def __init__(self, name=core.SIGLIP):
         self.name = name
 
     def _encode(self, op, **kwargs):

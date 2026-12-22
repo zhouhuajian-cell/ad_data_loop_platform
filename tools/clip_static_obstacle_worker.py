@@ -8,7 +8,6 @@ The context pass independently adds semantic barrier and guardrail contours.
 The worker retains observed boxes, source frame indices and model revisions.
 """
 import argparse
-import fcntl
 import gc
 import json
 import os
@@ -25,7 +24,12 @@ DB = ROOT / "clips.db"
 STATE_DB = ROOT / "static_obstacle_backfill.sqlite3"
 LOCK_FILE = ROOT / "static_obstacles.lock"
 GPU_LOCK = "/data/render_hybrid/.objtask.lock"
-WEIGHT = "/opt/ad_mining/yolov8l-worldv2.pt"
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
+WEIGHT = core.WORLD
 MODEL_NAME = "yolov8l-worldv2.pt"
 POLICY = "clip-static-obstacles-yoloworld-v2-dense"
 K = 96
@@ -92,7 +96,7 @@ def log(*a):
 
 def load_static_model(prompts=None, weight=WEIGHT):
     """Load YOLO-World v2 with the static-obstacle prompt vocabulary."""
-    if os.getenv("PERCEPTION_SOCKET"):
+    if core.service_endpoint():
         if __package__:
             from .perception_rpc import detector
         else:
@@ -496,6 +500,7 @@ def run_batch(todo, state_conn):
 
 
 def main():
+    import fcntl
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch", type=int, default=DEFAULT_BATCH)
     ap.add_argument("--limit", type=int, default=0, help="process at most N clips then exit (test)")

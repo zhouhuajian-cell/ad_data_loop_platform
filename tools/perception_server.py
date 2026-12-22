@@ -6,10 +6,12 @@ from concurrent.futures import Future
 from pathlib import Path
 import numpy as np
 import perception_rpc as rpc
+import perception_pipeline as core
 
 
 class Engine:
-    def __init__(self):
+    def __init__(self, device=0):
+        self.device = device
         self.cache = OrderedDict()
         self.counts = Counter()
 
@@ -27,6 +29,8 @@ class Engine:
 
         self.counts[op] += 1
         if op in ("detect", "names"):
+            if isinstance(p.get("weight"),str) and p["weight"] in rpc.WEIGHTS and core.artifacts_for(p["weight"]) != core.manifest()["artifacts"][p["weight"]]:
+                raise RuntimeError("detector weights changed after startup")
             weight = p["weight"]
             prompts = p["prompts"]
             if (
@@ -49,6 +53,10 @@ class Engine:
                 "rect",
             }:
                 raise ValueError("unsupported detection options")
+            if self.device == "cpu":
+                # Some production callers explicitly request FP16 for CUDA.
+                # Do not emulate it in software during a CPU-only replay.
+                opts = {k:v for k,v in opts.items() if k not in ("quantize","half")}
             if not 32 <= int(opts.get("imgsz", 640)) <= 2048:
                 raise ValueError("invalid size")
             if any(a.ndim != 3 or a.shape[2] != 3 or a.dtype != np.uint8 for a in arrays):
@@ -56,7 +64,7 @@ class Engine:
 
             def create():
                 if prompts:
-                    if weight not in ("/opt/ad_mining/yolov8l-worldv2.pt", "/opt/ad_mining/yolov8s-worldv2.pt"):
+                    if weight not in (core.WORLD, core.WORLD_SMALL):
                         raise ValueError("unexpected vocabulary")
                     from clip_static_obstacle_worker import load_static_model
 
@@ -71,16 +79,17 @@ class Engine:
             )
             if op == "detect":
                 opts = dict({"conf": 0.25}, **opts)
-                if os.getenv("PERCEPTION_TRT_DIR") and not prompts:
+                if self.device == 0 and os.getenv("PERCEPTION_TRT_DIR") and not prompts:
                     from perception_trt import predict_if_ready
                     result = predict_if_ready(self, weight, arrays, opts)
                     if result is not None:
+                        result[0]["backend"]="tensorrt"
                         return result
             model = self.load(key, create)
             info = dict(names=[model.names[k] for k in range(len(model.names))])
             if op == "names":
                 return info, []
-            out = model.predict(arrays, device=0, verbose=False, batch=len(arrays), **opts)
+            out = model.predict(arrays, device=self.device, verbose=False, batch=len(arrays), **opts)
             return info, [r.boxes.data.float().cpu().numpy() for r in out]
         if op in ("image", "text"):
             keys = p["keys"]
@@ -100,34 +109,31 @@ class Engine:
 
             def load_encoder():
                 from transformers import SiglipModel, CLIPModel
-                from frame_screen import MODEL
+                MODEL = core.SIGLIP
 
-                if p["name"] not in (MODEL, "openai/clip-vit-large-patch14"):
+                if p["name"] not in core.ENCODERS:
                     raise ValueError("unregistered encoder")
                 cls = SiglipModel if p["name"] == MODEL else CLIPModel
                 return (
-                    cls.from_pretrained(p["name"], local_files_only=True, torch_dtype=torch.float16)
-                    .cuda()
+                    cls.from_pretrained(p["name"], local_files_only=True, torch_dtype=torch.float32 if self.device=="cpu" else torch.float16)
+                    .to(self.device)
                     .eval()
                 )
 
             model = self.load(("encoder", p["name"]), load_encoder)
-            tensors = {k: torch.from_numpy(a).cuda() for k, a in zip(keys, arrays)}
+            tensors = {k: torch.from_numpy(a).to(self.device) for k, a in zip(keys, arrays)}
             if op == "image":
                 x = tensors["pixel_values"]
                 if x.dtype == torch.uint8:
                     x = x.float() / 127.5 - 1
-                tensors["pixel_values"] = x.half()
+                tensors["pixel_values"] = x.float() if self.device=="cpu" else x.half()
             with torch.inference_mode():
                 out = (model.get_image_features if op == "image" else model.get_text_features)(**tensors)
             return {}, [out.float().cpu().numpy()]
         if op == "mask_logits":
             name = p["name"]
             keys = p["keys"]
-            if name not in (
-                "/data/models/mask2former_mapillary",
-                "facebook/mask2former-swin-large-mapillary-vistas-semantic",
-            ):
+            if name not in core.MASKS:
                 raise ValueError("unregistered segmentation model")
             if (
                 len(keys) != len(arrays)
@@ -135,27 +141,46 @@ class Engine:
                 or "pixel_values" not in keys
             ):
                 raise ValueError("invalid segmentation inputs")
-            dtype = torch.float16 if p["half"] else torch.float32
-            model = self.load(("mask", name, dtype), lambda: rpc.mask_model(name, "cuda", dtype))
+            dtype = torch.float16 if p["half"] and self.device != "cpu" else torch.float32
+            model = self.load(("mask", name, dtype), lambda: rpc.mask_model(name, self.device, dtype))
             with torch.inference_mode():
-                batch = {k: torch.from_numpy(a).cuda() for k, a in zip(keys, arrays)}
+                batch = {k: torch.from_numpy(a).to(self.device) for k, a in zip(keys, arrays)}
                 batch["pixel_values"] = batch["pixel_values"].to(dtype)
                 result = model(**batch)
             return {}, [
                 result.class_queries_logits.cpu().numpy(),
                 result.masks_queries_logits.cpu().numpy(),
             ]
+        if op in ("translate","score","verify"):
+            from PIL import Image
+            from frame_condition import PoseVerifier
+            from frame_zero_shot import visual_check
+            text = p.get("text")
+            if (not isinstance(text,str) or not 0<len(text)<=2048 or
+                    len(arrays)!=int(op!="translate") or any(
+                    a.dtype!=np.uint8 or a.ndim!=3 or a.shape[2]!=3 for a in arrays)):
+                raise ValueError("invalid visual verification request")
+            if self.device=="cpu":
+                raise RuntimeError("pose verification requires isolated GPU validation")
+            verifier = self.load(("verifier",core.POSE), PoseVerifier)
+            if op=="translate":
+                return dict(value=verifier.english(text)), []
+            image = Image.fromarray(arrays[0])
+            value = verifier.verify(image,text) if op=="verify" else visual_check(verifier,image,text)
+            if not np.isfinite(value):
+                raise ValueError("invalid verifier output")
+            return dict(value=float(value)), []
         if op in ("visual_prompt","segment_prompt"):
             from perception_prompt import infer
-            return infer(self,op,p,arrays)
+            return infer(self,op,p,arrays,"cpu" if self.device=="cpu" else "cuda")
         if op in ("describe", "ground"):
             import perception_visual as visual
             from PIL import Image
 
             images = [Image.fromarray(a) for a in arrays]
             if op == "describe":
-                return {}, [visual.shared("cuda").describe(images)]
-            return dict(hits=visual.ground(images[0], p["labels"], p["threshold"], "cuda")), []
+                return {}, [visual.shared("cpu" if self.device=="cpu" else "cuda").describe(images)]
+            return dict(hits=visual.ground(images[0], p["labels"], p["threshold"], "cpu" if self.device=="cpu" else "cuda")), []
         raise ValueError("unknown operation")
 
 
@@ -256,9 +281,23 @@ class Handler(socketserver.BaseRequestHandler):
         fut = None
         try:
             info, arrays = rpc.receive(self.request)
+            if info.get("build") != core.release_id():
+                raise ValueError("perception client and service builds differ")
             fut = self.server.scheduler.submit(info, arrays)
             meta, parts = fut.result(timeout=110)
-            rpc.send(self.request, meta, parts)
+            params = info["params"]
+            op = info["op"]
+            if op == "detect":
+                rpc.validate_boxes(meta["names"], parts, arrays)
+            model = params.get("weight") if op in ("detect","names") else params.get("name") if op in ("mask_logits","image","text") else None
+            if op=="health":
+                meta = dict(meta,manifest=core.manifest())
+            model = {"verify":core.POSE,"score":core.POSE,"translate":core.POSE,
+                     "ground":core.GROUND,"describe":core.DINO,"visual_prompt":"yoloe-11s-seg.pt",
+                     "segment_prompt":"sam2.1_t.pt"}.get(op, model)
+            record = core.release_record(op, model)
+            record["backend"] = meta.get("backend","torch")
+            rpc.send(self.request, dict(meta,perception_release=record), parts)
         except Exception as exc:
             if fut:
                 fut.cancel()
@@ -295,6 +334,9 @@ def main():
     import fcntl, signal, torch
 
     path = Path(os.environ.pop("PERCEPTION_SOCKET"))
+    os.environ.pop("PERCEPTION_REQUIRE_SERVICE",None)
+    if os.getenv("PERCEPTION_BUILD",core.release_id()) != core.release_id():
+        raise RuntimeError("unexpected perception build")
     if (
         not path.is_absolute()
         or path.parent.stat().st_uid != os.getuid()
@@ -307,8 +349,12 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if path.is_socket():
         path.unlink()
-    torch.cuda.set_per_process_memory_fraction(float(os.getenv("PERCEPTION_GPU_FRACTION", ".75")))
-    scheduler = Scheduler(Engine())
+    cpu = os.getenv("PERCEPTION_CPU_REPLAY")=="1"
+    if cpu and os.getenv("CUDA_VISIBLE_DEVICES")!="-1":
+        raise RuntimeError("CPU replay requires CUDA disabled")
+    if not cpu:
+        torch.cuda.set_per_process_memory_fraction(float(os.getenv("PERCEPTION_GPU_FRACTION", ".75")))
+    scheduler = Scheduler(Engine("cpu" if cpu else 0))
     try:
         with Server(str(path), scheduler) as service:
             signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=service.shutdown).start())

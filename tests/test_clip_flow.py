@@ -1,4 +1,5 @@
 import json
+import zlib
 import sys
 import tempfile
 import unittest
@@ -35,7 +36,19 @@ class ClipFlowTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.rows), encoding="utf8")
         flow.sync()
 
+    def seed_completed(self):
+        # The production browser uses evidence facets, never legacy model guesses.
+        with flow.db() as c:
+            for uid,src in c.execute("SELECT id,src_hash FROM clips WHERE active=1").fetchall():
+                c.execute("INSERT OR REPLACE INTO evidence_queue VALUES(?,0,'done','done',1,NULL)",(uid,))
+                c.execute("INSERT OR REPLACE INTO evidence_records VALUES(?,?,?,?,?,?,?,?)",
+                          (uid,"clip-evidence-v2",src,json.dumps({"time":["夜晚"]}),"{}",
+                           zlib.compress(b'{"summary":{}}'),zlib.compress(b'{}'),1))
+                c.execute("INSERT OR REPLACE INTO verified_facet VALUES(?,?,?,?)",(uid,"test","time","夜晚"))
+
     def test_identity_and_selection(self):
+        self.assertEqual(flow.browse({"project":"test","dim":"time","val":"夜晚","scope":"verified"})["total"],0)
+        self.seed_completed()
         d = flow.browse({"project": "test", "dim": "time", "val": "夜晚"})
         self.assertEqual(d["total"], 2)
         self.assertEqual(d["facets"][0]["n"], 2)
@@ -57,6 +70,9 @@ class ClipFlowTests(unittest.TestCase):
         self.assertEqual(flow.browse({"id": x["id"]})["history"][0]["note"], "复核")
         with self.assertRaises(ValueError):
             list(flow.candidates("test", [x["id"]], 1))
+        with self.assertRaises(ValueError):
+            list(flow.candidates("test", [y["id"]], 1))
+        self.seed_completed()
         self.assertEqual(len(list(flow.candidates("test", [y["id"]], 1))), 1)
 
     def test_remove_and_reappear(self):
@@ -69,6 +85,7 @@ class ClipFlowTests(unittest.TestCase):
             flow.browse({"id": x["id"]})
         self.rows = saved
         self.write()
+        self.seed_completed()
         self.assertEqual(flow.browse({})["facets"][0]["n"], 2)
 
     def test_rollback(self):

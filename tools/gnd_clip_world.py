@@ -10,7 +10,7 @@ import yaml
 import laspy
 from kiss_icp.config import KISSConfig
 from kiss_icp.kiss_icp import KissICP
-sys.path.insert(0, '/opt/ue5_synth/tools')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gnd_world_style import prepare_texture, composite
 from gnd_asset_render import load_asset_tex, load_asset_meta
 from gnd_erase_refine import refine_local, ground_homography, refine_temporal, validate_ground_alignment, stabilize_repaired_road
@@ -92,7 +92,8 @@ class Segmenter:
         import torch
         from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
         self.torch=torch; self.dev='cuda' if torch.cuda.is_available() else 'cpu'
-        p='/data/models/mask2former_mapillary'; self.proc=AutoImageProcessor.from_pretrained(p,local_files_only=True)
+        from perception_pipeline import ROAD_MODEL
+        p=ROAD_MODEL; self.proc=AutoImageProcessor.from_pretrained(p,local_files_only=True)
         if __package__:
             from .perception_rpc import mask_model
         else:
@@ -253,7 +254,7 @@ def main():
     tex=prepare_texture(tex,float(pp.get('wear',.35)),float(pp.get('dirt',.25)),str(pp['mat']))
     os.makedirs(out,exist_ok=True); ad=os.path.join(out,'annotations');os.makedirs(ad,exist_ok=True)
     from production_perception import frame_evidence_lookup, frame_reference, protected_regions
-    from perception_pipeline import release_record
+    from perception_pipeline import release_record, ROAD_MODEL as segmentation_model
     perception_frames = frame_evidence_lookup(out)
     poses,ground=odometry(clouds)
     pose_info={'source':'KISS-ICP on LiDAR; assumes point cloud is body coordinates','pixel_alignment_verified':False}
@@ -345,6 +346,6 @@ def main():
         px=int(np.count_nonzero(mask));painted+=bool(px)
         with open(os.path.join(ad,stem+'.json'),'w') as f:json.dump({'frame':stem,'index':i,'rendered':True,'synthetic_pixels':px,'erased_pixels':int(np.count_nonzero(erase)) if inpainter else 0,'erase_refinement':refine_info,'ego_hood_source':'static' if static_hood is not None else 'semantic','ego_hood_pixels':int(np.count_nonzero(hood)),'source_perception':frame_reference(source_perception),'perception_protected_pixels':int(visual_protection.sum()),'marking_mode':mode,'mask':'synthetic_masks/'+stem+'.png','semantic_mask':'semantic_masks/'+stem+'.png','params':pp,'labels_complete':False,'training_eligible':False,'image_space':'undistorted'},f)
         n+=1;print('RENDER %d/%d paint=%d %.2fs'%(n,len(imgs),px,time.monotonic()-t),flush=True)
-    with open(os.path.join(out,'trajectory_manifest.json'),'w') as f:json.dump({'schema_version':1,'module':'gnd','perception_release':release_record('gnd-render'),'frames_total':len(imgs),'frames_rendered':n,'frames_with_paint':painted,'camera_lidar_max_offset_ms':float(dt.max()*1000),'ground_z':ground,'pose_info':pose_info,'marking_mode':mode,'params':pp,'training_eligible':False,'labels_complete':False,'note':'validation preview; road layout approximated from ego trajectory; original labels not merged'},f)
+    with open(os.path.join(out,'trajectory_manifest.json'),'w') as f:json.dump({'schema_version':1,'module':'gnd','perception_release':release_record('gnd-render',segmentation_model),'frames_total':len(imgs),'frames_rendered':n,'frames_with_paint':painted,'camera_lidar_max_offset_ms':float(dt.max()*1000),'ground_z':ground,'pose_info':pose_info,'marking_mode':mode,'params':pp,'training_eligible':False,'labels_complete':False,'note':'validation preview; road layout approximated from ego trajectory; original labels not merged'},f)
     return 0 if painted else 2
 if __name__=='__main__':sys.exit(main())

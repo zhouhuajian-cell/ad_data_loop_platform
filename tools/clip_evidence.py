@@ -12,6 +12,11 @@ if __package__:
 else:
     import perception_visual as visual
     from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
            "dog": "犬", "cat": "猫", "horse": "马", "sheep": "羊", "cow": "牛", "bird": "鸟",
@@ -408,7 +413,7 @@ class RoadVerifier:
         from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
         self.torch=torch
         self.device="cuda" if torch.cuda.is_available() else "cpu"
-        path="/data/models/mask2former_mapillary"
+        path=core.ROAD_MODEL
         self.proc=AutoImageProcessor.from_pretrained(path,local_files_only=True)
         if __package__:
             from .perception_rpc import mask_model
@@ -1256,12 +1261,12 @@ class ContextVerifier:
         self.context_workers=ThreadPoolExecutor(max_workers=12)
         self.image_batch=16
         configs=[
-            ("openai/clip-vit-large-patch14",CLIPModel,CLIPProcessor),
-            ("google/siglip-so400m-patch14-384",SiglipModel,SiglipProcessor),
+            (core.CLIP,CLIPModel,CLIPProcessor),
+            (core.SIGLIP,SiglipModel,SiglipProcessor),
         ]
         for name,klass,processor_class in configs:
             proc=processor_class.from_pretrained(name,local_files_only=True)
-            if os.getenv("PERCEPTION_SOCKET"):
+            if core.service_endpoint():
                 if __package__:
                     from .perception_rpc import RemoteEncoder
                 else:

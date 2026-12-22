@@ -463,6 +463,8 @@ def sync():
                     "INSERT OR REPLACE INTO snapshots VALUES(?,?,?)",
                     (project, version, time.time()),
                 )
+            with _browse_cache_lock:
+                _browse_cache.clear()
             print(project, len(rows), flush=True)
             del rows, changes, seen, previous
 
@@ -877,7 +879,7 @@ def project_candidates(project, filters, stride):
 def browse(q):
     if q.get("id"):
         return _browse_uncached(q)
-    key = tuple(sorted(q.items()))
+    key = (str(ROOT),tuple(sorted(q.items())))
     with _browse_cache_lock:
         cached = _browse_cache.get(key)
         if cached and time.monotonic() - cached[0] < 3:

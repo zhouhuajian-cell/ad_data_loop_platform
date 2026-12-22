@@ -1,10 +1,46 @@
 """Shared release and model identities for perception consumers."""
 import os
 
-RELEASE = "perception-2026.12.21-v5.0"
+import hashlib
+import json
+from functools import lru_cache
+from pathlib import Path
+
+RELEASE = "perception-v5.1-rc1"
+PROTOCOL = "perception-ipc-v2"
+RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
+WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
+WORLD_SMALL = "/opt/ad_mining/yolov8s-worldv2.pt"
+LANE_MODELS = ("/opt/ad_mining/lane_obj_v2.pt", "/opt/ad_mining/lane_obj_v1.pt")
+ROAD_MODEL = "/data/models/mask2former_mapillary"
+ROAD_PUBLIC = "facebook/mask2former-swin-large-mapillary-vistas-semantic"
+SIGLIP = "google/siglip-so400m-patch14-384"
+CLIP = "openai/clip-vit-large-patch14"
+POSE = "Qwen/Qwen2-VL-2B-Instruct"
+GROUND = "IDEA-Research/grounding-dino-tiny"
+DINO = os.environ.get("FRAME_DINO_PATH","facebook/dinov2-small")
 OBJECT_MODEL = "/opt/ad_mining/yolov8x.pt"
 SIGN_MODEL = "/opt/ad_mining/tsr_sign.pt"
 SIGN_FALLBACK = "/opt/ad_mining/traffic-signs.pt"
+
+
+DETECTORS = frozenset((*LANE_MODELS, OBJECT_MODEL, SIGN_MODEL, SIGN_FALLBACK, WORLD, WORLD_SMALL))
+ENCODERS = (SIGLIP, CLIP)
+MASKS = (ROAD_MODEL, ROAD_PUBLIC)
+COMPONENTS = (
+    "perception_pipeline", "perception_rpc", "perception_server", "perception_visual",
+    "perception_schedule", "perception_features", "perception_prompt", "perception_trt",
+    "frame_screen", "frame_condition", "frame_fusion", "frame_supplement", "road_evidence",
+    "clip_evidence", "clip_production_rules", "clip_sign_panels", "clip_static_obstacle_worker",
+    "production_perception", "tsr_clean", "replace_sign", "render_obj_task", "gnd_clip_world",
+    "quality_contract", "auto_qc", "pipeline_sim", "batch_walk", "clip_review_worker",
+    "frame_context", "frame_zero_shot", "clip_context_fusion", "clip_lidar_events",
+    "frame_recall", "frame_road_objects", "frame_spatial", "clip_flow", "clip_visual_corrections",
+    "clip_dimension_completion", "clip_weak_evidence", "clip_sensor_manifest", "tsr_engine",
+    "tsr_quota", "gnd_lane_delivery", "camera_acceptance", "run_tsr_detect_pool", "gnd_mask_4a",
+    "clip_refresh", "clip_xml_objects", "clip_construction_vision", "clip_ru_crop_semantics",
+    "clip_ru_visual_supplement", "frame_index_rank", "frame_reference_rank", "frame_tags",
+)
 
 
 def model_identity(path):
@@ -15,8 +51,62 @@ def model_identity(path):
         return [str(path), None, None]
 
 
+def service_endpoint():
+    path = os.getenv("PERCEPTION_SOCKET", "")
+    if not path and os.getenv("PERCEPTION_REQUIRE_SERVICE")=="1":
+        raise RuntimeError("shared perception service required")
+    return path
+
+
+def artifacts_for(name):
+    path = Path(name)
+    if not path.is_absolute():
+        home = Path(os.getenv("HF_HOME",str(Path.home()/".cache"/"huggingface")))
+        hub = Path(os.getenv("HF_HUB_CACHE",os.getenv("HUGGINGFACE_HUB_CACHE",str(home/"hub"))))
+        cache = hub/("models--"+name.replace("/","--"))
+        ref = cache/"refs"/"main"
+        path = cache/"snapshots"
+        if ref.is_file():
+            path = path/ref.read_text().strip()
+    if not path.is_dir():
+        return [model_identity(path)]
+    return [model_identity(p) for p in sorted(path.rglob("*")) if p.is_file()
+            and p.suffix in (".safetensors",".bin",".pt",".json",".model",".txt")]
+
+
+@lru_cache(maxsize=1)
+def manifest():
+    """Snapshot once at worker startup. A release is immutable for its lifetime."""
+    code = {}
+    for name in COMPONENTS:
+        p = Path(__file__).with_name(name+".py")
+        code[name] = hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest() if p.is_file() else None
+    models = sorted(DETECTORS | set(ENCODERS + MASKS + (POSE, GROUND, DINO)))
+    artifacts = {name:artifacts_for(name) for name in models}
+    return dict(release=RELEASE, protocol=PROTOCOL, schema=RESULT_SCHEMA, code=code,
+                registry=models, artifacts=artifacts)
+
+
+@lru_cache(maxsize=1)
+def release_id():
+    value = hashlib.sha256(json.dumps(manifest(),sort_keys=True).encode()).hexdigest()
+    if os.getenv("PERCEPTION_BUILD",value) != value:
+        raise RuntimeError("unexpected perception build")
+    return value
+
+
 def release_record(stage, *models):
-    return dict(release=RELEASE, stage=stage, models=[model_identity(path) for path in models if path])
+    return dict(release=RELEASE, stage=stage, build=release_id(), schema=RESULT_SCHEMA,
+                models=[model_identity(path) for path in models if path])
+
+
+def check_release(record):
+    if not isinstance(record,dict) or record.get("build") != release_id() or record.get("release") != RELEASE:
+        raise ValueError("perception release mismatch")
+
+
+if __name__ == "__main__":
+    print(json.dumps(dict(manifest(), build=release_id()), sort_keys=True, indent=2))
 
 
 def border_person(box, score, width, height):

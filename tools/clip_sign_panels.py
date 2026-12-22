@@ -11,7 +11,12 @@ import clip_ru_crop_semantics as crops
 from clip_ru_visual_supplement import original
 
 POLICY = "mounted-sign-panel-fusion-v1"
-WEIGHT = "/opt/ad_mining/yolov8l-worldv2.pt"
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
+WEIGHT = core.WORLD
 PROMPTS = ["overhead road lane direction sign", "blue traffic direction sign", "green highway destination sign",
            "blue roadside service sign", "road sign", "traffic light", "blue fuel station service sign", "blue restaurant service sign"]
 CROP_PROMPTS = {

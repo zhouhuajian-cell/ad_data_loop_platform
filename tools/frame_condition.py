@@ -9,11 +9,16 @@ BIKE_NEG=["an upright parked bicycle","a person riding a bicycle","a motorcycle 
           "a bicycle standing leaning against a wall","a bicycle flipped upside down with wheels pointing up",
           "a bike rack","a shadow on the road","a person standing","a bicycle painted on asphalt"]
 
+if __package__:
+    from . import perception_pipeline as core
+else:
+    import perception_pipeline as core
+
 class PoseVerifier:
     def __init__(self):
         import torch
         from transformers import AutoProcessor,Qwen2VLForConditionalGeneration
-        name="Qwen/Qwen2-VL-2B-Instruct"
+        name=core.POSE
         self.proc=AutoProcessor.from_pretrained(name,local_files_only=True,min_pixels=256*256,max_pixels=512*512)
         self.model=Qwen2VLForConditionalGeneration.from_pretrained(name,local_files_only=True,torch_dtype=torch.float16).cuda().eval()
 
@@ -50,7 +55,8 @@ class ConditionMatcher:
         from clip_static_obstacle_worker import load_static_model
         self.parent=parent
         self.cfg=cfg
-        self.vlm=PoseVerifier()
+        from perception_rpc import endpoint, RemotePose
+        self.vlm=RemotePose() if endpoint() else PoseVerifier()
         name=self.vlm.english(cfg["target"])
         self.subject=name
         condition=cfg["condition"]
@@ -187,7 +193,7 @@ class ConditionMatcher:
                         from clip_static_obstacle_worker import load_static_model
                         if not hasattr(self, "pair_model"):
                             self.pair_model,_ = load_static_model(self.pair_prompts,
-                                weight="/opt/ad_mining/yolov8s-worldv2.pt")
+                                weight=core.WORLD_SMALL)
                         extra = self.pair_model.predict([np.asarray(views[i])[:,:,::-1].copy()],
                             imgsz=960,conf=.15,verbose=False,device=self.parent.device)[0]
                         parts = [[*d[:5],2] for d in extra.boxes.data.cpu().tolist() if d[5]==1]

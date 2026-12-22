@@ -22,9 +22,9 @@ def test_evidence_frames_exclude_below_threshold(monkeypatch):
         def predict(self, images, **kwargs):
             for score in scores:
                 yield SimpleNamespace(boxes=SimpleNamespace(
-                    xyxy=Values([[10, 10, 30, 30]]), conf=Values([score]), cls=Values([0])))
+                    data=Values([[10,10,30,30,score,0]])))
     observations, raw_count, _ = static.predict_clip(Model(), {0:'traffic cone'},
-                                                      [{'index': i} for i in range(4)])
+                                                      [{'index': i, 'path': f'{i}.jpg'} for i in range(4)])
     assert raw_count == 4
     assert len(observations) == 1
     item = observations[0]

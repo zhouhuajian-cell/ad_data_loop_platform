@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from auto_qc import qc_check, _get_model
+from perception_pipeline import release_record, SIGN_MODEL
 
 
 def iou(a, b):
@@ -61,11 +62,12 @@ def check_frame(
     调用方应只把 "passed" 计入自动合格集，"unchecked" 转人工复核。
     阈值是初始配置，需要用固定真实样本集标定。
     """
+    release = release_record("tsr-output-qc", SIGN_MODEL)
     records = []
     if not objects:
-        return "failed", [{"status": "failed", "reason": "no_objects"}]
+        return "failed", [{"perception_release": release, "status": "failed", "reason": "no_objects"}]
     if getattr(original, "shape", None) != getattr(composed, "shape", None):
-        return "failed", [{"status": "failed", "reason": "image_shape_mismatch"}]
+        return "failed", [{"perception_release": release, "status": "failed", "reason": "image_shape_mismatch"}]
 
     height, width = composed.shape[:2]
     model = None
@@ -73,6 +75,7 @@ def check_frame(
     for index, obj in enumerate(objects):
         record = {
             "object_index": index,
+            "perception_release": release,
             "status": "failed",
             "semantic_status": "not_checked",
         }
