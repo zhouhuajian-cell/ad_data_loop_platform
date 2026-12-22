@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 LABEL = "实线分叉虚线"
-VERSION = "lane-fork-raw-1.0-rc6"
+VERSION = "lane-fork-raw-1.0-rc12"
 WIDTH = 960
 
 
@@ -339,68 +339,22 @@ class ForkDetector:
     def source_hits(self, im):
         return self.match_batch([im], include_geometry=True)[0]
 
-    def match(self, image, path=None):
+    def single_frame(self, image):
         hits = self.source_hits(image)
-        if not hits or self.net is None:
+        if self.net is None:
             return hits
-        from pathlib import Path
-        import re
-        from PIL import Image
+        return [
+            h
+            for h in hits
+            if h["verification"] == "source-lane-net"
+            and any(self.aligned(h, v, image.size) for v in raw_forks(image))
+        ]
 
-        p = Path(path or "")
-        if (
-            not p.is_absolute()
-            or p.suffix.lower() not in (".jpg", ".jpeg", ".png")
-            or not re.fullmatch(r"\d{10}\.\d{3}", p.stem)
-        ):
-            return [
-                h
-                for h in hits
-                if h["verification"] == "source-lane-net"
-                and any(self.aligned(h, v, image.size) for v in raw_forks(image))
-            ]
-        stamp = int(p.stem.replace(".", ""))
-        evidence = []
-        for delta in (-100, 100, -200, 200, -300, 300):
-            for jitter in (0, -1, 1, -2, 2):
-                sec, ms = divmod(stamp + delta + jitter, 1000)
-                neighbor = p.with_name(f"{sec}.{ms:03d}{p.suffix}")
-                if neighbor.is_symlink() or not neighbor.is_file():
-                    continue
-                try:
-                    with Image.open(neighbor) as im:
-                        if im.size == image.size:
-                            evidence.append(
-                                (delta, self.source_hits(im.convert("RGB")))
-                            )
-                except (OSError, ValueError):
-                    pass
-                break
-        accepted = {}
-        for h in hits:
-            supporting = [
-                (t, o)
-                for t, others in evidence
-                for o in others
-                if self.aligned(h, o, image.size)
-            ]
-            votes = len({t for t, o in supporting})
-            if votes < 2:
-                continue
-            # Stationary repeated line fragments do not track an approaching fork.
-            if not any(
-                (o["box"][3] - h["box"][3]) * np.sign(t) > image.height * 0.006
-                for t, o in supporting
-            ):
-                continue
-            h = dict(
-                h,
-                neighbor_support=votes,
-                score=round(min(0.98, h["score"] + 0.025 * votes), 4),
-            )
-            if (
-                h["direction"] not in accepted
-                or h["score"] > accepted[h["direction"]]["score"]
-            ):
-                accepted[h["direction"]] = h
-        return sorted(accepted.values(), key=lambda h: -h["score"])
+    def match(self, image, path=None):
+        if self.net is None:
+            return self.single_frame(image)
+        if not hasattr(self, "window"):
+            from lane_track import TrackWindow
+
+            self.window = TrackWindow(self)
+        return self.window.match(image, path)

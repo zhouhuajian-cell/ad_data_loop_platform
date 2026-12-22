@@ -98,13 +98,141 @@ def separate_dashes(gray, a, b, first, second):
     return True
 
 
+def fragment_mask(gray, prob):
+    # Restore gaps lost by the 4x output stride of the semantic head.
+    roi = gray[216:486]
+    residual = cv2.subtract(
+        roi, cv2.morphologyEx(roi, cv2.MORPH_OPEN, np.ones((1, 45), np.uint8))
+    )
+    paint = (residual >= 17) & (roi > 75)
+    mask = infer_mask(prob)
+    dashes = paint & (prob[2] > 0.30) & (prob[2] > prob[1])
+    mask[216:486, :, 0] = np.where(dashes, 255, 0)
+    mask[216:486, :, 2] = mask[216:486, :, 0]
+    return mask
+
+
 def proposals(gray, prob):
+    yield from evaluate_pairs(gray, infer_mask(prob))
+    fragments = fragment_mask(gray, prob)
+    yield from evaluate_pairs(gray, fragments)
+    yield from dash_chain(gray, fragments)
+
+
+def dash_chain(gray, mask):
+    """Use three distinct paint islands for very foreshortened forks."""
+    from perception_lane_fork import segments
+
+    solids, dashed = segments(mask)
+    parts = [(y, x, w) for y, x, w in dashed if len(y) >= 3 and w.mean() >= 5]
+    for sy, sx, sw in solids:
+        if len(sy) < 64:
+            continue
+        for sign in (-1, 1):
+            runs = []
+            for y, x, w in parts:
+                if y.mean() < sy[0] or y[-1] > sy[-1] - 15:
+                    continue
+                gap = sign * (x.mean() - np.interp(y.mean(), sy, sx))
+                if 5 < gap < 105:
+                    runs.append((y, x, w, gap))
+            runs.sort(key=lambda q: q[0][0])
+            for a, b, c in zip(runs, runs[1:], runs[2:]):
+                trio = (a, b, c)
+                yy, xx, ww, gaps = np.array(
+                    [(y.mean(), x.mean(), w.mean(), g) for y, x, w, g in trio]
+                ).T
+                edges = gaps - (ww + np.interp(yy, sy, sw)) / 2
+                if (
+                    min(np.diff(yy)) < 4
+                    or yy[2] - yy[0] < 15
+                    or gaps[0] - gaps[2] < 2
+                    or edges[0] - edges[2] < 6
+                ):
+                    continue
+                if (
+                    gaps[0] < 1.7 * ww[0]
+                    or gaps[2] > (ww[2] + np.interp(yy[2], sy, sw)) * 0.5 + 8
+                ):
+                    continue
+                slope = (xx[2] - xx[0]) / (yy[2] - yy[0])
+                if abs(slope) > 3 or abs(xx[1] - xx[0] - slope * (yy[1] - yy[0])) > 3:
+                    continue
+                if any(
+                    abs(x[-1] - x[0] - slope * (len(y) - 1)) > w.mean()
+                    for y, x, w, g in trio
+                ):
+                    continue
+                if any(
+                    v[0][0] - u[0][-1] < 3 or len(v[0]) < 0.75 * len(u[0])
+                    for u, v in zip(trio, trio[1:])
+                ):
+                    continue
+                rows = (sy >= a[0][0]) & (sy <= c[0][-1] + 18)
+                evidence = [stripe_evidence(gray, y, x, w) for y, x, w, g in trio]
+                evidence.append(stripe_evidence(gray, sy[rows], sx[rows], sw[rows]))
+                if any(v is None or v[0] < 24 for v in evidence):
+                    continue
+                if any(
+                    stripe_evidence(
+                        gray,
+                        ys,
+                        np.interp(ys, yy, xx),
+                        np.interp(ys, yy, ww).astype(int),
+                    )
+                    is not None
+                    for ys in (
+                        np.arange(u[0][-1] + 1, v[0][0]) for u, v in zip(trio, trio[1:])
+                    )
+                ):
+                    continue
+                # A network can overestimate both widths. Check how much actual
+                # asphalt is still visible between the last dash and its parent.
+                asphalt = []
+                for row, center in zip(c[0], c[1]):
+                    lo, hi = sorted([round(center), round(np.interp(row, sy, sx))])
+                    stripe = gray[row, lo : hi + 1]
+                    if len(stripe) < 6:
+                        continue
+                    mid = np.percentile(stripe, [10, 80]).mean()
+                    asphalt.append((stripe < mid).mean())
+                if not asphalt or np.median(asphalt) > 1 / 3:
+                    continue
+                xs = np.concatenate([sx[rows], a[1], b[1], c[1]])
+                yield [
+                    sign,
+                    max(0, int(xs.min() - 10)),
+                    int(a[0][0] - 7),
+                    min(960, int(xs.max() + 10)),
+                    int(c[0][-1] + 22),
+                    float((gaps[0] - gaps[2]) / (yy[2] - yy[0])),
+                    min(v[0] for v in evidence),
+                ]
+
+
+def consistent_dash_axis(a, b):
+    """Reject detached paint (e.g. arrow and expansion joint) on different axes."""
+    axis = (b[1].mean() - a[1].mean()) / (b[0].mean() - a[0].mean())
+    errors = []
+    for y, x, _, widths in (a, b):
+        if len(y) < 7:
+            return True  # too short to estimate the tangent reliably
+        tangent = np.polyfit(y, x, 1)[0]
+        errors.append((axis - tangent) * len(y) / max(1, widths.mean()))
+    # On a bend the secant lies between the two local tangents.
+    return errors[0] * errors[1] <= 0 or max(map(abs, errors)) <= 1.0
+
+
+def evaluate_pairs(gray, mask):
     from perception_lane_fork import coherent_strokes, mask_pairs, segments
 
-    mask = infer_mask(prob)
     solid, dashes = segments(mask)
     for s, y, x, w, a, b, join, rate in mask_pairs(solid, dashes):
-        if b[0][-1] - a[0][0] < 15 or not coherent_strokes(a, b):
+        if (
+            b[0][-1] - a[0][0] < 15
+            or not coherent_strokes(a, b)
+            or not consistent_dash_axis(a, b)
+        ):
             continue
         # A fork must have a visible parent beyond contact. Reject lane ends
         # and a pair whose projected axis cuts across the two paint strokes.
