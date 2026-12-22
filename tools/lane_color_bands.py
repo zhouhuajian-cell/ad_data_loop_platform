@@ -5,6 +5,22 @@ import numpy as np
 from collections import defaultdict
 
 
+def plausible_road_axis(center, span, image_width):
+    """Reject nearly vertical roadside features whose apparent convergence stays off-axis."""
+    u, v = np.median(center[:10]), np.median(center[-10:])
+    a, b = np.median(span[:10]), np.median(span[-10:])
+    if b <= a:
+        return False
+    # Extrapolate towards zero stripe width. Use only the conservative case
+    # where a nearly vertical track and its convergence are both peripheral.
+    vanishing = (b * u - a * v) / (b - a)
+    scaled = np.array([u, v, vanishing]) / image_width
+    return not (
+        np.ptp(center) < image_width * 0.025
+        and (np.max(scaled) < 0.18 or np.min(scaled) > 0.82)
+    )
+
+
 def _bands(rgb, far, faded=False):
     h, w = rgb.shape[:2]
     crop = (
@@ -75,6 +91,8 @@ def _bands(rgb, far, faded=False):
                 continue
             span = r - l
             if np.median(span[-10:]) < 1.15 * np.median(span[:10]):
+                continue
+            if not plausible_road_axis(m, span, crop.shape[1]):
                 continue
             if np.percentile(
                 abs(span - np.polyval(np.polyfit(y, span, 1), y)), 90

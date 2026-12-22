@@ -93,6 +93,43 @@ def report(folder):
             )
         else:
             blocks.append("## " + title + "\n\n尚无完整报告。")
+    base = root / "bt53.jsonl.candidates.json"
+    extra = root / "mix54.json"
+    if base.is_file() and extra.is_file():
+        result = json.loads(base.read_text(encoding="utf-8"))
+        trial = json.loads(extra.read_text(encoding="utf-8"))
+        if (
+            result["scoreable"] != trial["scoreable"]
+            or result["frames"] != trial["frames"]
+        ):
+            raise ValueError("candidate coverage mismatch")
+        result["reports"].extend(trial["reports"])
+        blocks.append(
+            section(
+                "Bytetree · 同一包 2,240 帧 · 完整候选集",
+                result,
+                ["RC53 结构筛选", "RC54 含补充候选"],
+            )
+        )
+        blocks.append(
+            "RC54 在查看 RC53 的结果后针对漏检进行调整。这张表为同包回放，不计入新的盲测。补充条件要求本帧和前后帧都有同类位置证据，且本帧另一模型也命中。左右方向及单双线不从弱证据推断。黄实线包含双黄实线中的实线属性，不能据此推算双黄线识别率。"
+        )
+    if (root / "blind54.pr.json").exists():
+        blocks.append(
+            section(
+                "Bytetree · 新路线 2,690 帧 · RC54 完整候选集",
+                json.loads((root / "blind54.pr.json").read_text(encoding="utf-8")),
+                ["RC54"],
+            )
+        )
+    if (root / "blind54.nodes.json").exists():
+        blocks.append(
+            section(
+                "Bytetree · 新路线 2,690 帧 · 节点一对一匹配",
+                json.loads((root / "blind54.nodes.json").read_text(encoding="utf-8")),
+                ["RC46", "RC51", "RC53", "RC54 含补充候选"],
+            )
+        )
     blocks.extend(
         [
             "## 口径和局限",

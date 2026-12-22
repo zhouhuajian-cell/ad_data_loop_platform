@@ -10,9 +10,9 @@ from benchmark_lane_heads import release_metrics
 from validate_lane_joint import check
 
 NODES = {
-    "diverge": ("左分叉", "右分叉"),
-    "converge": ("左汇入", "右汇入"),
-    "transition": ("虚转实", "实转虚"),
+    "diverge": ("左分叉", "右分叉", "分叉点候选"),
+    "converge": ("左汇入", "右汇入", "汇入点候选"),
+    "transition": ("虚转实", "实转虚", "虚实变化点候选"),
 }
 
 

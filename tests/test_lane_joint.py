@@ -13,10 +13,38 @@ from score_lane_styles import counts
 from validate_lane_joint import check
 from perception_gnd import refine_stroke, directed_edges
 from lane_structure import supported
+from lane_color_bands import plausible_road_axis
+from lane_consensus import temporal_candidates
+from score_lane_candidates import channels
 from benchmark_lane_heads import release_metrics
 
 
 class JointChecks(unittest.TestCase):
+    def test_never_infer_topology_direction_from_heatmap(self):
+        def row(pkg, t, x=20):
+            z = [8, x, 7, 4, 4, 0.85]
+            return [f"/{pkg}/img_ori/{t}.jpg", [1080, 1920], [z], [z]]
+
+        a, b, c = row("x", "1.0"), row("x", "1.1"), row("x", "1.2")
+        hit = list(temporal_candidates(a, b, c))[0]
+        self.assertEqual(hit["label"], "分叉点候选")
+        self.assertNotIn("direction", hit)
+        self.assertFalse(hit["validated"])
+        for other in [row("z", "1.2"), row("x", "1.2", 40), row("x", "1.8")]:
+            self.assertFalse(list(temporal_candidates(a, b, other)))
+        b[2] = []
+        self.assertFalse(list(temporal_candidates(a, b, c)))
+        self.assertEqual(channels("黄色左虚右实"), {2, 3})
+        self.assertEqual(channels("虚转实"), {10})
+        self.assertEqual(channels("三色线"), set())
+
+    def test_peripheral_color_bands(self):
+        span = np.linspace(8, 16, 60)
+        self.assertFalse(plausible_road_axis(np.linspace(35, 39, 60), span, 960))
+        self.assertFalse(plausible_road_axis(np.linspace(925, 921, 60), span, 960))
+        self.assertTrue(plausible_road_axis(np.linspace(300, 120, 60), span, 960))
+        self.assertTrue(plausible_road_axis(np.full(60, 480), span, 960))
+
     def test_marking_direction(self):
         strokes = [
             dict(points=[[30, 20], [30, 40]]),
