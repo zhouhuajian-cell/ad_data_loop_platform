@@ -90,14 +90,14 @@ def log(*a):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
 
 
-def load_static_model(prompts=None):
-    """Load YOLO-World v2-l with the static-obstacle prompt vocabulary."""
+def load_static_model(prompts=None, weight=WEIGHT):
+    """Load YOLO-World v2 with the static-obstacle prompt vocabulary."""
     if os.getenv("PERCEPTION_SOCKET"):
         if __package__:
             from .perception_rpc import detector
         else:
             from perception_rpc import detector
-        model = detector(WEIGHT, prompts if prompts is not None else [p for p,_ in PROMPTS])
+        model = detector(weight, prompts if prompts is not None else [p for p,_ in PROMPTS])
         return model, model.names
     os.environ.setdefault("YOLO_OFFLINE", "1")
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -110,7 +110,7 @@ def load_static_model(prompts=None):
         os.chdir("/opt/ue5_synth/tools")
         import torch  # noqa: F401  (ensures CUDA is initialised before ultralytics)
         from ultralytics import YOLO
-        model = YOLO(WEIGHT)
+        model = YOLO(weight)
         model.set_classes(prompts if prompts is not None else [p for p, l in PROMPTS])
         return model, {int(k): str(v) for k, v in model.names.items()}
     finally:

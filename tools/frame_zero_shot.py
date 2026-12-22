@@ -31,6 +31,25 @@ def _compatible(target, other, relation):
     raise ValueError("unsupported spatial relation")
 
 
+def bind_related(hits, detections, sx, sy, relation):
+    """Bind a relation to the actual subject in the verified crop, in source coordinates."""
+    boxes = [(x*sx, y*sy, r*sx, b*sy, c, k) for x,y,r,b,c,k in detections]
+    out = []
+    for hit in hits:
+        x, y, r, b = hit["box"]
+        # Class 1 names the whole relationship. It can fire on the accessory
+        # alone, so require independent support from the subject prompt (0).
+        anchors = [a for a in boxes if a[5] == 0 and a[4] >= .25
+                   and x <= (a[0]+a[2])/2 <= r and y <= (a[1]+a[3])/2 <= b]
+        pairs = [(a,d) for a in anchors for d in boxes
+                 if d[5] == 2 and d[4] >= .15 and _compatible(a,d,relation)]
+        if pairs:
+            a,d = max(pairs, key=lambda pair: pair[0][4]*pair[1][4])
+            out.append(dict(hit, subject_box=list(a[:4]), related_box=list(d[:4]),
+                            related_score=round(d[4],4), relation=relation))
+    return out
+
+
 def retrieve(intent, detections, similarities, scene_score):
     """Return a review candidate only. Detector scores are not calibrated probabilities."""
     scores = np.asarray(similarities)

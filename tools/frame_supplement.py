@@ -2,6 +2,31 @@
 import re
 
 
+def lateral_pose(description):
+    return bool(re.search(r"\b(fallen|toppled|overturned|tipped over|knocked over|"
+                          r"lying flat|(?:lying |laid )?on (?:its|the|one) side)\b",
+                          description.split(" excluding ")[0], re.I))
+
+
+def verify_pose(image, hit, subject, description, verifier):
+    """A wide silhouette or a duplicate detector prompt is not pose evidence."""
+    x, y, r, b = hit["box"]
+    w, h = r-x, b-y
+    if min(w, h) < 1:
+        return None
+    # Preserve ground contact; compare mutually exclusive alternatives in one call.
+    pad = max(w, h) * .35
+    crop = image.crop((max(0, x-pad), max(0, y-pad),
+                       min(image.width, r+pad), min(image.height, b+pad)))
+    prompt = (f"Inspect the central {subject} and where it contacts the ground. "
+              f"A: clearly {description}. B: upright, in normal use or just leaning. "
+              "C: obscured, wrong object or ambiguous. Answer only A, B or C.")
+    pose = verifier.verify(crop, prompt)
+    if pose < .65:
+        return None
+    return dict(hit, pose_support=round(pose, 4))
+
+
 def verify_supplement(image, hit, description, verifier):
     from frame_zero_shot import visual_check
 

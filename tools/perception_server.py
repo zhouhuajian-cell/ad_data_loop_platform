@@ -56,11 +56,11 @@ class Engine:
 
             def create():
                 if prompts:
-                    if weight != "/opt/ad_mining/yolov8l-worldv2.pt":
+                    if weight not in ("/opt/ad_mining/yolov8l-worldv2.pt", "/opt/ad_mining/yolov8s-worldv2.pt"):
                         raise ValueError("unexpected vocabulary")
                     from clip_static_obstacle_worker import load_static_model
 
-                    return load_static_model(prompts)[0]
+                    return load_static_model(prompts, weight=weight)[0]
                 return rpc.detector(weight)
 
             # Predictors remember options. Never share a predictor between different contracts.

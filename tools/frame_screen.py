@@ -88,13 +88,15 @@ def project_paths(cfg):
             if not p:raise ValueError("未知项目")
             cursor=0
             while True:
-                rows=db.execute("SELECT rowid,image_path,asset_metadata,asset_id FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
+                vector = "vector_id" if cfg.get("context_preview") and cfg["mode"]=="image" else "NULL"
+                rows=db.execute(f"SELECT rowid,image_path,asset_metadata,asset_id,{vector} FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
                 if not rows:break
                 cursor=rows[-1][0]
-                for _,path,metadata,asset_id in rows:
+                for _,path,metadata,asset_id,vector_id in rows:
                     if path:
                         value=IndexedPath(path)
                         value.asset_id=asset_id
+                        value.vector_id=vector_id
                         yield value,metadata
 
 
@@ -426,7 +428,7 @@ def _read_candidate(path):
         raw,image,ext=read_image(path)
     except (ValueError,OSError,RuntimeError):
         return None
-    return image,dict(path=str(path),asset_id=getattr(path,"asset_id",None),sha256=sha(raw),ext=ext,width=image.width,height=image.height)
+    return image,dict(path=path if isinstance(path,IndexedPath) else str(path),asset_id=getattr(path,"asset_id",None),sha256=sha(raw),ext=ext,width=image.width,height=image.height)
 
 
 def prefetched(iterator, stop, workers=4):
@@ -496,6 +498,8 @@ def screen(folder,cfg,status):
         cfg["policy"]=ROAD_EVIDENCE_POLICY if cfg.get("road_evidence") else FUSION_POLICY
         if cfg.get("project"):
             ranking=project_order(cfg,matcher.fusion.queries.cpu().numpy())
+    if cfg.get("context_preview"):
+        cfg["policy"]="frame-screen-2.3-rc1"
     examples=reviewed_features(matcher,cfg)
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -535,6 +539,9 @@ def screen(folder,cfg,status):
             else:
                 matches=matcher.match(images)
             apply_feedback(matcher,examples,images,matches)
+            if cfg.get("context_preview") and cfg["mode"]=="image" and cfg.get("project"):
+                from frame_context import rerank
+                rerank(matcher, [meta for _, meta in pending], matches, status)
             if cfg.get("road_evidence"):
                 from road_evidence import verify
                 verify(matcher,images,[item[1] for item in pending],matches)
@@ -761,6 +768,8 @@ def create(body):
                 raise ValueError("请上传有效的 JPG、PNG、WebP 参考图")
             image=im.convert("RGB")
             image.thumbnail((1024,1024))
+    if os.getenv("FRAME_CONTEXT_PREVIEW")=="1" and (cfg.get("fusion_preview") or (cfg.get("target") and cfg["expand"])):
+        cfg["context_preview"]=True
     cfg["goals"]=validated_goals(cfg,body)
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)

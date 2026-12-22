@@ -202,9 +202,24 @@ def confirm_relation(m,image,row):
     return [dict(h,relation_margin=round(float(a),5)) for h,a in zip(row,margins) if a>=.01]
 
 
+def scene_features(m, images, hits):
+    """Batch only empty frames. Reuse the selected crop for the cold-start check."""
+    import torch
+    jobs = [(i,box) for i,(im,row) in enumerate(zip(images,hits)) if not row
+            for box in windows(*im.size)]
+    parts = {}
+    for start in range(0,len(jobs),12):
+        batch = jobs[start:start+12]
+        features = m.parent.features([images[i].crop(box) for i,box in batch])
+        for (i,_),vec in zip(batch,features):
+            parts.setdefault(i,[]).append(vec)
+    return {i:torch.stack(v) for i,v in parts.items()}
+
+
 def verify_scene(m,images,hits):
     # Weak detections get an independent context check. Never report a region as a box.
     import numpy as np
+    cached = scene_features(m,images,hits) if m.cfg.get("context_preview") else {}
     for i,(image,row) in enumerate(zip(images,hits)):
         if row:
             keep=[]
@@ -220,7 +235,8 @@ def verify_scene(m,images,hits):
             hits[i]=confirm_relation(m,image,keep)
             continue
         regions=windows(*image.size)
-        z=(m.parent.features([image.crop(box) for box in regions])@m.scene_bank.T).cpu().numpy()
+        features = cached[i] if i in cached else m.parent.features([image.crop(box) for box in regions])
+        z=(features@m.scene_bank.T).cpu().numpy()
         scores=z[:,:3].mean(1)
         margin=scores-z[:,3:].max(1)
         j=int(margin.argmax())
@@ -233,7 +249,7 @@ def verify_scene(m,images,hits):
             from frame_zero_shot import Intent,rank_candidate,visual_check
             # A weak patch needs independent confirmation in full context.
             check=visual_check(m.vlm,image,m.description)
-            local=(m.parent.features([image.crop(regions[j])])@m.text.T).cpu().numpy()
+            local=(features[j:j+1]@m.text.T).cpu().numpy()
             competing=np.column_stack((local[:,:2],local[:,3:]))
             if check<1 or not rank_candidate(Intent((0,)),[],competing,0.,check):
                 continue

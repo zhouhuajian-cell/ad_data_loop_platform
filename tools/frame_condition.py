@@ -52,6 +52,7 @@ class ConditionMatcher:
         self.cfg=cfg
         self.vlm=PoseVerifier()
         name=self.vlm.english(cfg["target"])
+        self.subject=name
         condition=cfg["condition"]
         exclude=cfg["exclude"]
         self.bike=name.lower()=="bicycle" and condition in ("倒地","侧倒","侧倒在地","倒在地上","躺在地上","fallen")
@@ -87,6 +88,7 @@ class ConditionMatcher:
             related=re.fullmatch(r"(holding|carrying|wearing) (?:a |an |the )?([a-z -]+)",phrase[len(name):].strip().lower())
             if related:
                 self.related=related[1]
+                self.pair_prompts=[name, related[2]]
                 prompts[2]=related[2]
             # Compare against the subject alone. Otherwise a visible subject
             # can dominate the score even when the requested attribute is missing.
@@ -176,7 +178,27 @@ class ConditionMatcher:
                              for j in range(0,len(patches),6)])
                 delta=z[:,:3].mean(1)-z[:,3:].mean(1)
                 hits[i]=[dict(hit,attribute_margin=round(float(d),5)) for hit,d in zip(row,delta) if d>=0]
-                if self.related:
+                if self.related and self.cfg.get("context_preview"):
+                    from frame_zero_shot import bind_related
+                    sx, sy = image.width/views[i].width, image.height/views[i].height
+                    boxes = results[i].boxes.data.cpu().tolist()
+                    paired = bind_related(hits[i], boxes, sx, sy, self.related)
+                    if hits[i] and not paired and any(d[5]<2 and d[4]>=self.cfg["confidence"] for d in boxes):
+                        from clip_static_obstacle_worker import load_static_model
+                        if not hasattr(self, "pair_model"):
+                            self.pair_model,_ = load_static_model(self.pair_prompts,
+                                weight="/opt/ad_mining/yolov8s-worldv2.pt")
+                        extra = self.pair_model.predict([np.asarray(views[i])[:,:,::-1].copy()],
+                            imgsz=960,conf=.15,verbose=False,device=self.parent.device)[0]
+                        parts = [[*d[:5],2] for d in extra.boxes.data.cpu().tolist() if d[5]==1]
+                        paired = bind_related(hits[i], boxes+parts, sx, sy, self.related)
+                        for hit in paired:
+                            hit["related_detector"]="yolov8s-worldv2.pt"
+                    if paired and self.related == "holding":
+                        from frame_context import check_grasp
+                        paired = check_grasp(self, image, paired)
+                    hits[i] = paired
+                elif self.related:
                     from frame_zero_shot import Intent,retrieve
                     detections=results[i].boxes.data.cpu().tolist()
                     sx=image.width/views[i].width
@@ -195,4 +217,10 @@ class ConditionMatcher:
         if self.cfg.get("expand") and self.cfg.get("condition"):
             from frame_supplement import filter_rows
             filter_rows(images,hits,self.description,self.vlm)
+            if self.cfg.get("context_preview"):
+                from frame_supplement import lateral_pose, verify_pose
+                if lateral_pose(self.description):
+                    for i,row in enumerate(hits):
+                        verified = [verify_pose(images[i],h,self.subject,self.description,self.vlm) for h in row]
+                        hits[i] = [h for h in verified if h is not None]
         return hits

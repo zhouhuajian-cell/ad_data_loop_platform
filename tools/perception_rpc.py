@@ -11,7 +11,7 @@ MAX_BYTES = 96 << 20
 MAX_BATCH = 8
 WEIGHTS = {
     "/opt/ad_mining/" + name + ".pt"
-    for name in ("lane_obj_v1", "lane_obj_v2", "tsr_sign", "traffic-signs", "yolov8x", "yolov8l-worldv2")
+    for name in ("lane_obj_v1", "lane_obj_v2", "tsr_sign", "traffic-signs", "yolov8x", "yolov8l-worldv2", "yolov8s-worldv2")
 }
 
 
