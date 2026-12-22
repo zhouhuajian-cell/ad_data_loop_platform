@@ -97,6 +97,13 @@ def shared(device):
 
 
 def ground(image, labels, threshold=.35, device="cpu"):
+    if os.getenv("PERCEPTION_SOCKET"):
+        import numpy as np
+        if __package__:
+            from .perception_rpc import call
+        else:
+            from perception_rpc import call
+        return call("ground",[np.asarray(image)],labels=labels,threshold=threshold)[0]["hits"]
     import copy
     with _LOCK:
         engine = copy.copy(shared(device))

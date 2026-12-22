@@ -203,7 +203,10 @@ def align_slots(paths):
 
 
 def main():
-    from ultralytics import YOLO
+    if __package__:
+        from .perception_rpc import detector as YOLO
+    else:
+        from perception_rpc import detector as YOLO
 
     p = argparse.ArgumentParser()
     p.add_argument("manifest", type=Path)

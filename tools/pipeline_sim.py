@@ -56,7 +56,10 @@ _LAMA = None
 def get_yolo():
     global _YOLO, _YOLO_PATH
     if _YOLO is None:
-        from ultralytics import YOLO
+        if __package__:
+            from .perception_rpc import detector as YOLO
+        else:
+            from perception_rpc import detector as YOLO
         # DET-V2: 用 done_data 训练的检测模型
         for mp in ("/opt/ad_mining/lane_obj_v2.pt",
                    "/opt/ad_mining/lane_obj_v1.pt",

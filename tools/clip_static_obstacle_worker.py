@@ -92,6 +92,13 @@ def log(*a):
 
 def load_static_model(prompts=None):
     """Load YOLO-World v2-l with the static-obstacle prompt vocabulary."""
+    if os.getenv("PERCEPTION_SOCKET"):
+        if __package__:
+            from .perception_rpc import detector
+        else:
+            from perception_rpc import detector
+        model = detector(WEIGHT, prompts if prompts is not None else [p for p,_ in PROMPTS])
+        return model, model.names
     os.environ.setdefault("YOLO_OFFLINE", "1")
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     # Ultralytics resolves its CLIP text encoder as cwd/weights/clip/ViT-B-32.pt.

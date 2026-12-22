@@ -322,7 +322,10 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         country = str(data.get("country") or params.get("country") or "").strip().upper()
         assets = gate.inventory(country)
         from ultralytics.utils import DEFAULT_CFG_DICT
-        from ultralytics import YOLO
+        if __package__:
+            from .perception_rpc import detector as YOLO
+        else:
+            from perception_rpc import detector as YOLO
         import torch
         if torch.cuda.is_available():
             device = 0

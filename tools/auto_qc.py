@@ -29,6 +29,7 @@
   from auto_qc import qc_check
   ok, info = qc_check(orig, composed, bbox, shape)
 """
+import os
 import numpy as np
 
 
@@ -173,7 +174,10 @@ def _get_model(weights=SIGN_MODEL):
     """懒加载 YOLO，整个进程只加载一次（22MB 模型反复加载很慢）。"""
     if weights not in _yolo_cache:
         try:
-            from ultralytics import YOLO
+            if __package__:
+                from .perception_rpc import detector as YOLO
+            else:
+                from perception_rpc import detector as YOLO
             _m = YOLO(weights)
             try:
                 import torch
@@ -206,6 +210,8 @@ def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
 
     model = _get_model(weights)
     if model is None:
+        if os.getenv("PERCEPTION_SOCKET"):
+            return False, {"model_check":"unavailable"}
         return True, {"model_check": "skipped"}      # 模型不可用就不拦
 
     x1, y1, x2, y2 = [int(round(v)) for v in bbox]
@@ -233,7 +239,7 @@ def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
     try:
         res = model(crop, conf=conf_min, verbose=False)[0]
     except Exception:
-        return True, {"model_check": "infer_failed"}
+        return not bool(os.getenv("PERCEPTION_SOCKET")), {"model_check": "infer_failed"}
 
     if res.boxes is None or len(res.boxes) == 0:
         return False, {"model_check": "no_detection"}

@@ -1,0 +1,28 @@
+[Unit]
+Description=Perception GPU inference (private local socket)
+After=local-fs.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ue5_synth/tools
+RuntimeDirectory=ue5-perception
+RuntimeDirectoryMode=0700
+UMask=0077
+Environment=PERCEPTION_SOCKET=/run/ue5-perception/gpu.sock
+Environment=HF_HUB_OFFLINE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=OPENBLAS_NUM_THREADS=4
+Environment=OMP_NUM_THREADS=4
+Environment=CUDA_VISIBLE_DEVICES=0
+EnvironmentFile=-/etc/ue5-perception.env
+ExecStart=/opt/ad_mining/venv/bin/python -u /opt/ue5_synth/tools/perception_server.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=130
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/ue5-perception
+
+[Install]
+WantedBy=multi-user.target

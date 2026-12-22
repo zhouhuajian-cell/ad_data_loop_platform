@@ -35,9 +35,11 @@ class SpatialVerifier:
         from transformers import Mask2FormerForUniversalSegmentation, Mask2FormerImageProcessor
         self.device = device
         self.dtype = torch.float16 if device.startswith("cuda") else torch.float32
-        self.model = Mask2FormerForUniversalSegmentation.from_pretrained(
-            model_path, local_files_only=True
-        ).eval().to(device=device, dtype=self.dtype)
+        if __package__:
+            from .perception_rpc import mask_model
+        else:
+            from perception_rpc import mask_model
+        self.model = mask_model(model_path, device,self.dtype)
         self.processor = Mask2FormerImageProcessor.from_pretrained(model_path, local_files_only=True)
         self.classes = {name: int(k) for k, name in self.model.config.id2label.items()}
 

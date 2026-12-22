@@ -50,7 +50,10 @@ class Detector:
     def __init__(self, batch=24):
         import cv2
         import torch
-        from ultralytics import YOLO
+        if __package__:
+            from .perception_rpc import detector as YOLO
+        else:
+            from perception_rpc import detector as YOLO
         from ultralytics.utils import DEFAULT_CFG_DICT
         self.batch = batch
         cv2.setNumThreads(1)
@@ -407,7 +410,11 @@ class RoadVerifier:
         self.device="cuda" if torch.cuda.is_available() else "cpu"
         path="/data/models/mask2former_mapillary"
         self.proc=AutoImageProcessor.from_pretrained(path,local_files_only=True)
-        self.model=Mask2FormerForUniversalSegmentation.from_pretrained(path,local_files_only=True).to(self.device).eval()
+        if __package__:
+            from .perception_rpc import mask_model
+        else:
+            from perception_rpc import mask_model
+        self.model=mask_model(path,self.device)
         self.names=self.model.config.id2label
         self.road=[int(i) for i,n in self.names.items() if n.lower() in ("road","service lane","lane marking - general","lane marking - crosswalk")]
 
@@ -1254,7 +1261,14 @@ class ContextVerifier:
         ]
         for name,klass,processor_class in configs:
             proc=processor_class.from_pretrained(name,local_files_only=True)
-            model=klass.from_pretrained(name,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
+            if os.getenv("PERCEPTION_SOCKET"):
+                if __package__:
+                    from .perception_rpc import RemoteEncoder
+                else:
+                    from perception_rpc import RemoteEncoder
+                model=RemoteEncoder(name)
+            else:
+                model=klass.from_pretrained(name,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
             inputs=proc(text=descriptions,padding="max_length",truncation=True,return_tensors="pt")
             inputs={k:v.to(self.device) for k,v in inputs.items()}
             with torch.inference_mode():

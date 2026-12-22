@@ -31,7 +31,10 @@ class Recovery:
             probe["traffic_sign"] = []
         if len(E.distinct_frames(frames)) >= 5 and any(not probe[d] for d in ("road_shape", "junction", "traffic_sign")):
             if sign_gap and self.sign_model is None:
-                from ultralytics import YOLO
+                if __package__:
+                    from .perception_rpc import detector as YOLO
+                else:
+                    from perception_rpc import detector as YOLO
                 self.sign_model = YOLO(SIGN_MODEL)
             result = visual.analyze(self.segmenter, self.sign_model, detection, summary, context, probe)
             recovery["geometry"] = result["geometry"]

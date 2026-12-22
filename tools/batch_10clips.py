@@ -45,7 +45,10 @@ _YOLO = None
 def _get_yolo():
     global _YOLO
     if _YOLO is None:
-        from ultralytics import YOLO
+        if __package__:
+            from .perception_rpc import detector as YOLO
+        else:
+            from perception_rpc import detector as YOLO
         _YOLO = YOLO("/opt/ad_mining/tsr_sign.pt")
     return _YOLO
 

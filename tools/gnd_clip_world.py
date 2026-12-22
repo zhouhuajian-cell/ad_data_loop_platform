@@ -93,7 +93,11 @@ class Segmenter:
         from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
         self.torch=torch; self.dev='cuda' if torch.cuda.is_available() else 'cpu'
         p='/data/models/mask2former_mapillary'; self.proc=AutoImageProcessor.from_pretrained(p,local_files_only=True)
-        self.model=Mask2FormerForUniversalSegmentation.from_pretrained(p,local_files_only=True).to(self.dev).eval()
+        if __package__:
+            from .perception_rpc import mask_model
+        else:
+            from perception_rpc import mask_model
+        self.model=mask_model(p,self.dev)
         names=self.model.config.id2label
         self.road=[int(i) for i,n in names.items() if n.lower() in ('road','service lane','bike lane','lane marking - general','lane marking - crosswalk')]
         self.ego_vehicle = [int(i) for i, name in names.items() if name.lower().replace('_', ' ').replace('-', ' ') == 'ego vehicle']

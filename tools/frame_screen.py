@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
-FUSION_POLICY="frame-screen-2.2-rc1"
+FUSION_POLICY="frame-screen-2.2-rc2"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -248,7 +248,15 @@ class Matcher:
         self.device="cuda" if torch.cuda.is_available() else "cpu"
         self.dtype=torch.float16 if self.device=="cuda" else torch.float32
         self.proc=SiglipProcessor.from_pretrained(MODEL,local_files_only=True)
-        self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
+        cfg.pop("inference_service",None)  # A resumed task may use a different backend.
+        if os.getenv("PERCEPTION_SOCKET"):
+            from perception_rpc import RemoteEncoder
+            self.model=RemoteEncoder()
+            if not cfg.get("target"):
+                self.device="cpu"
+            cfg["inference_service"]="perception-ipc-v1"
+        else:
+            self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
         from clip_static_obstacle_worker import load_static_model
         if cfg.get("target"):
             from frame_condition import ConditionMatcher

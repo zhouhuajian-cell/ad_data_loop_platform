@@ -10,7 +10,11 @@ class MapillaryMarkingExtractor:
     def __init__(self, model_name="/data/models/mask2former_mapillary", device="cuda"):
         self.device = device if torch.cuda.is_available() else "cpu"
         self.processor = AutoImageProcessor.from_pretrained(model_name, local_files_only=True)
-        self.model = Mask2FormerForUniversalSegmentation.from_pretrained(model_name, local_files_only=True).to(self.device)
+        if __package__:
+            from .perception_rpc import mask_model
+        else:
+            from perception_rpc import mask_model
+        self.model = mask_model(model_name,self.device)
         self.model.eval()
 
         # 动态匹配所有与地面标线/斑马线相关的类别 ID，避免硬编码出错

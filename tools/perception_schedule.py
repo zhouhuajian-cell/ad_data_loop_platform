@@ -4,7 +4,7 @@ from collections import Counter
 import numpy as np
 from perception_features import similarities, rank
 
-VERSION = "visual-schedule-1.0-rc1"
+VERSION = "visual-schedule-1.0-rc2"
 
 
 def batches(values, size=12):
@@ -30,6 +30,10 @@ def encode(m, crops):
     with torch.inference_mode():
         pixels = np.stack([np.asarray(im.resize(size, proc.resample)) for im in crops])
         tensor = torch.from_numpy(pixels).to(m.device).permute(0, 3, 1, 2)
+        if m.cfg.get("inference_service"):
+            return torch.nn.functional.normalize(
+                m.model.get_image_features(pixel_values=tensor).float(), dim=-1
+            )
         normalized = (tensor.float() / 127.5 - 1).to(m.dtype)
         return torch.nn.functional.normalize(
             m.model.get_image_features(pixel_values=normalized).float(), dim=-1
@@ -120,7 +124,44 @@ def triangle_regions(im):
     return boxes
 
 
-def road_checks(m, images, rows, labels, stats):
+def raised_crossing(im):
+    """Look for a row of triangular ramp markings, not just parallel stripes."""
+    import cv2
+
+    w, h = im.size
+    road = np.asarray(im.crop((w // 8, h // 2, 7 * w // 8, int(0.86 * h))).resize((480, 180)))
+    gray = cv2.cvtColor(road, cv2.COLOR_RGB2GRAY)
+    mask = cv2.subtract(gray, cv2.blur(gray, (45, 29))) > 24
+    marks = []
+    for c in cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, a, b = cv2.boundingRect(c)
+        if not (14 <= a <= 125 and 5 <= b <= 55 and 1.25 < a / b < 8):
+            continue
+        part = mask[y : y + b, x : x + a]
+        if 0.26 < part.mean() < 0.76 and part[-b // 3 :].mean() - part[: b // 3].mean() > 0.28:
+            marks.append((x + a // 2, y + b, a))
+    for x, y, a in marks:
+        nearby = [u for u, v, d in marks if abs(v - y) < 7 and 0.5 * a < d < 2 * a]
+        if len(nearby) >= 3 and max(nearby) - min(nearby) > 80:
+            return True
+    return False
+
+
+def propose_road(im, labels):
+    from frame_road_objects import TRI, BUMP, BARREL, transverse
+
+    candidates = {}
+    if TRI in labels:
+        candidates[TRI] = [box for box in triangle_regions(im) if hollow(im, box)]
+    if BUMP in labels:
+        candidates[BUMP] = transverse(im)
+        candidates["ramp"] = raised_crossing(im)
+    if BARREL in labels:
+        candidates[BARREL] = hazard_regions(im)
+    return candidates
+
+
+def road_checks(m, images, rows, labels, stats, prepared=None):
     from frame_road_objects import TRI, BUMP, BARREL, PROMPTS, bank, pad, transverse
 
     if not labels.intersection(PROMPTS):
@@ -136,15 +177,16 @@ def road_checks(m, images, rows, labels, stats):
             continue
         for i, im in enumerate(images):
             w, h = im.size
+            candidates = prepared[i].result() if prepared else propose_road(im, labels)
             if label == BUMP:
-                if transverse(im) < 7:
+                if candidates[BUMP] < 7 and not candidates["ramp"]:
                     continue
                 boxes = [(w // 8, int(0.52 * h), 7 * w // 8, int(0.85 * h))]
             elif label == TRI:
-                boxes = triangle_regions(im)
+                boxes = candidates[TRI]
             else:
                 boxes = [hit["box"] for hit in rows[i] if hit["label"] == label]
-                hazards = hazard_regions(im)
+                hazards = candidates[BARREL]
                 boxes.extend(hazards)
                 rows[i][:] = [hit for hit in rows[i] if hit["label"] != label]
             for box in boxes:
@@ -159,21 +201,32 @@ def road_checks(m, images, rows, labels, stats):
                             else ((0.75, 1.25) if box in hazards else (0.15, 1.0))
                         )
                     ]
-                jobs.append((i, label, box, views, section, len(pos)))
+                jobs.append(
+                    (
+                        i,
+                        label,
+                        box,
+                        views,
+                        section,
+                        len(pos),
+                        candidates.get("ramp"),
+                        candidates.get(BUMP, 0),
+                    )
+                )
     stats["context_views"] += 2 * len(jobs)
     for group in batches(jobs, 6):
         crops = [images[j[0]].crop(b) for j in group for b in j[3]]
         vec = encode(m, crops)
         values = (vec @ m.road_bank.T).cpu().numpy()
         context = (vec @ m.contrast.T).cpu().numpy()
-        for j, (i, label, box, _, section, n) in enumerate(group):
+        for j, (i, label, box, _, section, n, ramp, lines) in enumerate(group):
             scores = values[2 * j : 2 * j + 2, section]
             best = scores[:, :n].max(1)
             gap = best - scores[:, n:].max(1)
             if label == BARREL:
                 ok = best.min() >= 0.14 and gap.min() >= 0.015 and best.max() >= 0.18
             elif label == TRI:
-                ok = best.max() >= 0.15 and gap.min() >= 0.012 and hollow(images[i], box)
+                ok = best.max() >= 0.15 and gap.min() >= 0.012
             else:
                 z = context[2 * j : 2 * j + 2]
                 support = z[:, 7:10].max(1) - z[:, 10:16].max(1)
@@ -186,6 +239,11 @@ def road_checks(m, images, rows, labels, stats):
                 )
                 if not ok and best.min() >= 0.14 and gap.min() >= -0.01:
                     ok = striped_hump(images[i])
+                ok = ok and lines >= 7
+                if not ok and ramp:
+                    best = z[:, 19:21].max(1)
+                    gap = best - z[:, 21:24].max(1)
+                    ok = best.min() >= 0.15 and gap.min() >= 0.01
 
             if ok and not any(hit["label"] == label and hit["box"] == box for hit in rows[i]):
                 rows[i].append(
@@ -251,7 +309,7 @@ def distant_proposals(m, images, results, reference, labels, stats):
     extra = m.detector.predict(
         [c[3] for c in crops],
         imgsz=1280,
-        quantize=16 if m.device == "cuda" else None,
+        quantize=16 if m.device == "cuda" or m.cfg.get("inference_service") else None,
         conf=required,
         verbose=False,
         device=m.device,
@@ -308,6 +366,11 @@ def schedule(engine, images, ranked):
             "a faded dirty traffic cone on the road",
             "a small worn traffic cone in the distance",
             "a fallen orange traffic cone lying on the asphalt",
+            "a raised pedestrian crossing with white triangles marking the ramp",
+            "a striped speed table with white triangles on asphalt",
+            "an ordinary flat zebra crossing with no ramp",
+            "diagonal hatch markings at road exit",
+            "parallel white rumble strips",
         ]
         inputs = m.proc(text=prompts, padding="max_length", return_tensors="pt")
         with torch.inference_mode():
@@ -329,13 +392,20 @@ def schedule(engine, images, ranked):
                 views = [box] if road == BUMP else [pad(im, box, 0.2), pad(im, box, 0.45)]
                 jobs.extend((i, None, box, None, view) for view in views)
             row.clear()
+    prepared = None
+    if not reference and labels.intersection((BUMP, TRI, "防撞桶")):
+        from concurrent.futures import ThreadPoolExecutor
+
+        if not hasattr(engine, "geometry_pool"):
+            engine.geometry_pool = ThreadPoolExecutor(max_workers=2)
+        prepared = [engine.geometry_pool.submit(propose_road, im, labels) for im in images]
     results = (
         []
         if road
         else m.detector.predict(
             [cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR) for im in images],
             imgsz=1280,
-            quantize=16 if m.device == "cuda" else None,
+            quantize=16 if m.device == "cuda" or m.cfg.get("inference_service") else None,
             conf=0.25,
             verbose=False,
             device=m.device,
@@ -391,8 +461,8 @@ def schedule(engine, images, ranked):
                 if reference and (x <= 1 or u >= images[i].width - 1):
                     continue
                 rival = max(contrast[j, 2:7])
-                alternative = max(contrast[j, 16:]) - rival
-                if reference and k == m.cls and alternative >= 0.02 and max(contrast[j, 16:]) >= 0.15:
+                alternative = max(contrast[j, 16:19]) - rival
+                if reference and k == m.cls and alternative >= 0.02 and max(contrast[j, 16:19]) >= 0.15:
                     # A worn surface can lose its usual colour. Only use this
                     # alternative prompt on a low-chroma, tapered-size candidate.
                     rgb = np.asarray(images[i].crop(box))
@@ -429,7 +499,7 @@ def schedule(engine, images, ranked):
                 )
             )
     if not reference:
-        road_checks(m, images, rows, labels, stats)
+        road_checks(m, images, rows, labels, stats, prepared)
     # Index priority cannot admit a hit. Only escalate unresolved ranked frames.
     for i, priority in enumerate(ranked):
         if road or not priority or rows[i]:

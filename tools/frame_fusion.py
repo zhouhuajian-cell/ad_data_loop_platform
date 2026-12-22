@@ -21,6 +21,9 @@ class Fusion:
         return ground(image,self.labels,threshold,self.device)
 
     def features(self,crops):
+        if os.getenv("PERCEPTION_SOCKET"):
+            from perception_rpc import describe
+            return describe(crops)
         return shared(self.device).describe(crops)
 
     def configure(self, matcher, reference=None):

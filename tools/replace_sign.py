@@ -60,7 +60,10 @@ def detect_signs(image_path, conf=0.3, weights=SIGN_MODEL):
     想强制 CPU：export TSR_YOLO_DEVICE=cpu
     """
     try:
-        from ultralytics import YOLO
+        if __package__:
+            from .perception_rpc import detector as YOLO
+        else:
+            from perception_rpc import detector as YOLO
     except Exception as e:
         print("WARN: 无法导入 ultralytics（%s），退回纯图像方案" % e)
         return []
