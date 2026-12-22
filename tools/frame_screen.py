@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
+FUSION_POLICY="frame-screen-2.1-rc1"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -279,6 +280,11 @@ class Matcher:
                 secondary=(self.reference@self.concepts.T).cpu().numpy()
                 self.cls=frame_recall.reference_class(values,secondary,len(self.names))
             if self.cls is not None:cfg["reference_label"]=self.names[self.cls]
+        if cfg.get("fusion_preview"):
+            from frame_fusion import build
+            self.fusion=build(self,image if cfg["mode"]=="image" else None)
+            if cfg["mode"]=="image":
+                cfg["reference_label"]="参考图相似区域"
 
     def features(self,images):
         import torch
@@ -452,6 +458,12 @@ def screen(folder,cfg,status):
     cfg["policy"]=ROAD_PREVIEW_POLICY if cfg.get("road_preview") else POLICY
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
     matcher=Matcher(cfg,folder)
+    ranking={}
+    if cfg.get("fusion_preview"):
+        from frame_index_rank import project_order,prioritize
+        cfg["policy"]=FUSION_POLICY
+        if cfg.get("project"):
+            ranking=project_order(cfg,matcher.fusion.queries.cpu().numpy())
     examples=reviewed_features(matcher,cfg)
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -464,6 +476,7 @@ def screen(folder,cfg,status):
     seen=set()
     iterator=itertools.islice(inputs(cfg),0,None,1 if cfg.get("per_second") else cfg["stride"])
     if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
+    if ranking:iterator=prioritize(iterator,ranking)
     started=time.monotonic()
     goals=cfg.get("goals",{})
     counts=status["candidate_counts"]=dict.fromkeys(goal_names(cfg),0)
@@ -475,6 +488,12 @@ def screen(folder,cfg,status):
         images=[item[0] for item in batch if item is not None]
         if images:
             matches=matcher.match(images)
+            if cfg.get("fusion_preview"):
+                for image,row in zip(images,matches):
+                    matcher.fusion.merge(image,row)
+                if cfg["mode"]=="object":
+                    from frame_fusion import verify_road_context
+                    verify_road_context(matcher,images,matches)
             apply_feedback(matcher,examples,images,matches)
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
         results=iter(matches if images else ())
@@ -507,7 +526,8 @@ def screen(folder,cfg,status):
             for label in (counts.keys() if single else {h["label"] for h in hits}):
                 counts[label]+=1
                 if goals:signatures[label].append(signature)
-            rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits)))
+            rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits),
+                             **({"rank_score":hits[0]["rank_score"]} if "rank_score" in hits[0] else {})))
             if goal_reached(goals,counts):break
         status["fps"]=round(status["scanned"]/max(.001,time.monotonic()-started),2)
         status["matched"]=len(rows)
@@ -525,7 +545,7 @@ def screen(folder,cfg,status):
                              "limit" if cfg["limit"] and status["scanned"]>=cfg["limit"] else "exhausted")
     status["published"]=len(rows)
     if status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
-    rows.sort(key=lambda r:(not r["hits"][0].get("priority",True),-r["score"]))
+    rows.sort(key=lambda r:(not r["hits"][0].get("priority",True),-r.get("rank_score",r["score"])))
     if cfg.get("target"):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
@@ -648,6 +668,10 @@ def create(body):
     if cfg["per_second"]:cfg["stride"]=10
     cfg["task_name"]=name
     cfg["expand"]=body.get("expand") is True
+    if (os.environ.get("FRAME_FUSION_PREVIEW")=="1" and not body.get("target")
+            and (mode=="image" or cfg["expand"])):
+        cfg["fusion_preview"]=True
+        cfg["policy"]=FUSION_POLICY
     if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
             .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
         raise ValueError("检索参数超出范围")
