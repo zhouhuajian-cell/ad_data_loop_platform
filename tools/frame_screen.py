@@ -784,6 +784,8 @@ def worker(key,action):
                 s["queue_seconds"]=round(max(0,s["started_at"]-s["created"]),2)
                 dump(state,s)
                 try:
+                    from bump_stream import enable_installed_router
+                    enable_installed_router(cfg)
                     screen(folder,cfg,s)
                 finally:
                     s["elapsed_seconds"]=round(time.monotonic()-start,2)

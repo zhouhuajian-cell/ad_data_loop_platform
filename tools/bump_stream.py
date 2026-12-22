@@ -16,6 +16,30 @@ _neighbors = ContextVar("bump_neighbors", default=None)
 _geometry = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bump-geometry")
 
 
+def enable_installed_router(cfg):
+    """Only in the standalone worker. A queued job may predate this release."""
+    if not (
+        cfg.get("mode") == "object"
+        and cfg.get("labels") == ["减速带"]
+        and cfg.get("directory")
+        and not cfg.get("project")
+        and not cfg.get("target")
+        and not cfg.get("reuse_tags", True)
+        and not cfg.get("per_second")
+        and cfg.get("stride", 1) == 1
+        and cfg.get("expand")
+        and os.getenv("UE5_BUMP_STREAM", "1") == "1"
+        and os.getenv("UE5_BUMP_ROUTER") != ""
+        and (Path(__file__).with_name("weights") / "bump-router-1.1-rc3.pt").is_file()
+    ):
+        return
+    socket = os.environ.get("PERCEPTION_SOCKET") or "/run/ue5-perception/gpu.sock"
+    if not Path(socket).is_socket():
+        raise RuntimeError("RC3 感知服务不可用")
+    os.environ["PERCEPTION_SOCKET"] = socket
+    cfg.update(fusion_preview=True, road_evidence=True)
+
+
 def prepare_road(im):
     from perception_schedule import propose_road
     from frame_road_objects import BUMP

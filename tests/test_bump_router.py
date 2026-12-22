@@ -1,19 +1,35 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import os
 
 import torch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from bump_router import Router
-from bump_stream import configure, resize_batch
+from bump_stream import configure, resize_batch, enable_installed_router
 from compare_bump_replay import router_gate
 from road_evidence import viable
 
 
 class RouterTest(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(Path, "is_file", return_value=True)
+    @patch.object(Path, "is_socket", return_value=True)
+    def test_standalone_job_enables_installed_router(self, sock, installed):
+        cfg = dict(mode="object", labels=["减速带"], directory="/data", stride=1,
+                   reuse_tags=False, expand=True)
+        for change in (dict(reuse_tags=True), dict(stride=10), dict(per_second=True),
+                       dict(expand=False), dict(labels=["锥桶"])):
+            other = dict(cfg, **change)
+            enable_installed_router(other)
+            self.assertNotIn("fusion_preview", other)
+        enable_installed_router(cfg)
+        self.assertTrue(cfg["fusion_preview"] and cfg["road_evidence"])
+        self.assertEqual(os.environ["PERCEPTION_SOCKET"], "/run/ue5-perception/gpu.sock")
+
     def setUp(self):
         self.router = Router.__new__(Router)
         self.router.last = None
