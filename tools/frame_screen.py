@@ -15,7 +15,7 @@ ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
 FUSION_POLICY="frame-screen-2.2-rc2"
-ROAD_EVIDENCE_POLICY="frame-screen-2.2-rc3"
+ROAD_EVIDENCE_POLICY="frame-screen-2.2-rc4"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}

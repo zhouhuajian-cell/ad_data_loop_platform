@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import modular_bump as bump
 import road_evidence
+import bump_context
 
 
 class LocalBump(unittest.TestCase):
@@ -55,5 +56,39 @@ class LocalBump(unittest.TestCase):
         with patch.object(bump, "scores", positives):
             rows = [[bump.detect(None, [self.image], Counter())[0]]]
         m = SimpleNamespace(cfg={"labels": ["减速带"]})
-        road_evidence.verify(m, [self.image], [{"path": "/no-neighbors.jpg"}], rows)
+        with patch.object(bump_context, "margins", return_value=(0.03, 0.02)):
+            road_evidence.verify(m, [self.image], [{"path": "/no-neighbors.jpg"}], rows)
         self.assertEqual(rows[0][0]["scale"], "local-rubber")
+        self.assertEqual(rows[0][0]["verification"], "road-context")
+
+    def test_flat_white_dashes_have_no_dark_lip(self):
+        im = Image.new("RGB", (480, 216), (90, 90, 90))
+        for x in range(0, 480, 60):
+            ImageDraw.Draw(im).rectangle((x, 91, x + 32, 102), fill="white")
+        self.assertLess(bump_context.relief(im, (0, 0, *im.size)), 12)
+
+    def test_gore_stripes_and_border(self):
+        im = Image.new("RGB", (480, 216), (70, 70, 70))
+        d = ImageDraw.Draw(im)
+        d.line((110, 0, 220, 215), fill="white", width=5)
+        for y in range(5, 210, 24):
+            d.line((125 + y // 2, y, 260 + y // 2, y + 10), fill="white", width=8)
+        self.assertTrue(bump_context.painted_hatching(im, (0, 0, *im.size)))
+
+    def test_curb_cannot_reenter_through_generic_fallback(self):
+        m = SimpleNamespace(cfg={"labels": ["减速带"]})
+        rows = [
+            [
+                dict(
+                    label="减速带",
+                    scale="local-rubber",
+                    structure="modular-band",
+                    box=(690, 292, 958, 366),
+                )
+            ]
+        ]
+        with patch.object(
+            bump_context, "margins", return_value=(0.03, -0.06)
+        ), patch.object(road_evidence, "contrasts", side_effect=AssertionError):
+            road_evidence.verify(m, [self.image], [{"path": "/frame.jpg"}], rows)
+        self.assertEqual(rows, [[]])

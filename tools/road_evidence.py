@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from frame_road_objects import TRI, BUMP
 
-VERSION = "road-evidence-2"
+VERSION = "road-evidence-3"
 PROMPTS = [
     "a raised yellow diagonally striped speed hump across the lane",
     "a bolted black and yellow rubber speed bump at an entrance",
@@ -309,11 +309,15 @@ def verify(m, images, metadata, rows):
     bumps = []
     for i, (im, info, row) in enumerate(zip(images, metadata, rows)):
         tri = [h for h in row if h["label"] == TRI and triangle(im, h["box"])]
-        # Side entrances can be visible in only one pre-sampled frame. The
-        # local path has already checked structure and two independent crops.
+        # Keep rejected local proposals out of the generic fallback too.
         local = [h for h in row if h["label"] == BUMP and h.get("scale") == "local-rubber"]
         bump = next((h for h in row if h["label"] == BUMP), None)
-        row[:] = [h for h in row if h["label"] not in (BUMP, TRI)] + local
+        row[:] = [h for h in row if h["label"] not in (BUMP, TRI)]
+        for candidate in local:
+            from bump_context import verify_local
+            checked = verify_local(m, im, candidate, lambda: neighbors(info["path"], im))
+            if checked:
+                row.append(checked)
         if tri:
             if not hasattr(m, "vehicle_check"):
                 m.vehicle_check = detector(OBJECT_MODEL)

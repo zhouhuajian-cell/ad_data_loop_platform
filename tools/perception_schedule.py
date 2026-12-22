@@ -4,7 +4,7 @@ from collections import Counter
 import numpy as np
 from perception_features import similarities, rank
 
-VERSION = "visual-schedule-1.1.1-bump"
+VERSION = "visual-schedule-1.1.2-bump"
 
 
 def batches(values, size=12):
