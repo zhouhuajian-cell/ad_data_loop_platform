@@ -53,6 +53,32 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.schedule([self.im], [True])
 
+    def test_only_bump_uses_specialist_but_mixed_keeps_detector(self):
+        self.engine.labels = {"减速带": "speed bump"}
+        self.engine.matcher.names.append("减速带")
+        with patch("perception_schedule.road_checks") as checks:
+            self.engine.schedule([self.im], [False])
+            self.engine.matcher.detector.predict.assert_not_called()
+            checks.assert_called_once()
+            self.engine.labels["轮胎"] = "tire"
+            self.engine.schedule([self.im], [False])
+            self.engine.matcher.detector.predict.assert_called_once()
+        self.engine.geometry_pool.shutdown()
+
+    def test_parallel_resize_is_pixel_exact_and_ordered(self):
+        from modular_bump import prepared_batches
+        proc = SimpleNamespace(do_resize=True, do_rescale=True, do_normalize=True,
+                               image_mean=[.5]*3, image_std=[.5]*3, rescale_factor=1/255,
+                               size={"width": 31, "height": 29}, resample=Image.Resampling.BICUBIC)
+        m = SimpleNamespace(cfg={"inference_service": True}, proc=SimpleNamespace(image_processor=proc))
+        rng = np.random.default_rng(5)
+        crops = [Image.fromarray(rng.integers(0,256,(37,65,3),dtype=np.uint8)) for _ in range(25)]
+        parts = list(prepared_batches(m, crops))
+        self.assertEqual(list(map(len, parts)), [12, 12, 1])
+        for source, result in zip(crops, sum(parts, [])):
+            self.assertEqual(source.resize((31,29),proc.resample).tobytes(),
+                             result.resize((31,29),proc.resample).tobytes())
+
     def test_blank(self):
         self.assertEqual(hazard_regions(self.im), [])
         self.assertFalse(striped_hump(self.im))

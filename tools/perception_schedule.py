@@ -4,7 +4,7 @@ from collections import Counter
 import numpy as np
 from perception_features import similarities, rank
 
-VERSION = "visual-schedule-1.1-bump"
+VERSION = "visual-schedule-1.1.1-bump"
 
 
 def batches(values, size=12):
@@ -413,9 +413,12 @@ def schedule(engine, images, ranked):
         if not hasattr(engine, "geometry_pool"):
             engine.geometry_pool = ThreadPoolExecutor(max_workers=2)
         prepared = [engine.geometry_pool.submit(propose_road, im, labels) for im in images]
+    # Object mode discards every generic BUMP box below. The dedicated
+    # road pass consumes the original images, not those proposals.
+    bump_only = not reference and labels == {BUMP}
     results = (
         []
-        if road
+        if road or bump_only
         else m.detector.predict(
             [cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR) for im in images],
             imgsz=1280,
@@ -425,7 +428,7 @@ def schedule(engine, images, ranked):
             device=m.device,
         )
     )
-    if not road and len(results) != len(images):
+    if not road and not bump_only and len(results) != len(images):
         raise ValueError("detector and frame counts differ")
     proposals = [r.boxes.data.cpu().tolist() for r in results]
     extra = {} if road else distant_proposals(m, images, proposals, reference, labels, stats)

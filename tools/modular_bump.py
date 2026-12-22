@@ -1,6 +1,7 @@
 """Local, multi-scale evidence for segmented speed humps. No frame cache."""
 
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor
 from road_evidence import PROMPTS
 
 TEXTS = (
@@ -244,9 +245,39 @@ def pattern(im):
     return sorted(out, reverse=True)[:2]
 
 
+def prepared_batches(m, crops):
+    """Overlap the next CPU resize with IPC inference, in original batch order."""
+    from perception_schedule import batches
+
+    if not m.cfg.get("inference_service"):
+        yield from batches(crops)
+        return
+    proc = m.proc.image_processor
+    if (
+        not proc.do_resize
+        or proc.image_mean != [0.5] * 3
+        or proc.image_std != [0.5] * 3
+        or not proc.do_normalize
+        or not proc.do_rescale
+        or proc.rescale_factor != 1 / 255
+    ):
+        yield from batches(crops)
+        return
+    size = (proc.size["width"], proc.size["height"])
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pending = []
+        for part in batches(crops):
+            current = [pool.submit(im.resize, size, proc.resample) for im in part]
+            if pending:
+                yield [f.result() for f in pending]
+            pending = current
+        if pending:
+            yield [f.result() for f in pending]
+
+
 def scores(m, crops):
     import torch
-    from perception_schedule import encode, batches
+    from perception_schedule import encode
 
     if not hasattr(m, "module_bank"):
         inputs = m.proc(text=TEXTS, padding="max_length", return_tensors="pt")
@@ -257,13 +288,21 @@ def scores(m, crops):
                 ).float(),
                 dim=-1,
             )
-    for part in batches(crops):
+    for part in prepared_batches(m, crops):
         for vector in (encode(m, part) @ m.module_bank.T).cpu().numpy():
             positive = float(vector[:5].max())
             yield positive, positive - float(vector[5:].max()), int(vector.argmax())
 
 
 def detect(m, images, stats):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        patterns = [
+            pool.submit(pattern, im) if min(im.size) >= 64 else None for im in images
+        ]
+        return _detect(m, images, stats, patterns)
+
+
+def _detect(m, images, stats, patterns):
     import cv2
     from frame_road_objects import BUMP
 
@@ -298,7 +337,7 @@ def detect(m, images, stats):
     for i, im in enumerate(images):
         if min(im.size) < 64:
             continue
-        for count, box in pattern(im)[:1]:
+        for count, box in patterns[i].result()[:1]:
             details.extend(local_views(im, box))
             candidates.append((i, box, None, None, None))
     stats["bump_details"] = stats.get("bump_details", 0) + len(details)
