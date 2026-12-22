@@ -88,7 +88,7 @@ def project_paths(cfg):
             if not p:raise ValueError("未知项目")
             cursor=0
             while True:
-                vector = "vector_id" if cfg.get("context_preview") and cfg["mode"]=="image" else "NULL"
+                vector = "vector_id" if cfg.get("context_preview") and (cfg["mode"]=="image" or cfg.get("target")) else "NULL"
                 rows=db.execute(f"SELECT rowid,image_path,asset_metadata,asset_id,{vector} FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
                 if not rows:break
                 cursor=rows[-1][0]
@@ -224,18 +224,17 @@ def reviewed_features(m, cfg):
         return None
     import numpy as np
     x=np.vstack([m.features(examples[j:j+6]).cpu().numpy() for j in range(0,len(labels),6)])
-    from frame_feedback import feedback
-    _,cut=feedback(x,labels,x[:0],guard=True)
-    if cut<=0:
+    from frame_feedback import fit_feedback
+    model=fit_feedback(x,labels,guard=True)
+    if model.threshold<=0:
         return None
     cfg["feedback_counts"]=[labels.count(1),labels.count(0)]
-    return x,labels
+    return model
 
 
 def apply_feedback(m, examples, images, hits):
     if examples is None:
         return
-    from frame_feedback import feedback
     chosen=[i for i,row in enumerate(hits) if row]
     if not chosen:
         return
@@ -244,12 +243,17 @@ def apply_feedback(m, examples, images, hits):
         view=images[i].copy()
         view.thumbnail((768,768))
         views.append(view)
-    scores,cut=feedback(*examples,m.features(views).cpu().numpy())
+    features=m.features(views).cpu().numpy()
+    scores,cut=examples.predict(features)
     if cut<=0:
         return
-    for i,value in zip(chosen,scores):
+    affinity=examples.affinity(features) if m.cfg.get("context_preview") is True else None
+    for j,(i,value) in enumerate(zip(chosen,scores)):
         for hit in hits[i]:
             hit["feedback_margin"]=round(float(value)-cut,5)
+            if affinity is not None and "rank_score" in hit:
+                hit["review_affinity"]=round(float(affinity[j]),5)
+                hit["rank_score"]=round(hit["rank_score"]+.06*float(affinity[j]),5)
             if value<cut:
                 hit["priority"]=False
 
@@ -499,7 +503,7 @@ def screen(folder,cfg,status):
         if cfg.get("project"):
             ranking=project_order(cfg,matcher.fusion.queries.cpu().numpy())
     if cfg.get("context_preview"):
-        cfg["policy"]="frame-screen-2.3-rc1"
+        cfg["policy"]="frame-screen-2.3-rc2"
     examples=reviewed_features(matcher,cfg)
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -518,6 +522,13 @@ def screen(folder,cfg,status):
         from frame_index_rank import prioritize
         for path,_ in known:ranking[path]=-1
     if ranking:iterator=prioritize(iterator,ranking)
+    if (cfg.get("context_preview") and cfg.get("target") and cfg.get("project")
+            and cfg.get("condition") and cfg.get("goals")):
+        from frame_index_rank import condition_queries, prioritize_conditions
+        root = Path("/opt/ad_mining/index_store").resolve()
+        file = (root / cfg["project"] / "index.faiss").resolve()
+        if file.parent.parent == root:
+            iterator = prioritize_conditions(iterator, file, condition_queries(matcher.condition), status)
     started=time.monotonic()
     goals=cfg.get("goals",{})
     counts=status["candidate_counts"]=dict.fromkeys(goal_names(cfg),0)

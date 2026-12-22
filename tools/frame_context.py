@@ -87,6 +87,18 @@ def rerank(m, metadata, matches, status):
         status["scene_fallback"] = type(exc).__name__
 
 
+def grasp_scores(features, bank):
+    if len(bank) == 4:
+        return contrast(features, bank)
+    scores = features @ bank.T
+    # Weather and shade are alternatives, not required attributes. Check both
+    # fixed installations and a subject with no matching item.
+    positive = scores[:, :4].max(1)
+    fixed = scores[:, 4:7].max(1)
+    unrelated = scores[:, 7:].max(1)
+    return np.minimum(positive-fixed, positive-unrelated)
+
+
 def check_grasp(matcher, image, hits):
     """Contrast a hand-held item with a fixed fixture in the same local scene."""
     import torch
@@ -99,8 +111,11 @@ def check_grasp(matcher, image, hits):
                    f"a {subject} standing next to a fixed {item}",
                    f"{noun} mounted on a cart or stand"]
         if item == "umbrella" and subject == "person":
-            prompts[1] = "a pedestrian carrying an open umbrella in the rain"
-            prompts[2] = "a person sheltering under a fixed umbrella at a street vendor stall"
+            prompts = [prompts[0], "a person holding a portable umbrella overhead",
+                       "a person walking carrying a sun umbrella", "a pedestrian holding a parasol",
+                       "a person sheltering under a fixed umbrella at a street vendor stall",
+                       prompts[3], "a street market stall with a large fixed parasol",
+                       "a blue sky with trees overhead", "a person walking with nothing in their hands"]
         tokens = m.proc(text=prompts, padding="max_length", return_tensors="pt")
         with torch.inference_mode():
             v = m.model.get_text_features(**{k: x.to(m.device) for k,x in tokens.items()})
@@ -122,6 +137,6 @@ def check_grasp(matcher, image, hits):
         return []
     features = np.vstack([m.features(patches[i:i+6]).cpu().numpy()
                           for i in range(0,len(patches),6)])
-    margins = contrast(features, matcher.grasp_bank)
+    margins = grasp_scores(features, matcher.grasp_bank)
     return [dict(hit, grasp_margin=round(float(score),5))
             for hit,score in zip(pairs.values(),margins) if score > 0]

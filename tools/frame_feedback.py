@@ -3,15 +3,43 @@ import numpy as np
 
 
 def feedback(examples, labels, candidates, *, guard=False):
-    """Fit on reviewed examples only. Choose a cutoff using leave-one-out predictions."""
+    return fit_feedback(examples, labels, guard=guard).predict(candidates)
+
+
+class ReviewModel:
+    """One in-memory model per reviewed query. Never shared across jobs."""
+    def __init__(self, x, y, alpha, threshold):
+        self.x, self.y = x, y
+        self.weights = x.T @ alpha
+        self.bias, self.threshold = alpha.sum(), float(threshold)
+
+    def _check(self, candidates):
+        z = np.asarray(candidates, dtype=np.float32)
+        if z.ndim != 2 or z.shape[1] != self.x.shape[1] or not np.isfinite(z).all():
+            raise ValueError("invalid candidate features")
+        return z
+
+    def predict(self, candidates):
+        return self._check(candidates) @ self.weights + self.bias, self.threshold
+
+    def affinity(self, candidates):
+        """Class-balanced similarity to both review sets. Ranking only."""
+        logits = 15 * (self._check(candidates) @ self.x.T)
+        weights = np.exp(logits - logits.max(axis=1, keepdims=True))
+        pos = weights[:, self.y == 1].mean(1)
+        neg = weights[:, self.y == 0].mean(1)
+        return (pos-neg) / (pos+neg)
+
+
+def fit_feedback(examples, labels, *, guard=False):
+    """Fit once from reviewed examples. Select cutoff by leave-one-out predictions."""
     x = np.asarray(examples, dtype=np.float32)
     y = np.asarray(labels, dtype=np.float32)
-    z = np.asarray(candidates, dtype=np.float32)
-    if x.ndim != 2 or y.shape != (len(x),) or z.ndim != 2 or x.shape[1] != z.shape[1]:
+    if x.ndim != 2 or y.shape != (len(x),):
         raise ValueError("incompatible feature dimensions")
     if not np.isin(y, [0, 1]).all() or min(y.sum(), len(y)-y.sum()) < 4:
         raise ValueError("need four confirmed examples of each class")
-    if not all(np.isfinite(a).all() for a in (x, z)):
+    if not np.isfinite(x).all():
         raise ValueError("invalid features")
     # Kernel ridge with intercept. LOO residual = alpha / diag(inverse).
     kernel = x @ x.T + 1
@@ -30,7 +58,7 @@ def feedback(examples, labels, candidates, *, guard=False):
         mask = loo >= threshold
         if mask[y==1].mean() < .75 or mask[y==0].mean() > .25:
             threshold = 0.
-    return z @ (x.T @ alpha) + alpha.sum(), float(threshold)
+    return ReviewModel(x, y, alpha, threshold)
 
 
 def semantic_score(features, positive, negative, background):

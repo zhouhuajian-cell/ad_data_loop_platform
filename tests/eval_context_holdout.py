@@ -25,6 +25,10 @@ def proposals(boxes, parts):
 
 
 def main():
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--daylight",action="store_true",help="Replay the additional appearance-shift sample")
+    manifest = "context_daylight.jsonl" if parser.parse_args().daylight else "context_holdout.jsonl"
     from clip_static_obstacle_worker import load_static_model
     import torch
     torch.set_num_threads(1)
@@ -33,7 +37,7 @@ def main():
     aux_model, _ = load_static_model(["person","umbrella"], weight="/opt/ad_mining/yolov8s-worldv2.pt")
     counts = np.zeros((2,2,3), dtype=int)
     seen = set()
-    for line in Path(__file__).with_name("context_holdout.jsonl").read_text().splitlines():
+    for line in Path(__file__).with_name(manifest).read_text().splitlines():
         n, idx, digest, yes = json.loads(line)
         project = ("Oversea_东南亚","Oversea_南美")[n]
         src = db.execute("""SELECT image_path FROM assets WHERE project_id=(

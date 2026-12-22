@@ -43,5 +43,19 @@ class FrameFeedback(unittest.TestCase):
         self.assertTrue(lateral(person.T))
 
 
+class ReviewAffinity(unittest.TestCase):
+    def test_balanced_cache_and_frozen_fit(self):
+        from frame_feedback import fit_feedback
+        x = np.repeat(np.eye(2),[4,16],axis=0)
+        y = np.repeat([1,0],[4,16])
+        model = fit_feedback(x,y,guard=True)
+        self.assertGreater(model.threshold,0)
+        z = np.array([[1.,0.],[0.,1.],[.5,.5]])
+        self.assertTrue(np.allclose(model.affinity(z),[1,-1,0],atol=1e-5))
+        self.assertTrue(np.allclose(model.predict(z)[0],feedback(x,y,z)[0]))
+        with self.assertRaises(ValueError):
+            model.affinity([[float("nan"),0.]])
+
+
 if __name__ == "__main__":
     unittest.main()

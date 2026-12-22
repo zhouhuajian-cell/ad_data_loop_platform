@@ -11,7 +11,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from frame_screen import IndexedPath
-from frame_context import SceneRank, check_grasp, rerank
+from frame_context import SceneRank, check_grasp, grasp_scores, rerank
 from frame_recall import scene_features
 from frame_zero_shot import bind_related
 from frame_supplement import lateral_pose, verify_pose
@@ -52,6 +52,12 @@ class Context(unittest.TestCase):
         self.assertFalse(bind_related(hits,boxes[:1],2,2,"holding"))
         self.assertFalse(bind_related(hits,[[5,5,15,30,.8,1],boxes[1]],2,2,"holding"))
 
+    def test_shade_is_not_required_to_look_like_rain(self):
+        scores = np.array([[.1,.1,.2,.1,.14,.12,.13,.1,.1],
+                           [.1,.1,.2,.1,.14,.22,.13,.1,.1],
+                           [.1,.1,.2,.1,.14,.12,.13,.25,.1]])
+        self.assertEqual((grasp_scores(scores, np.eye(9)) > 0).tolist(), [True,False,False])
+
     def test_grasp_competes_with_fixed_object(self):
         import torch
         encoder = Mock(return_value=torch.tensor([[.1,.12,.18,.14],[.16,.15,.10,.11]]))
@@ -85,3 +91,23 @@ class Context(unittest.TestCase):
         self.assertNotIn(2,bank)
         for i,vec in bank.items():
             self.assertEqual(vec.tolist(),[[i]]*7)
+
+class IndexedCondition(unittest.TestCase):
+    def test_background_route_and_fallback(self):
+        from frame_index_rank import prioritize_conditions
+        with tempfile.TemporaryDirectory() as d:
+            file = Path(d) / "index.faiss"
+            file.write_bytes(struct.pack("<4siq21xQ", b"IxFI", 2, 4, 8) +
+                             struct.pack("<8f", 0.,0.,.5,.5,0.,1.,1.,0.))
+            rows = [IndexedPath(str(i)) for i in (0,9,1,2,3,1)]
+            for p in rows:
+                p.vector_id = int(p)
+            status = {}
+            iterator = prioritize_conditions(rows,file,np.eye(2),status,window=5)
+            head = [next(iterator) for _ in range(5)]
+            self.assertEqual(head,["3","9","2","1","0"])
+            file.write_bytes(b"truncated")
+            self.assertEqual(list(iterator),["1"])
+            self.assertIn("condition_fallback",status)
+            self.assertEqual(status["condition_ranked"],4)
+            self.assertEqual(list(prioritize_conditions(rows,file,np.eye(2),{})),rows)

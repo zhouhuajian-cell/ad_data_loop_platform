@@ -70,3 +70,63 @@ def project_order(cfg, queries):
                     ranking[path] = min(ranking.get(path,float("inf")),positions[i])
     cfg["index_candidates"] = len(ranking)
     return ranking
+
+def condition_queries(condition):
+    """Two independent routes for a compound query, with and without distractors."""
+    target = condition.text.detach().cpu().numpy()
+    positive = target[:3].mean(0)
+    if condition.contrast is not None:
+        bank = condition.contrast.detach().cpu().numpy()
+        negative = bank[3:].mean(0)
+    else:
+        negative = target[3:].mean(0)
+    return np.stack((positive, positive - .5 * negative))
+
+
+def prioritize_conditions(paths, file, queries, status, window=512):
+    """Rank sampled rows locally, without an initial pass over the entire project."""
+    import os
+    from itertools import islice
+    from frame_context import SceneRank
+    source = iter(paths)
+    if window < 1 or queries.ndim != 2 or not len(queries) or not np.isfinite(queries).all():
+        raise ValueError("invalid window or query")
+    try:
+        index = SceneRank(file, queries)
+    except (OSError, ValueError) as exc:
+        status["condition_fallback"] = type(exc).__name__
+        yield from source
+        return
+    while True:
+        rows = list(islice(source, window))
+        if not rows:
+            return
+        features, positions = [], []
+        try:
+            with index.file.open("rb") as stream:
+                if index.identity(os.fstat(stream.fileno())) != index.version:
+                    raise ValueError("changed index")
+                for j,path in enumerate(rows):
+                    idx = getattr(path,"vector_id",None)
+                    if type(idx) is int and 0 <= idx < index.count:
+                        stream.seek(45 + idx*index.dim*4)
+                        vec = np.frombuffer(stream.read(4*index.dim),"<f4",index.dim)
+                        if np.isfinite(vec).all():
+                            positions.append(j)
+                            features.append(vec)
+                if index.identity(os.fstat(stream.fileno())) != index.version:
+                    raise ValueError("changed index")
+        except (OSError, ValueError) as exc:
+            status["condition_fallback"] = type(exc).__name__
+            yield from rows
+            yield from source
+            return
+        if features:
+            scores = np.stack(features) @ queries.T
+            # Round robin protects unusual poses from being buried by generic views.
+            order = dict.fromkeys(np.argsort(-scores,axis=0,kind="stable").ravel())
+            ranked = [rows[positions[j]] for j in order]
+            for j,path in zip(positions,ranked):
+                rows[j] = path
+            status["condition_ranked"] = status.get("condition_ranked",0) + len(features)
+        yield from rows
