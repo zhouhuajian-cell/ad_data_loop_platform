@@ -39,8 +39,11 @@ def score(rows, outputs, labels, exclude):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest")
+    parser.add_argument("--road-evidence", action="store_true")
     parser.add_argument("--query", nargs=7, metavar=("LABEL", "PROJECT", "ID", "X", "Y", "U", "V"))
     args = parser.parse_args()
+    if args.road_evidence and args.query:
+        parser.error("road evidence is object-only")
     if not os.getenv("PERCEPTION_SOCKET"):
         parser.error("require isolated GPU service")
     import frame_screen as f
@@ -53,6 +56,8 @@ def main():
         rows = list(csv.DictReader(stream))
     mode = "image" if args.query else "object"
     labels = [args.query[0]] if args.query else LABELS
+    if args.road_evidence:
+        labels = ["减速带", "三角警示牌"]
     cfg = dict(
         mode=mode,
         labels=[] if args.query else labels,
@@ -93,6 +98,10 @@ def main():
     outputs = []
     for batch in f.prefetched(iter(paths), Path("stop_eval")):
         hits = fusion.schedule([im for im, _ in batch], [info["path"] in ranked for _, info in batch])
+        if args.road_evidence:
+            from road_evidence import verify
+
+            verify(matcher, [im for im, _ in batch], [info for _, info in batch], hits)
         if len(batch) != len(hits):
             raise ValueError("incomplete predictions")
         for (_, info), hit in zip(batch, hits):
@@ -104,7 +113,7 @@ def main():
     print(
         json.dumps(
             dict(
-                policy=f.FUSION_POLICY,
+                policy=f.ROAD_EVIDENCE_POLICY if args.road_evidence else f.FUSION_POLICY,
                 mode=mode,
                 frames=len(rows),
                 fps=len(rows) / elapsed,

@@ -6,6 +6,7 @@ ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
 FUSION_POLICY="frame-screen-2.2-rc2"
+ROAD_EVIDENCE_POLICY="frame-screen-2.2-rc3"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -469,7 +470,7 @@ def screen(folder,cfg,status):
     ranking={}
     if cfg.get("fusion_preview"):
         from frame_index_rank import project_order,prioritize
-        cfg["policy"]=FUSION_POLICY
+        cfg["policy"]=ROAD_EVIDENCE_POLICY if cfg.get("road_evidence") else FUSION_POLICY
         if cfg.get("project"):
             ranking=project_order(cfg,matcher.fusion.queries.cpu().numpy())
     examples=reviewed_features(matcher,cfg)
@@ -502,6 +503,9 @@ def screen(folder,cfg,status):
             else:
                 matches=matcher.match(images)
             apply_feedback(matcher,examples,images,matches)
+            if cfg.get("road_evidence"):
+                from road_evidence import verify
+                verify(matcher,images,[item[1] for item in batch if item is not None],matches)
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
         results=iter(matches if images else ())
         for item in batch:
@@ -679,6 +683,10 @@ def create(body):
             and (mode=="image" or cfg["expand"])):
         cfg["fusion_preview"]=True
         cfg["policy"]=FUSION_POLICY
+        if (os.getenv("FRAME_ROAD_EVIDENCE_PREVIEW")=="1" and mode=="object"
+                and isinstance(cfg["labels"],list) and any(k in cfg["labels"] for k in ("三角警示牌","减速带"))):
+            cfg["road_evidence"]=True
+            cfg["policy"]=ROAD_EVIDENCE_POLICY
     if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
             .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
         raise ValueError("检索参数超出范围")
