@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {useRoute} from "vue-router";
 import { ref,computed,onMounted,onUnmounted,watch } from "vue";
+import {useFrameImages} from "./frameImages";
+const {images,failed,plan,retry}=useFrameImages();
 const route=useRoute();
 const composing=ref(!route.query.screenJob);
 const props=defineProps<{projects:any[],mode:string}>();
@@ -59,8 +61,13 @@ function tagHit(hit:any,slot:number,d:string){
 }
 const base="/api/frame-screen";
 let timer:number,seq=0;
-async function api(query="",body?:any){
- const res=await fetch(base+query,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+let request:AbortController|undefined;
+const targetPage=ref(0), shownPage=computed(()=>targetPage.value||page.value);
+function cancelPage(){
+ request?.abort();request=undefined;targetPage.value=0;
+}
+async function api(query="",body?:any,signal?:AbortSignal){
+ const res=await fetch(base+query,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{signal,cache:"no-store"});
  const value=await res.json();
  if(!value.ok)throw Error(value.error||"加载失败");
  return value;
@@ -69,13 +76,17 @@ function update(j:any){
  job.value=j;
  jobs.value=[j,...jobs.value.filter(t=>t.id!==j.id)];
 }
-async function open(id:string,p=1,pos=-1,label=job.value?.id===id?job.value.filter_label||"":"" ){
+async function open(id:string,p=1,pos=-1,label=job.value?.id===id?job.value.filter_label||"":"",poll=false ){
+ cancelPage();
+ const ctl=request=new AbortController();
+ if(!poll)targetPage.value=p;
  const n=++seq;
  try{
- const result=await api("?id="+id+"&page="+p+"&filter_label="+encodeURIComponent(label));
- if(n!==seq)return;
+ const result=await api("?id="+id+"&page="+p+"&filter_label="+encodeURIComponent(label),undefined,ctl.signal);
+ if(n!==seq||ctl.signal.aborted||(poll&&idx.value>=0))return;
  update(result.job);page.value=p;idx.value=pos;error.value="";
- }catch(e:any){if(seq===n)error.value=e.message}
+ }catch(e:any){if(seq===n&&!ctl.signal.aborted)error.value=e.message}
+ finally{if(request===ctl){request=undefined;targetPage.value=0}}
 }
 const groups=ref<any[]>([]),group=ref(localStorage.getItem("screen-group")||"");
 const extraGroups=ref<string[]>([]),taskName=ref(""),submitted=ref("");
@@ -97,6 +108,7 @@ async function init(){
  creating.value=false;extraGroups.value=[];submitted.value="";
  picture.value="";region.value=null;
  const n=++seq;
+ cancelPage();
  idx.value=-1;job.value=null;notice.value="";error.value="";
  try{
  const list=await api("?group=none");
@@ -195,18 +207,58 @@ async function action(name:string,data:any={}){
 }
 function decide(row:any,d:string){return action("review",{sha256:row.sha256,decision:row.decision===d?"":d})}
 async function move(step:number){
+ if(targetPage.value)return;
  const j=idx.value+step;
  if(j>=0&&j<job.value.rows.length)idx.value=j;
  else if(page.value+step>=1&&page.value+step<=pages.value)await open(job.value.id,page.value+step,step<0?14:0);
 }
 function keys(e:KeyboardEvent){
  if(!selected.value||busy.value)return;
- if(e.key==="Escape")idx.value=-1;
+ if(e.key==="Escape")closeViewer();
  if(e.key==="ArrowLeft")void move(-1);
  if(e.key==="ArrowRight")void move(1);
 }
 function paste(e:ClipboardEvent){if(imageMode.value&&idx.value<0&&e.clipboardData?.files[0])pick(e.clipboardData.files[0])}
 function url(row:any,thumb=false){return base+"?id="+job.value.id+"&image="+row.sha256+(thumb?"&thumb=1":"")}
+function closeViewer(){cancelPage();idx.value=-1}
+watch(()=>[job.value,idx.value],()=>{
+ const data=job.value,rows=data?.rows||[],i=idx.value;
+ const keys:string[]=[];
+ if(rows[i]){
+  const nearby=[rows[i],rows[i+1]||{sha256:data.next_images?.[0]},rows[i-1]||{sha256:data.previous_image}];
+  for(const row of nearby)if(row.sha256)keys.push(url(row));
+  keys.push(url(rows[i],true));
+ }
+ keys.push(...rows.map((r:any)=>url(r,true)));
+ if(i<0)for(const sha256 of data?.next_images||[])keys.push(url({sha256},true));
+ plan(keys);
+});
+const scale=ref(1),dx=ref(0),dy=ref(0),viewport=ref<HTMLElement>(),canvas=ref<HTMLElement>();
+let drag:{x:number,y:number,id:number}|undefined;
+function resetZoom(){scale.value=1;dx.value=dy.value=0;drag=undefined}
+watch(()=>selected.value?.sha256,resetZoom);
+function pan(x:number,y:number){
+ if(!viewport.value||!canvas.value)return;
+ const limit=(n:number,extent:number)=>Math.max(-extent,Math.min(extent,n));
+ dx.value=limit(x,Math.max(0,(canvas.value.offsetWidth*scale.value-viewport.value.clientWidth)/2));
+ dy.value=limit(y,Math.max(0,(canvas.value.offsetHeight*scale.value-viewport.value.clientHeight)/2));
+}
+function zoom(factor:number,event?:MouseEvent){
+ const bounds=viewport.value!.getBoundingClientRect();
+ const x=event?event.clientX-bounds.left-bounds.width/2:0;
+ const y=event?event.clientY-bounds.top-bounds.height/2:0;
+ const before=scale.value;
+ scale.value=Math.min(8,Math.max(1,before*factor));
+ pan(x+(dx.value-x)*scale.value/before,y+(dy.value-y)*scale.value/before);
+}
+function grab(e:PointerEvent){
+ if(scale.value<=1||e.button!==0)return;
+ viewport.value!.setPointerCapture(e.pointerId);
+ drag={x:e.clientX-dx.value,y:e.clientY-dy.value,id:e.pointerId};
+}
+function slide(e:PointerEvent){
+ if(drag?.id===e.pointerId)pan(e.clientX-drag.x,e.clientY-drag.y);
+}
 function box(row:any,h:any){
  const [x,y,r,b]=h.box;
  return {left:100*x/row.width+"%",top:100*y/row.height+"%",width:100*(r-x)/row.width+"%",height:100*(b-y)/row.height+"%"};
@@ -217,9 +269,9 @@ function copy(text:string){
 }
 onMounted(()=>{
  void init();window.addEventListener("paste",paste);window.addEventListener("keydown",keys);
- timer=window.setInterval(()=>{if(!document.hidden&&idx.value<0&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value)},3000);
+ timer=window.setInterval(()=>{if(!request&&!document.hidden&&idx.value<0&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
 });
-onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",paste);window.removeEventListener("keydown",keys)});
+onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListener("paste",paste);window.removeEventListener("keydown",keys)});
 </script>
 <template>
 <section class="screen">
@@ -319,19 +371,19 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
 
 
-  <button v-if="!locked" class="btn secondary right" :disabled="busy||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>
+  <button v-if="!locked" class="btn secondary right" :disabled="busy||!!targetPage||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>
   <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
   <button v-else-if="!locked" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
  </div>
  <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
-</div>
+</div><span v-if="job.rows?.length">分数从高到低</span>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts">
   <b v-if="job.finish_reason">{{reasons[job.finish_reason]}}</b>
   <span v-for="(n,k) in job.candidate_counts" :key="k">{{k}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张</span>
  </div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
- <p v-if="job.state==='running'" class="muted">{{job.candidate_counts?"候选约每分钟更新，结束后统一排序并开放复核。":"旧版任务完成后显示图片，中途停止不会保存候选。"}}</p>
+ <p v-if="job.state==='running'" class="muted">{{job.candidate_counts?"候选约每分钟更新，结束后开放复核。":"旧版任务完成后显示图片，中途停止不会保存候选。"}}</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
  <p v-if="job.state==='empty'" class="muted">没有符合条件的图片</p>
  <div class="line" v-if="job.rows&&!imageMode&&Object.keys(job.label_counts||{}).length>1">
@@ -341,43 +393,67 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  </div>
  <div class="grid" v-if="job.rows">
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
-   <button class="photo" @click="idx=i">
-    <span class="pic"><img :src="url(r,true)" loading="lazy"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
+   <button class="photo" :disabled="!!targetPage" @click="failed.has(url(r,true))?retry(url(r,true)):idx=i">
+    <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
+    <span v-else class="muted">{{failed.has(url(r,true))?'加载失败，点击重试':'加载中…'}}</span>
    </button>
    <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':hitNames(r)}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
-   <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+   <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
   </article>
  </div>
- <div v-if="pages>1&&job.rows" class="line pager"><button class="btn secondary" :disabled="page===1||busy" @click="open(job.id,page-1)">上一页</button>{{page}} / {{pages}}<button class="btn secondary" :disabled="page>=pages||busy" @click="open(job.id,page+1)">下一页</button></div>
- <div class="viewer" v-if="selected" @click.self="idx=-1">
-  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">#{{Number(i)+1}} {{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
+ <div v-if="pages>1&&job.rows" class="line pager pagebar">
+  <button class="btn secondary" :disabled="shownPage===1||busy" @click="open(job.id,shownPage-1)">上一页</button>
+  <span aria-live="polite">{{shownPage}} / {{pages}}{{targetPage?' …':''}}</span>
+  <button class="btn secondary" :disabled="shownPage>=pages||busy" @click="open(job.id,shownPage+1)">下一页</button>
+ </div>
+ <div class="viewer" v-if="selected" @click.self="closeViewer()">
+  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">#{{Number(i)+1}} {{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="closeViewer()">关闭</button></div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="selected.hits.some((h:any)=>h.region)" class="muted">虚线表示检索区域，不能作为目标标注</div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
-  <div class="pic"><img :src="url(selected)"/><i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="box(selected,h)"><b>{{Number(i)+1}}</b></i></div>
+  <div class="viewport" ref="viewport" :class="{magnified:scale>1}" @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @dblclick="scale>1?resetZoom():zoom(2,$event)" @pointerdown="grab" @pointermove="slide" @lostpointercapture="drag=undefined">
+   <div v-if="images.has(url(selected))||images.has(url(selected,true))" class="pic" ref="canvas" :key="selected.sha256"
+    :style="{width:'min(100%, '+(62*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
+    <img draggable="false" :src="images.get(url(selected))||images.get(url(selected,true))"/>
+    <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
+   </div>
+   <span v-else>加载中…</span>
+  </div>
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>#{{Number(i)+1}} {{h.label}}</b>
-    <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
-    <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
+    <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
+    <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
    </div>
   </div>
   <div class="line" v-if="!locked">
-   <button v-for="t in selected.manual_tags" :key="t.label" class="btn sm secondary" :disabled="busy" @click="manualTag(t)" title="撤销">{{t.label}} ×</button>
-   <button class="btn sm secondary" :disabled="busy" @click="manualTag()">＋ 帧标签</button>
+   <button v-for="t in selected.manual_tags" :key="t.label" class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag(t)" title="撤销">{{t.label}} ×</button>
+   <button class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag()">＋ 帧标签</button>
   </div>
   <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
-  <div class="line pager"><button class="btn secondary" @click="move(-1)">← 上一张</button>
-   <template v-if="!locked"><button class="btn" :disabled="busy" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
-   <button class="btn secondary" @click="move(1)">下一张 →</button></div>
+  <div class="line pager"><button class="btn secondary" :disabled="busy||!!targetPage||(page===1&&idx===0)" @click="move(-1)">← 上一张</button>
+   <button class="btn secondary" aria-label="缩小" :disabled="scale<=1" @click="zoom(0.8)">−</button>
+   <button class="btn secondary" title="点击复位 · 滚轮缩放，放大后拖动" @click="resetZoom">{{Math.round(scale*100)}}%</button>
+   <button class="btn secondary" aria-label="放大" :disabled="scale>=8" @click="zoom(1.25)">＋</button>
+   <button v-if="failed.has(url(selected))" class="btn secondary" @click="retry(url(selected))">重试原图</button>
+   <span v-else-if="!images.has(url(selected))" class="muted">原图加载中</span>
+   <template v-if="!locked"><button class="btn" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
+   <button class="btn secondary" :disabled="busy||!!targetPage||(page===pages&&idx===job.rows.length-1)" @click="move(1)">下一张 →</button></div>
  </div>
 </template>
 </section>
 </template>
 <style scoped>
+.pagebar{position:sticky;bottom:0;background:#101923;padding:8px;z-index:2}
+.pagebar span{min-width:10ch;text-align:center;font-variant-numeric:tabular-nums}
+.viewport{width:100%;height:62vh;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;user-select:none;cursor:zoom-in;background:#060a10}
+.viewport.magnified{cursor:grab}
+.viewport.magnified:active{cursor:grabbing}
+.viewport .pic img{width:100%;height:100%;pointer-events:none}
+.viewport .pic i b{display:inline-block;transform-origin:top left}
 .source-path{box-sizing:border-box;flex:1 1 100%;min-width:0;width:100%;min-height:72px;resize:vertical;overflow-wrap:anywhere;border:1px solid #415878;border-radius:7px;background:#0d141e;color:inherit;padding:11px 14px;font:15px/1.55 monospace}
 .source-path:focus{outline:1px solid #3986ff}
 .object-picker{position:relative}

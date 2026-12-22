@@ -36,6 +36,19 @@ class TestPageReview(unittest.TestCase):
         self.assertEqual(s["filtered"], 2)
         self.assertEqual(fs.detail(self.d, 1, "C")["rows"], [])
 
+    def test_score_before_paging_or_review_priority(self):
+        rows = fs.load(self.d/"rows.json")
+        for i,row in enumerate(rows):
+            row.update(score=i/20, rank_score=1-i/20)
+            row["hits"][0]["priority"] = i < 8
+        fs.dump(self.d/"rows.json",rows)
+        first,second = (fs.detail(self.d,p) for p in (1,2))
+        self.assertEqual([r["sha256"] for r in first["rows"]+second["rows"]],
+                         list(map(str,range(16,-1,-1))))
+        self.assertEqual(first["next_images"], ["1","0"])
+        self.assertEqual(second["previous_image"],"2")
+        self.assertEqual([r["sha256"] for r in fs.detail(self.d,1,"B")["rows"]],["16","0"])
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux review locks")
     def test_page(self):
         req = dict(id=self.d.name, action="approve_page", page=1, filter_label="B", pending=["0","16"])

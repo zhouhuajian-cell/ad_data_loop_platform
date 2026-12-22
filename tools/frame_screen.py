@@ -671,7 +671,7 @@ def screen(folder,cfg,status):
                              "limit" if cfg["limit"] and status["scanned"]>=cfg["limit"] else "exhausted")
     status["published"]=len(rows)
     if status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
-    rows.sort(key=lambda r:(not r["hits"][0].get("priority",True),-r.get("rank_score",r["score"])))
+    rows.sort(key=candidate_score, reverse=True)
     if cfg.get("target"):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
@@ -888,6 +888,11 @@ def status(d):
     return s
 
 
+def candidate_score(row):
+    # Stable for ties, including historical rows without a score.
+    return row.get("score", 0)
+
+
 def detail(d,page,label=""):
     s=status(d)
     if (d/"approved.json").exists():
@@ -902,9 +907,11 @@ def detail(d,page,label=""):
                 counts[name]=counts.get(name,0)+1
             if not label or label in labels:filtered.append(row)
         if label and label not in counts:raise ValueError("无效的目标类别")
-        items=filtered
+        items=sorted(filtered,key=candidate_score,reverse=True)
         s.update(label_counts=counts,filtered=len(items),filter_label=label)
         start_at=(max(1,int(page))-1)*15
+        s["previous_image"]=items[start_at-1]["sha256"] if 0<start_at<=len(items) else None
+        s["next_images"]=[r["sha256"] for r in items[start_at+15:start_at+30]]
         s.update(confirmed=len(approved),excluded=len(excluded),rows=[
             dict(r,decision=("yes" if r["sha256"] in approved else "no" if r["sha256"] in excluded else ""))
             for r in items[start_at:start_at+15]])
