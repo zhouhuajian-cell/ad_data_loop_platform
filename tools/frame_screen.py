@@ -105,7 +105,9 @@ def project_paths(cfg):
                         yield value,metadata
 
 
-_FORMATS = {".jpg":0, ".jpeg":0, ".png":0, ".webp":0, ".vin":1, ".avi":2}
+_VIDEO_EXTS = (".avi", ".mp4", ".mov", ".mkv", ".m4v", ".webm", ".mpg", ".mpeg",
+               ".ts", ".mts", ".m2ts", ".wmv", ".flv", ".3gp", ".3g2", ".asf", ".vob", ".mxf")
+_FORMATS = {".jpg":0, ".jpeg":0, ".png":0, ".webp":0, ".vin":1, **dict.fromkeys(_VIDEO_EXTS,2)}
 _TWO_M = re.compile(r"(?<![a-z0-9])2m(?:p)?(?![a-z0-9])", re.I)
 
 
@@ -130,13 +132,24 @@ def scene_files(root):
                 chosen.clear()
             chosen.append(str(path))
     if not chosen:
-        raise ValueError("主目录中没有图片、VIN 或 AVI")
+        raise ValueError("目录中没有支持的图片、VIN 或视频（MP4、AVI、MOV、MKV 等）")
+    if best[0] == 2:
+        # Keep distinct recordings in mixed containers. Prefer the existing AVI
+        # representation if the same recording was also transcoded alongside it.
+        recordings = {}
+        for name in chosen:
+            base, ext = os.path.splitext(name)
+            recordings[base] = min(recordings.get(base, (len(_VIDEO_EXTS), "")),
+                                   (_VIDEO_EXTS.index(ext.lower()), name))
+        chosen = [name for _, name in recordings.values()]
     return best, chosen
 
 
 def directory_frames(root, cfg):
     (kind, unmarked), files = scene_files(root)
-    cfg["source_format"] = ("image", "VIN", "AVI")[kind]
+    cfg["source_format"] = ("image", "VIN", None)[kind]
+    if kind == 2:
+        cfg["source_format"] = " / ".join(sorted({Path(p).suffix[1:].upper() for p in files}))
     cfg["source_files"] = len(files)
     cfg["selected_2m"] = not unmarked
     if kind == 0:
@@ -144,26 +157,50 @@ def directory_frames(root, cfg):
         return
     import cv2
     import source_frames
+    import math
     reader = source_frames.reader()
+    cfg["unreadable_videos"] = 0
+    cfg.pop("first_unreadable_video",None)
+    produced = False
     for path in files:
         stamp = reader.version(path)
         cap = reader.capture(path)
+        key = reader.source_id(path)
         try:
-            count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if cap.isOpened() else 0
-            fps=cap.get(cv2.CAP_PROP_FPS) if cfg.get("per_second") else 1
+            opened = cap.isOpened()
+            length = cap.get(cv2.CAP_PROP_FRAME_COUNT) if opened else 0
+            count = int(length) if math.isfinite(length) and 0 < length < 2**31 else 0
+            fps=cap.get(cv2.CAP_PROP_FPS) if opened and cfg.get("per_second") else 1
             if not 1<=fps<=240:fps=10
+            if not count and opened and kind == 2:
+                # Some containers have no frame-count header. Discover frames
+                # lazily, so a stop or quota can interrupt a long recording.
+                index = second = 0
+                while cap.grab():
+                    if index == math.ceil(second*fps):
+                        produced = True
+                        yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+                        second += 1
+                    index += 1
+                if index:
+                    if reader.version(path) != stamp:
+                        raise ValueError(f"视频读取期间源文件已变化 {path}")
+                    continue
             if count < 1:
-                raise ValueError(f"视频无法打开或帧数为零，未切换其他来源 {path}")
+                cfg["unreadable_videos"] += 1
+                cfg.setdefault("first_unreadable_video",path)
+                continue
             if reader.version(path) != stamp:
                 raise ValueError(f"视频不可读或已变化，未切换其他来源 {path}")
         finally:
             cap.release()
-        key = reader.source_id(path)
-        import math
+        produced = True
         for sec in range(math.ceil(count/fps)):
             index=math.ceil(sec*fps)
             if index>=count:break
             yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+    if not produced:
+        raise ValueError("视频无法解码，请检查文件和编码格式，例如 " + cfg["first_unreadable_video"])
 
 
 def read_image(path):

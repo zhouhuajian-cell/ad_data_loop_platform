@@ -53,6 +53,55 @@ class SceneSourceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             screen.scene_files(self.root)
 
+    def test_mixed_video_containers(self):
+        self.add("raw/other.mp4")
+        self.add("2M/front.mp4")
+        avi = self.add("2M/front.AVI")
+        mov = self.add("2M/side.MOV")
+        mkv = self.add("2M/back.mkv")
+        self.assertEqual(screen.scene_files(self.root), ((2,False), [mkv,avi,mov]))
+
+    def test_fractional_fps_and_bad_file(self):
+        from unittest.mock import patch, Mock
+        import cv2
+        bad=self.add("bad.mp4")
+        good=self.add("good.MP4")
+        broken,video=Mock(),Mock()
+        broken.isOpened.return_value=False
+        video.get.side_effect=lambda prop: 92 if prop==cv2.CAP_PROP_FRAME_COUNT else 30000/1001
+        with patch("source_frames.reader") as reader:
+            ref=reader.return_value
+            ref.capture.side_effect=[broken,video]
+            ref.video_ref.side_effect=lambda path,stamp,i,name: (path,i)
+            cfg={"per_second":True}
+            self.assertEqual(list(screen.directory_frames(self.root,cfg)),[(good,i) for i in (0,30,60,90)])
+            self.assertEqual(cfg["source_format"],"MP4")
+            self.assertEqual(cfg["first_unreadable_video"],bad)
+            self.assertEqual(cfg["unreadable_videos"],1)
+            for cap in (broken,video):
+                cap.release.assert_called_once()
+
+    def test_unindexed_stream(self):
+        from unittest.mock import patch
+        import cv2
+        self.add("front.ts")
+        with patch("source_frames.reader") as reader:
+            ref=reader.return_value
+            cap=ref.capture.return_value
+            cap.get.side_effect=lambda prop: float("nan") if prop==cv2.CAP_PROP_FRAME_COUNT else 3
+            cap.grab.side_effect=[True]*7+[False]
+            ref.video_ref.side_effect=lambda path,stamp,i,name: i
+            self.assertEqual(list(screen.directory_frames(self.root,{"per_second":True})),[0,3,6])
+            cap.release.assert_called_once()
+
+    def test_no_decodable_video(self):
+        from unittest.mock import patch
+        self.add("broken.webm")
+        with patch("source_frames.reader") as reader:
+            reader.return_value.capture.return_value.isOpened.return_value=False
+            with self.assertRaisesRegex(ValueError,"broken.webm"):
+                list(screen.directory_frames(self.root,{}))
+
 
 class DeliveryTest(unittest.TestCase):
     def setUp(self):
