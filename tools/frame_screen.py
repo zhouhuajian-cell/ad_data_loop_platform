@@ -1,6 +1,10 @@
 """Standalone original-frame retrieval. No Clip mutations, pool writes or rendering."""
 import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uuid, zipfile
 from pathlib import Path
+if __package__:
+    from . import frame_tags
+else:
+    import frame_tags
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
@@ -72,6 +76,10 @@ def inputs(cfg):
         yield from directory_frames(source_dir(cfg["directory"]),cfg)
 
 
+class IndexedPath(str):
+    """Carry the stable asset key across sampling without a per-path lookup."""
+
+
 def project_paths(cfg):
     if cfg.get("project"):
         from mining_bridge import _ro_conn, MINING_DB
@@ -80,11 +88,14 @@ def project_paths(cfg):
             if not p:raise ValueError("未知项目")
             cursor=0
             while True:
-                rows=db.execute("SELECT rowid,image_path,asset_metadata FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
+                rows=db.execute("SELECT rowid,image_path,asset_metadata,asset_id FROM assets WHERE project_id=? AND rowid>? AND image_path IS NOT NULL ORDER BY rowid LIMIT 500",(p[0],cursor)).fetchall()
                 if not rows:break
                 cursor=rows[-1][0]
-                for _,path,metadata in rows:
-                    if path:yield path,metadata
+                for _,path,metadata,asset_id in rows:
+                    if path:
+                        value=IndexedPath(path)
+                        value.asset_id=asset_id
+                        yield value,metadata
 
 
 _FORMATS = {".jpg":0, ".jpeg":0, ".png":0, ".webp":0, ".vin":1, ".avi":2}
@@ -415,7 +426,7 @@ def _read_candidate(path):
         raw,image,ext=read_image(path)
     except (ValueError,OSError,RuntimeError):
         return None
-    return image,dict(path=path,sha256=sha(raw),ext=ext,width=image.width,height=image.height)
+    return image,dict(path=str(path),asset_id=getattr(path,"asset_id",None),sha256=sha(raw),ext=ext,width=image.width,height=image.height)
 
 
 def prefetched(iterator, stop, workers=4):
@@ -485,6 +496,11 @@ def screen(folder,cfg,status):
     seen=set()
     iterator=itertools.islice(inputs(cfg),0,None,1 if cfg.get("per_second") else cfg["stride"])
     if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
+    indexed=cfg.get("mode")=="object" and not cfg.get("target") and bool(cfg.get("project") or cfg.get("directory"))
+    known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) else {}
+    if known:
+        from frame_index_rank import prioritize
+        for path,_ in known:ranking[path]=-1
     if ranking:iterator=prioritize(iterator,ranking)
     started=time.monotonic()
     goals=cfg.get("goals",{})
@@ -494,10 +510,14 @@ def screen(folder,cfg,status):
     published=0
     last_update=started
     for batch in prefetched(iterator, folder/"stop"):
-        images=[item[0] for item in batch if item is not None]
+        valid=[item for item in batch if item is not None]
+        cached=[known.get((str(meta.get("path","")),meta.get("sha256")),{}) for _,meta in valid]
+        pending=[item for item,prior in zip(valid,cached) if not prior or set(cfg["labels"])-set(prior)]
+        images=[item[0] for item in pending]
+        matches=[]
         if images:
             if cfg.get("fusion_preview"):
-                ranked=[item[1]["path"] in ranking for item in batch if item is not None]
+                ranked=[item[1]["path"] in ranking for item in pending]
                 matches=matcher.fusion.schedule(images,ranked)
                 status["schedule_stats"]=dict(matcher.fusion.stats)
             else:
@@ -505,9 +525,17 @@ def screen(folder,cfg,status):
             apply_feedback(matcher,examples,images,matches)
             if cfg.get("road_evidence"):
                 from road_evidence import verify
-                verify(matcher,images,[item[1] for item in batch if item is not None],matches)
+                verify(matcher,images,[item[1] for item in pending],matches)
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
-        results=iter(matches if images else ())
+        if known:
+            fresh=iter(matches)
+            matches=[]
+            for prior in cached:
+                hits=next(fresh) if not prior or set(cfg["labels"])-set(prior) else []
+                matches.append(list(prior.values())+[h for h in hits if h["label"] not in prior])
+                if prior:status["reused"]=status.get("reused",0)+1
+        if indexed and cfg.get("reuse_tags",True):frame_tags.filter_rejected(ROOT,cfg,valid,matches)
+        results=iter(matches)
         for item in batch:
             status["scanned"]+=1
             if item is None:
@@ -561,6 +589,7 @@ def screen(folder,cfg,status):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
     dump(folder/"approved.json",[])
+    if indexed and rows:frame_tags.ingest(ROOT,folder.name,cfg,rows)
     status["state"]="review" if rows else "empty"
 
 
@@ -587,6 +616,9 @@ def package(folder,cfg,status):
 def stream_package(folder,output):
     cfg=load(folder/"config.json")
     rows=approved_rows(folder)
+    frame_tags.decorate(ROOT,folder.name,cfg,rows)
+    for row in rows:
+        if "hits" in row:row["hits"]=[h for h in row["hits"] if h.get("review")!="no" and h.get("tag_state")!="rejected"]
     archive=zipfile.ZipFile(output,"w",allowZip64=True)
     try:
         for i,row in enumerate(rows):
@@ -678,6 +710,7 @@ def create(body):
     cfg["per_second"]=body.get("per_second","stride" not in body) is True
     if cfg["per_second"]:cfg["stride"]=10
     cfg["task_name"]=name
+    cfg["reuse_tags"]=body.get("reuse_tags",True) is True
     cfg["expand"]=body.get("expand") is True
     if (os.environ.get("FRAME_FUSION_PREVIEW")=="1" and not body.get("target")
             and (mode=="image" or cfg["expand"])):
@@ -772,6 +805,7 @@ def detail(d,page,label=""):
         s.update(confirmed=len(approved),excluded=len(excluded),rows=[
             dict(r,decision=("yes" if r["sha256"] in approved else "no" if r["sha256"] in excluded else ""))
             for r in items[start_at:start_at+15]])
+        frame_tags.decorate(ROOT,d.name,s["config"],s["rows"])
     return s
 
 
@@ -797,6 +831,12 @@ def command(body):
             return s
         page=body.get("page",1)
         label=body.get("filter_label","")
+        if action in ("tag_hit","tag_frame"):
+            row=next((r for r in load(d/"rows.json") if r["sha256"]==body["sha256"]),None)
+            if not row:raise ValueError("无效候选")
+            verified_source(row)
+            frame_tags.review(ROOT,d.name,s["config"],row,body)
+            return detail(d,page,label)
         if action=="approve_page":
             current=detail(d,page,label)
             keys=[r["sha256"] for r in current["rows"] if not r["decision"]]
@@ -873,8 +913,14 @@ def endpoint(handler,query,post=False):
         if post:
             if int(handler.headers.get("Content-Length") or 0)>7500000:raise ValueError("请求过大")
             return handler._send(200,dict(ok=True,job=command(handler._body())))
+        if "tag_history" in query:
+            return handler._send(200,dict(ok=True,reviews=frame_tags.history(ROOT,query["tag_history"][0])))
+        if "tags" in query:
+            result=frame_tags.search(ROOT,query.get("project",[""])[0],query.get("label",[]),
+                query.get("state",["human"])[0],int(query.get("before",[0])[0]))
+            return handler._send(200,result)
         key=query.get("id",[""])[0]
-        if not key:
+        if not key and "tag_frame" not in query:
             groups=list(projects().values())
             group=query.get("group",[""])[0]
             mode=query.get("mode",[""])[0]
@@ -897,10 +943,14 @@ def endpoint(handler,query,post=False):
                 if group or len(jobs)<60:jobs.append(status(path.parent))
             if legacy:groups.append(dict(id="legacy",name="历史未分组任务"))
             return handler._send(200,dict(ok=True,jobs=jobs,projects=groups))
-        d=job(key)
-        if "image" in query:
-            key=query["image"][0]
-            r=next(r for r in load(d/"rows.json") if r["sha256"]==key)
+        if "tag_frame" in query:
+            path,key=frame_tags.source(ROOT,query["tag_frame"][0])
+            r={"path":path}
+        else:d=job(key)
+        if "image" in query or "tag_frame" in query:
+            if "tag_frame" not in query:
+                key=query["image"][0]
+                r=next(r for r in load(d/"rows.json") if r["sha256"]==key)
             raw,im,ext=read_image(r["path"])
             if sha(raw)!=key:raise ValueError("源图片已发生变化")
             if "thumb" in query:

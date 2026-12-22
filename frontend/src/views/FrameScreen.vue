@@ -46,6 +46,16 @@ function batchExport(){
 }
 const locked=computed(()=>!job.value?.rows || !["review","failed"].includes(job.value.state));
 const statuses:Record<string,string>={queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",ready:"已校验，待下载",packing:"核验原图中",delivered:"已交付",failed:"失败",stopped:"已停止"};
+const reuseTags=ref(true);
+function manualTag(t?:any){
+ const label=t?.label||window.prompt("新增当前帧标签，如白天、雨天、倒地自行车")?.trim()
+ if(label)void action("tag_frame",{sha256:selected.value.sha256,label,decision:t?"":"yes",revision:t?.revision||0})
+}
+function tagHit(hit:any,slot:number,d:string){
+ const decision=hit.review===d?"":d;
+ const reason=decision==="no"?window.prompt("驳回原因（可选，例如尾灯、阴影）",""):"";
+ if(reason!==null)void action("tag_hit",{sha256:selected.value.sha256,slot,decision,revision:hit.revision||0,reason})
+}
 const base="/api/frame-screen";
 let timer:number,seq=0;
 async function api(query="",body?:any){
@@ -149,7 +159,7 @@ async function action(name:string,data:any={}){
  if(!current.value||group.value==="legacy")throw Error("请选择清洗项目");
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
- Object.assign(body,{expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:perSecond.value,stride:perSecond.value?10:stride.value,similarity:similarity.value,confidence:confidence.value,
+ Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:perSecond.value,stride:perSecond.value?10:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
   const ids=[group.value,...extraGroups.value.filter(x=>x!==group.value)];
@@ -278,6 +288,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <button class="btn primary right" :disabled="busy||!samplingValid||!goalsValid||(!imageMode&&!goalKeys.length)||(imageMode&&!picture)" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
  </div>
  <div v-if="advanced" class="line">
+  <label class="line" v-if="!imageMode&&!custom"><input type="checkbox" v-model="reuseTags"/>复用已确认标签</label>
   <label class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
   <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
@@ -300,7 +311,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} {{job.fps?" · "+job.fps+" 张/秒":""}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
 
 
-  <button v-if="!locked" class="btn secondary right" :disabled="busy||!pending.length" @click="action('approve_page',{pending})">一键确认本页 · {{pending.length}}</button>
+  <button v-if="!locked" class="btn secondary right" :disabled="busy||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>
   <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
   <button v-else-if="!locked" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
  </div>
@@ -329,16 +340,27 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
-   <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认'}}</button><button class="btn sm secondary" :disabled="busy" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+   <div class="line" v-if="!locked"><button class="btn sm" :disabled="busy" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
   </article>
  </div>
  <div v-if="pages>1&&job.rows" class="line pager"><button class="btn secondary" :disabled="page===1||busy" @click="open(job.id,page-1)">上一页</button>{{page}} / {{pages}}<button class="btn secondary" :disabled="page>=pages||busy" @click="open(job.id,page+1)">下一页</button></div>
  <div class="viewer" v-if="selected" @click.self="idx=-1">
-  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">{{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
+  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">#{{Number(i)+1}} {{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="idx=-1">关闭</button></div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="selected.hits.some((h:any)=>h.region)" class="muted">虚线表示检索区域，不能作为目标标注</div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
-  <div class="pic"><img :src="url(selected)"/><i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="box(selected,h)"/></div>
+  <div class="pic"><img :src="url(selected)"/><i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="box(selected,h)"><b>{{Number(i)+1}}</b></i></div>
+  <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
+   <div v-for="(h,i) in selected.hits" :key="i" class="line">
+    <b>#{{Number(i)+1}} {{h.label}}</b>
+    <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
+    <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
+   </div>
+  </div>
+  <div class="line" v-if="!locked">
+   <button v-for="t in selected.manual_tags" :key="t.label" class="btn sm secondary" :disabled="busy" @click="manualTag(t)" title="撤销">{{t.label}} ×</button>
+   <button class="btn sm secondary" :disabled="busy" @click="manualTag()">＋ 帧标签</button>
+  </div>
   <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
   <div class="line pager"><button class="btn secondary" @click="move(-1)">← 上一张</button>
    <template v-if="!locked"><button class="btn" :disabled="busy" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
@@ -360,6 +382,6 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 .picker-options label:hover{background:#233654}
 .picker-link{border:0;background:none;color:#8bbdff;cursor:pointer;padding:4px}
 
-.screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:74vh}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:62vh}.viewer{overflow:auto}.viewer i b{background:#072c2b;color:white;font:12px/18px monospace;padding:2px 5px}.hit-actions{display:flex;flex-wrap:wrap;gap:12px;max-height:14vh;overflow:auto;flex:none}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .screen input[type=checkbox]{width:16px;height:16px}.pic i.region{border:2px dashed #ffd072}
 </style>

@@ -358,6 +358,12 @@ def run_clean_pool(params):
             break
 
     con.close()
+    if project and frames:
+        if __package__:from . import frame_tags
+        else:import frame_tags
+        confirmed=frame_tags.confirmed_for_paths(project,(r["path"] for r in frames))
+        for r in frames:
+            if r["path"] in confirmed:r["frame_tags"]=confirmed[r["path"]]
 
     if not frames:
         return {

@@ -8,7 +8,8 @@ import { snapshot, lastProject, rememberProject, dimsUrl, projects, pools } from
 const route = useRoute();
 const router = useRouter();
 
-const tab = ref<"real" | "sim">("real");
+const FrameTags=defineAsyncComponent(()=>import("./FrameTags.vue"));
+const tab = ref<"real" | "tags" | "sim">("real");
 const loading = ref(false);
 const error = ref("");
 
@@ -208,12 +209,12 @@ function openFacet(dim: string, val: string) {
 watch(tab, () => void load());
 watch(()=>route.query.tab,(value)=>{
   if(value==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
-  if(value==="real"||value==="sim")tab.value=value;
+  if(value==="real"||value==="tags"||value==="sim")tab.value=value;
 });
 onMounted(() => {
   const qt = String(route.query.tab || "");
   if(qt==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
-  if(qt==="sim"){tab.value=qt;return;}
+  if(qt==="sim"||qt==="tags"){tab.value=qt;return;}
   load();
 });
 onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
@@ -229,12 +230,13 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
           <button type="button" :class="{ active: tab === 'real' }" @click="tab = 'real'">
             真实数据分布
           </button>
+          <button type="button" :class="{ active: tab === 'tags' }" @click="tab = 'tags'">帧级标签</button>
           <button type="button" :class="{ active: tab === 'sim' }" @click="tab = 'sim'">
             仿真产出
           </button>
         </div>
       </div>
-      <div class="head-actions">
+      <div v-if="tab!=='tags'" class="head-actions">
         <button type="button" class="btn secondary" :disabled="loading" @click="load(true)">
           <SvgIcon name="refresh" :size="14" />
           <span>{{ loading ? "同步中…" : "刷新" }}</span>
@@ -248,7 +250,8 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
     </div>
 
     <!-- ==================== TAB 1: 真实数据分布（Clip 9 维环形饼图） ==================== -->
-    <template v-if="tab === 'real'">
+    <FrameTags v-if="tab === 'tags'" />
+    <template v-else-if="tab === 'real'">
       <div class="wh-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="wh-kpi blue">
           <span class="wh-kpi-lbl">全平台已索引原始帧</span>

@@ -1353,6 +1353,9 @@ def candidates(project, ids, stride, require_verified=False):
             validate_source_revision(x)
             if require_verified:validate_evidence_source(c,uid,frames)
             times=frame_times(x,project) if require_verified else x.get("frame_timestamps") or [None]*len(frames)
+            if __package__:from . import frame_tags
+            else:import frame_tags
+            confirmed=frame_tags.confirmed_for_paths(project,frames[::stride])
             for i in range(0, len(frames), stride):
                 path = frames[i]
                 yield dict(
@@ -1369,6 +1372,7 @@ def candidates(project, ids, stride, require_verified=False):
                     clip_start=x.get("start_timestamp"),
                     source_revision=x.get("source_revision"),
                     frame_timestamp=times[i],
+                    frame_tags=confirmed.get(str(path),[]),
                     **(lineage or {}),
                 )
 
