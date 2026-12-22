@@ -611,6 +611,8 @@ def screen(folder,cfg,status):
         if file.parent.parent == root:
             iterator = prioritize_conditions(iterator, file, condition_queries(matcher.condition), status)
     started=time.monotonic()
+    from screen_timing import ScanTiming
+    timing=ScanTiming(started)
     goals=cfg.get("goals",{})
     counts=status["candidate_counts"]=dict.fromkeys(goal_names(cfg),0)
     single=cfg["mode"]=="image" or bool(cfg.get("target"))
@@ -692,7 +694,7 @@ def screen(folder,cfg,status):
             rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits),
                              **({"rank_score":hits[0]["rank_score"]} if "rank_score" in hits[0] else {})))
             if goal_reached(goals,counts):break
-        status["fps"]=round(status["scanned"]/max(.001,time.monotonic()-started),2)
+        timing.update(status,time.monotonic())
         status["matched"]=len(rows)
         if goal_reached(goals,counts):break
         # Publish an append-only view for long searches. Only metadata is persisted.
@@ -777,9 +779,15 @@ def worker(key,action):
                     if (folder/"stop").exists():raise InterruptedError()
                     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);break
                     except BlockingIOError:time.sleep(1)
-                s.update(state="running")
+                start=time.monotonic()
+                s.update(state="running",started_at=time.time())
+                s["queue_seconds"]=round(max(0,s["started_at"]-s["created"]),2)
                 dump(state,s)
-                screen(folder,cfg,s)
+                try:
+                    screen(folder,cfg,s)
+                finally:
+                    s["elapsed_seconds"]=round(time.monotonic()-start,2)
+                    s["finished_at"]=time.time()
     except InterruptedError:s.update(state="stopped")
     except Exception as exc:
         import traceback
@@ -1053,6 +1061,8 @@ def task_rows():
                 training_eligible=False if state=="review" else None,
                 screen=dict(mode=c["mode"],group=c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
+                    elapsed_seconds=s.get("elapsed_seconds"),recent_fps=s.get("recent_fps"),
+                    router=c.get("bump_router"),
                     goals=c.get("goals",{}),counts=s.get("candidate_counts",{}),reason=s.get("finish_reason"),
                     per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):

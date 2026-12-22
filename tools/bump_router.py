@@ -28,6 +28,11 @@ def backbone():
     model = Path(__file__).resolve().parent / "weights" / "yolo26n.pt"
     if not model.is_file():
         raise FileNotFoundError(model)
+    if (
+        hashlib.sha256(model.read_bytes()).hexdigest()
+        != "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
+    ):
+        raise ValueError("YOLO26n backbone does not match RC3")
     return YOLO(str(model)).model.model[:10].eval().cuda().half()
 
 
@@ -63,6 +68,12 @@ class Router:
     def __init__(self, path):
         raw = Path(path).read_bytes()
         self.digest = hashlib.sha256(raw).hexdigest()
+        if (
+            Path(path).name == VERSION + ".pt"
+            and self.digest
+            != "7b4b335b1f2fb2d0eb6dfec04dbbea157025da1219d8ef1fa7eb55c249461c59"
+        ):
+            raise ValueError("RC3 router checksum mismatch")
         self.net = FeatureRouter(
             torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
         )

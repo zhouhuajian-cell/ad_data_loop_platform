@@ -1,5 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { timingText, type ScreenTiming } from "../screenTiming";
+const liveTiming = ref<Record<string, ScreenTiming>>({});
+async function refreshTiming(){
+  // Older dashboard processes only forward fps in their summary.
+  if(!store.tasks.some(t=>t.screen && t.state==="running" && t.screen.elapsed_seconds==null))return;
+  try {
+    const data=await fetch("/api/frame-screen?active=1",{cache:"no-store"}).then(r=>r.json());
+    liveTiming.value=Object.fromEntries((data.jobs||[]).map((j:any)=>[j.id,{fps:j.fps,recent_fps:j.recent_fps,elapsed_seconds:j.elapsed_seconds}]));
+  } catch { liveTiming.value={}; }
+}
 import { useRoute, useRouter } from "vue-router";
 import {
   countryLabel,
@@ -460,14 +470,14 @@ async function fetchProductionBatches(){
 
 function refreshVisibleTasks(){
   if(document.hidden)return;
-  void store.fetchAll(true);
+  void store.fetchAll(true).then(refreshTiming);
   void fetchProductionBatches();
   if(selectedJob.value)void store.fetchDetail(selectedJob.value,true);
 }
 
 onMounted(() => {
   applyRoute();
-  store.fetchAll();
+  void store.fetchAll().then(refreshTiming);
   fetchProductionBatches();
   window.addEventListener("click", closeDropdowns);
   window.addEventListener("scroll", closeDropdowns, true);
@@ -774,6 +784,7 @@ onUnmounted(() => {
                     <small v-if="t.screen.reason">{{({goal:"目标达成",exhausted:"遍历完成",stopped:"手动停止",limit:"达到上限"} as Record<string,string>)[t.screen.reason]}}</small>
                     <small v-else-if="t.screen.goals && Object.keys(t.screen.goals).length">{{Object.entries(t.screen.goals).map(([k,n])=>k+' '+(t.screen?.counts?.[k]||0)+'/'+n).join(' · ')}}</small>
                     <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
+                    <small v-if="t.screen.fps" style="flex-basis:100%;white-space:normal" :title="t.screen.router || t.screen.policy">{{timingText(t.state==='running' && liveTiming[t.job]?.elapsed_seconds!=null ? liveTiming[t.job] : t.screen,t.done,t.state==='running')}}</small>
                   </div>
                   <div v-else class="progress-tags">
                     <span v-if="t.frames > 0" class="pm-valid">

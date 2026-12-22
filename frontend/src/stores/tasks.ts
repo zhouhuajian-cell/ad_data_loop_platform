@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
+import type { ScreenTiming } from "../screenTiming";
 
 export interface TaskRow {
-  screen?: {mode:string;group:string;target:string;phase?:string;groupName:string;unreadable:number;fps?:number;goals?:Record<string,number>;counts?:Record<string,number>;reason?:string;stride:number;per_second?:boolean;policy:string};
+  screen?: ScreenTiming & {mode:string;group:string;target:string;phase?:string;groupName:string;unreadable:number;router?:string;goals?:Record<string,number>;counts?:Record<string,number>;reason?:string;stride:number;per_second?:boolean;policy:string};
   job: string;
   displayName: string;
   customName?: string;

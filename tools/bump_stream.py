@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
 from concurrent.futures import ThreadPoolExecutor
@@ -98,6 +99,9 @@ def read(path, fallback, resize=None):
         w, h, filt = resize
         regions = active_windows(im)
         path_weights = os.getenv("UE5_BUMP_ROUTER")
+        if path_weights is None:
+            installed = Path(__file__).with_name("weights") / "bump-router-1.1-rc3.pt"
+            path_weights = str(installed) if installed.is_file() else ""
         if path_weights:
             from bump_router import route
             from modular_bump import multiscale_pattern
