@@ -18212,9 +18212,9 @@ const router = createRouter({
         {
             path: "/cleaning",
             name: "cleaning",
-            component: () => import('./DataCleaningView-CZIi4wML.js'),
+            component: () => import('./DataCleaningView-u1-H_gmF.js'),
         },
-        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-D9S3o9iM.js') },
+        { path: "/workbench/prepare", component: () => import('./ProductionPreparation-B9d324a9.js') },
         { path: "/workbench", name: "workbench", component: _sfc_main$1 },
         { path: "/tasks", name: "tasks", component: _sfc_main },
         {
@@ -18225,32 +18225,32 @@ const router = createRouter({
         {
             path: "/warehouse",
             name: "warehouse",
-            component: () => import('./WarehouseView-BrKACGQr.js'),
+            component: () => import('./WarehouseView-BpF17Q8B.js'),
         },
         {
             path: "/library",
             name: "library",
-            component: () => import('./AssetLibraryView-CPQbATfA.js'),
+            component: () => import('./AssetLibraryView-NjiuvVlj.js'),
         },
         {
             path: "/studio",
             name: "studio",
-            component: () => import('./AssetStudioView-Mxrer_XQ.js'),
+            component: () => import('./AssetStudioView-DQpDwQUk.js'),
         },
         {
             path: "/settings",
             name: "settings",
-            component: () => import('./SystemSettingsView-izLIbEDc.js'),
+            component: () => import('./SystemSettingsView-CaivGu8J.js'),
         },
         {
             path: "/results/:job",
             name: "result",
-            component: () => import('./ResultView-Bn42s34w.js'),
+            component: () => import('./ResultView-BU-toE_R.js'),
         },
         {
             path: "/quality/:job",
             name: "quality",
-            component: () => import('./QualityReportView-fyYJEagu.js'),
+            component: () => import('./QualityReportView-BAKfxjae.js'),
         },
     ],
 });

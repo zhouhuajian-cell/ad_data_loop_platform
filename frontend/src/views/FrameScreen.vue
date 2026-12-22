@@ -5,20 +5,30 @@ const route=useRoute();
 const composing=ref(!route.query.screenJob);
 const props=defineProps<{projects:any[],mode:string}>();
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
+const picker=ref<HTMLDetailsElement>();
+function closePicker(){
+ if(picker.value)picker.value.open=false;
+}
+function outsidePicker(event:Event){
+ if(!picker.value?.contains(event.target as Node))closePicker();
+}
+onMounted(()=>document.addEventListener("pointerdown",outsidePicker));
+onUnmounted(()=>document.removeEventListener("pointerdown",outsidePicker));
 const custom=ref(false),target=ref(""),condition=ref(""),exclude=ref("");
 const options=["减速带","锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
 const expand=ref(props.mode==='object');
+const advanced=ref(false);
 const useGoals=ref(false),quantities=ref<Record<string,number>>({});
 const goalKeys=computed(()=>props.mode==="image"?["以图搜图"]:custom.value?(target.value.trim()?[target.value.trim()]:[]):labels.value);
 const goals=computed(()=>useGoals.value?Object.fromEntries(goalKeys.value.map(k=>[k,quantities.value[k]])):{});
 const goalsValid=computed(()=>!useGoals.value||(goalKeys.value.length>0&&Object.values(goals.value).every(v=>Number.isInteger(v)&&v>0&&v<=10000000)));
-const reasons:Record<string,string>={goal:"各类目标已达成",exhausted:"数据已遍历完",stopped:"手动停止，已保留候选",limit:"已到旧版送检上限"};
+const reasons:Record<string,string>={goal:"各类目标已达成",exhausted:"数据已遍历完",stopped:"已停止，候选已保留",limit:"已到旧版送检上限"};
 const perSecond=ref(true),stride=ref(10),similarity=ref(.72),confidence=ref(.35);
 const directoryError=computed(()=>source.value==="directory" && /[\r\n]/.test(directory.value.trim())?"一次只能输入一个目录，长路径会自动换行":"");
 const samplingValid=computed(()=>(perSecond.value||(Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000)));
 const samplingHint=computed(()=>{
  if(!samplingValid.value)return "间隔请输入 1 至 1000 的整数";
- if(perSecond.value)return "按原视频时间每秒取 1 帧，10 fps 即 10 抽 1。已抽帧索引按原时间取样，无时间信息的图片按 10 抽 1";
+ if(perSecond.value)return "按原视频时间抽帧，无时间信息时每 10 张取 1 张";
  return "依次取第 1、"+(1+stride.value)+"、"+(1+2*stride.value)+"… 张";
 });
 const picture=ref(""),input=ref<HTMLInputElement>(),preview=ref<HTMLImageElement>();
@@ -202,12 +212,12 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
    <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
   </select>
   <details v-if="composing&&!creating&&current&&group!=='legacy'&&groups.filter(g=>g.id!=='legacy').length>1">
-   <summary style="cursor:pointer">同时提交其他项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
+   <summary style="cursor:pointer">多项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
    <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
     <input type="checkbox" v-model="extraGroups" :disabled="busy" :value="g.id"/> {{g.name}}
    </label></div>
   </details>
-  <input v-if="composing&&current&&!creating" maxlength="80" v-model="taskName" placeholder="任务名称（留空自动生成）" aria-label="任务名称" />
+  <input v-if="composing&&current&&!creating" maxlength="80" v-model="taskName" placeholder="任务名称（可选）" aria-label="任务名称" />
   <span class="path muted" v-if="current">{{current.directory||current.project}}</span>
   <router-link class="btn secondary right" to="/tasks?module=CLEAN">清洗任务</router-link>
   <button class="btn" v-if="current&&!creating&&!composing" @click="composing=true">＋ 新建任务</button>
@@ -237,44 +247,46 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <button class="btn secondary" v-if="region" @click="region=null">使用整图</button>
   <span class="muted">{{picture?'在图上拖动框选目标，或直接用整图搜索':'可拖入图片或 Ctrl + V 粘贴，支持 JPG、PNG、WebP'}}</span>
  </div>
- <template v-else>
  <div class="line">
-  <div class="tabs">
-   <button :class="{active:!custom}" @click="custom=false">常用物体</button>
-   <button :class="{active:custom}" @click="custom=true">自定义条件</button>
-  </div>
-  <button v-if="custom" class="btn sm secondary" @click="target='自行车';condition='倒地';exclude=''">示例 · 倒地自行车</button>
- </div>
- <div v-if="custom" class="line">
-  <input v-model.trim="target" maxlength="100" placeholder="目标，例如自行车" aria-label="目标物体"/>
-  <input class="grow" v-model.trim="condition" maxlength="100" placeholder="状态（可选），例如倒地" aria-label="目标状态"/>
-  <input class="grow" v-model.trim="exclude" maxlength="100" placeholder="排除（可选），例如骑行、停靠" aria-label="排除条件"/>
- </div>
- <div v-else class="line">
-  <button v-for="k in options" :key="k" class="btn sm" :class="{secondary:!labels.includes(k)}" @click="labels=labels.includes(k)?labels.filter(x=>x!==k):[...labels,k]">{{k}}</button>
-  <span class="muted">多选匹配任一物体</span>
- </div>
- </template>
- <div class="line">
+  <template v-if="!imageMode">
+   <details ref="picker" class="object-picker" @keydown.esc="closePicker();picker?.querySelector('summary')?.focus()" @focusout="e=>{if(e.relatedTarget&&!picker?.contains(e.relatedTarget as Node))closePicker()}">
+    <summary :title="labels.join('、')">
+     {{custom?'自定义条件':labels.length?labels.slice(0,2).join('、')+(labels.length>2?' 等 '+labels.length+' 类':''):'指定物体'}}
+    </summary>
+    <div class="picker-panel">
+     <div class="line"><b>指定物体</b><small class="muted">多选，匹配任一项</small>
+      <button class="right picker-link" @click="labels=[];custom=false">清空</button></div>
+     <div class="picker-options">
+      <label v-for="k in options" :key="k"><input type="checkbox" v-model="labels" :value="k" @change="custom=false"/>{{k}}</label>
+     </div>
+     <div class="line">
+      <button class="picker-link" @click="custom=!custom;closePicker()">{{custom?'返回常用物体':'自定义条件'}}</button>
+      <button class="btn sm right" @click="closePicker">完成</button>
+     </div>
+    </div>
+   </details>
+   <template v-if="custom">
+    <input v-model.trim="target" maxlength="100" placeholder="目标，如自行车" aria-label="目标物体"/>
+    <input v-model.trim="condition" maxlength="100" placeholder="状态，如倒地" aria-label="目标状态"/>
+    <input v-model.trim="exclude" maxlength="100" placeholder="排除，如骑行" aria-label="排除条件"/>
+   </template>
+  </template>
   <label>抽帧策略 <select v-model="perSecond"><option :value="true">每秒 1 帧</option><option :value="false">自定义间隔</option></select></label>
   <label v-if="!perSecond">每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
   <label>结束条件 <select v-model="useGoals"><option :value="false">遍历全部数据</option><option :value="true">按目标张数</option></select></label>
+  <button class="btn secondary" :aria-expanded="advanced" @click="advanced=!advanced">高级设置 {{advanced?'▴':'▾'}}</button>
+  <button class="btn primary right" :disabled="busy||!samplingValid||!goalsValid||(!imageMode&&!goalKeys.length)||(imageMode&&!picture)" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
+ </div>
+ <div v-if="advanced" class="line">
   <label class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
   <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
  </div>
  <div class="line" v-if="useGoals">
   <label v-for="k in goalKeys" :key="k">{{k}} <input type="number" min="1" max="10000000" v-model.number="quantities[k]" :aria-label="k+'目标张数'" placeholder="张数"/> 张</label>
-  <small class="muted">{{goalKeys.length?'每个项目按去重候选计数，各类全部达标或数据遍历完即停。交付仍需人工确认。':'请先选择物体或输入目标'}}</small>
+  <small class="muted">{{goalKeys.length?'按去重图片计数，各类达标或遍历完即停。':'请先选择物体或输入目标'}}</small>
  </div>
- <div class="line">
-  <button class="btn primary right" :disabled="busy||!samplingValid||!goalsValid" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
- </div>
- <div class="sampling">
-   <span>{{samplingHint}}</span>
-  <small v-if="expand" class="muted">{{imageMode?'增加类别核验，证据充分时补查至相似度 '+Math.min(similarity,Math.max(.6,similarity-.1)).toFixed(2):'结合画面语义复核，补查未检出的区域'}}。同项目同条件确认和排除各满 4 张且校验通过后，下次检索用反馈调整排序，耗时会增加。</small>
-   <small class="muted">{{current.directory?'一个主目录对应一个场景。按图片 → VIN → AVI 只选一种，有 2M 标记时只取该格式的 2M 文件。按目录、文件名和帧序连续抽帧':'按项目索引读取'}}。跳过不可读帧，命中后去重，人工确认后交付。</small>
- </div>
+ <small v-if="advanced||!samplingValid" class="muted">{{samplingHint}}。{{expand?'扩展召回会增加耗时。':''}}</small>
  </template>
 </div>
 <p class="muted" v-if="submitted">{{submitted}}</p>
@@ -293,8 +305,8 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <button v-else-if="!locked" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
  </div>
  <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
- <span v-if="job.rows&&job.state!=='running'">{{job.config.target?'优先复核 '+job.priority+' 张 · 补充复核 '+(job.matched-job.priority)+' 张':(imageMode?(job.config.expand?'分组内按相似度':'相似度'):job.config.expand?'检测结果优先，补充区域按匹配分':'检测置信度')+'从高到低'}} · 仅交付人工确认的原图</span></div>
- <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}} · 分组内按综合分排序，请逐张确认</div>
+</div>
+ <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts">
   <b v-if="job.finish_reason">{{reasons[job.finish_reason]}}</b>
   <span v-for="(n,k) in job.candidate_counts" :key="k">{{k}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张</span>
@@ -306,7 +318,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
  <div class="line" v-if="job.rows&&!imageMode&&Object.keys(job.label_counts||{}).length>1">
   <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 {{job.published??job.matched}}</button>
   <button v-for="(num,label) in job.label_counts" :key="label" class="btn sm" :class="{secondary:job.filter_label!==label}" :disabled="busy||!num" @click="open(job.id,1,-1,String(label))">{{label}} {{num}}</button>
-  <small class="muted">按图片计数，同一张可命中多类</small>
+
  </div>
  <div class="grid" v-if="job.rows">
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
@@ -338,8 +350,15 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 <style scoped>
 .source-path{box-sizing:border-box;flex:1 1 100%;min-width:0;width:100%;min-height:72px;resize:vertical;overflow-wrap:anywhere;border:1px solid #415878;border-radius:7px;background:#0d141e;color:inherit;padding:11px 14px;font:15px/1.55 monospace}
 .source-path:focus{outline:1px solid #3986ff}
-.sampling{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;line-height:1.6}
-.sampling small{font-size:12px}
+.object-picker{position:relative}
+.object-picker summary{display:flex;align-items:center;gap:15px;justify-content:space-between;cursor:pointer;background:#0d141e;border:1px solid var(--border);border-radius:7px;padding:0 12px;min-width:155px;height:34px}
+.object-picker summary::after{content:"▾";color:#9bb0c7}
+.object-picker[open] summary{border-color:#408af5}
+.picker-panel{position:absolute;top:calc(100% + 5px);left:0;z-index:40;background:#182330;border:1px solid #364a64;box-shadow:0 12px 30px #0006;border-radius:9px;padding:14px;width:min(340px,calc(100vw - 80px))}
+.picker-options{display:grid;grid-template-columns:repeat(2,1fr);gap:2px;padding:10px 0;margin-bottom:10px;border-bottom:1px solid var(--border)}
+.picker-options label{display:flex;align-items:center;gap:8px;cursor:pointer;padding:6px;border-radius:5px}
+.picker-options label:hover{background:#233654}
+.picker-link{border:0;background:none;color:#8bbdff;cursor:pointer;padding:4px}
 
 .screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:74vh}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .screen input[type=checkbox]{width:16px;height:16px}.pic i.region{border:2px dashed #ffd072}
