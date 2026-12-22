@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT=Path(os.environ.get("FRAME_SCREEN_DIR","/data/avsynth/state/frame_screen"))
 POLICY="frame-screen-1.9"
+ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -388,6 +389,9 @@ class Matcher:
             from frame_recall import supplement,verify_context
             verify_context(self,images,hits,retry)
             supplement(self,images,hits)
+            if self.cfg.get("road_preview"):
+                from frame_road_objects import refine
+                refine(self,images,hits)
         return hits
 
 
@@ -445,7 +449,7 @@ def screen(folder,cfg,status):
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
     # module when a deployment happens while another search is running.
-    cfg["policy"]=POLICY
+    cfg["policy"]=ROAD_PREVIEW_POLICY if cfg.get("road_preview") else POLICY
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
     matcher=Matcher(cfg,folder)
     examples=reviewed_features(matcher,cfg)
