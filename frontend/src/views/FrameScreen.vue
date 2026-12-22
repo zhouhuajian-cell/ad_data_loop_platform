@@ -309,6 +309,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
   <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} {{job.fps?" · "+job.fps+" 张/秒":""}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
+  <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
 
 
   <button v-if="!locked" class="btn secondary right" :disabled="busy||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>

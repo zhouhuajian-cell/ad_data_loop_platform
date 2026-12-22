@@ -357,19 +357,63 @@ def target_key(hit):
     return (hit["label"], bool(hit.get("region")), tuple(hit.get("box", ())))
 
 
+def nearby(a, b):
+    """Only allow slight detector jitter on localized boxes, never scene regions."""
+    if a[:2] != b[:2] or a[1] or len(a[2]) != 4 or len(b[2]) != 4:
+        return False
+    x, y, u, v = a[2]
+    l, t, r, d = b[2]
+    if min(u-x, v-y, r-l, d-t) < 12:
+        return False
+    intersection = max(0, min(u,r)-max(x,l)) * max(0, min(v,d)-max(y,t))
+    union = (u-x)*(v-y) + (r-l)*(d-t) - intersection
+    return intersection >= 0.85 * union
+
+
+def rejected(hit, decisions):
+    key = target_key(hit)
+    if key in decisions:
+        return decisions[key] == "no"
+    # Disagreement between nearby reviews is ambiguous. Keep it for inspection.
+    return {vote for other, vote in decisions.items() if nearby(key, other)} == {"no"}
+
+
+def batch_reviews(c, cfg, items):
+    """Read all current decisions for a decoded batch, regardless of ranking depth."""
+    known = [{} for _ in items]
+    decisions = [{} for _ in items]
+    if c is None or not items:
+        return known, decisions
+    keys = [(str(meta["path"]), meta["sha256"]) for _, meta in items]
+    values = ",".join("(?,?,?)" for _ in keys)
+    args = [v for i, (path, sha) in enumerate(keys) for v in (i, path, sha)]
+    sql = f"""WITH batch(idx,path,sha) AS (VALUES {values})
+        SELECT b.idx,e.job,e.hit,e.decision,t.state,t.evidence,e.id,e.label
+        FROM batch b CROSS JOIN frames f ON f.project=? AND f.path=b.path AND f.sha=b.sha
+        JOIN tag_evidence e ON e.frame=f.id
+        JOIN asset_tags t ON t.frame=e.frame AND t.label=e.label
+        WHERE e.slot>=0 AND (e.decision!='' OR (t.state='auto' AND t.evidence=e.id))
+        ORDER BY e.revision DESC,e.id DESC"""
+    for row in c.execute(sql, args + [project(cfg)]):
+        i = row["idx"]
+        hit = json.loads(row["hit"])
+        if row["decision"]:
+            decisions[i].setdefault(target_key(hit), row["decision"])
+        # Return each distinct confirmed target, even when several share a label.
+        if row["label"] not in cfg["labels"]:
+            continue
+        key = target_key(hit)
+        if (row["decision"] == "yes" and decisions[i][key] == "yes") or (
+            row["state"] == "auto" and row["id"] == row["evidence"]
+        ):
+            known[i].setdefault(key, dict(hit, reused_from=row["job"], tag_origin=row["state"]))
+    return known, decisions
+
+
 def filter_rejected(root, cfg, items, matches):
-    """Only suppress the exact reviewed proposal, never the whole image."""
     if not (root / "frame-tags.sqlite3").exists() or not any(matches):
         return
     with db(root) as c:
-        for (_, info), hits in zip(items, matches):
-            if not hits:
-                continue
-            decisions = {}
-            for r in c.execute(
-                """SELECT e.hit,e.decision FROM frames f JOIN tag_evidence e ON e.frame=f.id
-            WHERE f.project=? AND f.path=? AND f.sha=? AND e.decision!='' ORDER BY e.revision DESC""",
-                (project(cfg), str(info["path"]), info["sha256"]),
-            ):
-                decisions.setdefault(target_key(json.loads(r["hit"])), r["decision"])
-            hits[:] = [h for h in hits if decisions.get(target_key(h)) != "no"]
+        _, reviews = batch_reviews(c, cfg, items)
+    for hits, decisions in zip(matches, reviews):
+        hits[:] = [h for h in hits if not rejected(h, decisions)]

@@ -90,10 +90,64 @@ class Tags(unittest.TestCase):
         ), patch.dict(
             sys.modules, {"mining_bridge": Mock(_dhash64=lambda im: 0)}
         ):
-            fs.screen(job, cfg, dict(scanned=0, unreadable=0, duplicates=0))
+            state = dict(scanned=0, unreadable=0, duplicates=0)
+            # A confirmed frame outside the recent ranking window still counts.
+            with patch.object(tags, "known", return_value={}):
+                fs.screen(job, cfg, state)
+        self.assertEqual((state["reused"], state["inference_skipped"]), (1, 1))
         engine.match.assert_not_called()
         row = fs.load(job / "rows.json")[0]
         self.assertEqual([h["reused_from"] for h in row["hits"]], [self.job] * 2)
+
+    def test_live_changes_and_multiple_boxes(self):
+        self.r["hits"][1].update(label="A", box=[70, 20, 120, 60])
+        self.decide(0, "yes")
+        self.decide(1, "yes")
+        items = [(None, self.r), (None, dict(self.r, sha256="different"))]
+        with tags.db(self.root) as c:
+            def read():
+                return tags.batch_reviews(c, self.cfg, items)[0]
+            self.assertEqual([len(h) for h in read()], [2, 0])
+            self.decide(0, "no", 1)
+            self.assertEqual([h["box"] for h in read()[0].values()], [[70, 20, 120, 60]])
+            self.decide(1, "", 2)
+            self.assertFalse(read()[0])
+
+    def test_near_rejection_is_local(self):
+        h = self.r["hits"][0]
+        h.update(box=[20, 20, 100, 100])
+        self.decide(0, "no")
+        shifted = dict(h, box=[22, 21, 102, 101])
+        others = [dict(shifted, label="B"), dict(shifted, region=True),
+                  dict(h, box=[30, 20, 110, 100])]
+        matches = [[shifted] + others, [shifted]]
+        tags.filter_rejected(self.root, self.cfg,
+                             [(None, self.r), (None, dict(self.r, sha256="changed"))], matches)
+        self.assertEqual(matches, [others, [shifted]])
+        decisions = {tags.target_key(h): "no", tags.target_key(dict(h, box=[21,20,101,100])): "yes"}
+        self.assertFalse(tags.rejected(shifted, decisions))
+        self.assertFalse(tags.nearby(("A",False,(1,1,11,11)), ("A",False,(1,1,11,10))))
+        self.assertFalse(tags.nearby(("A",True,(1,1,91,91)), ("A",True,(1,1,91,90))))
+
+    def test_partial_reuse_filters_before_goal(self):
+        self.r["hits"][1].update(box=[30, 40, 100, 100])
+        self.decide(0, "yes")
+        self.decide(1, "no")
+        folder = self.root / ("b" * 32)
+        folder.mkdir()
+        engine = Mock()
+        engine.match.return_value = [[dict(self.r["hits"][1], box=[31,40,101,100])]]
+        cfg = dict(self.cfg, limit=0, stride=1, per_second=True, goals={"A":1, "B":1})
+        state = dict(scanned=0, unreadable=0, duplicates=0)
+        with patch.object(fs,"ROOT",self.root), patch.object(fs,"inputs",return_value=iter([])), \
+             patch.object(fs,"Matcher",return_value=engine), \
+             patch.object(fs,"prefetched",return_value=[[(object(), self.r)]]), \
+             patch.dict(sys.modules, {"mining_bridge":Mock(_dhash64=lambda im:0)}):
+            fs.screen(folder, cfg, state)
+        self.assertEqual(state["candidate_counts"], {"A":1, "B":0})
+        self.assertEqual(state["finish_reason"], "exhausted")
+        self.assertEqual(state["rejected_repeat"], 1)
+        self.assertEqual(state.get("inference_skipped", 0), 0)
 
     def test_cursor(self):
         tags.ingest(self.root, self.job, self.cfg, [dict(self.r, path=str(i)) for i in range(40)])

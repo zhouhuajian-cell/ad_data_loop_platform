@@ -470,6 +470,18 @@ def goal_reached(goals,counts):
     return bool(goals) and all(counts[label]>=n for label,n in goals.items())
 
 
+def reviewed_batches(iterator, stop, cfg, reuse):
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        conn = None
+        for batch in prefetched(iterator, stop):
+            valid = [item for item in batch if item is not None]
+            if reuse and conn is None and (ROOT / "frame-tags.sqlite3").exists():
+                conn = stack.enter_context(frame_tags.db(ROOT))
+            known, decisions = frame_tags.batch_reviews(conn, cfg, valid)
+            yield batch, valid, known, decisions
+
+
 def screen(folder,cfg,status):
     import itertools
     from mining_bridge import _dhash64
@@ -509,10 +521,10 @@ def screen(folder,cfg,status):
     signatures={name:[] for name in goals}
     published=0
     last_update=started
-    for batch in prefetched(iterator, folder/"stop"):
-        valid=[item for item in batch if item is not None]
-        cached=[known.get((str(meta.get("path","")),meta.get("sha256")),{}) for _,meta in valid]
-        pending=[item for item,prior in zip(valid,cached) if not prior or set(cfg["labels"])-set(prior)]
+    reuse = indexed and cfg.get("reuse_tags", True)
+    for batch, valid, cached, reviews in reviewed_batches(iterator, folder/"stop", cfg, reuse):
+        missing = [set(cfg.get("labels") or []) - {k[0] for k in prior} for prior in cached]
+        pending = [item for item, prior, need in zip(valid, cached, missing) if not prior or need]
         images=[item[0] for item in pending]
         matches=[]
         if images:
@@ -527,14 +539,19 @@ def screen(folder,cfg,status):
                 from road_evidence import verify
                 verify(matcher,images,[item[1] for item in pending],matches)
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
-        if known:
-            fresh=iter(matches)
-            matches=[]
-            for prior in cached:
-                hits=next(fresh) if not prior or set(cfg["labels"])-set(prior) else []
-                matches.append(list(prior.values())+[h for h in hits if h["label"] not in prior])
-                if prior:status["reused"]=status.get("reused",0)+1
-        if indexed and cfg.get("reuse_tags",True):frame_tags.filter_rejected(ROOT,cfg,valid,matches)
+        if reuse:
+            fresh = iter(matches)
+            matches = []
+            for prior, need, votes in zip(cached, missing, reviews):
+                hits = next(fresh) if not prior or need else []
+                novel = [h for h in hits if h["label"] in need]
+                kept = [h for h in novel if not frame_tags.rejected(h, votes)]
+                status["rejected_repeat"] = status.get("rejected_repeat", 0) + len(novel) - len(kept)
+                matches.append(list(prior.values()) + kept)
+                if prior:
+                    status["reused"] = status.get("reused", 0) + 1
+                if prior and not need:
+                    status["inference_skipped"] = status.get("inference_skipped", 0) + 1
         results=iter(matches)
         for item in batch:
             status["scanned"]+=1
