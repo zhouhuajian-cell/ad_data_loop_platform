@@ -1960,7 +1960,15 @@ class H(BaseHTTPRequestHandler):
                             isinstance(o, dict) and (o.get("footprint_warning") or o.get("occlusion_warning"))
                             for o in objs
                         ))
+                    layout_layer={}
+                    if mod=="GND" and isinstance(a.get("layout"),dict) and a["layout"].get("width"):
+                        try:
+                            from tools.gnd_layout import overlay
+                        except ImportError:
+                            from gnd_layout import overlay
+                        layout_layer["paint"]=overlay(a["layout"])
                     items.append({
+                        **layout_layer,
                         "stem": fn[:-5] if mod == "TSR" else stem,
                         "composed": a.get("image") or "",
                         "width": a.get("width") or 1920,

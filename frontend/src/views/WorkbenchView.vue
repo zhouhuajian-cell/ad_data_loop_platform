@@ -859,6 +859,10 @@ function onWorkbenchKey(ev: KeyboardEvent) {
 // ===================== GND STATE (§5) =====================
 const gndMarkingMode = ref<"replace" | "add">("replace");
 const gndMaterial = ref("lane_dashed_white");
+const layoutKind = ref("");
+const layoutOptions = {fork:"大角度分叉",merge:"汇入",transition:"虚实变化",tricolor:"三色线",longitudinal:"纵向减速标线",double_yellow:"双黄线",zebra:"斑马线",stop:"停止线",solid:"单实线",dash:"单虚线"};
+const layoutParams = ref({side:"right",angle:26,start:18,offset:-1.6,width:0.16,length:25,order:"solid_to_dash",color:"white",spacing:0.16,dash:2,gap:2,wear:0.12});
+const bandOrder = ref("blue,yellow,green");
 const gndLanes = ref(3);
 const showGndAdv = ref(false);
 const gndDash = ref(0);
@@ -960,7 +964,7 @@ const readinessSteps = computed(() => {
     {
       title: "③ 标线素材与车道",
       ok: Boolean(gndMaterial.value),
-      status: `${gndMaterial.value} · ${gndLanes.value} 车道`,
+      status: layoutKind.value ? layoutOptions[layoutKind.value as keyof typeof layoutOptions] + " · 验证预览" : `${gndMaterial.value} · ${gndLanes.value} 车道`,
       reason: "",
     },
     {
@@ -1138,7 +1142,9 @@ async function submitSimulation(previewFirstFrame = false) {
           path: path.value.trim(),
           country: country.value.trim().toUpperCase() || "CN",
           marking_mode: gndMarkingMode.value,
-          mat: gndMaterial.value,
+          mat: layoutKind.value ? 'lane_solid_white' : gndMaterial.value,
+          layout: layoutKind.value ? {kind:layoutKind.value,...layoutParams.value,bands:bandOrder.value.split(',')} : undefined,
+          mining_reference: layoutKind.value && route.query.referenceJob ? {job:route.query.referenceJob,frame:route.query.referenceFrame} : undefined,
           lanes: Number(gndLanes.value) || 3,
           dash: Number(gndDash.value) || 0,
           stop: Number(gndStop.value) || 0,
@@ -1235,6 +1241,15 @@ onMounted(async () => {
 
   // Query param deep-links from Asset Library / Task Center / Quality Report
   const qMod = String(route.query.module || "").toLowerCase();
+  const preset=String(route.query.layout||"");
+  if (qMod==="gnd" && Object.prototype.hasOwnProperty.call(layoutOptions,preset)){
+    layoutKind.value=preset;
+    layoutParams.value.side=route.query.side==="left"?"left":"right";
+    if (preset==="solid") layoutParams.value.color="yellow";
+    if (["longitudinal","zebra","stop"].includes(preset)) layoutParams.value.offset=0;
+    path.value="";
+    ui.toast("已载入标线类型，请选择有标定和点云的背景片段","success");
+  }
   if (qMod === "tsr" || qMod === "obj" || qMod === "gnd") {
     ui.setActiveModule(qMod);
   }
@@ -2268,6 +2283,39 @@ onUnmounted(() => {
               </button>
             </div>
 
+            <label class="field-label">标线方案
+              <select v-model="layoutKind" @change="layoutParams.offset=['longitudinal','zebra','stop'].includes(layoutKind)?0:-1.6">
+                <option value="">常规车道线</option>
+                <option v-for="(title,key) in layoutOptions" :key="key" :value="key">{{title}}</option>
+              </select>
+            </label>
+            <template v-if="layoutKind">
+              <div class="layout-fields">
+                <label>{{['fork','merge','transition'].includes(layoutKind)?'变化点':'起点'}}距首帧 (m)<input type="number" v-model.number="layoutParams.start" min="4" max="65" /></label>
+                <label>横向偏移 (m，左正)<input type="number" step=".1" v-model.number="layoutParams.offset" min="-8" max="8"/></label>
+                <template v-if="['fork','merge'].includes(layoutKind)">
+                  <label>分支位置<select v-model="layoutParams.side"><option value="left">左侧</option><option value="right">右侧</option></select></label>
+                  <label>夹角 (°)<input type="number" min="6" max="55" v-model.number="layoutParams.angle"/></label>
+                </template>
+                <label v-if="layoutKind==='transition'">沿行驶方向<select v-model="layoutParams.order"><option value="solid_to_dash">实转虚</option><option value="dash_to_solid">虚转实</option></select></label>
+                <label v-if="layoutKind==='tricolor'">从左到右<select v-model="bandOrder"><option value="blue,yellow,green">蓝黄绿</option><option value="green,yellow,blue">绿黄蓝</option><option value="red,yellow,blue">红黄蓝</option></select></label>
+                <label v-if="!['tricolor','double_yellow'].includes(layoutKind)">颜色<select v-model="layoutParams.color"><option value="white">白色</option><option value="yellow">黄色</option></select></label>
+              </div>
+              <details><summary>尺寸与磨损</summary><div class="layout-fields">
+                <template v-if="!['zebra','stop'].includes(layoutKind)">
+                  <label>线宽 (m)<input type="number" step=".01" v-model.number="layoutParams.width"/></label>
+                  <label>延伸长度 (m)<input type="number" v-model.number="layoutParams.length"/></label>
+                </template>
+                <label v-if="['tricolor','double_yellow'].includes(layoutKind)">线间距 (m)<input type="number" step=".01" v-model.number="layoutParams.spacing"/></label>
+                <template v-if="['fork','merge','transition','dash'].includes(layoutKind)">
+                  <label>虚线段长 (m)<input type="number" step=".1" v-model.number="layoutParams.dash"/></label>
+                  <label>间隔 (m)<input type="number" step=".1" v-model.number="layoutParams.gap"/></label>
+                </template>
+                <label>磨损程度<input type="range" min="0" max=".85" step=".01" v-model.number="layoutParams.wear"/></label>
+              </div></details>
+              <small>仅供验证，生成新增标线实例和拓扑，未合并原场景真值。</small>
+            </template>
+            <template v-else>
             <label class="field-label">标线素材（仅启用当前渲染引擎已验证通过的素材）</label>
             <div class="gnd-mat-grid">
               <button
@@ -2316,6 +2364,7 @@ onUnmounted(() => {
                 </select>
               </div>
             </div>
+            </template>
           </section>
 
           <!-- GND 专属检查能力 (§5) -->
@@ -2429,3 +2478,8 @@ onUnmounted(() => {
     </SlideDrawer>
   </div>
 </template>
+<style scoped>
+.layout-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+.layout-fields label{display:grid;gap:6px;font-size:13px}
+.layout-fields input,.layout-fields select{min-width:0;width:100%}
+</style>

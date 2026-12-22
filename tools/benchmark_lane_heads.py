@@ -24,6 +24,33 @@ def components(heat):
                 ]
 
 
+def release_metrics(counts):
+    # A missing denominator is unknown. Never count an unobserved class as passing.
+    required = set(LABELS) | {
+        "tricolor",
+        "night_double_yellow",
+        "large_angle_fork",
+        "far_tricolor",
+        "topology_edges",
+    }
+    result = {}
+    for name in sorted(required | set(counts)):
+        tp, fp, fn = map(int, counts.get(name, (0, 0, 0)))
+        if min(tp, fp, fn) < 0:
+            raise ValueError("negative counts")
+        p = tp / (tp + fp) if tp + fp else None
+        r = tp / (tp + fn) if tp + fn else None
+        result[name] = dict(
+            tp=tp,
+            fp=fp,
+            fn=fn,
+            precision=p,
+            recall=r,
+            passed=p is not None and r is not None and min(p, r) >= 0.95,
+        )
+    return result
+
+
 def infer(manifest, models, out):
     import torch
 
@@ -84,17 +111,21 @@ def score(filename):
 
     totals = None
     valid = 0
+    seen = set()
     for p, group in groupby(
         map(json.loads, open(filename)), key=lambda row: Path(row[0]).parent.parent
     ):
         try:
-            cam = Camera(p)
+            cam = Camera(p, allow_dated_lidar=True)
             xyz, t = targets(p)
         except (ValueError, OSError, StopIteration, KeyError) as exc:
             print("unscored", p, type(exc).__name__)
             continue
         poses = {"%.3f" % row[0]: row for row in cam.pose}
         for path, shape, *runs in group:
+            if path in seen:
+                raise ValueError("duplicate validation frame")
+            seen.add(path)
             if shape != [cam.h, cam.w] or Path(path).stem not in poses:
                 continue
             ix, uv = cam.project(xyz, poses[Path(path).stem])
@@ -129,6 +160,19 @@ def score(filename):
         raise ValueError("no matching ground truth")
     for k, name in enumerate(LABELS):
         print(name, totals[:, k].tolist())
+    reports = [release_metrics(dict(zip(LABELS, row))) for row in totals]
+    Path(str(filename) + ".metrics.json").write_text(
+        json.dumps(
+            dict(
+                scoreable=valid,
+                scoring="projected-frame-presence",
+                reports=reports,
+                formal_validation=False,
+            ),
+            indent=2,
+        )
+    )
+    return reports
 
 
 if __name__ == "__main__":

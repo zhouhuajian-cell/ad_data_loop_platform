@@ -35,6 +35,7 @@ const index = ref(0);
 const jumpInput = ref("1");
 const showBoxes = ref(true);
 const show3dBoxes = ref(true);
+const showPaint = ref(false);
 const showDiffLayer = ref(false);
 
 // Playback engine (§7.1 / §13.3)
@@ -861,6 +862,7 @@ onUnmounted(() => {
         <!-- 诊断图层开关 (§7.2) -->
         <div class="viewer-bar-group">
           <span class="muted">诊断层：</span>
+          <button v-if="cur?.paint && subTab==='compare' && (viewMode==='side'||viewMode==='sim')" class="chip-btn" :class="{active:showPaint}" @click="showPaint=!showPaint">标线与连接点</button>
           <select v-if="moduleType === 'GND' && subTab !== 'diag'" class="layer-select" aria-label="打开地面诊断图层"
             value="" @change="diagLayer = ($event.target as HTMLSelectElement).value; onDiagLayerChange(); subTab = 'diag'">
             <option disabled value="">深度图与点云</option>
@@ -1132,6 +1134,12 @@ onUnmounted(() => {
                   </div>
                 </template>
 
+                <svg v-if="showPaint && cur.paint" :viewBox="`0 0 ${cur.paint.width} ${cur.paint.height}`"
+                     style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
+                  <polyline v-for="(line,i) in cur.paint.lines" :key="i" :points="line.points.join(' ')" fill="none"
+                    :stroke="`hsl(${line.id*107},90%,56%)`" stroke-width="4"/>
+                  <circle v-for="(pt,j) in cur.paint.nodes" :key="'node'+j" :cx="pt[0]" :cy="pt[1]" r="10" fill="#ff9034" stroke="white" stroke-width="3"/>
+                </svg>
                 <!-- 3D BBox Wireframe Overlay for OBJ -->
                 <svg
                   v-if="show3dBoxes && availLayers.bbox3d"

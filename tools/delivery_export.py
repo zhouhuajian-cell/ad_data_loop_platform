@@ -229,6 +229,8 @@ def export_tsr_frame(job,ann_path,out,camera=False):
 
 
 def _gnd_context(job):
+ if os.path.isfile(os.path.join(job,'layout.json')) or read_json(os.path.join(job,'config.json')).get('params',{}).get('layout') is not None:
+  raise ValueError('参数化标线仅供复核，缺少原场景完整标注和独立验收，禁止正式交付')
  from gnd_clip_world import calibration,build_reference_path
  from gnd_asset_render import load_asset_tex,load_asset_meta
  from gnd_world_style import prepare_texture

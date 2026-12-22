@@ -33,6 +33,7 @@ COMPONENTS = (
     "frame_screen", "frame_condition", "frame_fusion", "frame_supplement", "road_evidence",
     "clip_evidence", "clip_production_rules", "clip_sign_panels", "clip_static_obstacle_worker",
     "production_perception", "tsr_clean", "replace_sign", "render_obj_task", "gnd_clip_world",
+    "gnd_layout", "gnd_layout_qc",
     "quality_contract", "auto_qc", "pipeline_sim", "batch_walk", "clip_review_worker",
     "frame_context", "frame_zero_shot", "clip_context_fusion", "clip_lidar_events",
     "frame_recall", "frame_road_objects", "frame_spatial", "clip_flow", "clip_visual_corrections",

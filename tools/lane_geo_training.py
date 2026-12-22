@@ -55,9 +55,28 @@ def junctions(p, curves):
 
 
 class Camera:
-    def __init__(self, p):
+    def __init__(self, p, *, allow_dated_lidar=False):
         self.pose = np.loadtxt(next((p / "pose_opt").glob("*.txt")), delimiter=",")
         d = p / "parameter_yaml_bodypose"
+        if allow_dated_lidar and not d.is_dir():
+            candidates = list(
+                (p / "parameter_yaml").glob("*/extrinsic/lidar-1_to_camera-1.yaml")
+            )
+            if len(candidates) != 1:
+                raise ValueError("ambiguous or missing dated calibration")
+            d = candidates[0].parent.parent
+            # Legacy poses use LiDAR +Y forward. Check against travel before projecting.
+            delta = np.diff(self.pose[:, 1:4], axis=0)
+            moving = np.linalg.norm(delta, axis=1) > 0.25
+            if moving.sum() < 5:
+                raise ValueError("insufficient translation")
+            local = (
+                Rotation.from_quat(self.pose[:-1, 4:8][moving])
+                .inv()
+                .apply(delta[moving])
+            )
+            if np.median(local[:, 1] / np.linalg.norm(local, axis=1)) < 0.95:
+                raise ValueError("pose and LiDAR axes disagree")
         params = yaml.safe_load((d / "intrinsic/camera-1.yaml").read_text())
         self.K = np.array(params["intrinsic"])
         self.D = np.array(params["distortion"])

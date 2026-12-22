@@ -270,6 +270,12 @@ def main():
     elif pose_source != 'kiss_icp':
         raise ValueError('invalid pose source')
     path,smax=build_reference_path(poses,ground,timestamps(imgs))
+    graph=None
+    if pp.get('layout') is not None:
+        import gnd_layout
+        graph=gnd_layout.build(pp['layout'],path,smax)
+        graph['camera']={'K':K.tolist(),'Tcb':Tcb.tolist(),'space':'undistorted'}
+        (Path(out)/'layout.json').write_text(json.dumps(graph))
     with open(os.path.join(out,'ego_trajectory.json'),'w') as f:json.dump({**pose_info,'poses':[p.tolist() for p in poses],'frame_timestamps':timestamps(imgs).tolist(),'training_eligible':False},f)
     mode=str(pp.get('marking_mode') or 'add');
     if mode not in ('add','replace'):raise ValueError('invalid marking mode')
@@ -317,7 +323,10 @@ def main():
             clean,blend_pixels=stabilize_repaired_road(clean,erase,prev_clean,prev_clean_mask,repair_H)
             refine_info.update(temporal_repair_pixels=blend_pixels,temporal_repair_projection_checked=False)
             prev_clean=clean.copy();prev_clean_mask=erase.copy();prev_clean_pose=Twb.copy()
-        rgb,a,semantic=paint(clean,K,Tcb,Twb,tex,meta,pp,path,smax,return_semantics=True)
+        if graph:
+            rgb,a,ids,info=gnd_layout.project(graph,clean.shape,K,Tcb,Twb)
+        else:
+            rgb,a,semantic=paint(clean,K,Tcb,Twb,tex,meta,pp,path,smax,return_semantics=True)
         if inpainter:
             clean[hood]=und[hood]
         sim,a=composite(clean,rgb,a,road,opacity=pp.get('opacity',.82),reflectivity=pp.get('reflectivity',1.95),optical_blur=pp.get('optical_blur',1.2),occlusion=bool(pp.get('occlusion',True)),hood=hood)
@@ -329,7 +338,9 @@ def main():
         if not cv2.imwrite(os.path.join(out,stem+'_gnd.jpg'),sim):raise RuntimeError('failed writing output')
         from scipy.ndimage import distance_transform_edt
         visible=mask>0
-        if visible.any():
+        if graph:
+            semantic=gnd_layout.annotate(graph,info,ids,mask,keep,out,stem)
+        elif visible.any():
             distance,nearest=distance_transform_edt(semantic==0,return_indices=True)
             if np.any(visible & (distance>4.)):raise ValueError('visible marking has no semantic class')
             semantic[visible]=semantic[tuple(q[visible] for q in nearest)]
@@ -344,8 +355,13 @@ def main():
             os.makedirs(os.path.join(out,'clean_frames'),exist_ok=True)
             cv2.imwrite(os.path.join(out,'clean_frames',stem+'.jpg'),clean)
         px=int(np.count_nonzero(mask));painted+=bool(px)
-        with open(os.path.join(ad,stem+'.json'),'w') as f:json.dump({'frame':stem,'index':i,'rendered':True,'synthetic_pixels':px,'erased_pixels':int(np.count_nonzero(erase)) if inpainter else 0,'erase_refinement':refine_info,'ego_hood_source':'static' if static_hood is not None else 'semantic','ego_hood_pixels':int(np.count_nonzero(hood)),'source_perception':frame_reference(source_perception),'perception_protected_pixels':int(visual_protection.sum()),'marking_mode':mode,'mask':'synthetic_masks/'+stem+'.png','semantic_mask':'semantic_masks/'+stem+'.png','params':pp,'labels_complete':False,'training_eligible':False,'image_space':'undistorted'},f)
+        with open(os.path.join(ad,stem+'.json'),'w') as f:json.dump({**({'layout':info} if graph else {}),'frame':stem,'index':i,'rendered':True,'synthetic_pixels':px,'erased_pixels':int(np.count_nonzero(erase)) if inpainter else 0,'erase_refinement':refine_info,'ego_hood_source':'static' if static_hood is not None else 'semantic','ego_hood_pixels':int(np.count_nonzero(hood)),'source_perception':frame_reference(source_perception),'perception_protected_pixels':int(visual_protection.sum()),'marking_mode':mode,'mask':'synthetic_masks/'+stem+'.png','semantic_mask':'semantic_masks/'+stem+'.png','params':pp,'labels_complete':False,'training_eligible':False,'image_space':'undistorted'},f)
         n+=1;print('RENDER %d/%d paint=%d %.2fs'%(n,len(imgs),px,time.monotonic()-t),flush=True)
-    with open(os.path.join(out,'trajectory_manifest.json'),'w') as f:json.dump({'schema_version':1,'module':'gnd','perception_release':release_record('gnd-render',segmentation_model),'frames_total':len(imgs),'frames_rendered':n,'frames_with_paint':painted,'camera_lidar_max_offset_ms':float(dt.max()*1000),'ground_z':ground,'pose_info':pose_info,'marking_mode':mode,'params':pp,'training_eligible':False,'labels_complete':False,'note':'validation preview; road layout approximated from ego trajectory; original labels not merged'},f)
+    if graph:
+        from gnd_layout_qc import audit
+        report=audit(out)
+        if not report['geometry_checks_passed']:
+            raise ValueError('layout quality: '+','.join(report['issues']))
+    with open(os.path.join(out,'trajectory_manifest.json'),'w') as f:json.dump({**({'layout_version':graph['version'],'validation_only':True,'layout_quality':report} if graph else {}),'schema_version':1,'module':'gnd','perception_release':release_record('gnd-render',segmentation_model),'frames_total':len(imgs),'frames_rendered':n,'frames_with_paint':painted,'camera_lidar_max_offset_ms':float(dt.max()*1000),'ground_z':ground,'pose_info':pose_info,'marking_mode':mode,'params':pp,'training_eligible':False,'labels_complete':False,'note':'validation preview; road layout approximated from ego trajectory; original labels not merged'},f)
     return 0 if painted else 2
 if __name__=='__main__':sys.exit(main())

@@ -357,6 +357,11 @@ def start(body, defer=False):
     if not defer:launch_deferred(job)
     return {'ok':True,'job':job,'frames':frames,'first':source['first'],'out':out,'batch':batch,'clip':clip,'module':('gnd' if str(body.get('module') or '').lower()=='gnd' else 'obj')}
 
+def mining_reference(ref):
+    if not isinstance(ref,dict) or not re.fullmatch('[0-9a-f]{32}',str(ref.get('job',''))) or not re.fullmatch('[0-9a-f]{64}',str(ref.get('frame',''))):
+        raise ValueError('标线参考任务或帧编号无效')
+    return dict(job=ref['job'],frame=ref['frame'],usage='preset_only')
+
 def _start_gnd(body,source):
     """GND 片段任务：标线材质 + 车道数 + 渲染模式"""
     mat=str(body.get('mat') or '')
@@ -365,6 +370,14 @@ def _start_gnd(body,source):
     if int(body.get('lanes') or 3) not in range(1,6):raise ValueError('车道数应为 1 至 5')
     if not re.fullmatch(r'[A-Za-z0-9_-]+',mat) or not os.path.isfile(os.path.join('/data/gnd_assets',mat,'tex.png')):raise ValueError('请选择有效的 GND 标线素材')
     if mat not in ('lane_solid_white','lane_solid_yellow','lane_dashed_white','lane_dashed_yellow'):raise ValueError('当前验证预览仅支持白色/黄色实线和虚线素材')
+    layout=None
+    if body.get('layout') is not None:
+        try:
+            from tools.gnd_layout import validate
+        except ImportError:
+            from gnd_layout import validate
+        layout=validate(body['layout'])
+        reference=mining_reference(body['mining_reference']) if body.get('mining_reference') else None
     source_path=source['path'];clip=os.path.basename(source_path)
     parent=os.path.dirname(source_path)
     batch='gndtask_'+hashlib.sha256(parent.encode()).hexdigest()[:16]
@@ -382,11 +395,17 @@ def _start_gnd(body,source):
         'dash':int(body.get('dash') or 0),
         'stop':int(body.get('stop') or 0),
         'module':'gnd'}}
+    if layout:
+        cfg['params']['layout']=layout
+        cfg['validation_only']=True
+        if reference:cfg['mining_reference']=reference
     config=os.path.join(out,'config.json');_write_json(config,cfg)
     meta={'job':job,'module':'gnd','source':str(body['path']),
           'country':str(body.get('country') or ''),'mat':mat,'marking_mode':mode,
           'lanes':cfg['params']['lanes'],'frames':source['frames'],
           'created':time.time(),'versions':versions()}
+    if layout:
+        meta.update(layout=layout,validation_only=True,training_eligible=False)
     with open(os.path.join('/data/gnd_assets', mat, 'tex.png'), 'rb') as asset_file:
         texture_sha256 = hashlib.sha256(asset_file.read()).hexdigest()
     camera_dir = os.path.join(source_path, source['camera'])

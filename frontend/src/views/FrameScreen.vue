@@ -48,6 +48,7 @@ const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
 const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
 function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
+const paintPresets: Record<string,string> = {[forkLabel]:"fork",分岔点:"fork",汇入点:"merge",虚实变化点:"transition",三色线:"tricolor",双黄线:"double_yellow",纵向减速标线:"longitudinal",斑马线:"zebra",黄实线:"solid",停止线:"stop"};
 function batchExport(){
  if(window.confirm("导出此任务所有类别、所有页面已确认的 "+job.value.confirmed+" 张原图和清单？校验通过后将锁定复核结果。"))void action("export")
 }
@@ -431,6 +432,8 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>#{{Number(i)+1}} {{hitName(h)}}</b>
+    <router-link v-if="h.review==='yes' && paintPresets[h.label]" class="btn sm secondary"
+      :to="{path:'/workbench',query:{module:'gnd',layout:paintPresets[h.label],side:h.direction==='left'?'left':'right',referenceJob:job.id,referenceFrame:selected.sha256}}">用此类型仿真</router-link>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
    </div>

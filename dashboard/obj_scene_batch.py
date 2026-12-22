@@ -62,6 +62,14 @@ def create(body):
     country=api.country_code(body.get('country'));opacity=float(body.get('opacity_strength',1.5))
     if not 0<=opacity<=2:raise ValueError('不透明度强度无效')
     snapshot={k:copy.deepcopy(options[k]) for k in ('asset_mode','count','asset_id','asset_ids','placements','trajectory','allow_oncoming','mat','marking_mode','lanes','dash','stop','render_mode') if k in options}
+    if module=='gnd' and options.get('layout') is not None:
+        try:
+            from tools.gnd_layout import validate
+        except ImportError:
+            from gnd_layout import validate
+        snapshot['layout']=validate(options['layout'])
+        if options.get('mining_reference'):
+            snapshot['mining_reference']=api.mining_reference(options['mining_reference'])
     snapshot.update(country=country,opacity_strength=opacity,require_lidar_motion=True,reference_clip=str(body.get('reference_clip') or ''))
     digest=hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()
     request_id=str(body.get('request_id') or uuid.uuid4().hex).replace('-','')
