@@ -11,6 +11,26 @@ from PIL import Image
 
 
 class TestLaneInstances(unittest.TestCase):
+    def test_glare_gap(self):
+        rgb = np.full((540, 960, 3), 70, np.uint8)
+        for y in range(30, 165):
+            x = 480 - y
+            w = 3 + y // 16
+            rgb[270 + y, x : x + 3 * w] = [100, 108, 65]
+            rgb[270 + y, x : x + w] = [195, 205, 150]
+            rgb[270 + y, x + 2 * w : x + 3 * w] = [195, 205, 150]
+        self.assertTrue(list(double_yellow(rgb)))
+
+    def test_multitask_mirror(self):
+        from lane_multitask import network, predict, LABELS
+
+        image = np.zeros((128, 320, 3), np.uint8)
+        image[70:110, 45:60] = [25, 150, 180]
+        net = network().eval()
+        scores = predict(net, [image, image[:, ::-1]])
+        self.assertEqual(scores.shape, (2, len(LABELS), 36, 128))
+        np.testing.assert_allclose(scores[0], scores[1, :, :, ::-1], atol=1e-5)
+
     def test_double_yellow_requires_perspective_and_gap(self):
         rgb = np.full((540, 960, 3), 60, np.uint8)
         for y in range(32, 174):

@@ -9,7 +9,28 @@ def paired_tracks(rgb, local):
     h, w = rgb.shape[:2]
     roi = cv2.resize(rgb, (960, 540), interpolation=cv2.INTER_AREA)[270:454]
     r, g, b = cv2.split(roi.astype(np.int16))
-    if local:
+    if local == 3:
+        roi = cv2.copyMakeBorder(
+            cv2.resize(roi, (480, len(roi)), interpolation=cv2.INTER_AREA),
+            0,
+            0,
+            240,
+            240,
+            cv2.BORDER_REPLICATE,
+        )
+        r, g, b = cv2.split(roi.astype(np.int16))
+    if local in (2, 3):
+        # In headlight glare, segment the sharp luminance edges separately
+        # from the chroma that bleeds into the narrow asphalt gap.
+        luma = (r + 2 * g + b) // 4
+        back = cv2.morphologyEx(luma, cv2.MORPH_OPEN, np.ones((1, 71), np.uint8))
+        yellow = (
+            (np.minimum(r, g) - b >= 18)
+            & (abs(r - g) <= 12)
+            & (luma - back >= 35)
+            & (luma >= 100)
+        )
+    elif local:
         # Local chroma ridges isolate faded paint in warm illumination.
         def ridge(channel):
             return channel - cv2.morphologyEx(
@@ -50,7 +71,11 @@ def paired_tracks(rgb, local):
             if row[u:v].mean() > 0.2:
                 continue
             # Compare chroma with local asphalt, including the inter-line gap.
-            diff = r[y] - b[y] if not local else (r[y] - b[y]) + bright[y] // 2
+            diff = (
+                luma[y]
+                if local in (2, 3)
+                else r[y] - b[y] if not local else (r[y] - b[y]) + bright[y] // 2
+            )
             ref = max(
                 diff[l - 5 : l].mean(), diff[u:v].mean(), diff[r0 : r0 + 5].mean()
             )
@@ -81,11 +106,15 @@ def paired_tracks(rgb, local):
         horizon = np.polyval(np.polyfit(y, x, 1), 0)
         if not 210 < horizon < 750:
             continue
-        if local and (len(y) < 68 or len(y) < 0.8 * np.ptp(y)):
+        if local == 1 and (len(y) < 68 or len(y) < 0.8 * np.ptp(y)):
             continue
         sep = right - left
         if np.median(sep[-15:]) < 1.12 * np.median(sep[:15]):
             continue
+        if local == 3:
+            if not 365 < horizon < 595 or np.min(left) < 240 or np.max(right) > 719:
+                continue
+            left, right = (left - 240) * 2, (right - 240) * 2
         yield [
             np.rint(np.stack((a * w / 960, (y + 270) * h / 540), axis=1)).astype(int)
             for a in (left, right)
@@ -96,6 +125,10 @@ def double_yellow(rgb):
     pairs = list(paired_tracks(rgb, False))
     if not pairs:
         pairs = list(paired_tracks(rgb, True))
+    if not pairs:
+        pairs = list(paired_tracks(rgb, 2))
+    if not pairs:
+        pairs = list(paired_tracks(rgb, 3))
     yield from pairs
 
 
