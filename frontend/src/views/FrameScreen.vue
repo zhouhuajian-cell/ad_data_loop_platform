@@ -43,6 +43,9 @@ let origin:number[]|null=null;
 const imageMode=computed(()=>props.mode==="image");
 const job=ref<any>(),jobs=ref<any[]>([]),page=ref(1),idx=ref(-1),busy=ref(false),error=ref(""),notice=ref("");
 const selected=computed(()=>job.value?.rows?.[idx.value]);
+const boxPreference="cleaning.viewer.showBoxes";
+const showBoxes=ref(localStorage.getItem(boxPreference)!=="0");
+watch(showBoxes,enabled=>localStorage.setItem(boxPreference,enabled?"1":"0"));
 const count=computed(()=>job.value?.filtered??job.value?.matched??0);
 const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
 const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
@@ -241,6 +244,8 @@ async function move(step:number){
 function keys(e:KeyboardEvent){
  if(!selected.value||busy.value)return;
  if(e.key==="Escape")closeViewer();
+ if(e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLElement&&e.target.closest('textarea,select,input:not([type=checkbox]),[contenteditable=true]'))return;
+ if(e.code==="KeyB"&&!e.repeat)showBoxes.value=!showBoxes.value;
  if(e.key==="ArrowLeft")void move(-1);
  if(e.key==="ArrowRight")void move(1);
 }
@@ -442,21 +447,30 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button class="btn secondary" :disabled="shownPage>=pages||busy" @click="open(job.id,shownPage+1)">下一页</button>
  </div>
  <div class="viewer" v-if="selected" @click.self="closeViewer()">
-  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">#{{Number(i)+1}} {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="closeViewer()">关闭</button></div>
+  <div class="line">
+   <b>第 {{(page-1)*15+idx+1}} / {{count}} 张</b>
+   <label class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
+   <div class="box-legend" v-if="showBoxes">
+    <span v-for="(h,i) in selected.hits" :key="i"><b :class="{region:h.region}">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
+   </div>
+   <button class="btn secondary right" @click="closeViewer()">关闭</button>
+  </div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
-  <div v-if="selected.hits.some((h:any)=>h.region)" class="muted">虚线表示检索区域，不能作为目标标注</div>
+  <div class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
   <div class="viewport" ref="viewport" :class="{magnified:scale>1}" @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @dblclick="scale>1?resetZoom():zoom(2,$event)" @pointerdown="grab" @pointermove="slide" @lostpointercapture="drag=undefined">
    <div v-if="images.has(url(selected))||images.has(url(selected,true))" class="pic" ref="canvas" :key="selected.sha256"
     :style="{width:'min(100%, '+(62*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
     <img draggable="false" :src="images.get(url(selected))||images.get(url(selected,true))"/>
-    <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
+    <template v-if="showBoxes">
+     <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
+    </template>
    </div>
    <span v-else>加载中…</span>
   </div>
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
-    <b>#{{Number(i)+1}} {{hitName(h)}}</b>
+    <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
     <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
@@ -493,6 +507,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 .viewport.magnified:active{cursor:grabbing}
 .viewport .pic img{width:100%;height:100%;pointer-events:none}
 .viewport .pic i b{display:inline-block;transform-origin:top left}
+.box-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.box-toggle input{accent-color:#3481ff}
+.box-toggle kbd{font:12px monospace;border:1px solid var(--border);border-radius:4px;padding:1px 5px}
+.box-legend{display:flex;gap:14px;flex:1 1 140px;overflow-x:auto;white-space:nowrap;align-items:center;min-width:0;padding:5px 0}
+.box-legend b{color:#32e5b4}.box-legend b.region{color:#ffd072}
+.viewport .pic i.region b{background:#49320c;color:#ffe0a0}
+.box-help{font-size:12px}
 .source-path{box-sizing:border-box;flex:1 1 100%;min-width:0;width:100%;min-height:72px;resize:vertical;overflow-wrap:anywhere;border:1px solid #415878;border-radius:7px;background:#0d141e;color:inherit;padding:11px 14px;font:15px/1.55 monospace}
 .source-path:focus{outline:1px solid #3986ff}
 .object-picker{position:relative}
