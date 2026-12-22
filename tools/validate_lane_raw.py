@@ -50,7 +50,7 @@ def main():
         for p in group:
             if (
                 p.parent != group[0].parent
-                or p.parent.name != "img_ori"
+                or p.parent.name not in {"img_ori", "cam_st_x2f_front"}
                 or not p.is_absolute()
                 or p.suffix.lower() != ".jpg"
                 or p.resolve() != p

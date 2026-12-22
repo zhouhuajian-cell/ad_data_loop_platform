@@ -8,10 +8,14 @@ import numpy as np
 from PIL import Image
 
 
+TIMESTAMP_OFFSETS_MS = tuple(sorted(range(-8, 9), key=abs))
+
+
 class TrackWindow:
     def __init__(self, detector):
         self.detector = detector
         self.frames = OrderedDict()
+        self.band_cache = OrderedDict()
 
     def read(self, path, im=None):
         if path in self.frames:
@@ -30,7 +34,7 @@ class TrackWindow:
         )
         item = (self.detector.source_hits(im), gray, im.size)
         self.frames[path] = item
-        if len(self.frames) > 32:
+        if len(self.frames) > 40:
             self.frames.popitem(last=False)
         return item
 
@@ -45,14 +49,14 @@ class TrackWindow:
         cur = self.read(p, image)
         stamp = int(p.stem.replace(".", ""))
         frames = {0: cur}
-        for step in range(1, 15):
+        for step in range(1, 23):
             for sign in (-1, 1):
                 if sign < 0 and step > 6:
                     continue
                 delta = step * sign
                 if delta - sign not in frames:
                     continue
-                for jitter in (0, -1, 1, -2, 2):
+                for jitter in TIMESTAMP_OFFSETS_MS:
                     sec, ms = divmod(stamp + delta * 100 + jitter, 1000)
                     other = self.read(p.with_name(f"{sec}.{ms:03d}{p.suffix}"))
                     if other is not None:
@@ -60,6 +64,25 @@ class TrackWindow:
                             frames[delta] = other
                         break
         best = {}
+        # Multiple synchronised rows on nearby frames indicate repetitive paint.
+        from road_markings import repeated_bands
+
+        def speed_strips(t):
+            votes = 0
+            for u in range(t - 6, t + 7):
+                if u not in frames:
+                    continue
+                gray = frames[u][1]
+                key = id(gray)
+                if key not in self.band_cache:
+                    self.band_cache[key] = (gray, repeated_bands(gray))
+                    if len(self.band_cache) > 40:
+                        self.band_cache.popitem(last=False)
+                votes += int(self.band_cache[key][1])
+                if votes >= 4:
+                    return True
+            return False
+
         for t in sorted(frames, key=abs):
             for hit in frames[t][0]:
                 key = hit["direction"]
@@ -78,13 +101,15 @@ class TrackWindow:
                     for u, o in votes.items()
                 ):
                     continue
+                if t < 0 or t > 19 or speed_strips(t):
+                    continue
                 if t == 0:
                     best[key] = dict(
                         hit,
                         score=round(min(0.98, hit["score"] + 0.025 * len(votes)), 4),
                         neighbor_support=len(votes),
                     )
-                elif -(3 if hit["gap_slope"] > 1 else 2) <= t <= 11:
+                else:
                     candidate = project(frames, t, hit)
                     if candidate is not None:
                         best[key] = dict(candidate, neighbor_support=len(votes))

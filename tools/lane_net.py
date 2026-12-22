@@ -17,7 +17,7 @@ def preprocess(im):
     )
 
 
-def model():
+def model(classes=3):
     from torch import nn
 
     def conv(a, b, stride=1, d=1):
@@ -35,7 +35,7 @@ def model():
         conv(24, 32, d=2),
         conv(32, 32, d=3),
         conv(32, 24),
-        nn.Conv2d(24, 3, 1),
+        nn.Conv2d(24, classes, 1),
     )
 
 
@@ -117,6 +117,9 @@ def proposals(gray, prob):
     fragments = fragment_mask(gray, prob)
     yield from evaluate_pairs(gray, fragments)
     yield from dash_chain(gray, fragments)
+    from road_markings import junctions
+
+    yield from junctions(gray, prob)
 
 
 def dash_chain(gray, mask):

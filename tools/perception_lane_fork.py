@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 LABEL = "实线分叉虚线"
-VERSION = "lane-fork-raw-1.0-rc12"
+VERSION = "lane-fork-raw-1.0-rc17"
 WIDTH = 960
 
 
@@ -289,10 +289,12 @@ class ForkDetector:
 
             raw = Path(weights).read_bytes()
             self.digest = hashlib.sha256(raw).hexdigest()
-            self.net = model()
-            self.net.load_state_dict(
-                torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
-            )
+            state = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+            classes = state["7.weight"].shape[0]
+            if classes not in (3, 4):
+                raise ValueError("unsupported lane palette")
+            self.net = model(classes)
+            self.net.load_state_dict(state)
             self.net.eval().to(memory_format=torch.channels_last)
 
     def match_batch(self, images, *, include_geometry=False):
