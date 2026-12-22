@@ -3,9 +3,12 @@
 import os, json
 from pathlib import Path
 import numpy as np
+
 if __package__:
+    from .lane_structure import supported
     from .gnd_taxonomy import catalog, identity, VERSION, PAIR
 else:
+    from lane_structure import supported
     from gnd_taxonomy import catalog, identity, VERSION, PAIR
 
 
@@ -91,7 +94,79 @@ def boundary_groups(strokes):
             yield g, style(g)
 
 
-def proposals(graph, heat, shape, wanted):
+def refine_stroke(s, heat, rgb):
+    """Recover undecided color only where both paint edges and the semantic head agree."""
+    if s.get("source") or s["color"] != "unknown" or not s.get("width"):
+        return s
+    x, y = np.asarray(s["points"]).T
+    if len(x) < 6:
+        return s
+    u = np.clip((x / 7.5).astype(int), 0, 127)
+    v = np.clip(((y - 216) / 7.5).astype(int), 0, 35)
+    i = int(s["style"] != "solid")
+    white, yellow = heat[i, v, u], heat[i + 2, v, u]
+    reach = max(4, round(s["width"] * 0.9))
+    x, y = x.round().astype(int), y.round().astype(int)
+    ok = (x >= reach) & (x < 960 - reach) & (y >= 0) & (y < 540)
+    if ok.sum() < 6:
+        return s
+    r, c = y[ok], x[ok]
+    mid = rgb[r, c].astype(float)
+    lft = rgb[r, c - reach].astype(float)
+    rgt = rgb[r, c + reach].astype(float)
+    contrast = mid - np.maximum(lft, rgt)
+    stripe = contrast.mean(1) >= 14
+    warm = np.minimum(contrast[:, 0], contrast[:, 1]) - contrast[:, 2]
+    white_votes = (
+        stripe
+        & (np.ptp(contrast, axis=1) < 22)
+        & (white[ok] >= 0.65)
+        & (yellow[ok] < 0.35)
+    )
+    yellow_votes = stripe & (warm >= 16) & (yellow[ok] >= 0.65) & (white[ok] < 0.35)
+    for color, votes in [("white", white_votes), ("yellow", yellow_votes)]:
+        if votes.mean() >= 0.6:
+            return dict(s, color=color, color_source="edge-and-head")
+    return s
+
+
+def directed_edges(edge, strokes):
+    """Directed marking segments, ordered from near to far in a forward camera."""
+    if not edge.get("point_supported"):
+        return None
+    rel = edge["relation"]
+    if rel == "transition_candidate":
+        order = edge.get("order")
+        if order not in ("dash_to_solid", "solid_to_dash"):
+            return None
+        groups = [[edge["solid"]], list(edge["dashes"])]
+        groups.sort(
+            key=lambda ids: -np.mean([p[1] for i in ids for p in strokes[i]["points"]])
+        )
+        if (groups[0] == [edge["solid"]]) != (order == "solid_to_dash"):
+            return None
+        return dict(incoming=[groups[0]], outgoing=[groups[1]])
+    if rel not in ("fork_candidate", "merge_candidate"):
+        return None
+    k = edge["parent"]
+    y = edge["point"][1]
+    pts = strokes[k]["points"]
+    # The same painted line continues through the junction. Split by side of
+    # the node to avoid inventing a self-loop or a missing continuation.
+    if not (min(p[1] for p in pts) < y < max(p[1] for p in pts)):
+        return None
+    branch = list(edge["branch"])
+    if len(set(branch)) < 2 or k in branch:
+        return None
+    fork = rel == "fork_candidate"
+    if any((np.mean([p[1] for p in strokes[i]["points"]]) < y) != fork for i in branch):
+        return None
+    result = dict(incoming=[[k]], outgoing=[[k]], split_at=edge["point"])
+    result["outgoing" if fork else "incoming"].append(branch)
+    return result
+
+
+def proposals(graph, heat, shape, wanted, rgb=None):
     h, w = shape
     byid = {r["openlane"]: k for k, r in catalog().items() if r["openlane"]}
 
@@ -116,6 +191,8 @@ def proposals(graph, heat, shape, wanted):
         for s in graph["strokes"]
     ]
     entries = graph["strokes"]
+    if rgb is not None:
+        normalized = [refine_stroke(s, heat, rgb) for s in normalized]
     claimed = set()
     for e in graph["relations"]:
         rel = e["relation"]
@@ -128,12 +205,15 @@ def proposals(graph, heat, shape, wanted):
             label = "黄色双实线"
             ids = [e["left"], e["right"]]
         elif rel == "transition_candidate":
-            if not e.get("point_supported") or e.get("order") not in ("dash_to_solid","solid_to_dash"):
+            if not e.get("point_supported") or e.get("order") not in (
+                "dash_to_solid",
+                "solid_to_dash",
+            ):
                 continue
             label = "虚转实" if e["order"] == "dash_to_solid" else "实转虚"
             ids = [e["solid"], *e["dashes"]]
         elif rel in ("fork_candidate", "merge_candidate"):
-            if not e.get("point_supported") or e.get("side") not in ("left","right"):
+            if not e.get("point_supported") or e.get("side") not in ("left", "right"):
                 continue
             label = ("左" if e["side"] == "left" else "右") + (
                 "分叉" if rel == "fork_candidate" else "汇入"
@@ -149,6 +229,12 @@ def proposals(graph, heat, shape, wanted):
         result["members"] = ids
         if "point" in e:
             result["point"] = e["point"]
+            result["geometry"] = [entries[i]["points"] for i in ids]
+            result["topology_candidate"] = directed_edges(e, entries)
+            if "side" in e:
+                result["direction"] = e["side"]
+            if "order" in e:
+                result["order"] = e["order"]
         yield result
         claimed.add(label)
     for group, pattern in boundary_groups(normalized):
@@ -187,7 +273,15 @@ def proposals(graph, heat, shape, wanted):
         for x, y, a, b, n in stats[1:]:
             if n < 8 or (k in (4, 5) and a < 2 * b) or (k == 6 and b < 5):
                 continue
-            yield hit(
+            confirmed = k not in (5, 6) or (
+                rgb is not None
+                and supported(
+                    rgb, k, [x * 7.5, 216 + y * 7.5, (x + a) * 7.5, 216 + (y + b) * 7.5]
+                )
+            )
+            if k == 5 and not confirmed:
+                continue
+            candidate = hit(
                 label,
                 [
                     [x * w / 128, (y / 72 + 0.4) * h],
@@ -196,6 +290,13 @@ def proposals(graph, heat, shape, wanted):
                 plane[y : y + b, x : x + a].max(),
                 "semantic-region",
             )
+            if k in (5, 6):
+                candidate.update(
+                    structure_supported=confirmed,
+                    priority=confirmed,
+                    weak_context=not confirmed,
+                )
+            yield candidate
 
 
 class RoadPaint:
@@ -206,6 +307,12 @@ class RoadPaint:
 
         self.wanted = set(wanted)
         self.det = ForkDetector(os.environ["UE5_LANE_FORK_WEIGHTS"])
+        if os.environ.get("UE5_GND_STYLE"):
+            style = torch.load(
+                os.environ["UE5_GND_STYLE"], map_location="cpu", weights_only=True
+            )
+            self.det.net.load_state_dict(style["lanes"], strict=True)
+            self.det.net.eval()
         self.palette = json.loads(Path(os.environ["UE5_GND_PALETTE"]).read_text())
         state = torch.load(
             os.environ["UE5_GND_HEADS"], map_location="cpu", weights_only=True
@@ -217,6 +324,7 @@ class RoadPaint:
         self.net.eval()
 
     def match(self, images):
+        import cv2
         from lane_net import probabilities
         from lane_multitask import predict
         from lane_instances import instances
@@ -238,6 +346,18 @@ class RoadPaint:
                     im, np.concatenate([main[:4], edge[4:5]]), self.palette, hm
                 )
                 result.append(
-                    list(proposals(graph, hm, (im.height, im.width), self.wanted))
+                    list(
+                        proposals(
+                            graph,
+                            hm,
+                            (im.height, im.width),
+                            self.wanted,
+                            cv2.resize(
+                                np.asarray(im.convert("RGB")),
+                                (960, 540),
+                                interpolation=cv2.INTER_AREA,
+                            ),
+                        )
+                    )
                 )
         return result

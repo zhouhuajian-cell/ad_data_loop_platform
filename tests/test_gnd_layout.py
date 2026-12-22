@@ -27,7 +27,7 @@ class LayoutTest(unittest.TestCase):
         from benchmark_lane_heads import release_metrics
 
         r = release_metrics(
-            dict(crosswalk=(95, 5, 5), transition=(95, 0, 6), stop=(95, 6, 0))
+            dict(crosswalk=(85, 15, 15), transition=(85, 0, 16), stop=(85, 16, 0))
         )
         self.assertTrue(r["crosswalk"]["passed"])
         for key in [

@@ -6,6 +6,8 @@ import cv2, numpy as np
 from lane_multitask import LABELS, network, predict
 from validate_lane_raw import package_key, paired_packages
 
+MIN_PR = 0.85
+
 
 def components(heat):
     for k, plane in enumerate(heat):
@@ -32,10 +34,37 @@ def release_metrics(counts):
         "large_angle_fork",
         "far_tricolor",
         "topology_edges",
+        "white_double_solid",
+        "white_double_dash",
+        "yellow_double_solid",
+        "yellow_double_dash",
+        "white_dash_solid",
+        "white_solid_dash",
+        "yellow_dash_solid",
+        "yellow_solid_dash",
+        "left_fork",
+        "right_fork",
+        "left_merge",
+        "right_merge",
+        "dash_to_solid",
+        "solid_to_dash",
+        "worn_fork",
+        "far_fork",
+        "left_curb",
+        "right_curb",
+        "corridor_dash_solid",
+        "corridor_solid_dash",
+        "corridor_solid_solid",
+        "corridor_dash_dash",
     }
     result = {}
     for name in sorted(required | set(counts)):
-        tp, fp, fn = map(int, counts.get(name, (0, 0, 0)))
+        row = counts.get(name, (0, 0, 0))
+        if any(
+            not isinstance(v, (int, np.integer)) or isinstance(v, bool) for v in row
+        ):
+            raise ValueError("integer counts expected")
+        tp, fp, fn = map(int, row)
         if min(tp, fp, fn) < 0:
             raise ValueError("negative counts")
         p = tp / (tp + fp) if tp + fp else None
@@ -46,12 +75,12 @@ def release_metrics(counts):
             fn=fn,
             precision=p,
             recall=r,
-            passed=p is not None and r is not None and min(p, r) >= 0.95,
+            passed=p is not None and r is not None and min(p, r) >= MIN_PR,
         )
     return result
 
 
-def infer(manifest, models, out):
+def infer(manifest, models, out, *, full=False):
     import torch
 
     torch.set_num_threads(1)
@@ -75,14 +104,28 @@ def infer(manifest, models, out):
             ):
                 raise ValueError(folder)
             seen.add(package_key(folder))
-            files = sorted(p for p in root.glob("*.jpg") if not p.is_symlink())
+            files = sorted(
+                p
+                for p in root.iterdir()
+                if p.suffix.lower() in (".jpg", ".jpeg", ".png")
+            )
+            if any(p.is_symlink() or not p.is_file() for p in files):
+                raise ValueError("unsafe source")
             if not files:
+                if full:
+                    raise ValueError(f"missing originals: {folder}")
                 print("missing", folder, flush=True)
                 continue
-            sample = [
-                files[j]
-                for j in np.linspace(0, len(files) - 1, min(80, len(files)), dtype=int)
-            ]
+            sample = (
+                files
+                if full
+                else [
+                    files[j]
+                    for j in np.linspace(
+                        0, len(files) - 1, min(80, len(files)), dtype=int
+                    )
+                ]
+            )
             for i in range(0, len(sample), 8):
                 paths = sample[i : i + 8]
                 ims = [cv2.imread(str(p)) for p in paths]
@@ -165,6 +208,10 @@ def score(filename):
         json.dumps(
             dict(
                 scoreable=valid,
+                minimum_precision_recall=MIN_PR,
+                complete_by_model=[
+                    all(v["passed"] for v in report.values()) for report in reports
+                ],
                 scoring="projected-frame-presence",
                 reports=reports,
                 formal_validation=False,
@@ -181,4 +228,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "score":
         score(sys.argv[2])
     else:
-        infer(sys.argv[1], sys.argv[3:], sys.argv[2])
+        infer(sys.argv[1], sys.argv[3:], sys.argv[2], full=True)

@@ -568,7 +568,7 @@ def screen(folder,cfg,status):
         matcher=RoadPaint(cfg["labels"])
         cfg.update(policy=definitions["version"],detector=definitions["version"],expand=False,
                    fusion_preview=False,road_evidence=False,validation_only=True)
-        cfg['fusion_models']={name:sha(Path(os.environ[name]).read_bytes()) for name in ('UE5_LANE_FORK_WEIGHTS','UE5_GND_HEADS','UE5_GND_PALETTE')}
+        cfg['fusion_models']={name:sha(Path(os.environ[name]).read_bytes()) for name in ('UE5_LANE_FORK_WEIGHTS','UE5_GND_HEADS','UE5_GND_PALETTE','UE5_GND_STYLE') if os.environ.get(name)}
     elif cfg["mode"]=="object" and not cfg.get("target") and LANE_FORK in cfg["labels"]:
         from perception_lane_fork import ForkDetector, VERSION
         lane=ForkDetector()

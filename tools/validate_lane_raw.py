@@ -45,6 +45,9 @@ def metrics(truth, predicted):
         for side in ("left", "right")
     }
     # A metric check is not evidence of held-out data or of correct localization.
+    result["meets_85_pct"] = all(
+        result[k] is not None and result[k] >= 0.85 for k in ("precision", "recall")
+    )
     result["above_95_pct"] = all(
         result[k] is not None and result[k] > 0.95 for k in ("precision", "recall")
     )

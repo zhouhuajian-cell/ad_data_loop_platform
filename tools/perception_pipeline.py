@@ -34,7 +34,7 @@ COMPONENTS = (
     "clip_evidence", "clip_production_rules", "clip_sign_panels", "clip_static_obstacle_worker",
     "production_perception", "tsr_clean", "replace_sign", "render_obj_task", "gnd_clip_world",
     "gnd_layout", "gnd_layout_qc", "gnd_taxonomy", "perception_gnd", "lane_instances",
-    "lane_transitions", "lane_paint", "lane_color_bands", "lane_multitask", "lane_net",
+    "lane_transitions", "lane_paint", "lane_color_bands", "lane_multitask", "lane_net", "lane_structure",
     "quality_contract", "auto_qc", "pipeline_sim", "batch_walk", "clip_review_worker",
     "frame_context", "frame_zero_shot", "clip_context_fusion", "clip_lidar_events",
     "frame_recall", "frame_road_objects", "frame_spatial", "clip_flow", "clip_visual_corrections",
