@@ -16,6 +16,7 @@ POLICY="frame-screen-1.9"
 ROAD_PREVIEW_POLICY="frame-screen-2.0-rc2"
 FUSION_POLICY="frame-screen-2.2-rc2"
 ROAD_EVIDENCE_POLICY="frame-screen-2.2-rc4"
+LANE_FORK="实线分叉虚线"
 LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
         "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
         "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
@@ -542,8 +543,26 @@ def screen(folder,cfg,status):
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
     if cfg.get("perception_release"):
         core.check_release(cfg["perception_release"])
-    cfg["perception_release"]=core.release_record("frame-clean",core.WORLD,MODEL)
-    matcher=Matcher(cfg,folder)
+    cfg["perception_release"]=(core.release_record("frame-clean") if cfg.get("labels")==[LANE_FORK]
+                               else core.release_record("frame-clean",core.WORLD,MODEL))
+    lane=None
+    if cfg["mode"]=="object" and not cfg.get("target") and LANE_FORK in cfg["labels"]:
+        from perception_lane_fork import ForkDetector, VERSION
+        lane=ForkDetector()
+        if lane.net is None:
+            raise RuntimeError("分叉检测模型未配置，无法执行")
+        cfg["lane_fork_sha256"]=lane.digest
+        other=[label for label in cfg["labels"] if label!=LANE_FORK]
+        if other:
+            model_cfg=dict(cfg,labels=other)
+            matcher=Matcher(model_cfg,folder)
+            cfg.update({k:v for k,v in model_cfg.items() if k!="labels"})
+        else:
+            matcher=None
+            cfg.update(policy=VERSION,detector=VERSION,fusion_preview=False,road_evidence=False)
+        cfg.setdefault("fusion_models",{})["lane_fork"]=VERSION
+    else:
+        matcher=Matcher(cfg,folder)
     ranking={}
     if cfg.get("fusion_preview"):
         from frame_index_rank import project_order,prioritize
@@ -556,7 +575,7 @@ def screen(folder,cfg,status):
             cfg.setdefault("fusion_models",{})["mask"]="sam2.1_t"
             if cfg.get("visual_box"):
                 cfg["fusion_models"]["visual_detector"]="yoloe-11s-seg"
-    examples=reviewed_features(matcher,cfg)
+    examples=reviewed_features(matcher,cfg) if matcher is not None else None
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
         count=next((p["asset_count"] for p in list_projects()["projects"] if p["name"]==cfg["project"]),0)
@@ -600,7 +619,7 @@ def screen(folder,cfg,status):
                 matches=matcher.fusion.schedule(images,ranked)
                 status["schedule_stats"]=dict(matcher.fusion.stats)
             else:
-                matches=matcher.match(images)
+                matches=matcher.match(images) if matcher is not None else [[] for _ in images]
             apply_feedback(matcher,examples,images,matches)
             if cfg.get("context_preview") and cfg["mode"]=="image" and cfg.get("project"):
                 from frame_context import rerank
@@ -608,6 +627,11 @@ def screen(folder,cfg,status):
             if cfg.get("road_evidence"):
                 from road_evidence import verify
                 verify(matcher,images,[item[1] for item in pending],matches)
+            if lane:
+                fork_hits=[lane.match(im,meta["path"]) for im,meta in pending]
+                if len(fork_hits)!=len(images):raise ValueError("分叉结果数量不一致")
+                for proposals,hits in zip(fork_hits,matches):
+                    hits.extend(h for h in proposals if h["score"]>=cfg["confidence"])
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
         if reuse:
             fresh = iter(matches)
@@ -824,9 +848,14 @@ def create(body):
         if not cfg["target"]:raise ValueError("请输入目标")
         cfg["labels"]=[cfg["target"]+" "+cfg["condition"]]
     elif mode=="object":
-        if not cfg["labels"] or not isinstance(cfg["labels"],list) or any(k not in LABELS for k in cfg["labels"]):
+        if not cfg["labels"] or not isinstance(cfg["labels"],list) or any(k not in LABELS and k!=LANE_FORK for k in cfg["labels"]):
             raise ValueError("请选择目标物体")
         cfg["detector"]="yolov8l-worldv2.pt"
+        if LANE_FORK in cfg["labels"] and not os.environ.get("UE5_LANE_FORK_WEIGHTS"):
+            raise ValueError("分叉检测模型尚未发布")
+        if set(cfg["labels"])=={LANE_FORK}:
+            from perception_lane_fork import VERSION
+            cfg.update(detector=VERSION,policy=VERSION,expand=False,fusion_preview=False)
     else:
         raw=base64.b64decode(body["reference"],validate=True)
         if len(raw)>5*1024**2:raise ValueError("参考图不能超过 5 MB")

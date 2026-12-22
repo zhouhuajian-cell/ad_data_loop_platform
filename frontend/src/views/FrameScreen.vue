@@ -17,7 +17,9 @@ function outsidePicker(event:Event){
 onMounted(()=>document.addEventListener("pointerdown",outsidePicker));
 onUnmounted(()=>document.removeEventListener("pointerdown",outsidePicker));
 const custom=ref(false),target=ref(""),condition=ref(""),exclude=ref("");
-const options=["减速带","锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
+const forkLabel="实线分叉虚线";
+const options=["减速带",forkLabel,"锥桶","水马","路桩","防撞桶","施工围挡","道路落物","轮胎","三角警示牌"];
+const forkOnly=computed(()=>!imageMode.value&&!custom.value&&labels.value.length===1&&labels.value[0]===forkLabel);
 const expand=ref(props.mode==='object');
 const advanced=ref(false);
 const useGoals=ref(false),quantities=ref<Record<string,number>>({});
@@ -43,7 +45,8 @@ const selected=computed(()=>job.value?.rows?.[idx.value]);
 const count=computed(()=>job.value?.filtered??job.value?.matched??0);
 const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
 const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
-function hitNames(row:any){return [...new Set(row.hits.map((h:any)=>h.label))].join("、")}
+function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
+function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
 function batchExport(){
  if(window.confirm("导出此任务所有类别、所有页面已确认的 "+job.value.confirmed+" 张原图和清单？校验通过后将锁定复核结果。"))void action("export")
 }
@@ -348,7 +351,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  </div>
  <div v-if="advanced" class="line">
   <label class="line" v-if="!imageMode&&!custom"><input type="checkbox" v-model="reuseTags"/>复用已确认标签</label>
-  <label class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
+  <label v-if="!forkOnly" class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
   <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
   <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
  </div>
@@ -356,7 +359,8 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <label v-for="k in goalKeys" :key="k">{{k}} <input type="number" min="1" max="10000000" v-model.number="quantities[k]" :aria-label="k+'目标张数'" placeholder="张数"/> 张</label>
   <small class="muted">{{goalKeys.length?'按去重图片计数，各类达标或遍历完即停。':'请先选择物体或输入目标'}}</small>
  </div>
- <small v-if="advanced||!samplingValid" class="muted">{{samplingHint}}。{{expand?'扩展召回会增加耗时。':''}}</small>
+ <small v-if="forkOnly" class="muted">仅使用源画面，建议逐帧筛选。支持左右分叉。</small>
+ <small v-if="advanced||!samplingValid" class="muted">{{samplingHint}}。{{expand&&!forkOnly?'扩展召回会增加耗时。':''}}</small>
  </template>
 </div>
 <p class="muted" v-if="submitted">{{submitted}}</p>
@@ -410,7 +414,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button class="btn secondary" :disabled="shownPage>=pages||busy" @click="open(job.id,shownPage+1)">下一页</button>
  </div>
  <div class="viewer" v-if="selected" @click.self="closeViewer()">
-  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">#{{Number(i)+1}} {{h.label}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="closeViewer()">关闭</button></div>
+  <div class="line"><b>{{(page-1)*15+idx+1}} / {{count}}</b><span v-for="(h,i) in selected.hits" :key="i">#{{Number(i)+1}} {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span><button class="btn secondary right" @click="closeViewer()">关闭</button></div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="selected.hits.some((h:any)=>h.region)" class="muted">虚线表示检索区域，不能作为目标标注</div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
@@ -424,7 +428,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </div>
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
-    <b>#{{Number(i)+1}} {{h.label}}</b>
+    <b>#{{Number(i)+1}} {{hitName(h)}}</b>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
    </div>
