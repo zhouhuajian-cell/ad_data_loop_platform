@@ -117,9 +117,10 @@ def proposals(gray, prob):
     fragments = fragment_mask(gray, prob)
     yield from evaluate_pairs(gray, fragments)
     yield from dash_chain(gray, fragments)
-    from road_markings import junctions
+    from road_markings import junctions, oblique_forks
 
     yield from junctions(gray, prob)
+    yield from oblique_forks(gray, prob)
 
 
 def dash_chain(gray, mask):

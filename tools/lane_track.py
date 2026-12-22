@@ -7,8 +7,70 @@ import cv2
 import numpy as np
 from PIL import Image
 
-
 TIMESTAMP_OFFSETS_MS = tuple(sorted(range(-8, 9), key=abs))
+
+
+def lateral_track(track, height):
+    """Check the outer junction edge as dash visibility changes the inner edge."""
+    if len(track) < 4 or min(h.get("gap_slope", 0) for _, h in track) < 0.8:
+        return False
+    if any(h.get("curb_support") or h.get("curb_contrast") for _, h in track):
+        return False
+    if any(
+        h["box"][2] - h["box"][0] < 1.7 * (h["box"][3] - h["box"][1]) for _, h in track
+    ):
+        return False
+    times = [t for t, _ in track]
+    left = track[0][1].get("direction") == "left"
+    xs = [h["box"][2] if left else -h["box"][0] for _, h in track]
+    speeds = np.diff(xs) / np.diff(times)
+    return bool(
+        min(speeds) > 0.003 * height
+        and max(speeds) < 2.6 * min(speeds)
+        and xs[-1] - xs[0] > 0.045 * height
+        and np.ptp([h["box"][3] for _, h in track]) < 0.035 * height
+    )
+
+
+def advancing_fork(track, height):
+    """A noisy box edge can jump to a different dash within a valid track."""
+    if all("gap_slope" not in h for _, h in track):
+        return (
+            len(track) >= 3
+            and track[-1][1]["box"][3] - track[0][1]["box"][3] >= 0.019 * height
+        )
+    if (
+        sum(bool(h.get("curb_contrast") or h.get("curb_support")) for _, h in track)
+        >= len(track) / 2
+    ):
+        return False
+    if len(track) < 4:
+        return False
+    slopes = [h.get("gap_slope", 0) for _, h in track]
+    if np.median(slopes) < 0.32:
+        return False
+    edges = [h["box"][3] for _, h in track]
+    # On an oblique turn most of the measured displacement can be horizontal.
+    # Require consistent outward movement of the junction, not a growing box.
+    if min(slopes) > 0.7 and "direction" in track[0][1]:
+        outward = 1 if track[0][1]["direction"] == "left" else -1
+        positions = np.array(
+            [(o["box"][0] + o["box"][2]) * 0.5 * outward for _, o in track]
+        )
+        if (
+            (np.diff(positions) > 0).all()
+            and positions[-1] - positions[0] > 0.045 * height
+            and edges[-1] > edges[0]
+        ):
+            return True
+    if edges[-1] - edges[0] >= 0.019 * height:
+        return True
+    # A clearly diverging pair can survive partial occlusion at the last dash.
+    return sum(s >= 0.9 for s in slopes) >= 2 and any(
+        edges[j] - edges[i] >= 0.03 * height
+        for i in range(len(edges))
+        for j in range(i + 1, len(edges))
+    )
 
 
 class TrackWindow:
@@ -65,7 +127,7 @@ class TrackWindow:
                         break
         best = {}
         # Multiple synchronised rows on nearby frames indicate repetitive paint.
-        from road_markings import repeated_bands
+        from road_markings import repeated_bands, transverse_joint
 
         def speed_strips(t):
             votes = 0
@@ -95,13 +157,36 @@ class TrackWindow:
                     for o in frame[0]
                     if self.detector.aligned(hit, o, image.size)
                 }
-                if len(votes) < 2 or not any(
-                    (o["box"][3] - hit["box"][3]) * np.sign(u - t)
-                    > 0.006 * image.height
-                    for u, o in votes.items()
+                track = sorted([*votes.items(), (t, hit)])
+                lateral = lateral_track(track, image.height)
+                if (
+                    len(votes) < 2
+                    or not lateral
+                    and not any(
+                        (o["box"][3] - hit["box"][3]) * np.sign(u - t)
+                        > 0.006 * image.height
+                        for u, o in votes.items()
+                    )
                 ):
                     continue
-                if t < 0 or t > 19 or speed_strips(t):
+                if t < (-6 if lateral else 0) or t > 19:
+                    continue
+                # Require a track that advances, with sustained divergence.
+                if not lateral and not advancing_fork(track, image.height):
+                    continue
+                # Reject intermittent geometry along a long parallel painted axis.
+                nearby = [
+                    o.get("gap_slope", 0)
+                    for u, frame in frames.items()
+                    if abs(t - u) <= 12
+                    for o in frame[0]
+                    if o["direction"] == key
+                ]
+                if len(nearby) >= 9 and np.median(nearby) < 0.32:
+                    continue
+                if speed_strips(t) or transverse_joint(
+                    frames[t][1], hit["box"], image.size
+                ):
                     continue
                 if t == 0:
                     best[key] = dict(

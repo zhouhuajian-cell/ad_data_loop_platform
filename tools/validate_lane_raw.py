@@ -4,7 +4,24 @@ import argparse
 import json
 import os
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+
+def package_key(name):
+    """Match a dated pack across CIFS aliases, drive letters and Linux mounts."""
+    p = PurePosixPath(str(name).replace("\\", "/"))
+    return tuple(s.casefold() for s in p.parts[-2:])
+
+
+def paired_packages(manifest):
+    keys = set()
+    with Path(manifest).open(encoding="utf-8-sig") as rows:
+        for line in rows:
+            p = PurePosixPath(json.loads(line).replace("\\", "/"))
+            if p.parent.name != "img_ori" or p.suffix.lower() != ".jpg":
+                raise ValueError(f"Not an original training frame: {p}")
+            keys.add(package_key(p.parent.parent))
+    return keys
 
 
 def score(truth, predicted):
@@ -19,11 +36,32 @@ def score(truth, predicted):
     )
 
 
+def metrics(truth, predicted):
+    result = score(truth, predicted)
+    result["by_direction"] = {
+        side: score(
+            {e for e in truth if e[2] == side}, {e for e in predicted if e[2] == side}
+        )
+        for side in ("left", "right")
+    }
+    # A metric check is not evidence of held-out data or of correct localization.
+    result["above_95_pct"] = all(
+        result[k] is not None and result[k] > 0.95 for k in ("precision", "recall")
+    )
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("windows", help="JSON list of lists of absolute JPEG paths")
     parser.add_argument("weights")
     parser.add_argument("training", help="JSON list of training package directories")
+    parser.add_argument(
+        "--paired",
+        action="append",
+        default=[],
+        help="Extra JSONL training frame manifest",
+    )
     parser.add_argument(
         "--truth",
         help="JSON list of [window, first, last, direction], inclusive, zero-based",
@@ -39,6 +77,9 @@ def main():
     torch.set_num_threads(2)
     detector = ForkDetector(args.weights)
     train = {Path(p).resolve() for p in json.loads(Path(args.training).read_text())}
+    exclude = {package_key(p) for p in train}
+    for filename in args.paired:
+        exclude.update(paired_packages(filename))
     windows = [[Path(p) for p in g] for g in json.loads(Path(args.windows).read_text())]
     if not windows or not all(windows):
         raise ValueError("Empty validation window")
@@ -55,6 +96,7 @@ def main():
                 or p.suffix.lower() != ".jpg"
                 or p.resolve() != p
                 or p.parent.parent in train
+                or package_key(p.parent.parent) in exclude
                 or p in seen
             ):
                 raise ValueError(f"Invalid or overlapping frame: {p}")
@@ -64,7 +106,7 @@ def main():
         if event not in ("open", "os.listdir", "os.scandir") or not args:
             return
         p = Path(str(args[0]))
-        if {"seg_lane", "seg_line"} & set(p.parts):
+        if {"seg_lane", "seg_line", "seg_raw"} & {s.casefold() for s in p.parts}:
             raise PermissionError(p)
         if Path("/mnt") in p.parents or any(d in p.parents for d in dirs):
             if (
@@ -100,7 +142,7 @@ def main():
             ):
                 raise ValueError("Invalid truth interval")
             truth.update((i, j, side) for j in range(a, b + 1))
-        result.update(score(truth, predicted))
+        result.update(metrics(truth, predicted))
     print(json.dumps(result))
 
 

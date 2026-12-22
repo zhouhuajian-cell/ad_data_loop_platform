@@ -43,7 +43,7 @@ def read(row):
     return data
 
 
-def train(root, old, initial, out):
+def train(root, old, initial, out, *, expand=False):
     cv2.setNumThreads(1)
     torch.set_num_threads(2)
     torch.manual_seed(71)
@@ -52,10 +52,17 @@ def train(root, old, initial, out):
     packs = list(map(Path, json.loads(Path(root).read_text())))
     if Path(out).exists():
         raise FileExistsError(out)
-    jobs = [(Path(p), 6) for p in sorted(base)]
-    for car, count in [("02_HS5-001", 320), ("05_MG6_002", 320), ("03_FT-001", 7)]:
+    jobs = [] if expand else [(Path(p), 6) for p in sorted(base)]
+    sample = (
+        [("02_HS5-001", 760), ("05_MG6_002", 760)]
+        if expand
+        else [("02_HS5-001", 320), ("05_MG6_002", 320), ("03_FT-001", 7)]
+    )
+    for car, count in sample:
         sub = [p for p in packs if p.parts[-3] == car and str(p) not in base]
-        jobs.extend((p, 5) for p in rng.sample(sub, min(count, len(sub))))
+        jobs.extend(
+            (p, 3 if expand else 5) for p in rng.sample(sub, min(count, len(sub)))
+        )
     if any(1796688000 <= float(p.name) < 1796860800 for p, k in jobs):
         raise ValueError("December 8/9 validation leakage")
     frames = []
@@ -76,17 +83,20 @@ def train(root, old, initial, out):
     if len(frames) <= 1200 or not torch.cuda.is_available():
         raise RuntimeError("requires >1200 pairs and CUDA")
     torch.cuda.set_per_process_memory_fraction(0.30)
-    net = model()
+    net = model(4 if expand else 3)
     net.load_state_dict(torch.load(initial, weights_only=True, map_location="cpu"))
-    head = torch.nn.Conv2d(24, 4, 1)
-    with torch.no_grad():
-        head.weight[:3].copy_(net[-1].weight)
-        head.bias[:3].copy_(net[-1].bias)
-    net[-1] = head
+    if not expand:
+        head = torch.nn.Conv2d(24, 4, 1)
+        with torch.no_grad():
+            head.weight[:3].copy_(net[-1].weight)
+            head.bias[:3].copy_(net[-1].bias)
+        net[-1] = head
     net.cuda().to(memory_format=torch.channels_last)
-    opt = torch.optim.AdamW(net.parameters(), lr=0.00065)
+    opt = torch.optim.AdamW(net.parameters(), lr=0.00035 if expand else 0.00065)
     criterion = torch.nn.CrossEntropyLoss(
-        weight=torch.tensor([1.0, 4.0, 8.0, 6.0], device="cuda")
+        weight=torch.tensor(
+            [1.0, 2.0, 4.0, 3.0] if expand else [1.0, 4.0, 8.0, 6.0], device="cuda"
+        )
     )
     for epoch in range(14):
         rng.shuffle(frames)
@@ -120,4 +130,14 @@ def train(root, old, initial, out):
 
 
 if __name__ == "__main__":
-    train(*sys.argv[1:])
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    for field in ("root", "old", "initial", "out"):
+        parser.add_argument(field)
+    parser.add_argument(
+        "--expand",
+        action="store_true",
+        help="Fine-tune a four-class checkpoint on new packs only",
+    )
+    train(**vars(parser.parse_args()))

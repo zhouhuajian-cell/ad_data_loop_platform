@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 LABEL = "实线分叉虚线"
-VERSION = "lane-fork-raw-1.0-rc17"
+VERSION = "lane-fork-raw-1.0-rc25"
 WIDTH = 960
 
 
@@ -279,6 +279,7 @@ class ForkDetector:
         import os
 
         self.net = None
+        self.edge_net = None
         weights = weights or os.getenv("UE5_LANE_FORK_WEIGHTS")
         if weights:
             import hashlib
@@ -290,8 +291,13 @@ class ForkDetector:
             raw = Path(weights).read_bytes()
             self.digest = hashlib.sha256(raw).hexdigest()
             state = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+            if "bytetree" in state:
+                self.edge_net = model(5)
+                self.edge_net.load_state_dict(state["bytetree"])
+                self.edge_net.eval().to(memory_format=torch.channels_last)
+                state = state["lanes"]
             classes = state["7.weight"].shape[0]
-            if classes not in (3, 4):
+            if classes not in (3, 4, 5):
                 raise ValueError("unsupported lane palette")
             self.net = model(classes)
             self.net.load_state_dict(state)
@@ -325,6 +331,18 @@ class ForkDetector:
                         key = -1 if h0["direction"] == "left" else 1
                         if key not in hits:
                             hits[key] = h0
+                from road_markings import curb_contrast, curb_support
+
+                # Keep the general segmentation head for proposals. Only spend
+                # the second pass on frames with a plausible junction.
+                if hits and self.edge_net is not None:
+                    specialist = next(probabilities(self.edge_net, [frame]))
+                    prob = np.concatenate((prob[:4], specialist[4:5]))
+                for hit in hits.values():
+                    if curb_contrast(image, hit):
+                        hit["curb_contrast"] = True
+                    if curb_support(prob, hit, image.size):
+                        hit["curb_support"] = True
                 result.append(sorted(hits.values(), key=lambda h: -h["score"]))
         return result
 
