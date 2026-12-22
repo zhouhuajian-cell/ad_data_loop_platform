@@ -10,6 +10,16 @@ import road_evidence as road
 
 
 class RoadEvidence(unittest.TestCase):
+    def test_virtual_video_keeps_version_and_clip(self):
+        from unittest.mock import patch
+        im = Image.new("RGB", (40, 40))
+        with patch("source_frames.reader") as reader, patch("frame_screen.read_image", return_value=(None,im,None)):
+            r = reader.return_value
+            r.source_id.return_value = "k"
+            path = "/a.mp4/.ad-ref-v1/stamp/0/k_0000000000.jpg"
+            self.assertEqual(list(road.neighbors(path, im)), [(1,im)])
+            r.video_ref.assert_called_once_with("/a.mp4", "stamp", 1, "k_0000000001.jpg")
+
     def test_lamp_and_detached(self):
         car = [(0, 0, 120, 120)]
         self.assertTrue(road.attached((10, 40, 30, 60), car))

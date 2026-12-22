@@ -4,7 +4,7 @@ from collections import Counter
 import numpy as np
 from perception_features import similarities, rank
 
-VERSION = "visual-schedule-1.0-rc2"
+VERSION = "visual-schedule-1.1-bump"
 
 
 def batches(values, size=12):
@@ -168,6 +168,12 @@ def road_checks(m, images, rows, labels, stats, prepared=None):
         return
     if not hasattr(m, "road_bank"):
         m.road_bank = bank(m)
+    local = {}
+    if BUMP in labels:
+        from modular_bump import detect
+        local = detect(m, images, stats)
+        for index, hit in local.items():
+            rows[index].append(hit)
     jobs = []
     offset = 0
     for label, (pos, neg) in PROMPTS.items():
@@ -179,6 +185,8 @@ def road_checks(m, images, rows, labels, stats, prepared=None):
             w, h = im.size
             candidates = prepared[i].result() if prepared else propose_road(im, labels)
             if label == BUMP:
+                if i in local:
+                    continue
                 if candidates[BUMP] < 7 and not candidates["ramp"]:
                     continue
                 boxes = [(w // 8, int(0.52 * h), 7 * w // 8, int(0.85 * h))]
@@ -390,6 +398,12 @@ def schedule(engine, images, ranked):
             for hit in row:
                 box = hit["box"]
                 views = [box] if road == BUMP else [pad(im, box, 0.2), pad(im, box, 0.45)]
+                if road == BUMP and hit.get("structure") == "modular-band":
+                    # A tight fragment can omit both ends of the bump. Compare
+                    # the surrounding road at the same user similarity floor.
+                    x, y, u, v = box
+                    dx, dy = round((u-x)*.7), round((u-x)*.32)
+                    views.append((max(0,x-dx), max(0,y-dy), min(im.width,u+dx), min(im.height,v+dy)))
                 jobs.extend((i, None, box, None, view) for view in views)
             row.clear()
     prepared = None

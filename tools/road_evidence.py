@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from frame_road_objects import TRI, BUMP
 
-VERSION = "road-evidence-1"
+VERSION = "road-evidence-2"
 PROMPTS = [
     "a raised yellow diagonally striped speed hump across the lane",
     "a bolted black and yellow rubber speed bump at an entrance",
@@ -45,8 +45,30 @@ def contrasts(m, images):
 
 
 def neighbors(path, im, extended=False):
-    # Only a numbered sequence in its original directory. Never bridge clips.
+    # Virtual frame names are not files. Keep the source and version fixed.
     from frame_screen import read_image
+    import source_frames
+
+    if source_frames.is_reference(path):
+        src, tail = str(path).rsplit(source_frames.MARK, 1)
+        fields = tail.split("/", 2)
+        if len(fields) != 3 or not fields[1].isdigit() or fields[0] == "image":
+            return
+        stamp, index, _ = fields
+        reader = source_frames.reader()
+        key = reader.source_id(src)
+        for delta in (-1, 1):
+            n = int(index) + delta
+            if n < 0:
+                continue
+            ref = reader.video_ref(src, stamp, n, f"{key}_{n:010d}.jpg")
+            try:
+                _, other, _ = read_image(ref)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            if other.size == im.size:
+                yield delta, other
+        return
 
     p = Path(path)
     match = re.fullmatch(r"(.+[_-])(\d{4,9})", p.stem)
@@ -287,8 +309,11 @@ def verify(m, images, metadata, rows):
     bumps = []
     for i, (im, info, row) in enumerate(zip(images, metadata, rows)):
         tri = [h for h in row if h["label"] == TRI and triangle(im, h["box"])]
+        # Side entrances can be visible in only one pre-sampled frame. The
+        # local path has already checked structure and two independent crops.
+        local = [h for h in row if h["label"] == BUMP and h.get("scale") == "local-rubber"]
         bump = next((h for h in row if h["label"] == BUMP), None)
-        row[:] = [h for h in row if h["label"] not in (BUMP, TRI)]
+        row[:] = [h for h in row if h["label"] not in (BUMP, TRI)] + local
         if tri:
             if not hasattr(m, "vehicle_check"):
                 m.vehicle_check = detector(OBJECT_MODEL)
@@ -303,7 +328,7 @@ def verify(m, images, metadata, rows):
                 delta = triangle_track(im, box, neighbors(info["path"], im))
                 if delta is not None:
                     row.append(dict(hit, structure="hollow-detached", neighbor_delta=delta))
-        if BUMP in labels and (bump or transverse(im) >= 7 or raised_crossing(im)):
+        if not local and BUMP in labels and (bump or transverse(im) >= 7 or raised_crossing(im)):
             bumps.append((i, bump, structure(im)))
     if not bumps:
         return

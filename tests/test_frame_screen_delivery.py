@@ -12,6 +12,17 @@ import frame_screen as screen
 
 
 class SceneSourceTest(unittest.TestCase):
+    def test_presampled_video_keeps_intermediate_frames(self):
+        from unittest.mock import patch
+        import cv2
+        self.add("front.MP4")
+        with patch("source_frames.reader") as reader:
+            ref = reader.return_value
+            ref.capture.return_value.get.side_effect = lambda k: 24 if k == cv2.CAP_PROP_FRAME_COUNT else 10
+            ref.video_ref.side_effect = lambda path, stamp, i, name: i
+            self.assertEqual(list(screen.directory_frames(self.root, {"per_second": False, "stride": 1})), list(range(24)))
+            self.assertEqual(list(screen.directory_frames(self.root, {"per_second": True})), [0,10,20])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -23,12 +23,13 @@ const goalKeys=computed(()=>props.mode==="image"?["以图搜图"]:custom.value?(
 const goals=computed(()=>useGoals.value?Object.fromEntries(goalKeys.value.map(k=>[k,quantities.value[k]])):{});
 const goalsValid=computed(()=>!useGoals.value||(goalKeys.value.length>0&&Object.values(goals.value).every(v=>Number.isInteger(v)&&v>0&&v<=10000000)));
 const reasons:Record<string,string>={goal:"各类目标已达成",exhausted:"数据已遍历完",stopped:"已停止，候选已保留",limit:"已到旧版送检上限"};
-const perSecond=ref(true),stride=ref(10),similarity=ref(.72),confidence=ref(.35);
+const sampling=ref<"second"|"all"|"interval">("second"),stride=ref(10),similarity=ref(.72),confidence=ref(.35);
 const directoryError=computed(()=>source.value==="directory" && /[\r\n]/.test(directory.value.trim())?"一次只能输入一个目录，长路径会自动换行":"");
-const samplingValid=computed(()=>(perSecond.value||(Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000)));
+const samplingValid=computed(()=>sampling.value!=="interval"||(Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000));
 const samplingHint=computed(()=>{
  if(!samplingValid.value)return "间隔请输入 1 至 1000 的整数";
- if(perSecond.value)return "按原视频时间抽帧，无时间信息时每 10 张取 1 张";
+ if(sampling.value==="all")return "检测全部可读帧，不再抽帧。结果仍去重。";
+ if(sampling.value==="second")return "按播放时间取帧，已抽帧视频请选择逐帧检测";
  return "依次取第 1、"+(1+stride.value)+"、"+(1+2*stride.value)+"… 张";
 });
 const picture=ref(""),input=ref<HTMLInputElement>(),preview=ref<HTMLImageElement>();
@@ -161,7 +162,7 @@ async function action(name:string,data:any={}){
  if(!current.value||group.value==="legacy")throw Error("请选择清洗项目");
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
- Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:perSecond.value,stride:perSecond.value?10:stride.value,similarity:similarity.value,confidence:confidence.value,
+ Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:sampling.value==="second",stride:sampling.value==="all"?1:sampling.value==="second"?10:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
  if(imageMode.value&&visualPrompt.value&&region.value){
@@ -287,8 +288,8 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
     <input v-model.trim="exclude" maxlength="100" placeholder="排除，如骑行" aria-label="排除条件"/>
    </template>
   </template>
-  <label>抽帧策略 <select v-model="perSecond"><option :value="true">每秒 1 帧</option><option :value="false">自定义间隔</option></select></label>
-  <label v-if="!perSecond">每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
+  <label>抽帧策略 <select v-model="sampling"><option value="second">每秒 1 帧</option><option value="all">逐帧检测（已抽帧）</option><option value="interval">自定义间隔</option></select></label>
+  <label v-if="sampling==='interval'">每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
   <label>结束条件 <select v-model="useGoals"><option :value="false">遍历全部数据</option><option :value="true">按目标张数</option></select></label>
   <button class="btn secondary" :aria-expanded="advanced" @click="advanced=!advanced">高级设置 {{advanced?'▴':'▾'}}</button>
   <button class="btn primary right" :disabled="busy||!samplingValid||!goalsValid||(!imageMode&&!goalKeys.length)||(imageMode&&!picture)" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
@@ -310,7 +311,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener("paste",p
 <p v-if="error" class="alert-box danger">{{error}}</p>
 <template v-if="job && !creating">
  <div class="line">
-  <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":"1/"+job.config.stride}}</strong>
+  <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</strong>
   <span v-if="job.config.source_format">{{job.config.source_format==='image'?'图片':job.config.source_format}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
   <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>

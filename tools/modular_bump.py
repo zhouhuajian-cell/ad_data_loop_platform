@@ -1,0 +1,340 @@
+"""Local, multi-scale evidence for segmented speed humps. No frame cache."""
+
+import numpy as np
+from road_evidence import PROMPTS
+
+TEXTS = (
+    [
+        "black and yellow rubber speed bump across a driveway",
+        "segmented rubber speed bump across the bicycle lane",
+        "a raised speed bump on the pavement",
+        "a worn striped rubber speed breaker",
+        "a black and white speed bump",
+    ]
+    + PROMPTS[4:]
+    + [
+        "a sidewalk beside the street",
+        "parked bicycles",
+        "pedestrian railings by a road",
+        "a traffic island",
+        "a curb with a flower bed",
+        "a yellow and black striped kerb",
+        "a painted dashed line on a road",
+        "row of metal fence feet along a yellow line",
+        "black pedestrian fence bases beside the road",
+        "a row of barriers separating traffic lanes",
+        "a flat crosswalk across an intersection",
+        "rectangular asphalt patch on the road",
+    ]
+)
+
+
+def band(im):
+    import cv2
+    import numpy as np
+
+    width = 480
+    a = cv2.resize(
+        np.asarray(im),
+        (width, round(im.height * width / im.width)),
+        interpolation=cv2.INTER_AREA,
+    )
+    lum = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    hue = cv2.subtract(np.minimum(a[:, :, 0], a[:, :, 1]), a[:, :, 2])
+    light = cv2.addWeighted(lum, 0.8, hue, 1, 0)
+    lines = cv2.HoughLinesP(
+        cv2.Canny(light, 20, 45), 1, np.pi / 180, 32, minLineLength=53, maxLineGap=14
+    )
+    if lines is None:
+        return []
+    out = []
+    for x, y, u, v in lines.reshape(-1, 4)[:60]:
+        if u - x < 52 or abs(v - y) > 0.67 * (u - x):
+            continue
+        # Rectify the narrow band along its edge, look for an alternating
+        # profile confined to the strip rather than extending down the road.
+        xs = np.arange(max(0, x - 15), min(width, u + 16))
+        ys = np.rint(y + (xs - x) * (v - y) / (u - x)).astype(int)
+        if ys.min() < 17 or ys.max() + 17 >= len(light):
+            continue
+        rows = light[ys[None, :] + np.arange(-17, 18)[:, None], xs].astype(np.float32)
+        rows = cv2.blur(rows, (3, 2))
+        for pitch in (5, 7, 10, 14, 20, 28, 39, 53):
+            if len(xs) < pitch * 4:
+                break
+            # Two adjoining high/low pairs and a quieter background.
+            w = len(xs) - pitch * 4
+            if not w:
+                continue
+            diff = rows[:, pitch:] - rows[:, :-pitch]
+            alt = (
+                sum(
+                    (1 if k % 2 == 0 else -1) * diff[:, k * pitch : k * pitch + w]
+                    for k in range(4)
+                )
+                / 4
+            )
+            bg = np.maximum(abs(alt[:5]).mean(0), abs(alt[-5:]).mean(0))
+            score = abs(alt[6:-6]) - bg
+            score = cv2.blur(score, (max(4, pitch), 2))
+            _, val, _, (col, row) = cv2.minMaxLoc(score)
+            if val < 18:
+                continue
+            # Reject a sustained brightness step between the two sides.
+            flank = rows[:, col : col + 4 * pitch]
+            if abs(flank[:5].mean() - flank[-5:].mean()) > 50:
+                continue
+            # A single shadow boundary can also give a large absolute
+            # response. Require alternating transitions, not one strong edge.
+            start = max(0, col - pitch // 2)
+            stop = min(w, col + pitch // 2 + 1)
+            transitions = np.stack(
+                [
+                    (-1) ** k
+                    * diff[row + 5 : row + 8, start + k * pitch : stop + k * pitch]
+                    for k in range(4)
+                ]
+            )
+            if (transitions > 6).sum(0).max() >= 3 or (transitions < -6).sum(
+                0
+            ).max() >= 3:
+                out.append(
+                    (
+                        round(val, 2),
+                        int(xs[col]),
+                        int(ys[col] + row - 11),
+                        pitch,
+                        round(float(v - y) / (u - x), 2),
+                    )
+                )
+    return sorted(out, reverse=True)[:1]
+
+
+def views(w, h):
+    for x, y in [(0, 0.51), (0.12, 0.575), (0.38, 0.61), (0.64, 0.575), (0.76, 0.51)]:
+        yield (round(w * x), round(h * y), round(w * (x + 0.24)), round(h * (y + 0.18)))
+    for x, y in [(0, 0.6), (0.73, 0.6)]:
+        yield (round(w * x), round(h * y), round(w * (x + 0.27)), round(h * (y + 0.16)))
+    # Narrower windows for entrances approaching the vanishing point.
+    for x, y in (
+        (0.20, 0.55),
+        (0.29, 0.565),
+        (0.42, 0.50),
+        (0.55, 0.565),
+        (0.64, 0.55),
+    ):
+        yield (
+            round(w * x),
+            round(h * y),
+            round(w * (x + 0.16)),
+            round(h * (y + 0.128)),
+        )
+
+
+def focus(im, box, peak):
+    x, y, u, v = box
+    val, c, r, p, slope = peak
+    scale = (u - x) / 480
+    midx = x + (c + 2 * p) * scale
+    midy = y + (r + 2 * p * slope) * scale
+    size = min(u - x, max(0.45 * (u - x), p * scale * 12))
+    w, h = im.size
+    return [
+        (
+            max(0, int(midx - size * t)),
+            max(0, int(midy - size * t * 0.4)),
+            min(w, int(midx + size * t)),
+            min(h, int(midy + size * t * 0.4)),
+        )
+        for t in (0.5, 0.83)
+    ]
+
+
+def local_views(im, box):
+    from PIL import ImageOps
+
+    x, y, u, v = box
+    cx, cy = (x + u) / 2, (y + v) / 2
+    w, h = im.size
+
+    def crop(t):
+        d = (u - x) * t
+        return im.crop(
+            (
+                max(0, int(cx - d)),
+                max(0, int(cy - d * 0.36)),
+                min(w, int(cx + d)),
+                min(h, int(cy + d * 0.36)),
+            )
+        )
+
+    return [ImageOps.autocontrast(crop(t), cutoff=1) for t in (1.0, 1.4)]
+
+
+def pattern(im):
+    import cv2
+    import numpy as np
+
+    w, h = im.size
+    top = int(0.47 * h)
+    a = np.asarray(im.crop((0, top, w, int(0.85 * h))))
+    scale = min(1.0, 1920 / w)
+    if scale < 1:
+        a = cv2.resize(a, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    r, g, b = cv2.split(a)
+    color = np.minimum(r, g).astype(np.float32) - b
+    gray = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    mask = (color - cv2.blur(color, (5, 41)) > 9).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 3), np.uint8))
+    peaks = []
+    for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, u, v = cv2.boundingRect(c)
+        if (
+            4 <= u <= 85
+            and 2 <= v <= 40
+            and 0.75 <= u / v <= 9
+            and cv2.contourArea(c) > 0.27 * u * v
+        ):
+            peaks.append((x + u / 2, y + v / 2, u, v))
+    peaks.sort()
+    out = []
+    for k, (x, y, u, v) in enumerate(peaks):
+        for j in range(k + 1, len(peaks)):
+            X, Y, U, V = peaks[j]
+            dx, dy = X - x, Y - y
+            if dx > min(150, 3.6 * u):
+                break
+            if dx < 1.25 * u or abs(dy) > 0.7 * dx or not 0.5 * u <= U <= 2 * u:
+                continue
+            chain = [(x, y), (X, Y)]
+            for p, q, l, t in peaks[j + 1 :]:
+                d = (p - chain[-1][0]) / dx
+                if d > 1.52:
+                    break
+                if (
+                    0.60 < d
+                    and abs(q - y - (p - x) * dy / dx) < max(2.5, 0.65 * v)
+                    and 0.45 * u < l < 2.3 * u
+                    and 0.34 * v < t < 2.6 * v
+                ):
+                    chain.append((p, q))
+            if len(chain) < 4 or chain[-1][0] - x < 50:
+                continue
+            xs, ys = np.array(chain).T
+            mx, my = ((xs[1:] + xs[:-1]) / 2).astype(int), (
+                (ys[1:] + ys[:-1]) / 2
+            ).astype(int)
+            bright = gray[ys.astype(int), xs.astype(int)].astype(float)
+            dark = gray[my, mx].astype(float)
+            hue = color[ys.astype(int), xs.astype(int)]
+            ch = np.minimum(hue[:-1], hue[1:]) - color[my, mx]
+            if (
+                np.median(ch) < 10
+                or np.median(np.minimum(bright[:-1], bright[1:]) - dark) < 7
+            ):
+                continue
+            pad = max(v, 0.23 * dx)
+            box = (
+                max(0, int((x - 0.8 * dx) / scale)),
+                top + int((min(ys) - pad) / scale),
+                min(w, int((xs[-1] + 0.8 * dx) / scale)),
+                top + int((max(ys) + pad) / scale),
+            )
+            out.append((len(chain), box))
+    return sorted(out, reverse=True)[:2]
+
+
+def scores(m, crops):
+    import torch
+    from perception_schedule import encode, batches
+
+    if not hasattr(m, "module_bank"):
+        inputs = m.proc(text=TEXTS, padding="max_length", return_tensors="pt")
+        with torch.inference_mode():
+            m.module_bank = torch.nn.functional.normalize(
+                m.model.get_text_features(
+                    **{k: v.to(m.device) for k, v in inputs.items()}
+                ).float(),
+                dim=-1,
+            )
+    for part in batches(crops):
+        for vector in (encode(m, part) @ m.module_bank.T).cpu().numpy():
+            positive = float(vector[:5].max())
+            yield positive, positive - float(vector[5:].max()), int(vector.argmax())
+
+
+def detect(m, images, stats):
+    import cv2
+    from frame_road_objects import BUMP
+
+    windows = []
+    crops = []
+    for i, im in enumerate(images):
+        if min(im.size) < 64:
+            continue
+        for b in views(*im.size):
+            crop = im.crop(b)
+            # Skip featureless pavement before allocating an encoder slot.
+            gray = cv2.cvtColor(
+                cv2.resize(np.asarray(crop), (192, 80), interpolation=cv2.INTER_AREA),
+                cv2.COLOR_RGB2GRAY,
+            )
+            if np.count_nonzero(cv2.Canny(gray, 18, 40)) < 80:
+                continue
+            windows.append((i, b))
+            crops.append(crop)
+    stats["bump_windows"] = stats.get("bump_windows", 0) + len(crops)
+    candidates = []
+    details = []
+    for (i, box), crop, (score, gap, cls) in zip(windows, crops, scores(m, crops)):
+        if score < 0.14 or gap < 0.005:
+            continue
+        peaks = band(crop)
+        if not peaks:
+            continue
+        boxes = focus(images[i], box, peaks[0])
+        details.extend(images[i].crop(b) for b in boxes)
+        candidates.append((i, box, score, gap, cls))
+    for i, im in enumerate(images):
+        if min(im.size) < 64:
+            continue
+        for count, box in pattern(im)[:1]:
+            details.extend(local_views(im, box))
+            candidates.append((i, box, None, None, None))
+    stats["bump_details"] = stats.get("bump_details", 0) + len(details)
+    verified = scores(m, details)
+    hits = {}
+    for i, box, p, gap, cls in candidates:
+        a, ga, ca = next(verified)
+        b, gb, cb = next(verified)
+        if p is not None:
+            # Reject patches, kerbs and shadows even if the generic hump prompt wins.
+            if (
+                min(a, b) < 0.14
+                or min(ga, gb) < -0.006
+                or max(ga, gb) < 0.005
+                or max(ga, gb, gap) < 0.01
+            ):
+                continue
+            if cls == ca == cb == 2 and min(a, b, p) < 0.17:
+                continue
+            score = (a + b + p) / 3
+            kind = "oriented-band"
+        else:
+            if min(a, b) < 0.14 or min(ga, gb) < 0 or max(ga, gb) < 0.01:
+                continue
+            score = (a + b) / 2
+            kind = "modular-band"
+        if i not in hits or hits[i]["score"] < score:
+            hits[i] = dict(
+                label=BUMP,
+                box=box,
+                score=round(score, 5),
+                region=True,
+                expanded=True,
+                priority=False,
+                structure=kind,
+                scale="local-rubber",
+                verification_margin=round(min(ga, gb), 5),
+            )
+    return hits
