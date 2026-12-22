@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 LABEL = "实线分叉虚线"
-VERSION = "lane-fork-raw-1.0-rc25"
+VERSION = "lane-fork-raw-1.0-rc26"
 WIDTH = 960
 
 
@@ -280,6 +280,7 @@ class ForkDetector:
 
         self.net = None
         self.edge_net = None
+        self.topology = None
         weights = weights or os.getenv("UE5_LANE_FORK_WEIGHTS")
         if weights:
             import hashlib
@@ -292,6 +293,12 @@ class ForkDetector:
             self.digest = hashlib.sha256(raw).hexdigest()
             state = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
             if "bytetree" in state:
+                if "topology" in state:
+                    from lane_topology import topology
+
+                    self.topology = topology()
+                    self.topology.load_state_dict(state["topology"])
+                    self.topology.eval()
                 self.edge_net = model(5)
                 self.edge_net.load_state_dict(state["bytetree"])
                 self.edge_net.eval().to(memory_format=torch.channels_last)

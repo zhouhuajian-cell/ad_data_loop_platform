@@ -78,6 +78,7 @@ class TrackWindow:
         self.detector = detector
         self.frames = OrderedDict()
         self.band_cache = OrderedDict()
+        self.heats = OrderedDict()
 
     def read(self, path, im=None):
         if path in self.frames:
@@ -126,6 +127,18 @@ class TrackWindow:
                             frames[delta] = other
                         break
         best = {}
+
+        def heatmaps(i):
+            from lane_topology import infer
+
+            gray = frames[i][1]
+            k = id(gray)
+            if k not in self.heats:
+                self.heats[k] = (gray, infer(self.detector, Image.fromarray(gray)))
+                if len(self.heats) > 40:
+                    self.heats.popitem(last=False)
+            return self.heats[k][1]
+
         # Multiple synchronised rows on nearby frames indicate repetitive paint.
         from road_markings import repeated_bands, transverse_joint
 
@@ -196,6 +209,18 @@ class TrackWindow:
                     )
                 else:
                     candidate = project(frames, t, hit)
+                    if (
+                        candidate is None
+                        and t > 0
+                        and getattr(self.detector, "topology", None) is not None
+                        and not any(
+                            h.get("curb_support") or h.get("curb_contrast")
+                            for _, h in track
+                        )
+                    ):
+                        from lane_topology import follow
+
+                        candidate = follow(heatmaps, t, hit, image.size)
                     if candidate is not None:
                         best[key] = dict(candidate, neighbor_support=len(votes))
         return sorted(best.values(), key=lambda h: -h["score"])
