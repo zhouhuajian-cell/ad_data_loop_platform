@@ -226,6 +226,8 @@ def red_match(im, box, other, candidate):
 
 def hump_sign(im):
     """Black low mound on a yellow roadside panel. Never sufficient on its own."""
+    if hasattr(im, "_bump_sign"):
+        return im._bump_sign
     import cv2
 
     rgb = np.asarray(im.resize((960, 540)))[60:307]
@@ -300,6 +302,11 @@ def structure(im):
     )
 
 
+def viable(s):
+    # Every decision below (including signed bands) needs one of these.
+    return s["ramp"] or s["wide"] or s["edge"]
+
+
 def kind(s, values):
     gaps = values[:, :4] - values[:, 4:].max(1, keepdims=True)
     stripe, rubber, ramp, worn = gaps.T
@@ -351,7 +358,9 @@ def verify(m, images, metadata, rows):
                 if delta is not None:
                     row.append(dict(hit, structure="hollow-detached", neighbor_delta=delta))
         if not local and BUMP in labels and (bump or _transverse(im) >= 7 or _ramp(im)):
-            bumps.append((i, bump, structure(im)))
+            s = getattr(im, "_bump_structure", None)
+            if s is None or viable(s):
+                bumps.append((i, bump, s or structure(im)))
     if not bumps:
         return
     scores = contrasts(m, [images[i] for i, _, _ in bumps])
@@ -362,7 +371,7 @@ def verify(m, images, metadata, rows):
         if not decision and hit and s["wide"] and s["diagonal"]:
             decision = "band"
         # An independent roadside symbol must be corroborated on the pavement.
-        signed = s["edge"] and hump_sign(images[i]) and _transverse(images[i]) >= 7
+        signed = s["edge"] and _transverse(images[i]) >= 7 and hump_sign(images[i])
         if not decision and signed:
             decision = "signed-band"
         if not decision:

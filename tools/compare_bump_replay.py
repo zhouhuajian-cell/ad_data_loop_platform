@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 
@@ -21,6 +22,7 @@ def replay(folder):
         or len(selected) != len(rows)
         or not all(selected.values())
         or not all(frames[k] for k in selected)
+        or not math.isfinite(status["fps"])
         or status["fps"] <= 0
     ):
         raise ValueError(f"Incomplete replay: {folder}")
@@ -75,9 +77,36 @@ def compare(old, new):
     )
 
 
+def router_gate(report, status, minimum_fps=10.0):
+    """Conservative paired regression guard, not an absolute accuracy metric."""
+    stats = status.get("schedule_stats", {})
+    if stats.get("router_frames") != report["frames"] or not status["config"].get(
+        "router_sha256"
+    ):
+        raise ValueError("Not every frame reached the candidate router")
+    if any(
+        report[k]
+        for k in (
+            "lost",
+            "added",
+            "changed_boxes",
+            "dropped_rows",
+            "added_rows",
+            "changed_hashes",
+        )
+    ):
+        raise ValueError("Paired results changed; independent review required")
+    if not math.isfinite(report["after_fps"]) or report["after_fps"] < minimum_fps:
+        raise ValueError("Insufficient throughput")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--require-router", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(compare(args.baseline, args.candidate), indent=2))
+    report = compare(args.baseline, args.candidate)
+    print(json.dumps(report, indent=2))
+    if args.require_router:
+        router_gate(report, replay(args.candidate)[0])

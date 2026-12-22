@@ -28,7 +28,11 @@ def encode(m, crops):
         return m.features(crops)
     size = proc.size["width"], proc.size["height"]
     with torch.inference_mode():
-        pixels = np.stack([np.asarray(im.resize(size, proc.resample)) for im in crops])
+        if m.cfg.get("bump_router") and len(crops) > 1 and crops[0].size != size:
+            from bump_stream import resize_batch
+            pixels = np.stack(resize_batch(crops, size, proc.resample))
+        else:
+            pixels = np.stack([np.asarray(im.resize(size, proc.resample)) for im in crops])
         tensor = torch.from_numpy(pixels).to(m.device).permute(0, 3, 1, 2)
         if m.cfg.get("inference_service"):
             return torch.nn.functional.normalize(
@@ -191,6 +195,10 @@ def road_checks(m, images, rows, labels, stats, prepared=None):
                     continue
                 if candidates[BUMP] < 7 and not candidates["ramp"]:
                     continue
+                if hasattr(im, "_bump_structure"):
+                    from road_evidence import viable
+                    if not viable(im._bump_structure):
+                        continue
                 boxes = [(w // 8, int(0.52 * h), 7 * w // 8, int(0.85 * h))]
             elif label == TRI:
                 boxes = candidates[TRI]
@@ -414,7 +422,10 @@ def schedule(engine, images, ranked):
 
         if not hasattr(engine, "geometry_pool"):
             engine.geometry_pool = ThreadPoolExecutor(max_workers=2)
-        prepared = [engine.geometry_pool.submit(propose_road, im, labels) for im in images]
+        prepared = [
+            getattr(im, "_road_future", None) or engine.geometry_pool.submit(propose_road, im, labels)
+            for im in images
+        ]
     # Object mode discards every generic BUMP box below. The dedicated
     # road pass consumes the original images, not those proposals.
     bump_only = not reference and labels == {BUMP}

@@ -328,7 +328,8 @@ def detect(m, images, stats):
     fn = multiscale_pattern if getattr(m, "cfg", {}).get("bump_stream") else pattern
     with ThreadPoolExecutor(max_workers=2) as pool:
         patterns = [
-            pool.submit(fn, im) if min(im.size) >= 64 else None for im in images
+            (getattr(im, "_pattern_future", None) or pool.submit(fn, im))
+            if min(im.size) >= 64 else None for im in images
         ]
         return _detect(m, images, stats, patterns)
 
@@ -358,6 +359,18 @@ def _detect(m, images, stats, patterns):
         regions = getattr(im, "_bump_windows", None) if stream else None
         if regions is not None:
             del im._bump_windows
+            if hasattr(im, "_bump_route"):
+                from bump_router import VERSION
+
+                scanned, selected, extra, digest = im._bump_route
+                m.cfg["bump_router"] = VERSION
+                m.cfg["router_sha256"] = digest
+                stats["router_frames"] = stats.get("router_frames", 0) + 1
+                stats["router_windows"] = stats.get("router_windows", 0) + scanned
+                stats["router_temporal"] = stats.get("router_temporal", 0) + extra
+                stats["router_skipped"] = (
+                    stats.get("router_skipped", 0) + scanned - selected
+                )
             stats["bump_prefetched"] = stats.get("bump_prefetched", 0) + len(regions)
         for b, crop in regions if regions is not None else active_windows(im):
             windows.append((i, b))

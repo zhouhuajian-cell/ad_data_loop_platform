@@ -4,6 +4,7 @@ import hashlib
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -11,12 +12,33 @@ from PIL import Image
 
 VERSION = "bump-stream-1.0.0"
 _neighbors = ContextVar("bump_neighbors", default=None)
+_geometry = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bump-geometry")
+
+
+def prepare_road(im):
+    from perception_schedule import propose_road
+    from frame_road_objects import BUMP
+    from road_evidence import structure, hump_sign
+
+    result = propose_road(im, {BUMP})
+    im._bump_proposal = (result[BUMP], result["ramp"])
+    if result[BUMP] >= 7 or result["ramp"]:
+        im._bump_structure = structure(im)
+        if im._bump_structure["edge"] and result[BUMP] >= 7:
+            im._bump_sign = hump_sign(im)
+    return result
+
+
+def resize_batch(crops, size, filt):
+    return list(_geometry.map(lambda c: np.asarray(c.resize(size, filt)), crops))
 
 
 def configure(cfg, matcher=None):
     # Never inherit an experimental setting from a saved job on restart.
     cfg.pop("bump_stream", None)
     cfg.pop("bump_resize", None)
+    cfg.pop("bump_router", None)
+    cfg.pop("router_sha256", None)
     if (
         os.getenv("UE5_BUMP_STREAM", "1") == "1"
         and cfg.get("mode") == "object"
@@ -74,9 +96,16 @@ def read(path, fallback, resize=None):
         from modular_bump import active_windows
 
         w, h, filt = resize
-        im._bump_windows = [
-            (box, crop.resize((w, h), filt)) for box, crop in active_windows(im)
-        ]
+        regions = active_windows(im)
+        path_weights = os.getenv("UE5_BUMP_ROUTER")
+        if path_weights:
+            from bump_router import route
+            from modular_bump import multiscale_pattern
+
+            im._road_future = _geometry.submit(prepare_road, im)
+            im._pattern_future = _geometry.submit(multiscale_pattern, im)
+            regions = route(im, ref, list(regions), path_weights)
+        im._bump_windows = [(box, crop.resize((w, h), filt)) for box, crop in regions]
     return im, dict(
         path=ref,
         asset_id=getattr(path, "asset_id", None),
