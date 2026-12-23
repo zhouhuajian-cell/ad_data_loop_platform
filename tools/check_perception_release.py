@@ -19,6 +19,7 @@ def verify(require_models=False, probe=False):
     if missing:
         raise ValueError("missing code: "+", ".join(missing))
     if require_models:
+        core.validate_profile()
         import importlib.util
         for package in ("torch","transformers","ultralytics","sahi","cv2","faiss"):
             if importlib.util.find_spec(package) is None:
@@ -42,6 +43,7 @@ def verify(require_models=False, probe=False):
         if info.get("manifest")!=snapshot:
             raise ValueError("service and consumer manifests differ")
     return dict(release=core.RELEASE,build=core.release_id(),protocol=core.PROTOCOL,
+                capabilities=list(snapshot["capabilities"]), assets=sorted(k for k,v in snapshot["specialists"].items() if v["identity"][1]),
                 components=len(snapshot["code"]),models_checked=require_models,service_checked=probe)
 
 

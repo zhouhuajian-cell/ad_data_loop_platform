@@ -19,7 +19,7 @@ def delivery_precheck(job, tsr_out_dir):
         return 404, {"ok": False, "error": "annotations 目录不存在"}
     try:
         try:
-            from production_perception import verify_task_evidence
+            from perception_engine import verify_task_evidence
         except ImportError:
             from tools.production_perception import verify_task_evidence
         evidence = verify_task_evidence(dp)

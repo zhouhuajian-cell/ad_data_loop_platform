@@ -57,9 +57,9 @@ def get_yolo():
     global _YOLO, _YOLO_PATH
     if _YOLO is None:
         if __package__:
-            from .perception_rpc import detector as YOLO
+            from .perception_engine import detector as YOLO
         else:
-            from perception_rpc import detector as YOLO
+            from perception_engine import detector as YOLO
         # DET-V2: 用 done_data 训练的检测模型
         for mp in (*LANE_MODELS, OBJECT_MODEL):
             if os.path.isfile(mp):

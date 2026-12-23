@@ -23,7 +23,7 @@ def paint_catalog():
     else:
         from gnd_taxonomy import capabilities
     return capabilities()
-from perception_objects import LABELS, MODEL, ObjectEncoder, read_image
+from perception_engine import LABELS, MODEL, ObjectEncoder, read_image
 PYTHON="/opt/ad_mining/venv/bin/python"
 
 
@@ -255,7 +255,7 @@ def reviewed_features(m, cfg):
     if not cfg.get("expand") or not cfg.get("group"):
         return None
     fields = ("group","directory","project","mode","labels","target","condition",
-              "exclude","reference_sha256","visual_box","encoder")
+              "exclude","reference_sha256","visual_box","encoder","scene_condition")
     examples, labels, seen = [], [], set()
     for path in _recent_files("approved.json"):
         folder = path.parent
@@ -293,7 +293,7 @@ def reviewed_features(m, cfg):
         return None
     import numpy as np
     x=np.vstack([m.features(examples[j:j+6]).cpu().numpy() for j in range(0,len(labels),6)])
-    from frame_feedback import fit_feedback
+    from perception_engine import fit_feedback
     model=fit_feedback(x,labels,guard=True)
     if model.threshold<=0:
         return None
@@ -330,9 +330,9 @@ def apply_feedback(m, examples, images, hits):
 class Matcher(ObjectEncoder):
     def __init__(self,cfg,folder):
         super().__init__(cfg)
-        from clip_static_obstacle_worker import load_static_model
+        from perception_engine import load_static_model
         if cfg.get("target"):
-            from frame_condition import ConditionMatcher
+            from perception_engine import ConditionMatcher
             self.condition=ConditionMatcher(self,cfg)
             return
         self.detector,_=load_static_model(list(LABELS.values()))
@@ -356,7 +356,7 @@ class Matcher(ObjectEncoder):
                 self.cls=frame_recall.reference_class(values,secondary,len(self.names))
             if self.cls is not None:cfg["reference_label"]=self.names[self.cls]
         if cfg.get("fusion_preview"):
-            from frame_fusion import build
+            from perception_engine import build
             self.fusion=build(self,image if cfg["mode"]=="image" else None)
             if cfg["mode"]=="image":
                 cfg["reference_label"]="参考图相似区域"
@@ -613,7 +613,7 @@ def _screen(folder,cfg,status,db):
             and "减速带" in cfg.get("labels",[]) and not cfg.get("paint_trial")):
         cfg.update(fusion_preview=True, road_evidence=True)
     if cfg.get("paint_trial"):
-        from perception_gnd import RoadPaint
+        from perception_engine import road_paint as RoadPaint
         definitions=paint_catalog()
         if cfg["paint_trial"]!=definitions["version"] or not set(cfg["labels"])<={r["name"] for r in definitions["items"] if r["enabled"]}:
             raise ValueError("道路标线试验配置已变更，请重新建任务")
@@ -622,7 +622,8 @@ def _screen(folder,cfg,status,db):
                    fusion_preview=False,road_evidence=False,validation_only=True)
         cfg['fusion_models']={name:sha(Path(os.environ[name]).read_bytes()) for name in ('UE5_LANE_FORK_WEIGHTS','UE5_GND_HEADS','UE5_GND_PALETTE','UE5_GND_STYLE') if os.environ.get(name)}
     elif cfg["mode"]=="object" and not cfg.get("target") and LANE_FORK in cfg["labels"]:
-        from perception_lane_fork import ForkDetector, VERSION
+        from perception_engine import lane_fork as ForkDetector
+        from perception_lane_fork import VERSION
         lane=ForkDetector()
         if lane.net is None:
             raise RuntimeError("分叉检测模型未配置，无法执行")
@@ -717,7 +718,7 @@ def _screen(folder,cfg,status,db):
                 from frame_context import rerank
                 rerank(matcher, [meta for _, meta in pending], matches, status)
             if cfg.get("road_evidence"):
-                from perception_bump import verify
+                from perception_engine import verify_road as verify
                 verify(matcher,images,[item[1] for item in pending],matches)
             if lane:
                 fork_hits=[lane.match(im,meta["path"]) for im,meta in pending]
@@ -739,11 +740,10 @@ def _screen(folder,cfg,status,db):
                 if prior and not need:
                     status["inference_skipped"] = status.get("inference_skipped", 0) + 1
         if cfg.get("scene_condition") and any(matches):
-            from perception_scenarios import verify_scene
+            from perception_engine import verify_scene
             if not hasattr(matcher,"scene_verifier"):
-                from perception_rpc import RemotePose
-                from frame_condition import PoseVerifier
-                matcher.scene_verifier=RemotePose() if core.service_endpoint() else PoseVerifier()
+                from perception_engine import verifier
+                matcher.scene_verifier=verifier()
             verify_scene([item[0] for item in valid],matches,cfg["scene_condition"],matcher.scene_verifier)
         results=iter(matches)
         for item in batch:
@@ -951,7 +951,7 @@ def visual_enabled():
 
 
 def create(body):
-    from perception_scenarios import SCENES
+    from perception_engine import SCENES
     # Named object searches with scene-only conditions should use the same
     # specialist as the category picker, including on frames with reused tags.
     scene = ""
@@ -1030,7 +1030,7 @@ def create(body):
                 raise ValueError("请上传有效的 JPG、PNG、WebP 参考图")
             image=im.convert("RGB")
             if body.get("reference_region") is not None:
-                from perception_prompt import source_box
+                from perception_engine import source_box
                 box=source_box(body["reference_region"],image.size)
                 if visual_enabled() and cfg.get("fusion_preview") and max(image.size)<=1600:
                     cfg["visual_box"]=box

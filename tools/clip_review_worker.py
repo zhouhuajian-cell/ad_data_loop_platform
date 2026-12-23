@@ -11,6 +11,7 @@ from pathlib import Path
 import clip_flow as flow
 import perception_pipeline as core
 import clip_evidence as evidence
+import perception_engine as engine
 import clip_refresh as refresh
 import clip_static_obstacle_worker as static_obstacles
 import clip_xml_objects
@@ -33,7 +34,7 @@ def detect(rows):
         nonlocal detector
         global _detector
         if detector is None:
-            detector=evidence.Detector(batch=24)
+            detector=engine.Detector(batch=24)
             _detector=detector
         cache={}
         try:
@@ -60,13 +61,12 @@ def detect(rows):
              original_frame_aliases=source.get("original_frame_aliases"))
         from clip_visual_corrections import correct
         correct(result,cache=frame_cache)
-        from perception_bump import attach
-        attach(result["frames"])
+        engine.attach_bumps(result["frames"])
         proposed=json.loads(row["tags"])
-        summary=evidence.summarize(result,proposed)
+        summary=engine.summarize(result,proposed)
         if any(x["label"] in ("行人","两轮车") for x in summary["motion_candidates"]):
-            if road is None:road=evidence.RoadVerifier()
-            summary=evidence.summarize(result,proposed,road)
+            if road is None:road=engine.RoadVerifier()
+            summary=engine.summarize(result,proposed,road)
         diagnostics={}
         observations,raw_count,yolo_seconds=static_obstacles.predict_clip(static_model,static_names,result["frames"],frame_cache,diagnostics)
         summary=static_obstacles.merge_into_summary(summary,observations,raw_count=raw_count,yolo_seconds=yolo_seconds,diagnostics=diagnostics)
@@ -186,15 +186,14 @@ def context(rows):
 
     def sensor_analysis(source_item,source,summary=None):
         try:
-            import clip_lidar_events
-            return clip_lidar_events.analyze(source_item,source,summary)
+            return engine.lidar_events(source_item,source,summary)
         except Exception as exc:
             return dict(policy='lidar-vision-event-candidates-v3',state='error',error=str(exc)[:300],events=[])
 
     def model():
         nonlocal verifier
         if verifier is None:
-            verifier=evidence.ContextVerifier()
+            verifier=engine.ContextVerifier()
             verifier.segmenter=road
             globals()["_verifier"]=verifier
         return verifier
@@ -209,14 +208,14 @@ def context(rows):
             geometry=dict(policy="clip-context-geometry-shadow-v1",verification_policy="context-geometry-proof-v1",proposals={},observations=[],verified={},proof={})
             if len(evidence.distinct_frames(source["frames"]))>=5:
                 if verifier is not None and verifier.segmenter is not None:road=verifier.segmenter
-                if road is None:road=evidence.RoadVerifier()
+                if road is None:road=engine.RoadVerifier()
                 if verifier is not None:verifier.segmenter=road
-                geometry=evidence.inspect_context(road,source,result,summary["confirmed"],
+                geometry=engine.inspect_context(road,source,result,summary["confirmed"],
                             frames_cache,mask_cache,geometry_workers,summary.get("sign_observations",[]))
             result["geometry"]=geometry
-            evidence.merge_context_geometry(result,geometry,summary)
+            engine.merge_context_geometry(result,geometry,summary)
             if summary.get("proof",{}).get("objects",{}).get("施工机械"):
-                from clip_construction_vision import verify
+                from perception_engine import verify
                 result["construction_vision"]=verify(model(),source,summary,frames_cache)
             if source_item.get('sensor_root'):
                 result['lidar_events']=sensor_future.result() if sensor_future else sensor_analysis(source_item,source,summary)
@@ -230,9 +229,9 @@ def context(rows):
                             result.setdefault('audit_supplement',{}).setdefault('road_shape',{})[road_proof['label']]=road_proof
                     except (OSError,ValueError,KeyError,TypeError):
                         traceback.print_exc()
-            from clip_production_rules import Recovery
+            from perception_engine import Recovery
             if recovery is None:
-                if road is None:road=evidence.RoadVerifier()
+                if road is None:road=engine.RoadVerifier()
                 recovery=Recovery(model(),road)
             result.pop("ru_focus_review",None)
             result.pop("ru_focus_revision",None)

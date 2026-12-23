@@ -12,45 +12,14 @@ import cv2
 import numpy as np
 import torch
 
-sys.path.insert(0, "/opt/ue5_synth/tools")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
-_MODEL = None
 _PALETTE = {(0, 255, 0): 1, (232, 35, 244): 2, (153, 153, 190): 3}
 
 
-def load_unet(weight_path="/data/train/gnd_runs/unet/best.pth"):
-    global _MODEL
-    if _MODEL is not None:
-        return _MODEL
-    from train_gnd_seg import UNet
-    ck = torch.load(weight_path, map_location="cuda")
-    ncls = ck.get("ncls", 4)
-    m = UNet(3, ncls, base=32)
-    m.load_state_dict(ck["model"])
-    m.eval()
-    if torch.cuda.is_available():
-        m = m.cuda()
-    _MODEL = m
-    print("    U-Net 加载: mIoU=%.3f ep=%s" % (
-        ck.get("miou_fg", 0), ck.get("ep", "?")))
-    return m
-
-
-@torch.no_grad()
 def predict_marking(img_bgr, size=(512, 288)):
-    """A) U-Net 预测标线类别图。"""
-    m = load_unet()
-    h, w = img_bgr.shape[:2]
-    im = cv2.resize(img_bgr, size, interpolation=cv2.INTER_AREA)
-    im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-    im = (im - 0.45) / 0.25
-    x = torch.from_numpy(im.transpose(2, 0, 1).copy()).float()
-    if torch.cuda.is_available():
-        x = x.cuda()
-    logits = m(x.unsqueeze(0))
-    pred = logits.argmax(1)[0].cpu().numpy().astype(np.uint8)
-    pred = cv2.resize(pred, (w, h), interpolation=cv2.INTER_NEAREST)
-    return pred
+    from perception_engine import marking_mask
+    return marking_mask(img_bgr, size)
 
 
 def load_obj_mask(clip_dir, stem, shape):

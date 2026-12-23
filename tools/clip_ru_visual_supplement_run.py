@@ -4,7 +4,7 @@ from pathlib import Path
 import clip_flow as flow
 import clip_evidence as E
 import clip_ru_visual_supplement as visual
-from ultralytics import YOLO
+from perception_engine import detector as YOLO
 
 
 def run(out):

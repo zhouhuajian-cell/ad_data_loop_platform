@@ -1,7 +1,7 @@
 import fcntl, sys, subprocess, os
 import json
 from task_provenance import verify_source_files, record_integrity_failure
-from production_perception import prepare_task
+from perception_engine import prepare_task
 with open(sys.argv[1],encoding='utf8') as f: cfg=json.load(f)
 
 # GND-TASK-RUNNER: 与 OBJ 共用渲染队列锁，避免 GPU 抢占

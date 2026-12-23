@@ -15,7 +15,7 @@ from road_evidence import viable
 
 
 class RouterTest(unittest.TestCase):
-    @patch.dict(os.environ, {}, clear=True)
+    @patch.dict(os.environ, {"PERCEPTION_SOCKET": "/run/example/new.sock"}, clear=True)
     @patch.object(Path, "is_file", return_value=True)
     @patch.object(Path, "is_socket", return_value=True)
     def test_standalone_job_enables_installed_router(self, sock, installed):
@@ -31,7 +31,7 @@ class RouterTest(unittest.TestCase):
             self.assertNotIn("fusion_preview", other)
         enable_installed_router(cfg)
         self.assertTrue(cfg["fusion_preview"] and cfg["road_evidence"])
-        self.assertEqual(os.environ["PERCEPTION_SOCKET"], "/run/ue5-perception/gpu.sock")
+        self.assertEqual(os.environ["PERCEPTION_SOCKET"], "/run/example/new.sock")
 
     def setUp(self):
         self.router = Router.__new__(Router)

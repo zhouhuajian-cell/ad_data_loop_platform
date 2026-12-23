@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import perception_rpc as rpc
 import perception_pipeline as core
+import perception_specialists as specialists
 
 
 class Engine:
@@ -27,7 +28,14 @@ class Engine:
     def run(self, op, p, arrays):
         import torch
 
+        if not any(op in operations for operations in core.CAPABILITIES.values()):
+            raise ValueError("unknown operation")
         self.counts[op] += 1
+        if op in ("marking_mask", "sign_shape", "clip_description"):
+            from perception_legacy import run
+            return run(self, op, p, arrays)
+        if op in specialists.OPS:
+            return specialists.run(self, op, p, arrays)
         if op in ("detect", "names"):
             if isinstance(p.get("weight"),str) and p["weight"] in rpc.WEIGHTS and core.artifacts_for(p["weight"]) != core.manifest()["artifacts"][p["weight"]]:
                 raise RuntimeError("detector weights changed after startup")
@@ -66,9 +74,8 @@ class Engine:
                 if prompts:
                     if weight not in (core.WORLD, core.WORLD_SMALL):
                         raise ValueError("unexpected vocabulary")
-                    from clip_static_obstacle_worker import load_static_model
-
-                    return load_static_model(prompts, weight=weight)[0]
+                    from perception_engine import local_world
+                    return local_world(weight, prompts)
                 return rpc.detector(weight)
 
             # Predictors remember options. Never share a predictor between different contracts.
@@ -153,7 +160,7 @@ class Engine:
             ]
         if op in ("translate","score","verify"):
             from PIL import Image
-            from frame_condition import PoseVerifier
+            from perception_pose import PoseVerifier
             from frame_zero_shot import visual_check
             text = p.get("text")
             if (not isinstance(text,str) or not 0<len(text)<=2048 or
@@ -293,9 +300,12 @@ class Handler(socketserver.BaseRequestHandler):
             if op=="health":
                 meta = dict(meta,manifest=core.manifest())
             model = {"verify":core.POSE,"score":core.POSE,"translate":core.POSE,
+                     "sign_shape":core.POSE,"clip_description":core.POSE,
                      "ground":core.GROUND,"describe":core.DINO,"visual_prompt":"yoloe-11s-seg.pt",
                      "segment_prompt":"sam2.1_t.pt"}.get(op, model)
             record = core.release_record(op, model)
+            if op in specialists.OPS or op=="marking_mask":
+                record["specialist"] = op
             record["backend"] = meta.get("backend","torch")
             rpc.send(self.request, dict(meta,perception_release=record), parts)
         except Exception as exc:

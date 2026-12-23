@@ -54,7 +54,7 @@ def color_support(image, box):
 class Detector:
     def __init__(self):
         import torch
-        from clip_static_obstacle_worker import load_static_model
+        from perception_engine import load_static_model
         self.model,_=load_static_model(PROMPTS)
         self.device=0 if torch.cuda.is_available() else "cpu"
 

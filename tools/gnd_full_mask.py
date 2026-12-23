@@ -12,43 +12,16 @@ import sys
 import cv2
 import numpy as np
 
-sys.path.insert(0, "/opt/ue5_synth/tools")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 _PALETTE = {(0, 255, 0): 1, (232, 35, 244): 2, (153, 153, 190): 3}
-_MODEL = None
 
 
 # ---------- 数据加载 ----------
 
-def load_unet(weight_path="/data/train/gnd_runs/unet/best.pth"):
-    global _MODEL
-    if _MODEL is not None:
-        return _MODEL
-    import torch
-    from train_gnd_seg import UNet
-    ck = torch.load(weight_path, map_location="cuda", weights_only=False)
-    m = UNet(3, ck.get("ncls", 4), base=32)
-    m.load_state_dict(ck["model"])
-    m.eval()
-    if torch.cuda.is_available():
-        m = m.cuda()
-    _MODEL = m
-    return m
-
-
 def predict_marking(img_bgr, size=(512, 288)):
-    import torch
-    m = load_unet()
-    h, w = img_bgr.shape[:2]
-    im = cv2.resize(img_bgr, size, interpolation=cv2.INTER_AREA)
-    im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-    im = (im - 0.45) / 0.25
-    x = torch.from_numpy(im.transpose(2, 0, 1).copy()).float()
-    if torch.cuda.is_available():
-        x = x.cuda()
-    with torch.no_grad():
-        pred = m(x.unsqueeze(0)).argmax(1)[0].cpu().numpy().astype(np.uint8)
-    return cv2.resize(pred, (w, h), interpolation=cv2.INTER_NEAREST)
+    from perception_engine import marking_mask
+    return marking_mask(img_bgr, size)
 
 
 def extend_freespace_bottom(free, veh, img_shape, slope=3.0):

@@ -323,9 +323,9 @@ def run_streaming_pipeline(mp, data, conf, batch_size):
         assets = gate.inventory(country)
         from ultralytics.utils import DEFAULT_CFG_DICT
         if __package__:
-            from .perception_rpc import detector as YOLO
+            from .perception_engine import detector as YOLO
         else:
-            from perception_rpc import detector as YOLO
+            from perception_engine import detector as YOLO
         import torch
         if torch.cuda.is_available():
             device = 0

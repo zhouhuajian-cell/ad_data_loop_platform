@@ -178,9 +178,9 @@ def check_frame(
 
             record["model_check"] = best
             if __package__:
-                from . import perception_visual as visual
+                from . import perception_engine as visual
             else:
-                import perception_visual as visual
+                import perception_engine as visual
             if visual.enabled():
                 record.update(visual.output_evidence(crop,[(x1-left)*sx,(y1-top)*sy,
                                                             (x2-left)*sx,(y2-top)*sy]))

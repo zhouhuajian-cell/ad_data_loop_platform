@@ -322,7 +322,7 @@ def kind(s, values):
 
 
 def verify(m, images, metadata, rows):
-    from perception_rpc import detector
+    from perception_engine import detector
     from perception_pipeline import OBJECT_MODEL
 
     if not len(images) == len(rows) == len(metadata):

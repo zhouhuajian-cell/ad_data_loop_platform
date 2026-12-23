@@ -134,7 +134,9 @@ class TrackWindow:
             gray = frames[i][1]
             k = id(gray)
             if k not in self.heats:
-                self.heats[k] = (gray, infer(self.detector, Image.fromarray(gray)))
+                image = Image.fromarray(gray)
+                remote = getattr(self.detector, "heatmaps", None)
+                self.heats[k] = (gray, remote(image) if remote else infer(self.detector, image))
                 if len(self.heats) > 40:
                     self.heats.popitem(last=False)
             return self.heats[k][1]

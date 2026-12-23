@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """VLM+conf0.5 槽位扫描：只保留 VLM 确认形状、尺寸>=24、剔除亮绿/紫商业牌。"""
 import glob, json, os, sys
-sys.path.insert(0, '/opt/ue5_synth/tools')
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import cv2, numpy as np
 from replace_sign import detect_signs
 import sign_shape_vlm as VLM
@@ -53,7 +53,7 @@ def geometry_shape_gate(img, b):
 
 def main():
     root=sys.argv[1]; out=sys.argv[2]
-    from production_perception import frame_evidence_lookup, frame_reference, sign_candidates
+    from perception_engine import frame_evidence_lookup, frame_reference, sign_candidates
     import source_frames
     evidence = frame_evidence_lookup(os.path.dirname(root)) if os.path.isfile(root) else {}
     os.makedirs(os.path.join(out,'annotations'), exist_ok=True)

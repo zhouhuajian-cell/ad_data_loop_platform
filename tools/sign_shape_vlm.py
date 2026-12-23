@@ -13,107 +13,19 @@ import cv2
 import numpy as np
 import os as _os
 _os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
-import torch
-from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
-
-MODEL = ('/root/.cache/huggingface/hub/'
-         'models--Qwen--Qwen2-VL-2B-Instruct/snapshots/'
-         '895c3a49bc3fa70a340399125c650a463535e71c')
-
-ENUM = ['circle', 'triangle', 'square', 'diamond',
-        'hexagon', 'octagon', 'rect', 'unknown']
-
-# VLM-USE-BETTER: 详细提示 + 更高分辨率（实测 224px 简提示 unknown 占 6 成，
-# 384~512px 详提示在 26~42px 的六边形牌上 14/14 判对）
-PROMPT = (
-    '图里是一块交通标志牌。请只判断牌子的外轮廓形状，忽略文字内容。\n'
-    '参照：\n'
-    '- 限速、禁止、指示牌多为圆形\n'
-    '- 警示牌多为三角形，也有菱形\n'
-    '- 指路牌、信息牌多为矩形\n'
-    '规则：即使招牌有透视倾斜、模糊、部分遮挡，也请选最接近的形状；'
-    '只有完全看不清时才答 unknown。\n'
-    '只输出一个词：circle / triangle / square / diamond / hexagon / octagon / rect / unknown\n'
-    '形状=')
-
-_MODEL = None
-_PROC = None
-
-
-def load_model():
-    global _MODEL, _PROC
-    if _MODEL is not None:
-        return _MODEL, _PROC
-    _PROC = AutoProcessor.from_pretrained(MODEL, local_files_only=True,
-                                          min_pixels=64 * 28 * 28,
-                                          max_pixels=768 * 28 * 28)
-    _MODEL = Qwen2VLForConditionalGeneration.from_pretrained(
-        MODEL, local_files_only=True, torch_dtype=torch.bfloat16,
-        device_map='cuda',
-        attn_implementation='sdpa').eval()
-    return _MODEL, _PROC
+from perception_legacy import ENUM, PROMPT, upscale
 
 
 def release():
-    """卸载模型，释放显存。"""
-    global _MODEL, _PROC
-    _MODEL = None
-    _PROC = None
-    try:
-        import gc
-        gc.collect()
-        torch.cuda.empty_cache()
-    except Exception:
-        pass
-
-
-def upscale(img, size=384, pad=10):
-    h, w = img.shape[:2]
-    if h < 4 or w < 4:
-        return np.full((size, size, 3), 255, np.uint8)
-    s = float(size - 2 * pad) / max(h, w)
-    img = cv2.resize(img, (max(2, int(round(w * s))),
-                           max(2, int(round(h * s)))),
-                     interpolation=cv2.INTER_LANCZOS4)
-    canvas = np.full((size, size, 3), 255, np.uint8)
-    y = (size - img.shape[0]) // 2
-    x = (size - img.shape[1]) // 2
-    canvas[y:y + img.shape[0], x:x + img.shape[1]] = img
-    return canvas
+    # The IPC service owns its LRU. An offline command may release its own cache.
+    from perception_engine import release_visual
+    release_visual()
 
 
 def classify(images_bgr, batch_size=1):
     """images_bgr: list of BGR numpy arrays → list of (label, raw)"""
-    model, proc = load_model()
-    out = []
-    for i in range(0, len(images_bgr), batch_size):
-        chunk = images_bgr[i:i + batch_size]
-        texts, imgs = [], []
-        for im in chunk:
-            rgb = cv2.cvtColor(upscale(im), cv2.COLOR_BGR2RGB)
-            msgs = [{'role': 'user', 'content': [
-                {'type': 'image'},
-                {'type': 'text', 'text': PROMPT}]}]
-            texts.append(proc.apply_chat_template(
-                msgs, tokenize=False, add_generation_prompt=True))
-            imgs.append(rgb)
-        inputs = proc(text=texts, images=imgs, return_tensors='pt',
-                      padding=True).to('cuda')
-        with torch.inference_mode():
-            gen = model.generate(**inputs, max_new_tokens=6,
-                                 do_sample=False,
-                                 temperature=None, top_p=None)
-        trimmed = gen[:, inputs['input_ids'].shape[1]:]
-        raws = proc.batch_decode(trimmed, skip_special_tokens=True)
-        for raw in raws:
-            low = str(raw).strip().lower()
-            hit = 'unknown'
-            for e in ENUM:
-                if e in low:
-                    hit = e
-                    break
-            out.append((hit, low[:24]))
-    return out
+    from perception_engine import sign_shapes
+    return sign_shapes(images_bgr, batch_size)
 
 
 def crop_from_bbox(img, bbox, pad_ratio=0.45):

@@ -179,7 +179,7 @@ class RemotePose:
     remote_pose = True
 
     def english(self,text):
-        from frame_condition import NAMES
+        from perception_pose import NAMES
         if text in NAMES or text.isascii():
             return NAMES.get(text,text)
         return call("translate",text=text)[0]["value"]

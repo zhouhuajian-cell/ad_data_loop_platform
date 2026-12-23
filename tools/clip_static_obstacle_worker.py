@@ -96,29 +96,8 @@ def log(*a):
 
 def load_static_model(prompts=None, weight=WEIGHT):
     """Load YOLO-World v2 with the static-obstacle prompt vocabulary."""
-    if core.service_endpoint():
-        if __package__:
-            from .perception_rpc import detector
-        else:
-            from perception_rpc import detector
-        model = detector(weight, prompts if prompts is not None else [p for p,_ in PROMPTS])
-        return model, model.names
-    os.environ.setdefault("YOLO_OFFLINE", "1")
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    # Ultralytics resolves its CLIP text encoder as cwd/weights/clip/ViT-B-32.pt.
-    # The worker is also launched from dashboard/ or other cwds, where that path
-    # is missing and set_classes() tries to download (and fails offline). Load the
-    # text model from the tools working directory that has the cached weights.
-    old_cwd = os.getcwd()
-    try:
-        os.chdir("/opt/ue5_synth/tools")
-        import torch  # noqa: F401  (ensures CUDA is initialised before ultralytics)
-        from ultralytics import YOLO
-        model = YOLO(weight)
-        model.set_classes(prompts if prompts is not None else [p for p, l in PROMPTS])
-        return model, {int(k): str(v) for k, v in model.names.items()}
-    finally:
-        os.chdir(old_cwd)
+    from perception_engine import load_static_model as load
+    return load(prompts if prompts is not None else [p for p,_ in PROMPTS], weight)
 
 
 def merge_into_summary(summary, observations, raw_count=0, yolo_seconds=0.0, diagnostics=None):
@@ -275,7 +254,7 @@ def sample_positions(n):
 
 def predict_clip(model, names, frames, frame_cache=None, diagnostics=None):
     """Return compact observation list and raw detection count for one clip."""
-    sys.path.insert(0, "/opt/ue5_synth/tools")
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import clip_evidence as E
     n = len(frames)
     if n == 0:
@@ -507,7 +486,7 @@ def main():
     ap.add_argument("--once", action="store_true", help="one batch only (test/bench)")
     ap.add_argument("--idle-sleep", type=float, default=IDLE_SLEEP)
     args = ap.parse_args()
-    sys.path.insert(0, "/opt/ue5_synth/tools")
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     ROOT.mkdir(parents=True, exist_ok=True)
     own = open(LOCK_FILE, "a")
     try:

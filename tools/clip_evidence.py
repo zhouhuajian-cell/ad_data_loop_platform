@@ -56,9 +56,9 @@ class Detector:
         import cv2
         import torch
         if __package__:
-            from .perception_rpc import detector as YOLO
+            from .perception_engine import detector as YOLO
         else:
-            from perception_rpc import detector as YOLO
+            from perception_engine import detector as YOLO
         from ultralytics.utils import DEFAULT_CFG_DICT
         self.batch = batch
         cv2.setNumThreads(1)
@@ -420,13 +420,13 @@ class RoadVerifier:
         import torch
         from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
         self.torch=torch
-        self.device="cuda" if torch.cuda.is_available() else "cpu"
+        self.device="cuda" if not core.service_endpoint() and torch.cuda.is_available() else "cpu"
         path=core.ROAD_MODEL
         self.proc=AutoImageProcessor.from_pretrained(path,local_files_only=True)
         if __package__:
-            from .perception_rpc import mask_model
+            from .perception_engine import mask_model
         else:
-            from perception_rpc import mask_model
+            from perception_engine import mask_model
         self.model=mask_model(path,self.device)
         self.names=self.model.config.id2label
         self.road=[int(i) for i,n in self.names.items() if n.lower() in ("road","service lane","lane marking - general","lane marking - crosswalk")]
@@ -567,9 +567,9 @@ def sign_evidence(frames):
 
 def summarize(evidence, proposed=None, road_verifier=None):
     if __package__:
-        from .perception_scenarios import candidates
+        from .perception_engine import candidates
     else:
-        from perception_scenarios import candidates
+        from perception_engine import candidates
     frames=evidence["frames"]
     read_count=sum(f["readable"] for f in frames)
     if not frames or read_count!=len(frames):
@@ -1261,9 +1261,9 @@ class ContextVerifier:
     """
     def __init__(self):
         import torch
-        from transformers import CLIPModel,CLIPProcessor,SiglipModel,SiglipProcessor
+        from transformers import CLIPProcessor,SiglipProcessor
         self.torch=torch
-        self.device="cuda" if torch.cuda.is_available() else "cpu"
+        self.device="cuda" if not core.service_endpoint() and torch.cuda.is_available() else "cpu"
         self.dtype=torch.float16 if self.device=="cuda" else torch.float32
         descriptions=[]
         self.spans={}
@@ -1276,19 +1276,13 @@ class ContextVerifier:
         self.context_workers=ThreadPoolExecutor(max_workers=12)
         self.image_batch=16
         configs=[
-            (core.CLIP,CLIPModel,CLIPProcessor),
-            (core.SIGLIP,SiglipModel,SiglipProcessor),
+            (core.CLIP,CLIPProcessor),
+            (core.SIGLIP,SiglipProcessor),
         ]
-        for name,klass,processor_class in configs:
+        for name,processor_class in configs:
             proc=processor_class.from_pretrained(name,local_files_only=True)
-            if core.service_endpoint():
-                if __package__:
-                    from .perception_rpc import RemoteEncoder
-                else:
-                    from perception_rpc import RemoteEncoder
-                model=RemoteEncoder(name)
-            else:
-                model=klass.from_pretrained(name,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
+            from perception_engine import encoder
+            model=encoder(name,self.device,self.dtype)
             inputs=proc(text=descriptions,padding="max_length",truncation=True,return_tensors="pt")
             inputs={k:v.to(self.device) for k,v in inputs.items()}
             with torch.inference_mode():

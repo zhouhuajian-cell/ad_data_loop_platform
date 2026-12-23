@@ -1,10 +1,6 @@
 """Open vocabulary source-frame retrieval. Ranking scores are not probabilities."""
 
-NAMES={"撑伞":"holding an umbrella","打伞":"holding an umbrella","停放":"parked without a rider","正在骑行":"a person riding a bicycle","骑行":"being ridden","倒地":"lying on its side on the ground","自行车":"bicycle","单车":"bicycle","摩托车":"motorcycle","电动车":"electric scooter",
-       "叉车":"forklift","水马":"plastic water filled traffic barrier","路桩":"traffic bollard",
-       "行人":"person","货车":"truck","小车":"car","汽车":"car","狗":"dog","猫":"cat",
-       "梯子":"ladder","纸箱":"cardboard box","石块":"rock","轮胎":"tire","树枝":"tree branch",
-       "路牌":"traffic sign","交通标牌":"traffic sign","锥桶":"traffic cone","减速带":"speed bump"}
+from perception_pose import NAMES, PoseVerifier
 BIKE_POS=["a bicycle lying flat on its side on the ground","a fallen bicycle lying down on the road","a bike laying on its side on the pavement"]
 BIKE_NEG=["an upright parked bicycle","a person riding a bicycle","a motorcycle or motor scooter",
           "a bicycle standing leaning against a wall","a bicycle flipped upside down with wheels pointing up",
@@ -15,52 +11,17 @@ if __package__:
 else:
     import perception_pipeline as core
 
-class PoseVerifier:
-    def __init__(self):
-        import torch
-        from transformers import AutoProcessor,Qwen2VLForConditionalGeneration
-        name=core.POSE
-        self.proc=AutoProcessor.from_pretrained(name,local_files_only=True,min_pixels=256*256,max_pixels=512*512)
-        self.model=Qwen2VLForConditionalGeneration.from_pretrained(name,local_files_only=True,torch_dtype=torch.float16).cuda().eval()
-
-
-    def english(self,text):
-        if text in NAMES:return NAMES[text]
-        if text.isascii():return text
-        import torch
-        msg=[dict(role="user",content="Translate the following visual search phrase to concise English. Output only the translation.\n"+text)]
-        enc=self.proc.tokenizer.apply_chat_template(msg,add_generation_prompt=True,return_tensors="pt").cuda()
-        with torch.inference_mode():
-            result=self.model.generate(input_ids=enc,attention_mask=torch.ones_like(enc),do_sample=False,max_new_tokens=32)
-        value=self.proc.tokenizer.decode(result[0,enc.shape[1]:],skip_special_tokens=True).strip()
-        if not value or not value.isascii():raise ValueError("无法解析目标，请改用英文描述")
-        return value
-
-    def verify(self,crop,prompt):
-        import torch
-        if min(crop.size)<28:
-            from PIL import ImageOps
-            crop=ImageOps.pad(crop,(max(28,crop.width),max(28,crop.height)))
-        msg=[dict(role="user",content=[dict(type="image"),dict(type="text",text=prompt)])]
-        text=self.proc.apply_chat_template(msg,tokenize=False,add_generation_prompt=True)
-        inputs=self.proc(text=[text],images=[crop],return_tensors="pt").to("cuda")
-        with torch.inference_mode():
-            logits=self.model(**inputs).logits[0,-1].float()
-            ids=[self.proc.tokenizer.encode(c,add_special_tokens=False)[0] for c in "ABC"]
-            return float(logits[ids].softmax(0)[0])
-
-
 class ConditionMatcher:
     def __init__(self,parent,cfg):
         import torch
-        from clip_static_obstacle_worker import load_static_model
+        from perception_engine import load_static_model
         self.parent=parent
         self.cfg=cfg
-        from perception_rpc import endpoint, RemotePose
-        self.vlm=RemotePose() if endpoint() else PoseVerifier()
+        from perception_engine import verifier
+        self.vlm=verifier()
         name=self.vlm.english(cfg["target"])
         self.subject=name
-        from perception_scenarios import SCENES
+        from perception_engine import SCENES
         self.scene = cfg["condition"] if cfg["condition"] in SCENES else None
         condition = "" if self.scene else cfg["condition"]
         exclude=cfg["exclude"]
@@ -105,7 +66,7 @@ class ConditionMatcher:
                           ("a photo of a {}","a {}","a {} on the street")]
             tokens=parent.proc(text=prompts_pair,padding="max_length",return_tensors="pt")
             with torch.inference_mode():
-                emb=parent.model.get_text_features(**{k:v.cuda() for k,v in tokens.items()})
+                emb=parent.model.get_text_features(**{k:v.to(parent.device) for k,v in tokens.items()})
                 self.contrast=torch.nn.functional.normalize(emb.float(),dim=-1)
         if cfg.get("expand"):
             from frame_recall import condition_bank,relation_bank
@@ -118,7 +79,7 @@ class ConditionMatcher:
         cfg.update(search_prompts=prompts,verify_prompt=self.prompt,verifier="Qwen2-VL-2B-Instruct",detector="yolov8l-worldv2.pt")
         encoded=parent.proc(text=positive+negative,padding="max_length",return_tensors="pt")
         with torch.inference_mode():
-            self.text=torch.nn.functional.normalize(parent.model.get_text_features(**{k:v.cuda() for k,v in encoded.items()}).float(),dim=-1)
+            self.text=torch.nn.functional.normalize(parent.model.get_text_features(**{k:v.to(parent.device) for k,v in encoded.items()}).float(),dim=-1)
 
     def match(self,images):
         import numpy as np
@@ -193,7 +154,7 @@ class ConditionMatcher:
                     boxes = results[i].boxes.data.cpu().tolist()
                     paired = bind_related(hits[i], boxes, sx, sy, self.related)
                     if hits[i] and not paired and any(d[5]<2 and d[4]>=self.cfg["confidence"] for d in boxes):
-                        from clip_static_obstacle_worker import load_static_model
+                        from perception_engine import load_static_model
                         if not hasattr(self, "pair_model"):
                             self.pair_model,_ = load_static_model(self.pair_prompts,
                                 weight=core.WORLD_SMALL)
@@ -224,7 +185,7 @@ class ConditionMatcher:
                     hits[i]=grounded or [dict(h,priority=False,weak_context=True)
                                          for h in hits[i]]
         if self.scene:
-            from perception_scenarios import verify_scene
+            from perception_engine import verify_scene
             verify_scene(images,hits,self.scene,self.vlm)
         elif self.cfg.get("expand") and self.cfg.get("condition"):
             from frame_supplement import filter_rows

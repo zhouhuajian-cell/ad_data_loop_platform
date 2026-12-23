@@ -3,7 +3,8 @@ from collections import Counter
 import perception_pipeline as core
 import os
 import numpy as np
-from perception_visual import PHRASES, overlap, ground, shared
+from perception_visual import PHRASES, overlap
+from perception_engine import ground, describe
 from perception_features import similarities, rank
 
 
@@ -22,10 +23,7 @@ class Fusion:
         return ground(image,self.labels,threshold,self.device)
 
     def features(self,crops):
-        if core.service_endpoint():
-            from perception_rpc import describe
-            return describe(crops)
-        return shared(self.device).describe(crops)
+        return describe(crops, self.device)
 
     def configure(self, matcher, reference=None):
         self.reference = self.features([reference])[0] if reference is not None else None

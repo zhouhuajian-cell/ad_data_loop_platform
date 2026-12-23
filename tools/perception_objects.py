@@ -10,20 +10,17 @@ MODEL=core.SIGLIP
 class ObjectEncoder:
     def __init__(self, cfg):
         import torch
-        from transformers import SiglipModel,SiglipProcessor
+        from transformers import SiglipProcessor
         self.cfg=cfg
-        self.device="cuda" if torch.cuda.is_available() else "cpu"
+        self.device="cuda" if not core.service_endpoint() and torch.cuda.is_available() else "cpu"
         self.dtype=torch.float16 if self.device=="cuda" else torch.float32
         self.proc=SiglipProcessor.from_pretrained(MODEL,local_files_only=True)
         cfg.pop("inference_service",None)  # A resumed task may use a different backend.
+        from perception_engine import encoder
         if core.service_endpoint():
-            from perception_rpc import RemoteEncoder
-            self.model=RemoteEncoder()
-            if not cfg.get("target"):
-                self.device="cpu"
+            self.device="cpu"
             cfg["inference_service"]=core.PROTOCOL
-        else:
-            self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
+        self.model=encoder(MODEL,self.device,self.dtype)
 
     def prepare_labels(self):
         import torch

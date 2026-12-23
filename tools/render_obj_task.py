@@ -529,7 +529,7 @@ def _run_canonical_branch(cfg, pp, frames, out, sp, cls,
     os.makedirs(lighting_dir, exist_ok=True)
     previous_lidar_context = None
     preview_first_frame = pp.get('preview_first_frame') is True
-    from production_perception import frame_evidence_lookup, frame_reference, protected_regions
+    from perception_engine import frame_evidence_lookup, frame_reference, protected_regions
     perception_frames = frame_evidence_lookup(out)
     for frame_idx, (img_p, xml_n) in enumerate(frames[:1] if preview_first_frame else frames):
         stem = os.path.splitext(os.path.basename(img_p))[0]

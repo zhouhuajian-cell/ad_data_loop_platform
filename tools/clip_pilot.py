@@ -32,8 +32,7 @@ OBSERVED_CONF = 0.15
 RAW_CONF = 0.03
 YOLO_WEIGHT = "/opt/ad_mining/yolov8l-worldv2.pt"
 QWEN_MODEL = "Qwen/Qwen2-VL-2B-Instruct"
-QWEN_MAX_NEW = 300
-QWEN_MAX_PIXELS = 224 * 28 * 28
+from perception_legacy import QWEN_MAX_NEW, QWEN_MAX_PIXELS, QWEN_PROMPT
 POLICY = "clip-pilot-observed-v1"
 
 PROMPTS = [
@@ -218,11 +217,10 @@ def run_yolo(sample, results, review_root):
     import cv2
     import numpy as np
     from PIL import Image
-    from ultralytics import YOLO
+    from perception_engine import detector
 
     t = time.time()
-    model = YOLO(YOLO_WEIGHT)
-    model.set_classes([p for p, cn, s in PROMPTS])
+    model = detector(YOLO_WEIGHT, [p for p, cn, s in PROMPTS])
     names = {int(k): str(v) for k, v in model.names.items()}
     results["yolo_load_seconds"] = round(time.time() - t, 1)
 
@@ -302,16 +300,6 @@ def aggregate_obstacles(raw):
                         description="YOLO-World v2 候选；最高分 %.3f，命中 %d 帧/%d 个框" % (best, len(frames), len(dets)),
                         evidence=dict(detections=dets)))
     return out
-
-
-QWEN_PROMPT = """你是自动驾驶数据标注助手。下面按时间顺序给出同一段行车视频的 {k} 帧画面（帧1最早，帧{k}最晚）。
-只输出一个短 JSON 对象，不要 markdown，不要解释。格式：
-{{"summary":"不超过30字的概括","events":[{{"label":"简短中文事件名","description":"不超过40字，写明哪个目标、做了什么、依据哪些帧","frames":[2,5],"confidence":"high|medium|low"}}],"uncertain":["不确定的点"]}}
-规则：
-- 只写画面中可见的动态事件（例如：车辆变道、加塞、刹车、停车等待、行人横穿、非机动车进入车道、拥堵等）。正常的“前车在行驶”不算事件。
-- 最多3个事件，同一事件只写一次；没有明确事件时 events 返回空数组。
-- 不要猜测车速或意图；不确定时在 uncertain 里说明。
-- frames 用 1 到 {k} 的帧号。"""
 
 
 def strip_fences(raw):
@@ -397,15 +385,8 @@ def run_qwen(sample, results):
     from PIL import Image
     import numpy as np
     import cv2
-    from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
-
-    t = time.time()
-    model = Qwen2VLForConditionalGeneration.from_pretrained(
-        QWEN_MODEL, torch_dtype=torch.bfloat16, device_map="cuda", local_files_only=True)
-    processor = AutoProcessor.from_pretrained(QWEN_MODEL, local_files_only=True,
-                                              min_pixels=64 * 28 * 28, max_pixels=QWEN_MAX_PIXELS)
-    results["qwen_load_seconds"] = round(time.time() - t, 1)
-    prompt = QWEN_PROMPT.format(k=K)
+    from perception_engine import clip_description, release_visual
+    results["qwen_load_seconds"] = None  # server-managed, first request includes warm-up
     for idx, item in enumerate(sample):
         uid = item["id"]
         entry = results["clips"][uid]
@@ -419,14 +400,9 @@ def run_qwen(sample, results):
                 bgr = read_image(f)
                 rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
                 images.append(Image.fromarray(rgb))
-            messages = [{"role": "user", "content": [{"type": "image"} for _ in images] + [{"type": "text", "text": prompt}]}]
-            text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-            inputs = processor(text=[text], images=images, padding=True, return_tensors="pt").to("cuda")
             t = time.time()
-            with torch.inference_mode():
-                out = model.generate(**inputs, max_new_tokens=QWEN_MAX_NEW, do_sample=False)
+            raw = clip_description(images)
             entry["qwen_seconds"] = round(time.time() - t, 1)
-            raw = processor.batch_decode(out[:, inputs.input_ids.shape[1]:], skip_special_tokens=True)[0]
             entry["qwen_raw"] = raw
             parsed = parse_qwen(raw)
             entry["qwen_parsed_raw"] = parsed
@@ -443,23 +419,11 @@ def run_qwen(sample, results):
                                 evidence=dict(frames=e["frames"], summary=norm.get("summary", ""))))
             entry["qwen_observed"] = obs
             print("Qwen ok", idx + 1, uid[:12], entry["qwen_seconds"], "s labels:", [o["label"] for o in obs], flush=True)
-            del inputs, out, images
-            gc.collect()
-            torch.cuda.empty_cache()
+            del images
         except Exception as exc:
             entry["qwen_error"] = "%s: %s" % (type(exc).__name__, exc)
             print("Qwen error", uid[:12], entry["qwen_error"], flush=True)
-            try:
-                gc.collect()
-                torch.cuda.empty_cache()
-            except Exception:
-                pass
-    try:
-        del model
-    except Exception:
-        pass
-    gc.collect()
-    torch.cuda.empty_cache()
+    release_visual()
 
 
 def write_sidecar(sample, results, run_started):

@@ -13,12 +13,12 @@ else:
 
 class MapillaryMarkingExtractor:
     def __init__(self, model_name=core.ROAD_MODEL, device="cuda"):
-        self.device = device if torch.cuda.is_available() else "cpu"
+        self.device = device if not core.service_endpoint() and torch.cuda.is_available() else "cpu"
         self.processor = AutoImageProcessor.from_pretrained(model_name, local_files_only=True)
         if __package__:
-            from .perception_rpc import mask_model
+            from .perception_engine import mask_model
         else:
-            from perception_rpc import mask_model
+            from perception_engine import mask_model
         self.model = mask_model(model_name,self.device)
         self.model.eval()
 

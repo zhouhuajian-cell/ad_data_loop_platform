@@ -20,14 +20,13 @@ import cv2
 import numpy as np
 import torch
 
-sys.path.insert(0, "/opt/ue5_synth/tools")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from data_guard import guard_all_mnt_ops
 from gnd_calib import load_gnd_calib, ground_to_pixel
 
 guard_all_mnt_ops()
 
 GND_ROOT = "/data/test_data/gnd_train"
-MODEL = "/data/train/gnd_runs/unet/best.pth"
 
 # 类别
 CLASSES = ["background", "edge_solid", "lane_dash", "far_lane"]
@@ -38,22 +37,7 @@ PALETTE = np.array([
     [153, 153, 190],
 ], np.uint8)
 
-_MODEL = None
 _LAMA = None
-
-
-def get_model():
-    global _MODEL
-    if _MODEL is None:
-        from train_gnd_seg import UNet
-        ck = torch.load(MODEL, map_location="cpu", weights_only=False)
-        m = UNet(3, ck.get("ncls", 4), 32)
-        m.load_state_dict(ck["model"])
-        m.eval()
-        if torch.cuda.is_available():
-            m = m.cuda()
-        _MODEL = m
-    return _MODEL
 
 
 def get_lama():
@@ -65,24 +49,8 @@ def get_lama():
 
 
 def predict_seg(image, size=(512, 288)):
-    """U-Net 预测语义。"""
-    m = get_model()
-    h, w = image.shape[:2]
-
-    im = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-    im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-    im = (im - 0.45) / 0.25
-    x = torch.from_numpy(im.transpose(2, 0, 1).copy()).float()
-    if torch.cuda.is_available():
-        x = x.cuda()
-
-    with torch.no_grad():
-        logits = m(x.unsqueeze(0))
-        pred = logits.argmax(1)[0].cpu().numpy()
-
-    pred = cv2.resize(pred.astype(np.uint8), (w, h),
-                      interpolation=cv2.INTER_NEAREST)
-    return pred
+    from perception_engine import marking_mask
+    return marking_mask(image, size)
 
 
 def erase_lanes(image, seg, pad=5):

@@ -233,7 +233,7 @@ def publish(uid,src,payload,context,completed_revision=None):
                     if proof['label'] not in labels:labels.append(proof['label'])
                     context.setdefault('audit_supplement',{}).setdefault(dim,{})[proof['label']]=proof
         if lidar_events.get('metadata_candidates'):
-            import clip_lidar_events as lidar_rules
+            import perception_engine as lidar_rules
         for dim,labels in (lidar_events.get('metadata_candidates') or {}).items():
             if dim in manual:continue
             candidates=context.setdefault('candidate',{}).setdefault(dim,[])
@@ -256,7 +256,7 @@ def publish(uid,src,payload,context,completed_revision=None):
             if "label" in check:
                 context["verified"][dim]=verified[dim]
                 context["proof"][dim]=check
-        from clip_context_fusion import fuse,adjudicate
+        from perception_engine import fuse_context as fuse,adjudicate
         verified=fuse(summary,context,verified,manual)
         preserve_verified_audit(c,uid,src,prev,detection,verified,context,manual)
         if context.get("production_recovery"):
@@ -267,7 +267,7 @@ def publish(uid,src,payload,context,completed_revision=None):
             if clip["project"] != "RU_compensate_2026":
                 raise ValueError("RU-only supplement cannot publish outside RU project")
             apply(summary,context,verified,manual)
-        from clip_dimension_completion import recover as recover_dimensions, finish as finish_dimensions
+        from perception_engine import recover as recover_dimensions, finish as finish_dimensions
         recover_dimensions(detection,summary,context,verified,manual)
         resolved=adjudicate(summary,context,verified,manual)
         if context.get("ru_focus_review",{}).get("retract_negative") and "events" not in manual:

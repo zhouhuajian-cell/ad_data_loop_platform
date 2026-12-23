@@ -4,7 +4,7 @@ import argparse,collections,json,os,sys
 import cv2,numpy as np,torch
 from PIL import Image
 from transformers import AutoImageProcessor,Mask2FormerForUniversalSegmentation
-sys.path.insert(0,'/opt/ue5_synth/tools')
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from done_data_labels import parse_xml
 from audit_lidar_projection_codex import read_bin
 
@@ -12,9 +12,12 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--clip-dir',required=True);p.add_argument('--stem',required=True);p.add_argument('--out',required=True);a=p.parse_args();os.makedirs(a.out,exist_ok=True)
     img=cv2.imread(os.path.join(a.clip_dir,'cam_st_x2f_front',a.stem+'.jpg'));h,w=img.shape[:2]
     model='facebook/mask2former-swin-large-mapillary-vistas-semantic'
-    proc=AutoImageProcessor.from_pretrained(model,local_files_only=True); net=Mask2FormerForUniversalSegmentation.from_pretrained(model,local_files_only=True).to('cuda').eval()
+    from perception_engine import mask_model
+    import perception_pipeline as core
+    device="cpu" if core.service_endpoint() or not torch.cuda.is_available() else "cuda"
+    proc=AutoImageProcessor.from_pretrained(model,local_files_only=True); net=mask_model(model,device)
     with torch.inference_mode():
-        inputs=proc(images=Image.fromarray(cv2.cvtColor(img,cv2.COLOR_BGR2RGB)),return_tensors='pt').to('cuda')
+        inputs=proc(images=Image.fromarray(cv2.cvtColor(img,cv2.COLOR_BGR2RGB)),return_tensors='pt').to(device)
         raw=net(**inputs)
         pred=proc.post_process_instance_segmentation(raw,threshold=0.5,target_sizes=[(h,w)])[0]
     seg=pred['segmentation'].detach().cpu().numpy(); info=pred['segments_info']; labels=net.config.id2label

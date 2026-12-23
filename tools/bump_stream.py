@@ -32,10 +32,12 @@ def enable_installed_router(cfg):
         and (Path(__file__).with_name("weights") / "bump-router-1.1-rc3.pt").is_file()
     ):
         return
-    socket = os.environ.get("PERCEPTION_SOCKET") or "/run/ue5-perception/gpu.sock"
+    from perception_pipeline import service_endpoint
+    socket = service_endpoint()
+    if not socket:
+        return  # Offline mode must not silently bind to a legacy service.
     if not Path(socket).is_socket():
         raise RuntimeError("RC3 感知服务不可用")
-    os.environ["PERCEPTION_SOCKET"] = socket
     cfg.update(fusion_preview=True, road_evidence=True)
 
 

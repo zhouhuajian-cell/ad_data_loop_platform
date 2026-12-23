@@ -19,15 +19,11 @@ import tempfile
 
 import cv2
 
-sys.path.insert(0, '/opt/ue5_synth/tools')
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 DEFAULT_CACHE = '/data/avsynth/state/tsr_shape_cache.json'
-_MODEL_SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sign_shape_vlm.py')
-try:
-    with open(_MODEL_SOURCE, 'rb') as _f:
-        _CACHE_REVISION = hashlib.sha256(_f.read()).hexdigest()[:16]
-except OSError:
-    _CACHE_REVISION = 'missing-model-script'
+from perception_pipeline import release_id
+_CACHE_REVISION = release_id()[:16]
 
 
 def key_of(path, bbox):

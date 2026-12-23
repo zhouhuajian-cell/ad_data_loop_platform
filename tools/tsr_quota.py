@@ -204,9 +204,9 @@ def align_slots(paths):
 
 def main():
     if __package__:
-        from .perception_rpc import detector as YOLO
+        from .perception_engine import detector as YOLO
     else:
-        from perception_rpc import detector as YOLO
+        from perception_engine import detector as YOLO
 
     p = argparse.ArgumentParser()
     p.add_argument("manifest", type=Path)

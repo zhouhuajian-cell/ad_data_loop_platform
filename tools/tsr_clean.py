@@ -193,9 +193,9 @@ def trial(frames, country):
 
 def run(p, source, path, data, batch_size=8):
     if __package__:
-        from .perception_rpc import detector as YOLO
+        from .perception_engine import detector as YOLO
     else:
-        from perception_rpc import detector as YOLO
+        from perception_engine import detector as YOLO
     from ultralytics.utils import DEFAULT_CFG_DICT
     import torch
     cv2.setNumThreads(2)

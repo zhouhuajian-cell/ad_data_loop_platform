@@ -1,6 +1,6 @@
 import fcntl,sys,subprocess,os
 from task_provenance import verify_source_files, record_integrity_failure
-from production_perception import prepare_task
+from perception_engine import prepare_task
 import json
 with open(sys.argv[1],encoding='utf8') as f: cfg=json.load(f)
 with open('/data/render_hybrid/.objtask.lock','w') as lock:

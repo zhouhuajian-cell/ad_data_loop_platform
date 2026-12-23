@@ -361,7 +361,7 @@ def main():
         return 2
     print("  素材库 %s: %d 个类别" % (a.country, len(table)), flush=True)
     from perception_pipeline import SIGN_MODEL
-    from production_perception import frame_evidence_lookup, frame_reference, sign_candidates
+    from perception_engine import frame_evidence_lookup, frame_reference, sign_candidates
     perception_frames = frame_evidence_lookup(a.out)
     weights = SIGN_MODEL
     try:

@@ -323,7 +323,7 @@ def export_job(module,job_dir,out_root,limit=0,mode="preview",camera=False):
  job_dir=os.path.realpath(job_dir);job=os.path.basename(job_dir)
  from task_provenance import verify_source_files
  verify_source_files(job_dir)
- from production_perception import verify_task_evidence
+ from perception_engine import verify_task_evidence
  perception_record=verify_task_evidence(job_dir)
  task_file=os.path.join(job_dir,'task.json')
  if os.path.isfile(task_file) and read_json(task_file).get('failure'):

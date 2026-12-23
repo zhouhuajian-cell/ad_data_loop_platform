@@ -1,0 +1,213 @@
+"""Public API of the perception engine.
+
+Model state belongs to the inference server. Association, decisions and source
+validation use job-scoped data in this SDK. Offline tools can run the same
+operators without a socket. A configured service never falls back on failure.
+"""
+import os
+from pathlib import Path
+from threading import RLock
+
+if __package__:
+    from . import perception_pipeline as core, perception_rpc as rpc
+    from .perception_scenarios import SCENES, candidates, verify_scene
+else:
+    import perception_pipeline as core
+    import perception_rpc as rpc
+    from perception_scenarios import SCENES, candidates, verify_scene
+
+_world_lock = RLock()
+
+
+def runtime_info():
+    """Release and configured capabilities only, without issuing a GPU request."""
+    assets = core.manifest()["specialists"]
+    return dict(core.release_record("dashboard"), service_configured=bool(core.service_endpoint()),
+                operations=core.manifest()["capabilities"],
+                configured_assets=sorted(k for k,v in assets.items() if v["identity"][1]))
+
+
+def local_world(weight, prompts):
+    """Ultralytics resolves its offline text encoder relative to cwd."""
+    from ultralytics import YOLO
+    if weight not in (core.WORLD, core.WORLD_SMALL):
+        raise ValueError("unknown open-vocabulary detector")
+    os.environ.setdefault("YOLO_OFFLINE", "1")
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    with _world_lock:
+        root = Path(core.checked_path("world_text")).parents[2]
+        previous = os.getcwd()
+        try:
+            os.chdir(root)
+            model = YOLO(weight)
+            model.set_classes(list(prompts))
+            return model
+        finally:
+            os.chdir(previous)
+
+
+def detector(weight, prompts=None):
+    weight = str(weight)
+    if prompts and not core.service_endpoint():
+        return local_world(weight, prompts)
+    return rpc.detector(weight, prompts)
+
+
+def load_static_model(prompts, weight=core.WORLD):
+    model = detector(weight, prompts)
+    return model, {int(k): str(v) for k,v in model.names.items()}
+
+
+def encoder(name, device, dtype):
+    if name not in core.ENCODERS:
+        raise ValueError("unregistered image encoder")
+    if core.service_endpoint():
+        return rpc.RemoteEncoder(name)
+    from transformers import SiglipModel, CLIPModel
+    cls = SiglipModel if name == core.SIGLIP else CLIPModel
+    return cls.from_pretrained(name, local_files_only=True, torch_dtype=dtype).to(device).eval()
+
+
+def verifier():
+    if core.service_endpoint():
+        return rpc.RemotePose()
+    from perception_pose import PoseVerifier
+    return PoseVerifier()
+
+
+def mask_model(name, device, dtype=None):
+    return rpc.mask_model(name, device, dtype)
+
+
+def describe(images, device="cpu"):
+    if not core.service_endpoint():
+        from perception_visual import shared
+        return shared(device).describe(images)
+    return rpc.describe(images)
+
+
+def ground(image, labels, threshold=.35, device="cpu"):
+    from perception_visual import ground as run
+    return run(image, labels, threshold, device)
+
+
+def lane_fork():
+    if core.service_endpoint():
+        from perception_specialists import fork_client
+        return fork_client()
+    from perception_lane_fork import ForkDetector
+    return ForkDetector()
+
+
+def road_paint(labels):
+    if core.service_endpoint():
+        from perception_specialists import PaintClient
+        return PaintClient(labels)
+    from perception_gnd import RoadPaint
+    return RoadPaint(labels)
+
+
+def _predict(op, arrays):
+    if core.service_endpoint():
+        return rpc.call(op, arrays)
+    from perception_server import Engine
+    import torch
+    with _world_lock:
+        if not hasattr(_predict, "engine"):
+            _predict.engine = Engine(0 if torch.cuda.is_available() else "cpu")
+        return _predict.engine.run(op, {}, arrays)
+
+
+def release_visual():
+    """Never evict another worker's models."""
+    with _world_lock:
+        if hasattr(_predict, "engine"):
+            del _predict.engine
+
+
+def marking_mask(bgr, size=(512, 288)):
+    import cv2
+    import numpy as np
+    small = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA)
+    _, masks = _predict("marking_mask", [small])
+    if len(masks) != 1 or masks[0].shape != small.shape[:2] or masks[0].dtype != np.uint8:
+        raise ValueError("invalid marking result")
+    return cv2.resize(masks[0], bgr.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+
+
+def sign_shapes(crops, batch_size=1):
+    results = []
+    step = max(1, min(rpc.MAX_BATCH, batch_size))
+    for i in range(0, len(crops), step):
+        batch = crops[i:i+step]
+        labels = _predict("sign_shape", batch)[0]["labels"]
+        if len(labels) != len(batch):
+            raise ValueError("missing sign classifications")
+        results.extend(map(tuple, labels))
+    return results
+
+
+def clip_description(images):
+    import numpy as np
+    return _predict("clip_description", [np.asarray(im.convert("RGB")) for im in images])[0]["value"]
+
+
+def bump_scores(windows):
+    import numpy as np
+    info, outputs = rpc.call("bump_scores", [windows])
+    if (len(outputs) != 1 or outputs[0].shape != (len(windows), 3)
+            or not np.isfinite(outputs[0]).all()
+            or info.get("digest") != core.manifest()["specialists"]["router"]["sha256"]):
+        raise ValueError("invalid speed bump router response")
+    return outputs[0]
+
+
+def verify_road(matcher, images, metadata, rows):
+    from perception_bump import verify
+    return verify(matcher, images, metadata, rows)
+
+
+def attach_bumps(frames):
+    from perception_bump import attach
+    return attach(frames)
+
+
+def lidar_events(source, detection, summary=None):
+    from clip_lidar_events import analyze
+    return analyze(source, detection, summary)
+
+
+def fuse_context(summary, context, verified, manual):
+    from clip_context_fusion import fuse
+    return fuse(summary, context, verified, manual)
+
+
+def adjudicate(summary, context, verified, manual):
+    from clip_context_fusion import adjudicate as resolve
+    return resolve(summary, context, verified, manual)
+
+
+def __getattr__(name):
+    # Avoid importing Clip queues, databases or large models at engine startup.
+    import importlib
+    modules = {
+        "production_perception": ("frame_evidence_lookup", "frame_reference", "protected_regions",
+                                  "prepare_task", "sign_candidates", "verify_task_evidence"),
+        "clip_evidence": ("Detector", "RoadVerifier", "ContextVerifier", "summarize",
+                          "inspect_context", "merge_context_geometry"),
+        "perception_objects": ("ObjectEncoder", "LABELS", "MODEL", "read_image"),
+        "perception_visual": ("corroborate", "observe", "enabled", "output_evidence"),
+        "frame_feedback": ("fit_feedback",),
+        "clip_construction_vision": ("verify",),
+        "clip_production_rules": ("Recovery",),
+        "frame_condition": ("ConditionMatcher",),
+        "frame_fusion": ("build",),
+        "perception_prompt": ("source_box",),
+        "clip_dimension_completion": ("recover", "finish"),
+        "clip_lidar_events": ("metadata_support",),
+    }
+    for module, exports in modules.items():
+        if name in exports:
+            path = "."+module if __package__ else module
+            return getattr(importlib.import_module(path, package=__package__), name)
+    raise AttributeError(name)

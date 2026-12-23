@@ -633,6 +633,11 @@ def precheck(action, cfg):
 # [TSR-API] TSR 仿真相关常量与辅助
 TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 TOOLS_DIR = os.path.abspath(TOOLS_DIR)
+_RELEASE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_versions.json")
+# Retain the engine launcher dependency path when spawning a pinned consumer.
+_ALGO_PATH = TOOLS_DIR
+if os.getenv("PERCEPTION_BUILD") and os.getenv("PYTHONPATH"):
+    _ALGO_PATH = os.pathsep.join((TOOLS_DIR, os.environ["PYTHONPATH"]))
 DEFAULT_TSR_LIBRARY = "/data/tsr_library_v2"   # 官方矢量图库渲染的高清素材
 TSR_OUT_DIR = "/data/render/tsr_v3_10"   # TSR-V2-DIR
 # 像素/AI 相关脚本必须用 ad_mining 的 venv（有 ultralytics/opencv），面板本体零依赖
@@ -1069,7 +1074,7 @@ def _manual_load(jid):
 
 def _manual_versions():
     try:
-        with open('/opt/ue5_synth/dashboard/release_versions.json',encoding='utf8') as f:return json.load(f).get('versions',{})
+        with open(_RELEASE_FILE,encoding='utf8') as f:return json.load(f).get('versions',{})
     except (OSError,ValueError):return {}
 
 def _manual_list(kind):
@@ -1187,7 +1192,7 @@ def _render_worker():
             script = os.path.join(TOOLS_DIR, "gnd_render_one.py" if kind == "gnd" else "render_obj_task.py")
             if kind=='gnd' and params.get('_world_source'):script=os.path.join(TOOLS_DIR,'gnd_clip_world.py')
             env = dict(os.environ)
-            env["PYTHONPATH"] = TOOLS_DIR
+            env["PYTHONPATH"] = _ALGO_PATH
             env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
             log_path = os.path.join(out_dir, "worker.log")
             with open(log_path, "wb") as logf:
@@ -1320,7 +1325,7 @@ def _render_gnd_projection(bg, lines, channel):
         if lines:
             cmd += ["--lines", lines]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=180,
-                                env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
+                                env=dict(os.environ, PYTHONPATH=_ALGO_PATH))
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout)[-1200:] or "GND 投影失败")
         if not os.path.isfile(os.path.join(out_dir, image)):
@@ -1867,7 +1872,7 @@ class H(BaseHTTPRequestHandler):
                         if not os.path.isfile(out):
                             proc = subprocess.run([ALGO_PYTHON, os.path.join(TOOLS_DIR, "gnd_diagnostic.py"),
                                                    jd, stem, out_real], capture_output=True, text=True, timeout=120,
-                                                  env=dict(os.environ, PYTHONPATH=TOOLS_DIR, OPENBLAS_NUM_THREADS="1"))
+                                                  env=dict(os.environ, PYTHONPATH=_ALGO_PATH, OPENBLAS_NUM_THREADS="1"))
                             if not os.path.isfile(out):
                                 msg = (proc.stdout or proc.stderr or "生成失败")[-500:]
                                 return self._send(500, {"ok": False, "error": msg})
@@ -2375,11 +2380,10 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, {"ok": False, "error": str(exc)[:300]})
         if u.path == '/api/platform/versions':
             try:
-                with open('/opt/ue5_synth/dashboard/release_versions.json',encoding='utf8') as f: data=json.load(f)
+                with open(_RELEASE_FILE,encoding='utf8') as f: data=json.load(f)
                 if TOOLS_DIR not in sys.path: sys.path.insert(0,TOOLS_DIR)
-                from perception_pipeline import release_record, PROTOCOL
-                data["perception_runtime"] = dict(release_record("dashboard"), protocol=PROTOCOL,
-                    service_configured=bool(os.getenv("PERCEPTION_SOCKET")))
+                from perception_engine import runtime_info
+                data["perception_runtime"] = runtime_info()
                 return self._send(200, {'ok':True, **data})
             except Exception as e: return self._send(500, {'ok':False,'error':str(e)[:200]})
         if u.path == '/api/platform/countries':
@@ -2875,7 +2879,7 @@ class H(BaseHTTPRequestHandler):
 
                 import subprocess as _sp5
                 env = dict(os.environ)
-                env["PYTHONPATH"] = TOOLS_DIR
+                env["PYTHONPATH"] = _ALGO_PATH
                 results = []
 
                 def _job_dir(job):
@@ -5735,7 +5739,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 if not jd:return self._send(400,{'ok':False,'error':'任务不存在；禁止使用默认位姿或默认标定导出'})
                 mod=json.load(open(os.path.join(jd,'task.json'),encoding='utf-8')).get('module') or body.get('module')
                 command=[ALGO_PYTHON,os.path.join(TOOLS_DIR,'delivery_export.py'),'--module',mod,'--job-dir',jd,'--out','/data/delivery']
-                result=subprocess.run(command,capture_output=True,text=True,timeout=1800,env=dict(os.environ,PYTHONPATH=TOOLS_DIR))
+                result=subprocess.run(command,capture_output=True,text=True,timeout=1800,env=dict(os.environ,PYTHONPATH=_ALGO_PATH))
                 lines=(result.stdout or '').splitlines();data=json.loads(lines[-1]) if lines else {'ok':False,'error':result.stderr[-1200:]}
                 return self._send(200 if data.get('ok') else 400,data)
             except Exception as exc:return self._send(400,{'ok':False,'error':str(exc)[:1000]})
@@ -6221,7 +6225,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                        "--bg", bg, "--out", out_img,
                        "--place", json.dumps(placed, ensure_ascii=False)]
                 env = dict(os.environ)
-                env["PYTHONPATH"] = TOOLS_DIR
+                env["PYTHONPATH"] = _ALGO_PATH
                 r = subprocess.run(cmd, capture_output=True, text=True,
                                    timeout=180, env=env)
                 if r.returncode != 0:
@@ -6461,7 +6465,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                        "--per-clip", str(nfrm),
                        "--out", out_dir]
                 env = dict(os.environ)
-                env["PYTHONPATH"] = TOOLS_DIR
+                env["PYTHONPATH"] = _ALGO_PATH
                 env["REAL_ONLY_BATCH"] = batch
                 lf = open(os.path.join(out_dir, "run.log"), "w")
                 subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
@@ -7136,7 +7140,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     cmd = [ALGO_PYTHON, os.path.join(TOOLS_DIR, "delivery_export.py"),
                            "--module", _mod, "--job-dir", src, "--out", out_base, "--mode", "formal" if mode == "formal" else "preview"]
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
-                                          env=dict(os.environ, PYTHONPATH=TOOLS_DIR))
+                                          env=dict(os.environ, PYTHONPATH=_ALGO_PATH))
                     lines = (proc.stdout or "").splitlines()
                     try:
                         xres = json.loads(lines[-1]) if lines else {"ok": False, "error": (proc.stderr or "导出器没有返回结果")[-1200:]}
@@ -7589,7 +7593,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     json.dump(_qs,
                               open(os.path.join(work, "status.json"), "w", encoding="utf-8"),
                               ensure_ascii=False)
-                    env = dict(os.environ, PYTHONPATH=TOOLS_DIR)
+                    env = dict(os.environ, PYTHONPATH=_ALGO_PATH)
                     with open(os.path.join(work, "runner.log"), "ab") as logf:
                         subprocess.Popen(
                             ["/opt/ad_mining/venv/bin/python", "-u",

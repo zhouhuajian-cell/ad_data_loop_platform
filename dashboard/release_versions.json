@@ -9,9 +9,9 @@
     "tsr": "1.14.0",
     "obj": "1.15.1",
     "gnd": "1.3.0",
-    "perception": "v5.1-rc2",
+    "perception": "v5.2-rc1",
     "bump_fusion": "1.0-rc2",
-    "production_perception": "1.4.0",
+    "production_perception": "1.5.0",
     "delivery": "1.1.0",
     "asset_audit": "1.0.0"
   },
@@ -1524,6 +1524,18 @@
       "component": "bump_fusion",
       "version": "1.0-rc2",
       "summary": "低分条带对比复核和磨损橡胶条补检，标签复用与专用检测解耦"
+    },
+    {
+      "date": "2026-12-23",
+      "component": "perception",
+      "version": "v5.2-rc1",
+      "summary": "统一感知引擎和 IPC v3，集中调度减速带初筛、分叉与标线模型，任务独立保留时序状态"
+    },
+    {
+      "date": "2026-12-23",
+      "component": "production_perception",
+      "version": "1.5.0",
+      "summary": "清洗、Clip、仿真、质检和交付共用感知入口与构建校验"
     }
   ]
 }

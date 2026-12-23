@@ -28,7 +28,7 @@ def audit(job,module,files):
             "missing production evidence or changed configuration")
     build=prov.get("perception_build")
     if build:
-        from production_perception import verify_task_evidence
+        from perception_engine import verify_task_evidence
         require(verify_task_evidence(job)["release"]["build"]==build,"source perception mismatch")
     images={Path(i['path']) for i in manifest['files']}
     aux={Path(i['path']) for i in manifest['companions']}

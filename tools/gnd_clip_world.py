@@ -91,13 +91,13 @@ class Segmenter:
     def __init__(self):
         import torch
         from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
-        self.torch=torch; self.dev='cuda' if torch.cuda.is_available() else 'cpu'
-        from perception_pipeline import ROAD_MODEL
+        from perception_pipeline import ROAD_MODEL, service_endpoint
+        self.torch=torch; self.dev='cuda' if not service_endpoint() and torch.cuda.is_available() else 'cpu'
         p=ROAD_MODEL; self.proc=AutoImageProcessor.from_pretrained(p,local_files_only=True)
         if __package__:
-            from .perception_rpc import mask_model
+            from .perception_engine import mask_model
         else:
-            from perception_rpc import mask_model
+            from perception_engine import mask_model
         self.model=mask_model(p,self.dev)
         names=self.model.config.id2label
         self.road=[int(i) for i,n in names.items() if n.lower() in ('road','service lane','bike lane','lane marking - general','lane marking - crosswalk')]
@@ -253,7 +253,7 @@ def main():
         tex=solid
     tex=prepare_texture(tex,float(pp.get('wear',.35)),float(pp.get('dirt',.25)),str(pp['mat']))
     os.makedirs(out,exist_ok=True); ad=os.path.join(out,'annotations');os.makedirs(ad,exist_ok=True)
-    from production_perception import frame_evidence_lookup, frame_reference, protected_regions
+    from perception_engine import frame_evidence_lookup, frame_reference, protected_regions
     from perception_pipeline import release_record, ROAD_MODEL as segmentation_model
     perception_frames = frame_evidence_lookup(out)
     poses,ground=odometry(clouds)

@@ -68,6 +68,14 @@ _local = threading.local()
 
 class Router:
     def __init__(self, path):
+        import perception_pipeline as core
+        if core.service_endpoint():
+            if Path(path).resolve() != Path(core.checked_path("router")).resolve():
+                raise ValueError("router differs from service profile")
+            self.net = None
+            self.digest = core.manifest()["specialists"]["router"]["sha256"]
+            self.last, self.prior = None, {}
+            return
         raw = Path(path).read_bytes()
         self.digest = hashlib.sha256(raw).hexdigest()
         if (
@@ -92,7 +100,11 @@ class Router:
         if not regions:
             return [], 0
         arr = np.stack([cv2.resize(np.asarray(c), (224, 160)) for _, c in regions])
-        scores = self.net(torch.from_numpy(arr)).numpy()
+        if self.net is None:
+            from perception_engine import bump_scores
+            scores = bump_scores(arr)
+        else:
+            scores = self.net(torch.from_numpy(arr)).numpy()
         if scores.shape != (len(regions), 3) or not np.isfinite(scores).all():
             return regions, 0
         picked = []
@@ -109,9 +121,11 @@ class Router:
 
 
 def route(im, ref, regions, path):
-    if getattr(_local, "path", None) != path:
+    import perception_pipeline as core
+    key = (path, core.service_endpoint())
+    if getattr(_local, "path", None) != key:
         _local.router = Router(path)
-        _local.path = path
+        _local.path = key
     router = _local.router
     picked, extra = router.select(ref, regions)
     im._bump_route = (len(regions), len(picked), extra, router.digest)

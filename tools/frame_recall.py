@@ -183,7 +183,7 @@ def condition_bank(m,description):
              "an empty crosswalk","a bike on the road","a motorcycle"]
     encoded=m.proc(text=prompts,padding="max_length",return_tensors="pt")
     with torch.inference_mode():
-        return torch.nn.functional.normalize(m.model.get_text_features(**{k:v.cuda() for k,v in encoded.items()}).float(),dim=-1)
+        return torch.nn.functional.normalize(m.model.get_text_features(**{k:v.to(m.device) for k,v in encoded.items()}).float(),dim=-1)
 
 
 def relation_bank(m,phrase):

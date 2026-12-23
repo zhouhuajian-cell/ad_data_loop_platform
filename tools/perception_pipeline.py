@@ -6,8 +6,8 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.1-rc2"
-PROTOCOL = "perception-ipc-v2"
+RELEASE = "perception-v5.2-rc1"
+PROTOCOL = "perception-ipc-v3"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
 WORLD_SMALL = "/opt/ad_mining/yolov8s-worldv2.pt"
@@ -28,6 +28,16 @@ DETECTORS = frozenset((*LANE_MODELS, OBJECT_MODEL, SIGN_MODEL, SIGN_FALLBACK, WO
 ENCODERS = (SIGLIP, CLIP)
 MASKS = (ROAD_MODEL, ROAD_PUBLIC)
 COMPONENTS = (
+    "gnd_mask_v2", "clip_ru_focus_publish", "clip_event_rules", "screen_timing",
+    "frame_feedback", "perception_legacy", "sign_shape_vlm", "vlm_shape_pass", "clip_pilot",
+    "gnd_ab_mask", "gnd_full_mask", "pipeline_gnd_model", "train_gnd_seg",
+    "lidar_video_prepare", "audit_lidar_instance_depth", "clip_ru_visual_supplement_run",
+    "perception_engine", "perception_specialists", "perception_pose", "lane_track", "road_markings",
+    "perception_runtime", "check_perception_release",
+    "delivery_export", "delivery_precheck", "batch_10clips", "gnd_task_runner", "quota_job_runner",
+    "task_obj_runner", "tsr_queued_runner", "slots_prep_vlm", "perception_replay",
+    "clip_lidar_evidence", "clip_traffic_rules", "clip_ru_event_audit", "lidar_depth_core",
+    "clip_ten_rules", "clip_ru_geometry_supplement", "clip_ru_road_audit",
     "perception_objects", "perception_scenarios", "perception_bump", "bump_region", "bump_router",
     "bump_context", "bump_stream", "modular_bump", "source_frames",
     "perception_pipeline", "perception_rpc", "perception_server", "perception_visual",
@@ -46,6 +56,52 @@ COMPONENTS = (
     "clip_ru_visual_supplement", "frame_index_rank", "frame_reference_rank", "frame_tags",
 )
 
+# Client and server resolve the same immutable profile before accepting a job.
+SPECIALISTS = ("UE5_LANE_FORK_WEIGHTS", "UE5_GND_HEADS", "UE5_GND_PALETTE", "UE5_GND_STYLE")
+CAPABILITIES = {
+    "objects": ("detect", "names"), "embedding": ("image", "text"),
+    "segmentation": ("mask_logits",), "visual": ("describe", "ground"),
+    "pose": ("translate", "verify", "score"), "prompt": ("visual_prompt", "segment_prompt"),
+    "speed_bump": ("bump_scores",), "lane_fork": ("fork_info", "fork_hits", "fork_heat", "fork_net"),
+    "road_paint": ("paint_hits",), "marking_mask": ("marking_mask",),
+    "sign_shape": ("sign_shape",), "clip_description": ("clip_description",),
+}
+
+
+def specialist_paths():
+    root = Path(__file__).with_name("weights")
+    paths = {k: os.getenv(k) for k in SPECIALISTS}
+    paths["router"] = os.getenv("UE5_BUMP_ROUTER", str(root / "bump-router-1.1-rc3.pt"))
+    paths["backbone"] = str(root / "yolo26n.pt")
+    paths["world_text"] = str(root / "clip" / "ViT-B-32.pt")
+    paths["unet"] = os.getenv("UE5_GND_UNET", "/data/train/gnd_runs/unet/best.pth")
+    if os.getenv("PERCEPTION_LAB_MODELS"):
+        for name in ("yoloe-11s-seg.pt", "sam2.1_t.pt"):
+            paths[name] = str(Path(os.environ["PERCEPTION_LAB_MODELS"]) / name)
+    if os.getenv("PERCEPTION_TRT_DIR"):
+        for name in ("yolov8x.engine", "parity.json"):
+            paths[name] = str(Path(os.environ["PERCEPTION_TRT_DIR"]) / name)
+    return {k: str(Path(v).absolute()) for k,v in paths.items() if v}
+
+
+def specialist_snapshot():
+    result = {}
+    for name, path in specialist_paths().items():
+        identity = model_identity(path)
+        digest = None
+        if identity[1] and name in (*SPECIALISTS, "router", "backbone", "unet"):
+            digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        result[name] = dict(identity=identity, sha256=digest)
+    return result
+
+
+def checked_path(name):
+    entry = manifest()["specialists"].get(name)
+    path = specialist_paths().get(name)
+    if not entry or not path or not entry["identity"][1] or model_identity(path) != entry["identity"]:
+        raise RuntimeError("missing or changed perception asset: "+name)
+    return path
+
 
 def model_identity(path):
     try:
@@ -60,6 +116,17 @@ def service_endpoint():
     if not path and os.getenv("PERCEPTION_REQUIRE_SERVICE")=="1":
         raise RuntimeError("shared perception service required")
     return path
+
+
+def validate_profile():
+    """Check optional model sets together; never advertise partial paint heads."""
+    profile = manifest()["specialists"]
+    if os.environ.get("UE5_GND_TRIAL") == "1" or any(k in profile for k in SPECIALISTS[1:]):
+        for name in SPECIALISTS[:3]:
+            checked_path(name)
+    for name in profile:
+        if name not in ("unet", "router", "backbone"):
+            checked_path(name)
 
 
 def artifacts_for(name):
@@ -93,6 +160,7 @@ def manifest():
     router = os.getenv("UE5_BUMP_ROUTER", str(weights / "bump-router-1.1-rc3.pt"))
     artifacts["bump_router"] = [model_identity(p) for p in (router, weights / "yolo26n.pt") if p]
     return dict(release=RELEASE, protocol=PROTOCOL, schema=RESULT_SCHEMA, code=code,
+                specialists=specialist_snapshot(), capabilities={k:list(v) for k,v in CAPABILITIES.items()},
                 registry=models, artifacts=artifacts)
 
 
@@ -105,7 +173,7 @@ def release_id():
 
 
 def release_record(stage, *models):
-    return dict(release=RELEASE, stage=stage, build=release_id(), schema=RESULT_SCHEMA,
+    return dict(release=RELEASE, stage=stage, build=release_id(), schema=RESULT_SCHEMA, protocol=PROTOCOL,
                 models=[model_identity(path) for path in models if path])
 
 

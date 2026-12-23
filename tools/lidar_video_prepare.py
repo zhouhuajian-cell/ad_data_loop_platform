@@ -5,7 +5,7 @@ import cv2,numpy as np,torch
 from PIL import Image
 from scipy.ndimage import distance_transform_edt
 from transformers import AutoImageProcessor,Mask2FormerForUniversalSegmentation
-sys.path.insert(0,'/opt/ue5_synth/tools')
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from audit_lidar_projection_codex import read_bin
 from done_data_labels import parse_xml
 
@@ -13,7 +13,10 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--clip-dir',required=True);p.add_argument('--trajectory',required=True);p.add_argument('--out',required=True);a=p.parse_args()
     os.makedirs(a.out,exist_ok=True); os.makedirs(os.path.join(a.out,'bg'),exist_ok=True);os.makedirs(os.path.join(a.out,'depth'),exist_ok=True)
     poses=json.load(open(a.trajectory))['poses']; model='facebook/mask2former-swin-large-mapillary-vistas-semantic'
-    proc=AutoImageProcessor.from_pretrained(model,local_files_only=True); net=Mask2FormerForUniversalSegmentation.from_pretrained(model,local_files_only=True).to('cuda').eval()
+    from perception_engine import mask_model
+    import perception_pipeline as core
+    device="cpu" if core.service_endpoint() or not torch.cuda.is_available() else "cuda"
+    proc=AutoImageProcessor.from_pretrained(model,local_files_only=True); net=mask_model(model,device)
     labels=net.config.id2label; items=[];sample_stem=poses[0]['stem']
     pc0=read_bin(os.path.join(a.clip_dir,'lidar_hs_pandar128_topmiddle',sample_stem+'.bin'))
     ground=pc0[(pc0[:,0]>15)&(pc0[:,0]<35)&(np.abs(pc0[:,1])<6)&(pc0[:,2]<.5)]
@@ -28,7 +31,7 @@ def main():
         bg=cv2.undistort(cv2.resize(img,(960,540)),K,dist,None,K)
         cv2.imwrite(os.path.join(a.out,'bg',stem+'.jpg'),bg,[cv2.IMWRITE_JPEG_QUALITY,94])
         with torch.inference_mode():
-            inputs=proc(images=Image.fromarray(cv2.cvtColor(bg,cv2.COLOR_BGR2RGB)),return_tensors='pt').to('cuda')
+            inputs=proc(images=Image.fromarray(cv2.cvtColor(bg,cv2.COLOR_BGR2RGB)),return_tensors='pt').to(device)
             raw=net(**inputs); pred=proc.post_process_instance_segmentation(raw,threshold=.5,target_sizes=[(540,960)])[0]
         seg=pred['segmentation'].cpu().numpy();info=pred['segments_info']; del inputs,raw,pred
         pc=read_bin(os.path.join(a.clip_dir,'lidar_hs_pandar128_topmiddle',stem+'.bin'))[:,:3].astype(np.float64)

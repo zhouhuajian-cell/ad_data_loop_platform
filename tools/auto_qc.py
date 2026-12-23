@@ -175,9 +175,9 @@ def _get_model(weights=SIGN_MODEL):
     if weights not in _yolo_cache:
         try:
             if __package__:
-                from .perception_rpc import detector as YOLO
+                from .perception_engine import detector as YOLO
             else:
-                from perception_rpc import detector as YOLO
+                from perception_engine import detector as YOLO
             _m = YOLO(weights)
             try:
                 import torch
@@ -257,9 +257,9 @@ def gate4_model_check(composed, bbox, target_class, weights=SIGN_MODEL,
     if best < conf_min:
         return False, {"model_check": "low_conf_%.2f" % best}
     if __package__:
-        from . import perception_visual as visual
+        from . import perception_engine as visual
     else:
-        import perception_visual as visual
+        import perception_engine as visual
     extra = {}
     if visual.enabled():
         extra = visual.output_evidence(crop,expected)

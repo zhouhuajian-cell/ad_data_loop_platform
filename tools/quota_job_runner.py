@@ -55,7 +55,7 @@ def main():
         try:
             verify_source_files(str(work))
             import fcntl
-            from production_perception import prepare_task
+            from perception_engine import prepare_task
             with open('/data/render_hybrid/.objtask.lock', 'a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 prepare_task(str(work))

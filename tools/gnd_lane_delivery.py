@@ -49,7 +49,7 @@ def pair(source,stem):
 
 def render(source,out,stems):
     from task_provenance import write_provenance
-    from production_perception import prepare_task
+    from perception_engine import prepare_task
     from perception_pipeline import release_record
     source=source.resolve()
     if not stems or len(set(stems))!=len(stems):

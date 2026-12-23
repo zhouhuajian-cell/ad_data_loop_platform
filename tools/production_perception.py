@@ -16,7 +16,7 @@ import zlib
 
 from perception_pipeline import RELEASE, OBJECT_MODEL, SIGN_MODEL, release_record
 
-INTEGRATION_RELEASE = "1.4.0"
+INTEGRATION_RELEASE = "1.5.0"
 
 
 def source_release():
@@ -323,7 +323,7 @@ def complete_evidence(paths, evidence, temporal):
     observed = {os.path.realpath(f["path"]) for record in evidence for f in record["frames"] if f.get("readable")}
     if observed != {os.path.realpath(path) for path in paths}:
         raise ValueError("production perception source coverage incomplete")
-    from perception_bump import attach
+    from perception_engine import attach_bumps as attach
     for record in evidence:
         # Enrich legacy indexed frames only in the new production snapshot.
         record["frames"] = [dict(frame) for frame in record["frames"]]
@@ -474,7 +474,7 @@ def sign_candidates(detections, item, width, height, min_side=16):
             continue
         result.append(dict(bbox=box,w=w,h=h,**{"class":labels[sign["label"]]},conf=sign["score"],source="fused_temporal_track"))
     if item.get("visual_evidence"):
-        from perception_visual import corroborate
+        from perception_engine import corroborate
         for candidate in result:
             box = [v/side for v,side in zip(candidate["bbox"],(width,height,width,height))]
             support = corroborate(item["visual_evidence"],box,"sign")
@@ -504,7 +504,7 @@ def protected_regions(item, image_shape, K=None, D=None):
         if x2 <= x1 or y2 <= y1 or det.get("visual_rejection"):
             continue
         if item.get("visual_evidence") and det.get("score",0)>=.65 and not supported:
-            from perception_visual import corroborate
+            from perception_engine import corroborate
             supported = bool(corroborate(item["visual_evidence"],box,det["label"]))
         if det.get("score",0)<.8 and not supported:
             continue
