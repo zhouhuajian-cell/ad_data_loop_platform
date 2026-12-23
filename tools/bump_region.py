@@ -1,6 +1,6 @@
 """Check visual evidence for generic speed bump retrieval windows."""
 
-VERSION = "bump-fusion-1.1-rc2"
+VERSION = "bump-fusion-1.1-rc6"
 
 PAINT = [
     "parallel rows of short white rectangular lane markings on a highway",
@@ -9,6 +9,15 @@ PAINT = [
     "flat yellow transverse rumble stripes painted across the asphalt",
     "white diagonal chevrons painted in a lane divider",
     "a zebra crossing with flat white stripes on a city street",
+]
+
+ROAD_DISTRACTORS = [
+    "a painted black and yellow barrier running alongside a highway",
+    "a low black and yellow kerb along a pedestrian fence",
+    "a white dashed lane divider on the road ahead of a dashcam",
+    "flat double yellow lines on an asphalt road",
+    "a black asphalt repair patch across a lane",
+    "a yellow striped concrete traffic island at an intersection",
 ]
 
 
@@ -78,10 +87,23 @@ def flat_markings(im, box, broad):
     return broad or (gray < pavement - 20).mean() < .035
 
 
-def band_supported(strong, gap, paint):
-    # Strong specialist evidence survives ambiguity. Reject only when both
-    # the proposal and its surroundings favor paint over a physical hump.
-    if paint[0] < 0 and paint[1] < 0:
+def corroborated_side(hit):
+    """Independent views can support a driveway strip beside painted lines."""
+    if hit.get("scale") != "local-rubber" or hit.get("strip_contrast", 0) < 40:
+        return False
+    if hit.get("verification") == "side-extension":
+        close, wide = hit.get("side_gaps", (0, 0))
+        return min(close, wide) >= .015
+    if hit.get("verification") == "neighbor":
+        close, wide = hit.get("neighbor_gaps", (0, 0))
+        return close >= .02 and wide >= -.01
+    return False
+
+
+def band_supported(strong, gap, paint, hit=None):
+    if paint[0] < 0 and paint[1] < 0 and not (
+        strong and hit and corroborated_side(hit)
+    ):
         return False
     if gap[0] < -.015 and gap[1] < 0:
         return False
@@ -113,17 +135,26 @@ def confirm_band(m, im, hit):
         "a yellow and black curb alongside a sidewalk with trees",
     ]
     if not hasattr(m, "band_bank"):
-        tokens = m.proc(text=positives + negatives + PAINT, padding="max_length", return_tensors="pt")
+        tokens = m.proc(text=positives + negatives + PAINT + ROAD_DISTRACTORS,
+                        padding="max_length", return_tensors="pt")
         with torch.inference_mode():
             vectors = m.model.get_text_features(**{k: v.to(m.device) for k, v in tokens.items()})
             m.band_bank = torch.nn.functional.normalize(vectors.float(), dim=-1)
     scores = (encode(m, list(contexts(im, hit["box"]))) @ m.band_bank.T).cpu().numpy()
     positive = scores[:, :len(positives)].max(1)
-    gap = positive - scores[:, len(positives):-len(PAINT)].max(1)
-    paint = positive - scores[:, -len(PAINT):].max(1)
+    split = len(positives) + len(negatives)
+    gap = positive - scores[:, len(positives):split].max(1)
+    paint = positive - scores[:, split:split+len(PAINT)].max(1)
+    distractors = positive - scores[:, -len(ROAD_DISTRACTORS):].max(1)
+    hit["road_gaps"] = [round(float(v), 5) for v in distractors]
+    # Curbs and road barriers can adjoin real humps. Only veto a strong
+    # two-view mismatch without independent supporting evidence.
+    if (max(distractors) < -.03 and not corroborated_side(hit)
+            and hit.get("verification") != "transverse-track"):
+        return False
     hit["paint_gaps"] = [round(float(v), 5) for v in paint]
     hit["band_gaps"] = [round(float(v), 5) for v in gap]
-    if not band_supported(strong, gap, paint):
+    if not band_supported(strong, gap, paint, hit):
         return False
     broad = hit.get("scale") == "road-context"
     if broad or paint[1] < 0:

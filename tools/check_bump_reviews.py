@@ -13,6 +13,18 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def complete_review(job, keys, yes, no, record):
+    """Apply an explicit batch verdict only to the exact reviewed snapshot."""
+    digest = hashlib.sha256("\n".join(sorted(keys)).encode()).hexdigest()
+    if (record["job"] != job or len(keys) != record["count"]
+            or record["sorted_keys_sha256"] != digest or not yes <= keys or not no <= keys):
+        raise ValueError("batch verdict does not match the review task")
+    approved = set(record["approved"])
+    if not approved <= keys or yes - approved or no & approved:
+        raise ValueError("batch verdict conflicts with saved decisions")
+    return approved, keys - approved
+
+
 def compare(predictions, baseline, approved, excluded):
     keys = {r["key"] for r in predictions}
     if not keys or len(keys) != len(predictions) or not baseline <= keys:
@@ -23,21 +35,27 @@ def compare(predictions, baseline, approved, excluded):
     pending = keys - approved - excluded
     report = dict(total=len(keys), selected=len(selected), pending=len(pending),
                   lost_confirmed=sorted((baseline & approved) - selected), passed=False)
-    if pending:
-        return report
-
     def metrics(hits):
         tp, fp = len(hits & approved), len(hits & excluded)
         return dict(tp=tp, fp=fp, fn=len(approved)-tp,
                     precision=tp/len(hits) if hits else None,
                     recall=tp/len(approved) if approved else None)
 
+    if pending:
+        reviewed = approved | excluded
+        report["reviewed_only"] = dict(total=len(reviewed), baseline=metrics(baseline & reviewed),
+                                       candidate=metrics(selected & reviewed))
+        return report
     old, new = metrics(baseline), metrics(selected)
     # On the two historical candidate lists the baseline selected every
     # frame. This measures retention within that list, never corpus recall.
     report.update(baseline=old, candidate=new)
-    report["passed"] = (not report["lost_confirmed"] and new["tp"] >= old["tp"]
-                        and new["fp"] <= old["fp"])
+    from perception_validation import compare as compare_pr
+    counts = [(m["tp"], m["fp"], m["fn"], len(excluded)-m["fp"]) for m in (old,new)]
+    report["non_regression"] = (not report["lost_confirmed"] and new["tp"] >= old["tp"]
+                                and new["fp"] <= old["fp"])
+    report["issues"] = compare_pr(counts)["issues"]
+    report["passed"] = report["non_regression"] and not report["issues"]
     return report
 
 
@@ -88,7 +106,6 @@ def freeze(root, frozen):
 
 
 def evaluate(root, frozen):
-
     binding = read(frozen/"binding.json")
     import perception_pipeline as core
     core.check_release(binding["release"])
@@ -112,6 +129,9 @@ def evaluate(root, frozen):
             keys = {r["sha256"] for r in read(folder/"rows.json")}
             yes = set(read(folder/"approved.json"))
             no = set(read(folder/"excluded.json")) if (folder/"excluded.json").exists() else set()
+            if size == 210:
+                record = read(Path(__file__).resolve().parents[1]/"docs/bump_review_210.json")
+                yes, no = complete_review(job, keys, yes, no, record)
             baseline = keys
         if len(keys) != size or keys != {r["key"] for r in predictions}:
             raise ValueError("review snapshot differs from replay")

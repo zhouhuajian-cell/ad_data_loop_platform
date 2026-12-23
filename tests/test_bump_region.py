@@ -92,6 +92,20 @@ class BumpRegionTests(unittest.TestCase):
         self.assertTrue(bump_region.band_supported(True, [-.01,-.01], [-.02,.01]))
         self.assertFalse(bump_region.band_supported(False, [-.02,-.01], [.02,.01]))
 
+    def test_independent_side_evidence_only_overrides_paint(self):
+        def keep(hit, strong=True, gap=(.02,-.01)):
+            return bump_region.band_supported(strong, gap, (-.01,-.02), hit)
+        local = dict(scale="local-rubber",strip_contrast=55,verification="neighbor",
+                     neighbor_gaps=[.03,-.005])
+        self.assertTrue(keep(local))
+        self.assertTrue(keep(dict(local,verification="side-extension",side_gaps=[.03,.02])))
+        self.assertFalse(keep(dict(local,verification="side-extension",side_gaps=[.03,-.02])))
+        self.assertFalse(keep(dict(local,neighbor_gaps=[.03,-.03])))
+        self.assertFalse(keep(dict(local,strip_contrast=20)))
+        self.assertFalse(keep(dict(local,scale="road-context")))
+        self.assertFalse(keep(local,False))
+        self.assertFalse(keep(local,gap=(-.04,-.03)))
+
     def test_only_generic_bump_windows(self):
         keep = [dict(label="减速带", scale=s) for s in ("local-rubber", "context", None)]
         keep.append(dict(label="锥桶", scale="wide"))

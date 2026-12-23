@@ -347,6 +347,14 @@ def active_windows(im):
             yield b, crop
 
 
+def supported_generic_band(scores, margins, peak):
+    """A single weaker view needs repeated modules and three positive margins."""
+    if min(scores) >= .17:
+        return True
+    return (peak[0] >= 45 and min(margins) >= .004
+            and min(scores) >= .16 and sum(scores)/3 >= .17)
+
+
 def _detect(m, images, stats, patterns):
     from frame_road_objects import BUMP
 
@@ -396,7 +404,9 @@ def _detect(m, images, stats, patterns):
     verified = scores(m, details)
     hits = {}
     backups = {}
+    recovery = {}
     for i, box, p, gap, cls, peak in candidates:
+        weak_generic = False
         a, ga, ca = next(verified)
         b, gb, cb = next(verified)
         if p is not None:
@@ -408,7 +418,8 @@ def _detect(m, images, stats, patterns):
                 or max(ga, gb, gap) < 0.01
             ):
                 continue
-            if cls == ca == cb == 2 and min(a, b, p) < 0.17:
+            weak_generic = cls == ca == cb == 2 and min(a,b,p) < .17
+            if weak_generic and not supported_generic_band((a,b,p),(ga,gb,gap),peak):
                 continue
             score = (a + b + p) / 3
             kind = "oriented-band"
@@ -430,6 +441,12 @@ def _detect(m, images, stats, patterns):
         )
         if stream and peak:
             hit["_band_peak"] = peak
+        # A borderline generic proposal must never displace an existing
+        # specialist or its alternate, even if its mean score is higher.
+        if weak_generic:
+            if i not in recovery or recovery[i]["score"] < score:
+                recovery[i] = hit
+            continue
         if i not in hits or hits[i]["score"] < score:
             if i in hits:
                 backups[i] = hits[i]
@@ -439,6 +456,8 @@ def _detect(m, images, stats, patterns):
     if stream:
         for i, alt in backups.items():
             hits[i]["_alternate"] = alt
+    for i, hit in recovery.items():
+        hits.setdefault(i, hit)
     if getattr(m, "cfg", {}).get("bump_stream"):
         stats["bump_reused_regions"] = getattr(m, "bump_saved", 0)
         stats["bump_encoder_batches"] = getattr(m, "bump_batches", 0)

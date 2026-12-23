@@ -14,7 +14,7 @@
     "perception_learning": "review-heads-1",
     "perception_evaluation": "paired-evaluation-1",
     "perception_scenarios": "traffic-candidates-2",
-    "bump_fusion": "1.1-rc2",
+    "bump_fusion": "1.1-rc6",
     "bump_stream": "1.1.0",
     "production_perception": "1.5.0",
     "delivery": "1.1.0",
@@ -24,8 +24,8 @@
     {
       "date": "2026-12-23",
       "component": "bump_fusion",
-      "version": "1.1-rc2",
-      "summary": "候选版对高分和低分条带同时检查局部与周边的车道标线、网格线和横向标线"
+      "version": "1.1-rc6",
+      "summary": "候选版复核车道线、网格和路缘，结合相邻帧、侧面延伸及局部重复结构保护真实减速带"
     },
     {
       "date": "2026-12-23",

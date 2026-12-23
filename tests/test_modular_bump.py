@@ -16,6 +16,14 @@ import bump_context
 
 
 class LocalBump(unittest.TestCase):
+    def test_generic_views_require_structural_corroboration(self):
+        scores = (.17,.19,.165)
+        margins = (.01,.02,.006)
+        self.assertTrue(bump.supported_generic_band(scores,margins,(52,)))
+        self.assertFalse(bump.supported_generic_band(scores,margins,(29,)))
+        self.assertFalse(bump.supported_generic_band(scores,(.02,.02,-.001),(52,)))
+        self.assertFalse(bump.supported_generic_band((.17,.19,.15),margins,(52,)))
+
     def setUp(self):
         self.image = Image.new("RGB", (960, 540), (110, 110, 110))
         draw = ImageDraw.Draw(self.image)
@@ -60,6 +68,24 @@ class LocalBump(unittest.TestCase):
             road_evidence.verify(m, [self.image], [{"path": "/no-neighbors.jpg"}], rows)
         self.assertEqual(rows[0][0]["scale"], "local-rubber")
         self.assertEqual(rows[0][0]["verification"], "road-context")
+
+    def test_recovery_only_fills_empty_frames(self):
+        primary = (10,300,280,390)
+        weaker = (300,310,600,410)
+        peak = (55,100,30,7,.15)
+        for present in (True,False):
+            boxes = [weaker,primary] if present else [weaker]
+            windows = [(box,self.image.crop(box)) for box in boxes]
+            views = [(.19,.02,2),(.165,.01,2)]
+            if present:
+                views.extend([(.165,.02,1)]*2)
+            scores = [iter([(.19,.02,2),(.165,.02,1)][:len(boxes)]),iter(views)]
+            patterns = [SimpleNamespace(result=lambda: [])]
+            with patch.object(bump,"active_windows",return_value=windows), \
+                    patch.object(bump,"band",return_value=[peak]), \
+                    patch.object(bump,"scores",side_effect=scores):
+                row = bump._detect(None,[self.image],Counter(),patterns)[0]
+            self.assertEqual(row["box"],primary if present else weaker)
 
     def test_flat_white_dashes_have_no_dark_lip(self):
         im = Image.new("RGB", (480, 216), (90, 90, 90))

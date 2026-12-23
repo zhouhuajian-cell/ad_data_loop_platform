@@ -1,0 +1,7 @@
+{
+  "job": "16d4e5e01b3b41fa8e3bde24bbacf5b3",
+  "source": "用户确认该批次仅一张真例，其余 209 张为误报。真例取自该任务唯一人工确认帧。",
+  "count": 210,
+  "sorted_keys_sha256": "72aa5c7b883de161d15209019a6f0ffda45f1707a25524d59ef642348addbc0f",
+  "approved": ["f50456a66aaab14a734280149e3007f59a7292aeb0508f3489790f238bbc2b40"]
+}
