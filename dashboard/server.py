@@ -5564,7 +5564,8 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
         if u.path == "/api/frame-screen":
             if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
             import frame_screen
-            return frame_screen.endpoint(self,q,True)
+            from bump_review_dispatch import endpoint as review_endpoint
+            return review_endpoint(self,frame_screen)
 
         # API-IDEMPOTENCY: protect task-create endpoints from duplicate API
         # retries; the browser submit lock is only the first line of defense.
