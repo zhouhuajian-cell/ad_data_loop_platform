@@ -439,7 +439,7 @@ def batch_reviews(c, cfg, items):
             continue
         key = target_key(hit)
         if (row["decision"] == "yes" and decisions[i][key] == "yes") or (
-            row["state"] == "auto" and row["id"] == row["evidence"]
+            row["label"] != "减速带" and row["state"] == "auto" and row["id"] == row["evidence"]
         ):
             known[i].setdefault(key, dict(hit, reused_from=row["job"], tag_origin=row["state"]))
     return known, decisions

@@ -179,9 +179,8 @@ def scene_files(root):
 
 def directory_frames(root, cfg):
     (kind, unmarked), files = scene_files(root)
-    if kind != 2:
-        cfg.pop("bump_stream", None)
-        cfg.pop("bump_resize", None)
+    # Direct decoding falls back per input. Never mutate the pinned policy
+    # when a directory contains stills or VIN references.
     cfg["source_format"] = ("image", "VIN", None)[kind]
     if kind == 2:
         cfg["source_format"] = " / ".join(sorted({Path(p).suffix[1:].upper() for p in files}))
@@ -550,6 +549,8 @@ class ScanHistory:
                 "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
         if cfg.get("bump_fusion"):
             fields += ("bump_fusion",)
+        if cfg.get("bump_lock"):
+            fields += ("bump_lock",)
         if cfg.get("scene_condition"):
             fields += ("scene_condition",)
         query={k:cfg.get(k) for k in fields}
@@ -669,15 +670,32 @@ def pause_reference(folder,status,lock,timing):
     dump(folder/"status.json",status)
 
 
+def bump_policy(cfg):
+    fields = ("policy", "fusion_preview", "road_evidence", "bump_fusion",
+              "bump_stream", "bump_router", "router_sha256", "bump_resize",
+              "inference_service", "expand", "stride", "per_second", "confidence")
+    return {k: cfg.get(k) for k in fields}
+
+
+def check_continuation(cfg, status):
+    core.check_release(cfg.get("perception_release"))
+    if "减速带" in cfg.get("labels", []):
+        lock = cfg.get("bump_lock")
+        if not lock or lock != bump_policy(cfg) or lock != status["config"].get("bump_lock"):
+            raise ValueError("减速带算法版本缺失或已变化，请保留原任务并重新全量扫描")
+
+
 def _screen(folder,cfg,status,db,worker_lock=None):
     import itertools
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
     # module when a deployment happens while another search is running.
+    if status.get("resuming") or cfg.get("previous_job"):
+        check_continuation(cfg, status)
+    elif cfg.get("perception_release"):
+        core.check_release(cfg["perception_release"])
     cfg["policy"]=ROAD_PREVIEW_POLICY if cfg.get("road_preview") else POLICY
     cfg["secondary_review"]=bool(cfg.get("expand") and cfg.get("condition") and cfg.get("target"))
-    if cfg.get("perception_release"):
-        core.check_release(cfg["perception_release"])
     cfg["perception_release"]=(core.release_record("frame-clean") if cfg.get("labels")==[LANE_FORK] or cfg.get("paint_trial")
                                else core.release_record("frame-clean",core.WORLD,MODEL))
     lane=None
@@ -725,10 +743,16 @@ def _screen(folder,cfg,status,db,worker_lock=None):
                 cfg["fusion_models"]["visual_detector"]="yoloe-11s-seg"
     import bump_stream
     bump_stream.configure(cfg,matcher)
+    bump_stream.bind_router(cfg)
     cfg.pop("bump_fusion", None)
     if cfg.get("road_evidence") and cfg.get("expand") and "减速带" in cfg.get("labels",[]):
         from perception_bump import VERSION
         cfg["bump_fusion"]=VERSION
+    if cfg["mode"] == "object" and "减速带" in cfg.get("labels", []):
+        actual = bump_policy(cfg)
+        if cfg.get("bump_lock", actual) != actual:
+            raise ValueError("当前减速带检测配置与原任务不一致，禁止降级续扫")
+        cfg["bump_lock"] = actual
     examples=reviewed_features(matcher,cfg) if matcher is not None else None
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -746,7 +770,7 @@ def _screen(folder,cfg,status,db,worker_lock=None):
         iterator=itertools.islice(iterator,cfg["limit"])
     indexed=cfg.get("mode")=="object" and not cfg.get("target") and bool(cfg.get("project") or cfg.get("directory"))
     # Preserve video order for temporal routing. Batch lookup still reuses labels.
-    known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) and not cfg.get("bump_stream") else {}
+    known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) and not cfg.get("bump_fusion") else {}
     if known:
         from frame_index_rank import prioritize
         for path,_ in known:ranking[path]=-1
@@ -1196,13 +1220,10 @@ def legacy_key(d,s):
 def continue_remaining(d,s):
     if not can_continue_legacy(s):
         raise ValueError("旧任务已续扫或没有可验证的扫描记录")
-    key=legacy_key(d,s)
     cfg=load(d/"config.json")
-    # Use the original source snapshot. Results from different engine builds
-    # stay in separate review lists, bound to their own versions.
-    for field in ("perception_release","fusion_models","bump_fusion","bump_stream",
-                  "bump_router","router_sha256","bump_resize","inference_service","feedback_counts"):
-        cfg.pop(field,None)
+    check_continuation(cfg,s)
+    key=legacy_key(d,s)
+    cfg.pop("feedback_counts",None)
     cfg.update(previous_job=d.name,previous_scan_key=key,previous_scanned=s["scanned"],
                task_name="续扫 · "+(cfg.get("task_name") or "、".join(cfg["labels"])))
     folder=job(uuid.uuid4().hex)
@@ -1295,7 +1316,7 @@ def command(body):
             if not (d/"resume.sqlite3").is_file():
                 raise ValueError("找不到断点文件")
             cfg=load(d/"config.json")
-            core.check_release(cfg.get("perception_release"))
+            check_continuation(cfg,s)
             if cfg["mode"]!="object" or len(load(d/"rows.json"))!=s["matched"]:
                 raise ValueError("任务候选与断点不一致")
             resumed=dict(s,state="queued",resuming=True,queued_at=time.time(),

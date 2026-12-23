@@ -1,12 +1,98 @@
 """Check visual evidence for generic speed bump retrieval windows."""
 
-VERSION = "bump-fusion-1.0-rc2"
+VERSION = "bump-fusion-1.1-rc2"
+
+PAINT = [
+    "parallel rows of short white rectangular lane markings on a highway",
+    "double dashed white speed reduction markings along a traffic lane",
+    "a yellow crosshatched keep clear box painted on the road",
+    "flat yellow transverse rumble stripes painted across the asphalt",
+    "white diagonal chevrons painted in a lane divider",
+    "a zebra crossing with flat white stripes on a city street",
+]
+
+
+def lane_pattern(im, box, broad):
+    """Opposing long yellow diagonals or repeated rows of paired white dashes."""
+    import cv2
+    import numpy as np
+
+    if broad:
+        rgb = np.asarray(im.crop(box).resize((480, 180)))
+        r, g, b = cv2.split(rgb.astype(np.int16))
+        yellow = ((r-b > 22) & (g-b > 13) & (r >= g-2) & (r > 75)).astype(np.uint8)
+        lines = cv2.HoughLinesP(yellow, 1, np.pi/180, 38, minLineLength=68, maxLineGap=9)
+        if lines is None:
+            return False
+        slopes = {int(np.sign(v-y)) for x,y,u,v in lines.reshape(-1,4)
+                  if u-x >= 32 and abs(v-y) >= 32}
+        return len(slopes) == 2
+
+    # Check the lane beyond the small proposal. A single white stripe or
+    # horizontal zebra crossing is insufficient evidence of a dashed lane.
+    rgb = np.asarray(im.resize((960,540)))[270:465]
+    gray = cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY).astype(np.float32)
+    white = (gray - cv2.blur(gray,(35,35)) > 22) & (np.ptp(rgb,axis=2) < 42)
+    _, _, rects, _ = cv2.connectedComponentsWithStats(white.astype(np.uint8))
+    x,y,u,v = box
+    left, right = x*960/im.width-30, u*960/im.width+30
+    marks = [(a+w/2,b+h/2,w,h) for a,b,w,h,area in rects[1:]
+             if 4 <= w <= 66 and 3 <= h <= 30 and area >= 15 and area >= w*h*.25
+             and left <= a+w/2 <= right]
+    pairs = [(a,b) for a,b,w,h in marks for c,d,p,q in marks
+             if w < c-a < 3*w and abs(b-d) <= max(2,h*.35)
+             and .5*w <= p <= 2*w and .5*h <= q <= 2*h]
+    for a,b in pairs:
+        if not y*540/im.height-280 <= b <= v*540/im.height-270:
+            continue
+        for c,d in pairs:
+            if 10 <= d-b <= 85 and abs(c-a) <= 2*(d-b):
+                slope = (c-a)/(d-b)
+                if any(10 <= f-d <= 95 and abs(e-c-slope*(f-d)) < 8 for e,f in pairs):
+                    return True
+    return False
+
+
+def flat_markings(im, box, broad):
+    """Look for bright paint without a dark lip between two asphalt flanks."""
+    import cv2
+    import numpy as np
+
+    patch = np.asarray(im.crop(box).resize((480, 180)))
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    pavement = np.median(gray)
+    r, g, b = cv2.split(patch.astype(np.int16))
+    yellow = (r - b > 22) & (g - b > 13) & (r >= g - 2)
+    bright = (gray > pavement + 22) | (yellow & (gray > pavement + 5))
+    if bright.mean() < .008:
+        return False
+    for step in (4, 8, 16, 28):
+        center = gray[step:-step]
+        flanks = np.minimum(gray[:-2*step], gray[2*step:])
+        dark = ((flanks - center > 16) & (center < pavement - 12)).astype(np.uint8)
+        # Allow gaps between separate black modules and slanted side entrances.
+        support = cv2.boxFilter(dark, cv2.CV_32F, (96, 10), normalize=False,
+                                borderType=cv2.BORDER_CONSTANT)
+        if support.max() >= 120:
+            return False
+    return broad or (gray < pavement - 20).mean() < .035
+
+
+def band_supported(strong, gap, paint):
+    # Strong specialist evidence survives ambiguity. Reject only when both
+    # the proposal and its surroundings favor paint over a physical hump.
+    if paint[0] < 0 and paint[1] < 0:
+        return False
+    if gap[0] < -.015 and gap[1] < 0:
+        return False
+    return strong or (gap[0] >= .005 and gap[1] >= 0)
 
 
 def confirm_band(m, im, hit):
     """Contrast ambiguous bands with curbs, vehicles and painted arrows."""
-    if hit.get("structure") not in ("oriented-band", "band") or hit["score"] >= .17:
+    if hit.get("structure") not in ("oriented-band", "band", "modular-band", "worn"):
         return True
+    strong = hit["score"] >= .17 or hit["structure"] == "modular-band"
     import torch
     from bump_context import POS, contexts
     from perception_schedule import encode
@@ -27,14 +113,25 @@ def confirm_band(m, im, hit):
         "a yellow and black curb alongside a sidewalk with trees",
     ]
     if not hasattr(m, "band_bank"):
-        tokens = m.proc(text=positives + negatives, padding="max_length", return_tensors="pt")
+        tokens = m.proc(text=positives + negatives + PAINT, padding="max_length", return_tensors="pt")
         with torch.inference_mode():
             vectors = m.model.get_text_features(**{k: v.to(m.device) for k, v in tokens.items()})
             m.band_bank = torch.nn.functional.normalize(vectors.float(), dim=-1)
     scores = (encode(m, list(contexts(im, hit["box"]))) @ m.band_bank.T).cpu().numpy()
-    gap = scores[:, :len(positives)].max(1) - scores[:, len(positives):].max(1)
+    positive = scores[:, :len(positives)].max(1)
+    gap = positive - scores[:, len(positives):-len(PAINT)].max(1)
+    paint = positive - scores[:, -len(PAINT):].max(1)
+    hit["paint_gaps"] = [round(float(v), 5) for v in paint]
     hit["band_gaps"] = [round(float(v), 5) for v in gap]
-    return gap[0] >= .005 and gap[1] >= 0
+    if not band_supported(strong, gap, paint):
+        return False
+    broad = hit.get("scale") == "road-context"
+    if broad or paint[1] < 0:
+        if lane_pattern(im, hit["box"], broad):
+            return False
+        if flat_markings(im, hit["box"], broad) and not textured_strip(im, hit["box"]):
+            return False
+    return True
 
 
 def fuse(m, images, rows, proposed):

@@ -108,6 +108,49 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.calls,list(range(17)))
         self.assertEqual(self.state["scanned"],11)
 
+    def test_legacy_cannot_discard_release(self):
+        self.scan("stop")
+        self.state.pop("resumable")
+        self.cfg["perception_release"]["build"]="stale"
+        fs.dump(self.folder/"config.json",self.cfg)
+        with self.assertRaises(ValueError), patch.object(fs,"start") as start:
+            fs.continue_remaining(self.folder,self.state)
+        start.assert_not_called()
+        self.assertNotIn("continuation", self.state)
+
+    def test_bump_lock(self):
+        cfg = dict(labels=["减速带"], perception_release=fs.core.release_record("frame-clean"),
+                   bump_router="rc3", router_sha256="weights", bump_fusion="rc1",
+                   bump_stream="stream", bump_resize=[384,384,3], reuse_tags=False)
+        state = dict(config=dict(cfg))
+        with self.assertRaises(ValueError):
+            fs.check_continuation(cfg,state)
+        cfg["bump_lock"] = fs.bump_policy(cfg)
+        state["config"] = dict(cfg)
+        fs.check_continuation(dict(cfg,reuse_tags=True),state)
+        for field in ("bump_router","router_sha256","bump_stream","bump_resize","bump_fusion"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                fs.check_continuation(dict(cfg,**{field:None}),state)
+
+    def test_bump_runtime_policy_survives_stop_resume(self):
+        self.cfg.update(labels=["减速带"], expand=True, reuse_tags=True)
+        self.engine.fusion.stats={}
+        def schedule(images, ranked):
+            self.calls.extend(im.getpixel((0,0))[0] for im in images)
+            if len(self.calls)==6:
+                (self.folder/"stop").touch()
+            return [[] for _ in images]
+        self.engine.fusion.schedule.side_effect=schedule
+        with patch("perception_engine.verify_road"), patch("perception_pipeline.service_endpoint",return_value=""):
+            fs.screen(self.folder,self.cfg,self.state)
+            fs.dump(self.folder/"status.json", self.state)
+            lock=self.cfg["bump_lock"]
+            self.assertEqual(lock["policy"],fs.ROAD_EVIDENCE_POLICY)
+            self.resume()
+            fs.screen(self.folder,self.cfg,self.state)
+            self.assertEqual(self.cfg["bump_lock"],lock)
+            self.assertEqual(self.calls,list(range(17)))
+
     def test_pause_not_charged_to_fps(self):
         s=dict(scanned=20,elapsed_seconds=6,scan_seconds=4)
         t=ScanTiming(10,s)

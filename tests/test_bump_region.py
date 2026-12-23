@@ -52,6 +52,28 @@ class BumpRegionTests(unittest.TestCase):
             self.draw.rectangle((x, 540, x+40, 600), fill="white")
         self.assertFalse(bump_region.textured_strip(self.im, self.box))
 
+    def test_paint_without_relief(self):
+        for x in range(0,640,100):
+            self.draw.line((x,360,x+210,710), fill="#ffd060", width=8)
+            self.draw.line((x,360,x-210,710), fill="#ffd060", width=8)
+        self.assertTrue(bump_region.flat_markings(self.im,self.box,True))
+        self.assertTrue(bump_region.lane_pattern(self.im,self.box,True))
+        self.draw.rectangle((30,540,610,554),fill="#252525")
+        self.assertFalse(bump_region.flat_markings(self.im,self.box,True))
+
+    def test_dashed_lane(self):
+        for y in range(380,700,90):
+            self.draw.rectangle((275,y,315,y+45),fill="white")
+        self.assertTrue(bump_region.flat_markings(self.im,self.box,False))
+        self.assertFalse(bump_region.band_supported(True, [-.03,-.01], [.02,.01]))
+
+    def test_pairs_must_repeat_in_perspective(self):
+        for i in range(3):
+            for x in (280,305):
+                a,b=x+i*12,410+i*60
+                self.draw.rectangle((a,b,a+14,b+10),fill="white")
+            self.assertEqual(bump_region.lane_pattern(self.im,self.box,False), i==2)
+
     def test_fusion_does_not_reintroduce_rejected_proposals(self):
         rows = [[dict(score=.16, structure="oriented-band")], [], [], []]
         with patch.object(bump_region, "confirm_band", return_value=False), \
@@ -63,11 +85,12 @@ class BumpRegionTests(unittest.TestCase):
             self.assertEqual(len(supplement.call_args.args[2]), 1)
             self.assertIs(supplement.call_args.args[2][0], rows[2])
 
-    def test_strong_and_modular_proposals_are_preserved(self):
-        rows = [[dict(score=.19, structure="oriented-band")],
-                [dict(score=.15, structure="modular-band")]]
-        bump_region.fuse(None, [self.im]*2, rows, [True, True])
-        self.assertTrue(all(rows))
+    def test_strong_bands_need_consistent_paint_evidence_to_veto(self):
+        for strong in (True, False):
+            self.assertFalse(bump_region.band_supported(strong, [.02,.01], [-.02,-.01]))
+            self.assertTrue(bump_region.band_supported(strong, [.02,.01], [.02,-.01]))
+        self.assertTrue(bump_region.band_supported(True, [-.01,-.01], [-.02,.01]))
+        self.assertFalse(bump_region.band_supported(False, [-.02,-.01], [.02,.01]))
 
     def test_only_generic_bump_windows(self):
         keep = [dict(label="减速带", scale=s) for s in ("local-rubber", "context", None)]

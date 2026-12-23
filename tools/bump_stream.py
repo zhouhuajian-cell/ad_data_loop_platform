@@ -11,14 +11,13 @@ import cv2
 import numpy as np
 from PIL import Image
 
-VERSION = "bump-stream-1.0.0"
+VERSION = "bump-stream-1.1.0"
 _neighbors = ContextVar("bump_neighbors", default=None)
 _geometry = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bump-geometry")
 
 
-def enable_installed_router(cfg):
-    """Only in the standalone worker. A queued job may predate this release."""
-    if not (
+def standalone(cfg):
+    return (
         cfg.get("mode") == "object"
         and cfg.get("labels") == ["减速带"]
         and cfg.get("directory")
@@ -27,10 +26,12 @@ def enable_installed_router(cfg):
         and not cfg.get("per_second")
         and cfg.get("stride", 1) == 1
         and cfg.get("expand")
-        and os.getenv("UE5_BUMP_STREAM", "1") == "1"
-        and os.getenv("UE5_BUMP_ROUTER") != ""
-        and (Path(__file__).with_name("weights") / "bump-router-1.1-rc3.pt").is_file()
-    ):
+    )
+
+
+def enable_installed_router(cfg):
+    """Only in the standalone worker. A queued job may predate this release."""
+    if not standalone(cfg):
         return
     from perception_pipeline import service_endpoint
     socket = service_endpoint()
@@ -38,7 +39,24 @@ def enable_installed_router(cfg):
         return  # Offline mode must not silently bind to a legacy service.
     if not Path(socket).is_socket():
         raise RuntimeError("RC3 感知服务不可用")
+    if os.getenv("UE5_BUMP_STREAM", "1") != "1" or not os.getenv(
+        "UE5_BUMP_ROUTER", str(Path(__file__).with_name("weights") / "bump-router-1.1-rc3.pt")
+    ):
+        raise RuntimeError("减速带专用路由已禁用，不能降级扫描")
     cfg.update(fusion_preview=True, road_evidence=True)
+
+
+def bind_router(cfg):
+    """Resolve before opening scan history, including fully cached batches."""
+    import perception_pipeline as core
+    if not standalone(cfg) or not core.service_endpoint():
+        return
+    if not cfg.get("bump_resize") or not cfg.get("bump_stream"):
+        raise ValueError("缺少减速带专用视频处理配置")
+    from bump_router import VERSION as router
+    core.checked_path("router")
+    core.checked_path("backbone")
+    cfg.update(bump_router=router, router_sha256=core.manifest()["specialists"]["router"]["sha256"])
 
 
 def prepare_road(im):
@@ -126,6 +144,8 @@ def read(path, fallback, resize=None):
         if path_weights is None:
             installed = Path(__file__).with_name("weights") / "bump-router-1.1-rc3.pt"
             path_weights = str(installed) if installed.is_file() else ""
+        if not path_weights and os.getenv("PERCEPTION_SOCKET"):
+            raise RuntimeError("减速带专用路由权重不可用")
         if path_weights:
             from bump_router import route
             from modular_bump import multiscale_pattern

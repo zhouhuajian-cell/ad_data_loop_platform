@@ -121,3 +121,20 @@ class BumpStreamTest(unittest.TestCase):
         with patch.dict("os.environ", UE5_BUMP_STREAM="0"):
             stream.configure(cfg)
             self.assertNotIn("bump_stream", cfg)
+
+    @patch("perception_pipeline.service_endpoint", return_value="/run/private.sock")
+    @patch("perception_pipeline.checked_path")
+    @patch("perception_pipeline.manifest",return_value={"specialists":{"router":{"sha256":"digest"}}})
+    def test_bind_before_history(self, manifest, checked, endpoint):
+        cfg = dict(mode="object",labels=["减速带"],directory="path",expand=True,
+                   bump_stream=stream.VERSION,bump_resize=[384,384,3])
+        for reuse in (True, False):
+            actual = dict(cfg,reuse_tags=reuse)
+            stream.bind_router(actual)
+            self.assertEqual(actual["router_sha256"], "digest")
+            self.assertEqual(actual["bump_router"], "bump-router-1.1-rc3")
+        with self.assertRaises(ValueError):
+            stream.bind_router(dict(cfg,bump_resize=None))
+        checked.side_effect = RuntimeError("missing model")
+        with self.assertRaises(RuntimeError):
+            stream.bind_router(cfg)

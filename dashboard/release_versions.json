@@ -14,12 +14,25 @@
     "perception_learning": "review-heads-1",
     "perception_evaluation": "paired-evaluation-1",
     "perception_scenarios": "traffic-candidates-2",
-    "bump_fusion": "1.0-rc2",
+    "bump_fusion": "1.1-rc2",
+    "bump_stream": "1.1.0",
     "production_perception": "1.5.0",
     "delivery": "1.1.0",
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-23",
+      "component": "bump_fusion",
+      "version": "1.1-rc2",
+      "summary": "候选版对高分和低分条带同时检查局部与周边的车道标线、网格线和横向标线"
+    },
+    {
+      "date": "2026-12-23",
+      "component": "bump_stream",
+      "version": "1.1.0",
+      "summary": "固定路由权重、视频处理和融合配置，禁止跨版本静默续扫，人工标签仅按原帧复用"
+    },
     {
       "date": "2026-12-23",
       "component": "perception",

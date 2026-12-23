@@ -58,6 +58,7 @@ class Tags(unittest.TestCase):
         self.decide(1, "no")
         self.assertFalse(self.find(labels=["A", "B"]))
         self.assertEqual(self.find()[0]["asset_id"], "stable")
+
         self.assertEqual(self.find("rejected")[0]["tags"][1]["reason"], "shadow")
         self.assertEqual(len(tags.history(self.root, 1)), 2)
         with self.assertRaises(ValueError):
@@ -68,6 +69,18 @@ class Tags(unittest.TestCase):
         self.assertEqual(len(tags.history(self.root, 1)), 4)
         self.assertEqual(len(self.find("candidate")), 1)
         self.assertFalse(tags.search(self.root, "north")["items"])
+
+    def test_auto_bump_cannot_skip_specialist(self):
+        self.cfg["labels"] = ["减速带"]
+        self.r["hits"] = [dict(self.r["hits"][0], label="减速带")]
+        with patch.object(tags, "eligible", return_value=True):
+            tags.ingest(self.root, self.job, self.cfg, [self.r])
+        def known():
+            with tags.db(self.root) as db:
+                return tags.batch_reviews(db, self.cfg, [(None,self.r)])[0][0]
+        self.assertFalse(known())
+        self.decide(0, "yes")
+        self.assertTrue(known())
 
     def test_calibration(self):
         h = dict(calibrated_probability=0.99, validated=True)
