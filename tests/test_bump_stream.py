@@ -14,6 +14,23 @@ import source_frames
 
 
 class BumpStreamTest(unittest.TestCase):
+    @patch.dict("os.environ", UE5_BUMP_ROUTER="/test/router.pt")
+    def test_routed_windows_keep_selected_order(self):
+        path = "/video.mp4/.ad-ref-v1/version/5/frame.jpg"
+        im = Image.new("RGB", (320, 240))
+        windows = [((i, 0, i+10, 10), Image.new("RGB", (10, 10), (i, 0, 0))) for i in range(3)]
+        with patch.object(source_frames, "reader") as reader, \
+             patch.object(stream, "raw_rgb", return_value=im), \
+             patch.object(stream._geometry, "submit"), \
+             patch("modular_bump.active_windows", return_value=windows), \
+             patch("bump_router.route", return_value=windows[::2]) as route:
+            reader.return_value.is_vin.return_value = False
+            image, _ = stream.read(path, None, [64, 64, 3])
+        route.assert_called_once_with(im, path, windows, "/test/router.pt")
+        self.assertEqual([crop.getpixel((0,0))[0] for _, crop in image._bump_windows], [0, 2])
+
+    # This case asserts the unfiltered window order on hosts with or without weights.
+    @patch.dict("os.environ", UE5_BUMP_ROUTER="")
     def test_prepared_windows_use_same_pixels_and_order(self):
         from modular_bump import active_windows
         from road_evidence import _ramp, _transverse
@@ -90,9 +107,11 @@ class BumpStreamTest(unittest.TestCase):
         with patch.dict("os.environ", UE5_BUMP_STREAM="1"):
             stream.configure(cfg)
             self.assertEqual(cfg["bump_stream"], stream.VERSION)
+            reused = dict(cfg, reuse_tags=True)
+            stream.configure(reused)
+            self.assertEqual(reused["bump_stream"], stream.VERSION)
             for key, value in [
                 ("project", "test"),
-                ("reuse_tags", True),
                 ("labels", ["锥桶"]),
                 ("target", "other"),
             ]:

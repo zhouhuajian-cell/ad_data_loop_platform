@@ -23,10 +23,7 @@ def paint_catalog():
     else:
         from gnd_taxonomy import capabilities
     return capabilities()
-LABELS={"锥桶":"traffic cone","减速带":"road speed bump","水马":"plastic water filled traffic barrier",
-        "路桩":"traffic bollard","防撞桶":"traffic crash barrel","施工围挡":"construction barricade",
-        "道路落物":"debris on road","轮胎":"discarded tire on road","三角警示牌":"warning triangle on road"}
-MODEL=core.SIGLIP
+from perception_objects import LABELS, MODEL, ObjectEncoder, read_image
 PYTHON="/opt/ad_mining/venv/bin/python"
 
 
@@ -241,16 +238,6 @@ def directory_frames(root, cfg):
         raise ValueError("视频无法解码，请检查文件和编码格式，例如 " + cfg["first_unreadable_video"])
 
 
-def read_image(path):
-    import source_frames
-    from PIL import Image
-    raw=source_frames.read_bytes(path)
-    with Image.open(io.BytesIO(raw)) as im:
-        if im.format not in ("JPEG","PNG","WEBP") or im.width*im.height>45000000:
-            raise ValueError("图片格式或尺寸无效")
-        return raw,im.convert("RGB"),{"JPEG":"jpg","PNG":"png","WEBP":"webp"}[im.format]
-
-
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -340,40 +327,17 @@ def apply_feedback(m, examples, images, hits):
                 hit["priority"]=False
 
 
-class Matcher:
+class Matcher(ObjectEncoder):
     def __init__(self,cfg,folder):
-        import torch
-        from transformers import SiglipModel,SiglipProcessor
-        self.cfg=cfg
-        self.device="cuda" if torch.cuda.is_available() else "cpu"
-        self.dtype=torch.float16 if self.device=="cuda" else torch.float32
-        self.proc=SiglipProcessor.from_pretrained(MODEL,local_files_only=True)
-        cfg.pop("inference_service",None)  # A resumed task may use a different backend.
-        if core.service_endpoint():
-            from perception_rpc import RemoteEncoder
-            self.model=RemoteEncoder()
-            if not cfg.get("target"):
-                self.device="cpu"
-            cfg["inference_service"]=core.PROTOCOL
-        else:
-            self.model=SiglipModel.from_pretrained(MODEL,local_files_only=True,torch_dtype=self.dtype).to(self.device).eval()
+        super().__init__(cfg)
         from clip_static_obstacle_worker import load_static_model
         if cfg.get("target"):
             from frame_condition import ConditionMatcher
             self.condition=ConditionMatcher(self,cfg)
             return
         self.detector,_=load_static_model(list(LABELS.values()))
-        self.names=list(LABELS)
-        prompts=list(LABELS.values())
-        negatives=["flat asphalt road","painted lane markings","zebra crossing","vehicle","road sign","shadow on road","guardrail","roadside building","pedestrian","red and white striped construction warning panel","painted road lines","thin flexible lane delineator post","fire hydrant","street lamp","trash can","traffic sign","flag pole"]
-        encoded=self.proc(text=["a photograph of a "+n for n in prompts+negatives],padding="max_length",return_tensors="pt")
-        with torch.inference_mode():
-            self.text=torch.nn.functional.normalize(self.model.get_text_features(**{k:v.to(self.device) for k,v in encoded.items()}).float(),dim=-1)
-
-        self.expand=cfg.get("expand",False)
-        if self.expand:
-            import frame_recall
-            self.concepts=frame_recall.encode_concepts(self)
+        import frame_recall
+        self.prepare_labels()
         if cfg["mode"]=="image":
             from PIL import Image
             raw=sys.stdin.buffer.read()
@@ -396,12 +360,6 @@ class Matcher:
             self.fusion=build(self,image if cfg["mode"]=="image" else None)
             if cfg["mode"]=="image":
                 cfg["reference_label"]="参考图相似区域"
-
-    def features(self,images):
-        import torch
-        with torch.inference_mode():
-            pixels=self.proc(images=images,return_tensors="pt")["pixel_values"].to(self.device,dtype=self.dtype)
-            return torch.nn.functional.normalize(self.model.get_image_features(pixel_values=pixels).float(),dim=-1)
 
     def match(self,images):
         import numpy as np
@@ -590,6 +548,10 @@ class ScanHistory:
                 "visual_box","confidence","similarity","per_second","stride","policy","encoder",
                 "detector","perception_release","fusion_models","expand","reuse_tags",
                 "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
+        if cfg.get("bump_fusion"):
+            fields += ("bump_fusion",)
+        if cfg.get("scene_condition"):
+            fields += ("scene_condition",)
         query={k:cfg.get(k) for k in fields}
         query["labels"]=sorted(cfg.get("labels") or [])
         self.key=sha(json.dumps(query,sort_keys=True).encode())
@@ -647,6 +609,9 @@ def _screen(folder,cfg,status,db):
     cfg["perception_release"]=(core.release_record("frame-clean") if cfg.get("labels")==[LANE_FORK] or cfg.get("paint_trial")
                                else core.release_record("frame-clean",core.WORLD,MODEL))
     lane=None
+    if (cfg["mode"]=="object" and not cfg.get("target") and cfg.get("expand")
+            and "减速带" in cfg.get("labels",[]) and not cfg.get("paint_trial")):
+        cfg.update(fusion_preview=True, road_evidence=True)
     if cfg.get("paint_trial"):
         from perception_gnd import RoadPaint
         definitions=paint_catalog()
@@ -687,6 +652,10 @@ def _screen(folder,cfg,status,db):
                 cfg["fusion_models"]["visual_detector"]="yoloe-11s-seg"
     import bump_stream
     bump_stream.configure(cfg,matcher)
+    cfg.pop("bump_fusion", None)
+    if cfg.get("road_evidence") and cfg.get("expand") and "减速带" in cfg.get("labels",[]):
+        from perception_bump import VERSION
+        cfg["bump_fusion"]=VERSION
     examples=reviewed_features(matcher,cfg) if matcher is not None else None
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
@@ -702,7 +671,8 @@ def _screen(folder,cfg,status,db):
     iterator=itertools.islice(inputs(cfg),0,None,step)
     if cfg["limit"] and not cfg.get("incremental"):iterator=itertools.islice(iterator,cfg["limit"])
     indexed=cfg.get("mode")=="object" and not cfg.get("target") and bool(cfg.get("project") or cfg.get("directory"))
-    known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) else {}
+    # Preserve video order for temporal routing. Batch lookup still reuses labels.
+    known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) and not cfg.get("bump_stream") else {}
     if known:
         from frame_index_rank import prioritize
         for path,_ in known:ranking[path]=-1
@@ -747,9 +717,8 @@ def _screen(folder,cfg,status,db):
                 from frame_context import rerank
                 rerank(matcher, [meta for _, meta in pending], matches, status)
             if cfg.get("road_evidence"):
-                from road_evidence import verify
-                with bump_stream.current_batch(pending):
-                    verify(matcher,images,[item[1] for item in pending],matches)
+                from perception_bump import verify
+                verify(matcher,images,[item[1] for item in pending],matches)
             if lane:
                 fork_hits=[lane.match(im,meta["path"]) for im,meta in pending]
                 if len(fork_hits)!=len(images):raise ValueError("分叉结果数量不一致")
@@ -769,6 +738,13 @@ def _screen(folder,cfg,status,db):
                     status["reused"] = status.get("reused", 0) + 1
                 if prior and not need:
                     status["inference_skipped"] = status.get("inference_skipped", 0) + 1
+        if cfg.get("scene_condition") and any(matches):
+            from perception_scenarios import verify_scene
+            if not hasattr(matcher,"scene_verifier"):
+                from perception_rpc import RemotePose
+                from frame_condition import PoseVerifier
+                matcher.scene_verifier=RemotePose() if core.service_endpoint() else PoseVerifier()
+            verify_scene([item[0] for item in valid],matches,cfg["scene_condition"],matcher.scene_verifier)
         results=iter(matches)
         for item in batch:
             if history:history.consumed(item is not None)
@@ -783,7 +759,7 @@ def _screen(folder,cfg,status,db):
             if goals and not single:
                 hits=[h for h in hits if counts[h["label"]]<goals[h["label"]]]
                 if not hits:continue
-            if meta.get("raw_video"):
+            if meta.get("raw_video") and not meta.get("sha256"):
                 meta["sha256"]=bump_stream.delivery_digest(im)
             signature=_dhash64(im)
             if goals:
@@ -975,6 +951,14 @@ def visual_enabled():
 
 
 def create(body):
+    from perception_scenarios import SCENES
+    # Named object searches with scene-only conditions should use the same
+    # specialist as the category picker, including on frames with reused tags.
+    scene = ""
+    if (body.get("mode")=="object" and str(body.get("target","")).strip()=="减速带"
+            and not body.get("exclude") and (not body.get("condition") or body.get("condition") in SCENES)):
+        scene=body.get("condition") or ""
+        body=dict(body,target="",labels=["减速带"],expand=True)
     group=projects().get(body.get("group"))
     if body.get("group") and (not group or group.get("deleted")):raise ValueError("找不到清洗项目")
     if group:body=dict(body,project=group["project"],directory=group["directory"],directories=directory_list(group))
@@ -994,6 +978,9 @@ def create(body):
     cfg["per_second"]=body.get("per_second","stride" not in body) is True
     if cfg["per_second"]:cfg["stride"]=10
     cfg["task_name"]=name
+    if scene:
+        cfg["scene_condition"]=scene
+        cfg["task_name"]=name or scene+" · 减速带"
     cfg["reuse_tags"]=body.get("reuse_tags",True) is True
     cfg["expand"]=body.get("expand") is True
     if (os.environ.get("FRAME_FUSION_PREVIEW")=="1" and not body.get("target")

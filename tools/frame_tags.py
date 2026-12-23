@@ -406,6 +406,19 @@ def batch_reviews(c, cfg, items):
     decisions = [{} for _ in items]
     if c is None or not items:
         return known, decisions
+    # Direct video decoding defers JPEG encoding. Only pay for a digest if
+    # this project has a stored frame at the same path. Still verify content.
+    raw = [(im, meta) for im, meta in items if meta.get("raw_video") and not meta.get("sha256")]
+    if raw:
+        from bump_stream import delivery_digest
+        paths = [str(meta["path"]) for _, meta in raw]
+        slots = ",".join("?" for _ in paths)
+        stored = {row[0] for row in c.execute(
+            f"SELECT path FROM frames WHERE project=? AND path IN ({slots})",
+            [project(cfg), *paths])}
+        for im, meta in raw:
+            if str(meta["path"]) in stored:
+                meta["sha256"] = delivery_digest(im)
     keys = [(str(meta["path"]), meta["sha256"]) for _, meta in items]
     values = ",".join("(?,?,?)" for _ in keys)
     args = [v for i, (path, sha) in enumerate(keys) for v in (i, path, sha)]

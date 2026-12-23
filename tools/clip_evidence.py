@@ -310,7 +310,15 @@ def object_detections(frame):
         # under one "机动车" group merged a car followed by a truck into one
         # mixed track; the 70% class purity gate then returned None and silently
         # dropped both multi-frame vehicles (Southeast Asia objects-unknown bug).
-        good.append(dict(d,label=label,raw_label=d["label"],track_group=label,vehicle=vehicle))
+        attributes = {}
+        if label == "两轮车":
+            x, y, u, v = d["box"]
+            attributes["rider_support"] = any(
+                p["label"] == "person" and p["score"] >= .4 and
+                x <= center(p["box"])[0] <= u and p["box"][1] < y and
+                y <= p["box"][3] <= v + (v-y)*.25
+                for p in objects)
+        good.append(dict(d,label=label,raw_label=d["label"],track_group=label,vehicle=vehicle,**attributes))
     return resolve_overlaps(good,overlap)
 
 
@@ -558,6 +566,10 @@ def sign_evidence(frames):
 
 
 def summarize(evidence, proposed=None, road_verifier=None):
+    if __package__:
+        from .perception_scenarios import candidates
+    else:
+        from perception_scenarios import candidates
     frames=evidence["frames"]
     read_count=sum(f["readable"] for f in frames)
     if not frames or read_count!=len(frames):
@@ -609,6 +621,9 @@ def summarize(evidence, proposed=None, road_verifier=None):
     proposed=proposed or {}
     pending={dim:sorted(set(proposed.get(dim,[]))-set(confirmed[dim])) for dim in DIMENSIONS}
     return dict(policy=evidence["policy"],fusion_policy="clip-target-fusion-v1",selection_policy="observed-v5",
+                scenario_candidates=candidates(object_tracks, t),
+                speed_bump_candidates=[dict(frame=f["index"], **hit) for f in frames
+                                       for hit in f.get("speed_bumps", {}).get("candidates", [])],
                 keyframes=dict(objects=representatives(object_tracks),signs=representatives(tracks(frames,sign_detections))),negative_checks=dict(
                 plausible_sign=sum(d.get("score",0)>=.40 for f in frames for d in f.get("signs",[]))+
                     sum(d.get("label")=="traffic light" and d.get("score",0)>=.33 and bool(d.get("lamp")) for f in frames for d in f.get("objects",[]))),

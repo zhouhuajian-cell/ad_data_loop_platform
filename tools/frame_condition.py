@@ -1,6 +1,7 @@
 """Open vocabulary source-frame retrieval. Ranking scores are not probabilities."""
 
 NAMES={"撑伞":"holding an umbrella","打伞":"holding an umbrella","停放":"parked without a rider","正在骑行":"a person riding a bicycle","骑行":"being ridden","倒地":"lying on its side on the ground","自行车":"bicycle","单车":"bicycle","摩托车":"motorcycle","电动车":"electric scooter",
+       "叉车":"forklift","水马":"plastic water filled traffic barrier","路桩":"traffic bollard",
        "行人":"person","货车":"truck","小车":"car","汽车":"car","狗":"dog","猫":"cat",
        "梯子":"ladder","纸箱":"cardboard box","石块":"rock","轮胎":"tire","树枝":"tree branch",
        "路牌":"traffic sign","交通标牌":"traffic sign","锥桶":"traffic cone","减速带":"speed bump"}
@@ -59,7 +60,9 @@ class ConditionMatcher:
         self.vlm=RemotePose() if endpoint() else PoseVerifier()
         name=self.vlm.english(cfg["target"])
         self.subject=name
-        condition=cfg["condition"]
+        from perception_scenarios import SCENES
+        self.scene = cfg["condition"] if cfg["condition"] in SCENES else None
+        condition = "" if self.scene else cfg["condition"]
         exclude=cfg["exclude"]
         self.bike=name.lower()=="bicycle" and condition in ("倒地","侧倒","侧倒在地","倒在地上","躺在地上","fallen")
         self.parked=name.lower()=="bicycle" and condition in ("停放","停靠","停放中","parked")
@@ -220,7 +223,10 @@ class ConditionMatcher:
                             grounded.append(hit)
                     hits[i]=grounded or [dict(h,priority=False,weak_context=True)
                                          for h in hits[i]]
-        if self.cfg.get("expand") and self.cfg.get("condition"):
+        if self.scene:
+            from perception_scenarios import verify_scene
+            verify_scene(images,hits,self.scene,self.vlm)
+        elif self.cfg.get("expand") and self.cfg.get("condition"):
             from frame_supplement import filter_rows
             filter_rows(images,hits,self.description,self.vlm)
             if self.cfg.get("context_preview"):

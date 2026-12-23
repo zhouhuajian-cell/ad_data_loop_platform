@@ -46,7 +46,7 @@ def contrasts(m, images):
 
 def neighbors(path, im, extended=False):
     # Virtual frame names are not files. Keep the source and version fixed.
-    from frame_screen import read_image
+    from perception_objects import read_image
     import source_frames
 
     if source_frames.is_reference(path):

@@ -33,11 +33,12 @@ def backbone():
         != "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
     ):
         raise ValueError("YOLO26n backbone does not match RC3")
-    return YOLO(str(model)).model.model[:10].eval().cuda().half()
+    body = YOLO(str(model)).model.model[:10].eval()
+    return body.cuda().half() if torch.cuda.is_available() else body.float()
 
 
 def features(body, arr):
-    x = arr.cuda().permute(0, 3, 1, 2).half() / 255
+    x = arr.to(next(body.parameters())).permute(0, 3, 1, 2) / 255
     layers = []
     for i, layer in enumerate(body):
         x = layer(x)
@@ -50,10 +51,11 @@ class FeatureRouter(nn.Module):
     def __init__(self, state):
         super().__init__()
         self.body = backbone()
-        self.mu, self.std = state["mu"].cuda(), state["std"].cuda()
+        device = next(self.body.parameters()).device
+        self.mu, self.std = state["mu"].to(device), state["std"].to(device)
         self.head = head()
         self.head.load_state_dict(state["head"])
-        self.head.eval().cuda()
+        self.head.eval().to(device)
 
     def forward(self, arr):
         values = features(self.body, arr)

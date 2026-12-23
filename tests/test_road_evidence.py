@@ -13,7 +13,7 @@ class RoadEvidence(unittest.TestCase):
     def test_virtual_video_keeps_version_and_clip(self):
         from unittest.mock import patch
         im = Image.new("RGB", (40, 40))
-        with patch("source_frames.reader") as reader, patch("frame_screen.read_image", return_value=(None,im,None)):
+        with patch("source_frames.reader") as reader, patch("perception_objects.read_image", return_value=(None,im,None)):
             r = reader.return_value
             r.source_id.return_value = "k"
             path = "/a.mp4/.ad-ref-v1/stamp/0/k_0000000000.jpg"

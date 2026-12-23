@@ -106,7 +106,7 @@ class Fusion:
 
 
 def build(m, reference=None):
-    from frame_screen import LABELS
+    from perception_objects import LABELS
     labels = {k:PHRASES.get(k,v) for k,v in LABELS.items()
               if reference is not None or k in m.cfg["labels"]}
     engine = Fusion(labels,os.environ.get("PERCEPTION_DEVICE",m.device))

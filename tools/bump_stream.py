@@ -24,7 +24,6 @@ def enable_installed_router(cfg):
         and cfg.get("directory")
         and not cfg.get("project")
         and not cfg.get("target")
-        and not cfg.get("reuse_tags", True)
         and not cfg.get("per_second")
         and cfg.get("stride", 1) == 1
         and cfg.get("expand")
@@ -71,7 +70,6 @@ def configure(cfg, matcher=None):
         and cfg.get("directory")
         and not cfg.get("project")
         and not cfg.get("target")
-        and not cfg.get("reuse_tags", True)
         and not cfg.get("per_second")
         and cfg.get("stride", 1) == 1
         and cfg.get("fusion_preview")
@@ -145,13 +143,17 @@ def read(path, fallback, resize=None):
     )
 
 
-def delivery_digest(im):
+def delivery_jpeg(im):
     # Preserve frame_reader._jpeg's byte identity for review, export and tags.
     bgr = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR)
     ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 95])
     if not ok:
         raise OSError("视频帧校验失败")
-    return hashlib.sha256(buf).hexdigest()
+    return buf.tobytes()
+
+
+def delivery_digest(im):
+    return hashlib.sha256(delivery_jpeg(im)).hexdigest()
 
 
 @contextmanager

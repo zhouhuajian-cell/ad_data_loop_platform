@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.1-rc1"
+RELEASE = "perception-v5.1-rc2"
 PROTOCOL = "perception-ipc-v2"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
@@ -28,6 +28,8 @@ DETECTORS = frozenset((*LANE_MODELS, OBJECT_MODEL, SIGN_MODEL, SIGN_FALLBACK, WO
 ENCODERS = (SIGLIP, CLIP)
 MASKS = (ROAD_MODEL, ROAD_PUBLIC)
 COMPONENTS = (
+    "perception_objects", "perception_scenarios", "perception_bump", "bump_region", "bump_router",
+    "bump_context", "bump_stream", "modular_bump", "source_frames",
     "perception_pipeline", "perception_rpc", "perception_server", "perception_visual",
     "perception_schedule", "perception_features", "perception_prompt", "perception_trt",
     "frame_screen", "frame_condition", "frame_fusion", "frame_supplement", "road_evidence",
@@ -87,6 +89,9 @@ def manifest():
     code["gnd_cn_taxonomy.csv"] = hashlib.sha256(taxonomy.read_bytes().replace(b"\r\n",b"\n")).hexdigest() if taxonomy.is_file() else None
     models = sorted(DETECTORS | set(ENCODERS + MASKS + (POSE, GROUND, DINO)))
     artifacts = {name:artifacts_for(name) for name in models}
+    weights = Path(__file__).with_name("weights")
+    router = os.getenv("UE5_BUMP_ROUTER", str(weights / "bump-router-1.1-rc3.pt"))
+    artifacts["bump_router"] = [model_identity(p) for p in (router, weights / "yolo26n.pt") if p]
     return dict(release=RELEASE, protocol=PROTOCOL, schema=RESULT_SCHEMA, code=code,
                 registry=models, artifacts=artifacts)
 

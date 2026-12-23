@@ -35,6 +35,21 @@ class Tags(unittest.TestCase):
     def find(self, state="human", labels=()):
         return tags.search(self.root, "south", labels, state)["items"]
 
+    def test_raw_video_reuse_checks_content_only_for_known_paths(self):
+        self.decide(0, "yes")
+        rows = [(object(), dict(raw_video=True, path=p, sha256=None))
+                for p in (str(self.p), "unknown.mp4")]
+        with tags.db(self.root) as db, patch("bump_stream.delivery_digest") as digest:
+            digest.return_value = self.r["sha256"]
+            prior, _ = tags.batch_reviews(db, self.cfg, rows)
+            digest.assert_called_once_with(rows[0][0])
+            self.assertEqual(len(prior[0]), 1)
+            self.assertFalse(prior[1])
+            rows[0][1]["sha256"] = None
+            digest.return_value = "changed"
+            prior, _ = tags.batch_reviews(db, self.cfg, rows)
+            self.assertFalse(any(prior))
+
     def test_review(self):
         for _ in range(2):
             tags.ingest(self.root, self.job, self.cfg, [self.r])

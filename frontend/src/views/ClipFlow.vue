@@ -634,6 +634,15 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
+        <div v-if="detail.evidence.scenario_candidates?.length || detail.evidence.speed_bump_candidates?.length" class="bar">
+          <strong>待复核场景</strong>
+          <button v-for="(item,i) in detail.evidence.scenario_candidates" :key="'scene'+i"
+            class="btn secondary" :title="'需核实：'+item.needs" @click="stopPlay();frame=item.frames[0]">
+            {{item.title}} · 第 {{item.frames[0]+1}} 帧
+          </button>
+          <button v-for="(hit,i) in detail.evidence.speed_bump_candidates" :key="'bump'+i"
+            class="btn secondary" @click="stopPlay();frame=hit.frame">减速带 · 第 {{hit.frame+1}} 帧</button>
+        </div>
         <strong>十维证据核验</strong>
         <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
           <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span :title="dimensionValue(k)==='无' ? '未发现可用标签' : undefined">{{dimensionValue(k)}}</span>

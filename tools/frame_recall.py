@@ -88,11 +88,17 @@ def verify_context(m,images,hits,retry):
                                     verification_margin=round(float(min(a[0],b[0])),5)))
 
 
-def supported_region(primary, secondary, k):
+def supported_region(primary, secondary, k, *, texture=None):
     """Same acceptance rule at both scales. Never promote an ambiguous crop."""
     import numpy as np
     a,b=evidence(primary,secondary,k)
     valid=(a>=.015)&(b>=.018)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
+    # FP16 service and FP32 CPU margins can straddle the concept cutoff.
+    # Require both the full combined margin and local physical evidence.
+    if texture is not None and not valid.any():
+        near=(a>=.015)&(b>=.0175)&(a+b>=.033)&(primary[:,k]>=.13)&(secondary[:,k]>=.14)
+        for j in np.flatnonzero(near):
+            valid[j]=texture(j)
     if not valid.any():return None
     j=int(np.argmax(np.where(valid,a+b,-np.inf)))
     return j,round(float(min(primary[j,k],secondary[j,k])),5),round(float(min(a[j],b[j])),5)
@@ -118,14 +124,14 @@ def append_region(row,regions,label,result,scale):
                     priority=False,verification_margin=margin,scale=scale))
 
 
-def supplement(m,images,hits):
+def supplement(m,images,hits,labels=None):
     import numpy as np
     # Encode two sets of seven regions per pass, with a small bounded batch.
     for start in range(0,len(images),2):
         crops=[]
         work=[]
         for im,row in zip(images[start:start+2],hits[start:start+2]):
-            missing=set(m.cfg["labels"])-{h["label"] for h in row}
+            missing=set(m.cfg["labels"] if labels is None else labels)-{h["label"] for h in row}
             if not missing:continue
             regions=windows(*im.size)
             work.append((len(crops),regions,row,missing,im))
@@ -141,7 +147,11 @@ def supplement(m,images,hits):
             secondary=concepts[offset:offset+len(regions)]
             for k,label in enumerate(m.names):
                 if label not in missing:continue
-                result=supported_region(primary,secondary,k)
+                texture=None
+                if label=="减速带" and labels is not None:
+                    from bump_region import textured_strip
+                    texture=lambda j: textured_strip(im,regions[j])
+                result=supported_region(primary,secondary,k,texture=texture)
                 if result:
                     append_region(row,regions,label,result,"wide")
                     missing.remove(label)
@@ -160,6 +170,9 @@ def supplement(m,images,hits):
                 for k in keys:
                     result=supported_region(local[part],context[part],k)
                     if result:append_region(row,boxes,m.names[k],result,"road")
+    if "减速带" in m.cfg["labels"]:
+        from bump_region import filter_regions
+        filter_regions(images,hits)
 
 
 def condition_bank(m,description):

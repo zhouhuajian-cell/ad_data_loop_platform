@@ -99,7 +99,7 @@ def main():
     for batch in f.prefetched(iter(paths), Path("stop_eval")):
         hits = fusion.schedule([im for im, _ in batch], [info["path"] in ranked for _, info in batch])
         if args.road_evidence:
-            from road_evidence import verify
+            from perception_bump import verify
 
             verify(matcher, [im for im, _ in batch], [info for _, info in batch], hits)
         if len(batch) != len(hits):

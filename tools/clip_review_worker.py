@@ -60,6 +60,8 @@ def detect(rows):
              original_frame_aliases=source.get("original_frame_aliases"))
         from clip_visual_corrections import correct
         correct(result,cache=frame_cache)
+        from perception_bump import attach
+        attach(result["frames"])
         proposed=json.loads(row["tags"])
         summary=evidence.summarize(result,proposed)
         if any(x["label"] in ("行人","两轮车") for x in summary["motion_candidates"]):

@@ -9,8 +9,9 @@
     "tsr": "1.14.0",
     "obj": "1.15.1",
     "gnd": "1.3.0",
-    "perception": "v5.1-rc1",
-    "production_perception": "1.3.0",
+    "perception": "v5.1-rc2",
+    "bump_fusion": "1.0-rc2",
+    "production_perception": "1.4.0",
     "delivery": "1.1.0",
     "asset_audit": "1.0.0"
   },
@@ -1505,6 +1506,24 @@
       "component": "platform",
       "version": "2.14.1",
       "summary": "任务中心和清洗详情展示耗时、平均速度与近期速度"
+    },
+    {
+      "date": "2026-12-23",
+      "component": "perception",
+      "version": "v5.1-rc2",
+      "summary": "清洗、回放、Clip 和仿真源帧共用减速带复核与补检，保留候选证据"
+    },
+    {
+      "date": "2026-12-23",
+      "component": "production_perception",
+      "version": "1.4.0",
+      "summary": "生产快照记录逐帧减速带候选及感知构建版本"
+    },
+    {
+      "date": "2026-12-23",
+      "component": "bump_fusion",
+      "version": "1.0-rc2",
+      "summary": "低分条带对比复核和磨损橡胶条补检，标签复用与专用检测解耦"
     }
   ]
 }

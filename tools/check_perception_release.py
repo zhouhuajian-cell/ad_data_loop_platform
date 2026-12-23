@@ -8,9 +8,11 @@ from production_perception import INTEGRATION_RELEASE
 
 
 def verify(require_models=False, probe=False):
+    from bump_region import VERSION as fusion
     versions=json.loads((Path(__file__).resolve().parents[1]/"dashboard"/"release_versions.json").read_bytes())["versions"]
     if ("perception-"+versions["perception"] != core.RELEASE
-            or versions["production_perception"] != INTEGRATION_RELEASE):
+            or versions["production_perception"] != INTEGRATION_RELEASE
+            or "bump-fusion-"+versions["bump_fusion"] != fusion):
         raise ValueError("perception release metadata mismatch")
     snapshot=core.manifest()
     missing=[name for name,digest in snapshot["code"].items() if not digest]
@@ -27,6 +29,9 @@ def verify(require_models=False, probe=False):
             files=[Path(path) for path,size,_ in snapshot["artifacts"][name] if size]
             if not any(f.suffix in (".safetensors",".pt",".bin") for f in files):
                 missing.append(name)
+        router = snapshot["artifacts"]["bump_router"]
+        if len(router) != 2 or not all(size for _, size, _ in router):
+            missing.append("bump_router")
         if missing:
             raise ValueError("missing model weights: "+", ".join(missing))
     if probe:

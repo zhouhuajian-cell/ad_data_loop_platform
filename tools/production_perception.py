@@ -16,7 +16,7 @@ import zlib
 
 from perception_pipeline import RELEASE, OBJECT_MODEL, SIGN_MODEL, release_record
 
-INTEGRATION_RELEASE = "1.3.0"
+INTEGRATION_RELEASE = "1.4.0"
 
 
 def source_release():
@@ -323,6 +323,11 @@ def complete_evidence(paths, evidence, temporal):
     observed = {os.path.realpath(f["path"]) for record in evidence for f in record["frames"] if f.get("readable")}
     if observed != {os.path.realpath(path) for path in paths}:
         raise ValueError("production perception source coverage incomplete")
+    from perception_bump import attach
+    for record in evidence:
+        # Enrich legacy indexed frames only in the new production snapshot.
+        record["frames"] = [dict(frame) for frame in record["frames"]]
+        attach(record["frames"])
     return evidence
 
 
@@ -347,6 +352,7 @@ def cleaning_evidence(manifest):
         context = record.get("context") or {}
         for frame in record["frames"]:
             references[os.path.realpath(frame["path"])] = dict(revision=record["revision"], frame_index=frame["index"],
+                speed_bumps=frame.get("speed_bumps"),
                 confirmed=record["confirmed"], weak_tags=context.get("weak_tags", {}), no_label=context.get("no_label", {}),
                 temporal_assessed=record.get("temporal_assessed", record["summary"].get("unique_frames", 0)>=5),
                 origin_release=record.get("origin_release",context.get("perception_release")))
@@ -423,6 +429,7 @@ def frame_evidence_lookup(out):
                     sign_by_index.setdefault(index, []).append(dict(label=label,box=box,score=score,track_support=len(set(frames))))
         for frame in record["frames"]:
             result[os.path.realpath(frame["path"])] = dict(
+                speed_bumps=frame.get("speed_bumps"),
                 visual_evidence=frame.get("visual_evidence"),
                 revision=record["revision"], frame_index=frame["index"],
                 temporal_assessed=record.get("temporal_assessed", record["summary"].get("unique_frames", 0) >= 5),

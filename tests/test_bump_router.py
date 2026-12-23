@@ -21,7 +21,10 @@ class RouterTest(unittest.TestCase):
     def test_standalone_job_enables_installed_router(self, sock, installed):
         cfg = dict(mode="object", labels=["减速带"], directory="/data", stride=1,
                    reuse_tags=False, expand=True)
-        for change in (dict(reuse_tags=True), dict(stride=10), dict(per_second=True),
+        reused = dict(cfg, reuse_tags=True)
+        enable_installed_router(reused)
+        self.assertTrue(reused["fusion_preview"] and reused["road_evidence"])
+        for change in (dict(stride=10), dict(per_second=True),
                        dict(expand=False), dict(labels=["锥桶"])):
             other = dict(cfg, **change)
             enable_installed_router(other)

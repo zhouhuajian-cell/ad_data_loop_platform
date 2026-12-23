@@ -442,7 +442,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </details>
    <template v-if="custom">
     <input v-model.trim="target" maxlength="100" placeholder="目标，如自行车" aria-label="目标物体"/>
-    <input v-model.trim="condition" maxlength="100" placeholder="状态，如倒地" aria-label="目标状态"/>
+    <input v-model.trim="condition" maxlength="100" placeholder="状态或场景，如倒地、夜晚、雪天" aria-label="目标状态或场景"/>
     <input v-model.trim="exclude" maxlength="100" placeholder="排除，如骑行" aria-label="排除条件"/>
    </template>
   </template>
