@@ -339,13 +339,14 @@ function pct(v?: number | null): string {
   return v == null ? "—" : `${(v * 100).toFixed(1)}%`;
 }
 
-async function stopScreen(t:TaskRow){
- if(!window.confirm("停止此清洗任务？停止后无法续跑。"))return;
+async function controlScreen(t:TaskRow,action:"pause"|"resume"|"stop"|"continue_remaining"){
+ if(action==="stop"&&!window.confirm(t.screen?.mode==="image"?"结束搜图？结束后无法继续。":"结束本次扫描并保留已有候选？"))return;
+ if(action==="continue_remaining"&&!window.confirm("校验旧任务的扫描记录后，用当前引擎新建续扫任务。原候选和复核结果留在旧任务中。"))return;
  try{
-  const res=await fetch("/api/frame-screen",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:t.job,action:"stop"})});
+  const res=await fetch("/api/frame-screen",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:t.job,action})});
   const result=await res.json();
   if(!result.ok)throw Error(result.error);
-  ui.toast("已请求停止","success");
+  ui.toast(({pause:"正在保存断点",resume:"已提交续跑",stop:"已请求停止",continue_remaining:"已新建续扫任务"})[action],"success");
   await store.fetchAll(true);
  }catch(e:any){ui.toast(e.message,"error")}
 }
@@ -824,7 +825,13 @@ onUnmounted(() => {
             <td class="col-sticky-right allow-overflow" @click.stop>
               <div v-if="t.screen" class="row-actions">
                 <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>
-                <button v-if="!t.screen.phase&&['running','queued'].includes(t.state)" class="btn sm secondary" @click="stopScreen(t)">{{t.state==='queued'?'取消排队':'停止'}}</button>
+                <span v-if="t.screen.stopping" class="muted">保存中</span>
+                <template v-else>
+                  <button v-if="!t.screen.phase&&t.state==='running'" class="btn sm secondary" @click="controlScreen(t,'pause')">暂停</button>
+                  <button v-if="t.screen.resumable" class="btn sm" @click="controlScreen(t,'resume')">继续扫描</button>
+                  <button v-else-if="t.screen.legacy_resume" class="btn sm" @click="controlScreen(t,'continue_remaining')">续扫剩余</button>
+                  <button v-if="!t.screen.phase&&['running','queued','paused'].includes(t.state)" class="btn sm secondary" @click="controlScreen(t,'stop')">{{t.state==='queued'?'取消排队':t.state==='paused'?'结束并复核':'停止'}}</button>
+                </template>
                 <button v-if="['done','failed','stopped'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
               </div>
               <div v-else class="row-actions">

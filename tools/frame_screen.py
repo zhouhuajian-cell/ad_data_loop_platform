@@ -557,7 +557,43 @@ class ScanHistory:
         self.key=sha(json.dumps(query,sort_keys=True).encode())
         db.execute("CREATE TABLE IF NOT EXISTS scanned (query TEXT, token BLOB, PRIMARY KEY(query,token)) WITHOUT ROWID")
         db.execute("CREATE TEMP TABLE completed (token BLOB PRIMARY KEY) WITHOUT ROWID")
-        status["skipped_unchanged"]=0
+        self.resuming=False
+        self.inherited=cfg.get("previous_scan_key")
+        status.setdefault("skipped_unchanged",0)
+
+    def restore(self,folder):
+        # Compare only with this job's checkpoint. Other projects and other
+        # runs of the same query must not change full-scan coverage.
+        path = folder/"resume.sqlite3"
+        if not path.is_file():
+            raise ValueError("未找到任务断点")
+        self.db.execute("ATTACH DATABASE ? AS checkpoint",(str(path),))
+        key,payload = self.db.execute("SELECT query,payload FROM checkpoint.meta").fetchone()
+        if key!=self.key:
+            raise ValueError("检索配置或感知版本已变化，不能混用已有候选")
+        saved=json.loads(payload)
+        if saved["job"]!=folder.name or saved["scanned"]!=self.status["scanned"]:
+            raise ValueError("断点与任务不匹配")
+        self.db.execute("CREATE TEMP TABLE prior AS SELECT token FROM checkpoint.frames")
+        self.db.execute("CREATE UNIQUE INDEX prior_tokens ON prior(token)")
+        self.db.execute("INSERT INTO completed SELECT token FROM prior")
+        self.db.commit()
+        self.db.execute("DETACH DATABASE checkpoint")
+        self.resuming=True
+        return saved
+
+    def checkpoint(self,folder,recent,signatures):
+        temp=folder/"resume.next"
+        self.db.execute("ATTACH DATABASE ? AS checkpoint",(str(temp),))
+        self.db.execute("DROP TABLE IF EXISTS checkpoint.frames")
+        self.db.execute("DROP TABLE IF EXISTS checkpoint.meta")
+        self.db.execute("CREATE TABLE checkpoint.frames AS SELECT token FROM completed")
+        self.db.execute("CREATE TABLE checkpoint.meta(query TEXT,payload TEXT)")
+        payload=dict(job=folder.name,scanned=self.status["scanned"],recent=recent,signatures=signatures)
+        self.db.execute("INSERT INTO checkpoint.meta VALUES (?,?)",(self.key,json.dumps(payload)))
+        self.db.commit()
+        self.db.execute("DETACH DATABASE checkpoint")
+        os.replace(temp,folder/"resume.sqlite3")
 
     def filter(self, paths, stop):
         import source_frames
@@ -572,6 +608,12 @@ class ScanHistory:
                 token=hashlib.sha256(os.fsencode(path)+b"\0"+version.encode()).digest()
             except OSError:
                 token=None
+            if self.resuming and token and self.db.execute(
+                    "SELECT 1 FROM prior WHERE token=?",(token,)).fetchone():
+                continue
+            if self.inherited and token and self.db.execute(
+                    "SELECT 1 FROM scanned WHERE query=? AND token=?",(self.inherited,token)).fetchone():
+                continue
             if self.incremental and token and self.db.execute(
                 "SELECT 1 FROM scanned WHERE query=? AND token=?",(self.key,token)).fetchone():
                 self.status["skipped_unchanged"]+=1
@@ -589,15 +631,45 @@ class ScanHistory:
         self.db.commit()
 
 
-def screen(folder,cfg,status):
+def screen(folder,cfg,status,worker_lock=None):
     import sqlite3
-    if not cfg.get("group"):
-        return _screen(folder,cfg,status,None)
-    with contextlib.closing(sqlite3.connect(str(ROOT/"scan-history.sqlite3"),timeout=30)) as db:
-        return _screen(folder,cfg,status,db)
+    # One-shot callers without a job id have no resumable task to attach to.
+    if not cfg.get("group") and (cfg["mode"]!="object" or not status.get("id")):
+        return _screen(folder,cfg,status,None,worker_lock)
+    dbfile=str(ROOT/"scan-history.sqlite3") if cfg.get("group") else ":memory:"
+    with contextlib.closing(sqlite3.connect(dbfile,timeout=30)) as db:
+        return _screen(folder,cfg,status,db,worker_lock)
 
 
-def _screen(folder,cfg,status,db):
+def pause_reference(folder,status,lock,timing):
+    """Retain the reference in memory only. Release the queue while waiting."""
+    import fcntl
+    began=time.monotonic()
+    status.update(state="paused",resumable=True)
+    dump(folder/"status.json",status)
+    fcntl.flock(lock,fcntl.LOCK_UN)
+    while (folder/"pause").exists() and not (folder/"stop").exists():
+        time.sleep(.25)
+    status.pop("resumable",None)
+    status["state"]="queued"
+    dump(folder/"status.json",status)
+    while not (folder/"stop").exists():
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(.25)
+    now=time.monotonic()
+    delay=now-began
+    status["paused_seconds"]=status.get("paused_seconds",0)+delay
+    timing.start+=delay
+    timing.samples.clear()
+    timing.samples.append((now,status["scanned"]))
+    status["state"]="running"
+    dump(folder/"status.json",status)
+
+
+def _screen(folder,cfg,status,db,worker_lock=None):
     import itertools
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
@@ -670,7 +742,8 @@ def _screen(folder,cfg,status,db):
     # Each directory starts its own sampling interval, even for a short final directory.
     step=1 if cfg.get("per_second") or len(cfg.get("directories",[]))>1 else cfg["stride"]
     iterator=itertools.islice(inputs(cfg),0,None,step)
-    if cfg["limit"] and not cfg.get("incremental"):iterator=itertools.islice(iterator,cfg["limit"])
+    if cfg["limit"] and not cfg.get("incremental") and not status.get("resuming"):
+        iterator=itertools.islice(iterator,cfg["limit"])
     indexed=cfg.get("mode")=="object" and not cfg.get("target") and bool(cfg.get("project") or cfg.get("directory"))
     # Preserve video order for temporal routing. Batch lookup still reuses labels.
     known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) and not cfg.get("bump_stream") else {}
@@ -688,15 +761,28 @@ def _screen(folder,cfg,status,db):
     history=ScanHistory(db,cfg,status) if db is not None else None
     if history:
         iterator=history.filter(iterator,folder/"stop")
-        if cfg.get("incremental") and cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
+        if (cfg.get("incremental") or status.get("resuming")) and cfg["limit"]:
+            iterator=itertools.islice(iterator,max(0,cfg["limit"]-status["scanned"]))
     started=time.monotonic()
     from screen_timing import ScanTiming
-    timing=ScanTiming(started)
+    resume=status.pop("resuming",False)
+    timing=ScanTiming(started,status if resume else None)
     goals=cfg.get("goals",{})
     counts=status["candidate_counts"]=dict.fromkeys(goal_names(cfg),0)
     single=cfg["mode"]=="image" or bool(cfg.get("target"))
     signatures={name:[] for name in goals}
-    published=0
+    if resume:
+        saved=history.restore(folder)
+        rows=load(folder/"rows.json")
+        if len(rows)!=status["matched"]:
+            raise ValueError("断点候选数不一致")
+        seen={row["sha256"] for row in rows}
+        recent=saved["recent"]
+        signatures=saved["signatures"]
+        for row in rows:
+            for label in (counts if single else {h["label"] for h in row["hits"]}):
+                counts[label]+=1
+    published=len(rows)
     last_update=started
     reuse = indexed and cfg.get("reuse_tags", True)
     for batch, valid, cached, reviews in reviewed_batches(iterator, folder/"stop", cfg, reuse):
@@ -787,26 +873,36 @@ def _screen(folder,cfg,status,db):
         # Publish an append-only view for long searches. Only metadata is persisted.
         if len(rows)>published and (not published or time.monotonic()-last_update>=60):
             dump(folder/"rows.json",rows)
-            if not published:dump(folder/"approved.json",[])
+            if not published and not (folder/"approved.json").exists():dump(folder/"approved.json",[])
             published=status["published"]=len(rows)
             last_update=time.monotonic()
         dump(folder/"status.json",status)
+        if worker_lock is not None and cfg["mode"]=="image" and (folder/"pause").exists():
+            pause_reference(folder,status,worker_lock,timing)
     stopped=(folder/"stop").exists()
-    if stopped and not rows:raise InterruptedError()
+    if stopped and not rows and (not history or cfg["mode"]!="object"):raise InterruptedError()
     status["finish_reason"]=("goal" if goal_reached(goals,counts) else "stopped" if stopped else
                              "limit" if cfg["limit"] and status["scanned"]>=cfg["limit"] else "exhausted")
     status["published"]=len(rows)
     if not status["scanned"] and status.get("skipped_unchanged"):
         status["finish_reason"]="unchanged"
-    elif status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
+    elif not stopped and status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
     rows.sort(key=candidate_score, reverse=True)
     if cfg.get("target"):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
-    dump(folder/"approved.json",[])
+    if not (folder/"approved.json").exists():dump(folder/"approved.json",[])
     if indexed and rows:frame_tags.ingest(ROOT,folder.name,cfg,rows)
-    if history:history.publish()
-    status["state"]="review" if rows else "empty"
+    if history:
+        history.publish()
+        if status["finish_reason"]=="stopped" and cfg["mode"]=="object":
+            history.checkpoint(folder,recent,signatures)
+            status["resumable"]=True
+        elif resume:
+            (folder/"resume.sqlite3").unlink(missing_ok=True)
+    status["state"]="review" if rows else "stopped" if stopped else "empty"
+    if status.get("resumable") and (folder/"pause").exists():
+        status["state"]="paused"
 
 
 def approved_rows(folder):
@@ -872,16 +968,20 @@ def worker(key,action):
                     except BlockingIOError:time.sleep(1)
                 start=time.monotonic()
                 s.update(state="running",started_at=time.time())
-                s["queue_seconds"]=round(max(0,s["started_at"]-s["created"]),2)
+                previous=s.get("elapsed_seconds",0)
+                s["queue_seconds"]=round(s.get("queue_seconds",0)+max(0,s["started_at"]-s.get("queued_at",s["created"])),2)
                 dump(state,s)
                 try:
                     from bump_stream import enable_installed_router
                     enable_installed_router(cfg)
-                    screen(folder,cfg,s)
+                    screen(folder,cfg,s,lock)
                 finally:
-                    s["elapsed_seconds"]=round(time.monotonic()-start,2)
+                    s["elapsed_seconds"]=round(previous+time.monotonic()-start-s.get("paused_seconds",0),2)
                     s["finished_at"]=time.time()
-    except InterruptedError:s.update(state="stopped")
+    except InterruptedError:
+        s.update(state="stopped")
+        if s.get("resuming") and (folder/"resume.sqlite3").is_file():
+            s.update(resumable=True,finish_reason="stopped")
     except Exception as exc:
         import traceback
         traceback.print_exc()
@@ -1071,15 +1171,64 @@ def start(d,state,action,reference=subprocess.DEVNULL):
         dump(d/"status.json",state)
 
 
+def can_continue_legacy(s):
+    cfg=s["config"]
+    return bool(s.get("finish_reason")=="stopped" and s["state"] in ("review","stopped")
+                and not s.get("resumable") and not s.get("continuation") and s["scanned"]
+                and cfg.get("group") and cfg.get("mode")=="object" and not cfg.get("incremental")
+                and not cfg.get("limit") and not cfg.get("goals") and not cfg.get("paint_trial")
+                and not cfg.get("previous_scan_key") and (ROOT/"scan-history.sqlite3").is_file())
+
+
+def legacy_key(d,s):
+    """Only migrate a complete history, never skip an estimated frame count."""
+    import sqlite3
+    cfg=load(d/"config.json")
+    with contextlib.closing(sqlite3.connect(":memory:")) as tmp:
+        key=ScanHistory(tmp,cfg,{}).key
+    with contextlib.closing(sqlite3.connect((ROOT/"scan-history.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        count=db.execute("SELECT count(*) FROM scanned WHERE query=?",(key,)).fetchone()[0]
+    if count!=s["scanned"]-s["unreadable"] or count<=0:
+        raise ValueError("历史扫描记录不完整或已合并，无法安全跳过已扫描帧")
+    return key
+
+
+def continue_remaining(d,s):
+    if not can_continue_legacy(s):
+        raise ValueError("旧任务已续扫或没有可验证的扫描记录")
+    key=legacy_key(d,s)
+    cfg=load(d/"config.json")
+    # Use the original source snapshot. Results from different engine builds
+    # stay in separate review lists, bound to their own versions.
+    for field in ("perception_release","fusion_models","bump_fusion","bump_stream",
+                  "bump_router","router_sha256","bump_resize","inference_service","feedback_counts"):
+        cfg.pop(field,None)
+    cfg.update(previous_job=d.name,previous_scan_key=key,previous_scanned=s["scanned"],
+               task_name="续扫 · "+(cfg.get("task_name") or "、".join(cfg["labels"])))
+    folder=job(uuid.uuid4().hex)
+    folder.mkdir(mode=0o700)
+    dump(folder/"config.json",cfg)
+    state=dict(id=folder.name,created=time.time(),state="queued",scanned=0,matched=0,unreadable=0,
+               duplicates=0,config=cfg)
+    start(folder,state,"search")
+    s.pop("legacy_resume",None)
+    s["continuation"]=folder.name
+    dump(d/"status.json",s)
+    return state
+
+
 def status(d):
     s=load(d/"status.json")
-    if s["state"] in ("queued","running","packing"):
+    if s["state"] in ("queued","running","packing") or (s["state"]=="paused" and s["config"]["mode"]=="image"):
         try:live=d.name.encode() in Path("/proc/%d/cmdline"%s["pid"]).read_bytes()
         except OSError:live=False
         if not live:
             s=load(d/"status.json")
-            if s["state"] in ("queued","running","packing"):
+            if s["state"] in ("queued","running","packing") or (s["state"]=="paused" and s["config"]["mode"]=="image"):
                 s.update(state="failed",error="进程已中断，请重新筛选或重试打包")
+    if s["state"] in ("running","queued") and ((d/"stop").exists() or (d/"pause").exists()):
+        s["stopping"]=True
+    s["legacy_resume"]=can_continue_legacy(s)
     return s
 
 
@@ -1123,8 +1272,42 @@ def command(body):
     with (d/"review.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         s=status(d)
-        if action=="stop" and s["state"] in ("queued","running"):
+        if action=="continue_remaining":
+            return continue_remaining(d,s)
+        if s["state"]=="paused" and s["config"]["mode"]=="image" and action in ("resume","stop"):
+            if action=="stop":(d/"stop").touch()
+            (d/"pause").unlink(missing_ok=True)
+            return dict(s,state="queued",resumable=False)
+        if action=="resume":
+            if s["state"] not in ("paused","review","stopped") or not s.get("resumable"):
+                raise ValueError("此任务没有可用的断点，或已在运行")
+            if not (d/"resume.sqlite3").is_file():
+                raise ValueError("找不到断点文件")
+            cfg=load(d/"config.json")
+            core.check_release(cfg.get("perception_release"))
+            if cfg["mode"]!="object" or len(load(d/"rows.json"))!=s["matched"]:
+                raise ValueError("任务候选与断点不一致")
+            resumed=dict(s,state="queued",resuming=True,queued_at=time.time(),
+                         resume_count=s.get("resume_count",0)+1)
+            for key in ("finished_at","finish_reason","resumable","stopping","recent_fps"):
+                resumed.pop(key,None)
+            (d/"stop").unlink(missing_ok=True)
+            (d/"pause").unlink(missing_ok=True)
+            start(d,resumed,"search")
+            return resumed
+        if action=="stop" and s["state"]=="paused":
+            s.update(state="review" if s["matched"] else "stopped")
+            (d/"pause").unlink(missing_ok=True)
+            dump(d/"status.json",s)
+            return s
+        if action=="pause":
+            if s["state"]!="running" or s.get("stopping"):
+                raise ValueError("当前任务不能暂停")
+            (d/"pause").touch()
+            if s["config"]["mode"]=="image":return dict(s,stopping=True)
+        if action in ("stop","pause") and s["state"] in ("queued","running"):
             (d/"stop").touch()
+            s["stopping"]=True
             return s
         if s["state"] not in ("review","failed") or not (d/"approved.json").exists():
             raise ValueError("当前任务不可修改")
@@ -1209,6 +1392,9 @@ def task_rows():
                 training_eligible=False if state=="review" else None,
                 screen=dict(mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
+                    resumable=s.get("resumable",False) and state in ("paused","review","stopped"),
+                    legacy_resume=can_continue_legacy(s),
+                    stopping=s.get("stopping",False),
                     elapsed_seconds=s.get("elapsed_seconds"),recent_fps=s.get("recent_fps"),
                     router=c.get("bump_router"),
                     goals=c.get("goals",{}),counts=s.get("candidate_counts",{}),reason=s.get("finish_reason"),

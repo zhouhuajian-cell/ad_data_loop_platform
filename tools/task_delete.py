@@ -47,7 +47,8 @@ def _delete_screen(key):
             or folder.resolve().parent != root.resolve() or not folder.is_dir()):
         raise ValueError("清洗任务不存在或路径异常")
     allowed = {"status.json", "config.json", "rows.json", "approved.json",
-               "excluded.json", "worker.log", "stop", "review.lock"}
+               "excluded.json", "worker.log", "stop", "pause", "review.lock",
+               "resume.sqlite3", "resume.next", "resume.next-journal"}
     _assert_generated_delete_path(folder, (Path("/data/avsynth/state/frame_screen"), Path("/tmp")))
     if (folder / "status.json").is_symlink() or not (folder / "status.json").is_file():
         raise ValueError("清洗任务记录异常")

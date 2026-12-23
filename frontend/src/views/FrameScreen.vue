@@ -57,7 +57,7 @@ function batchExport(){
  if(window.confirm("导出此任务所有类别、所有页面已确认的 "+job.value.confirmed+" 张原图和清单？校验通过后将锁定复核结果。"))void action("export")
 }
 const locked=computed(()=>!job.value?.rows || !["review","failed"].includes(job.value.state));
-const statuses:Record<string,string>={queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",ready:"已校验，待下载",packing:"核验原图中",delivered:"已交付",failed:"失败",stopped:"已停止"};
+const statuses:Record<string,string>={paused:"已暂停",queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",ready:"已校验，待下载",packing:"核验原图中",delivered:"已交付",failed:"失败",stopped:"已停止"};
 const reuseTags=ref(true);
 function manualTag(t?:any,add?:string){
  const label=t?.label||add||window.prompt("新增当前帧标签，如白天、雨天、倒地自行车")?.trim()
@@ -223,6 +223,7 @@ function reference(){
 }
 async function action(name:string,data:any={}){
  if(busy.value)return;
+ if(name==="continue_remaining"&&!window.confirm("用当前引擎新建任务，只扫描剩余或有变化的帧。旧任务候选和复核结果保持独立。"))return;
  busy.value=true;error.value="";notice.value="";
  const n=++seq;
  try{
@@ -257,6 +258,7 @@ async function action(name:string,data:any={}){
  const r=await api("",body);
  if(n!==seq)return;
  update(r.job);
+ if(["resume","continue_remaining"].includes(name)){page.value=1;idx.value=-1}
 
  if(name==="review"&&idx.value>=0&&data.decision)await move(1);
  }catch(e:any){error.value=e.message}
@@ -477,7 +479,12 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <span v-if="job.config.incremental" class="source-count">增量遍历 · 跳过 {{job.skipped_unchanged||0}} 帧</span>
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
   <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
-  <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
+  <span>{{job.stopping?'正在保存进度':job.state==='paused'?'已暂停':statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
+  <button v-if="job.state==='running'" class="btn secondary" :disabled="busy||job.stopping" @click="action('pause')">暂停扫描</button>
+  <button v-if="job.resumable&&['paused','review','stopped'].includes(job.state)" class="btn primary" :disabled="busy" @click="action('resume')">继续扫描</button>
+  <button v-else-if="job.legacy_resume" class="btn primary" :disabled="busy" @click="action('continue_remaining')">续扫剩余</button>
+  <button v-if="job.state==='paused'" class="btn secondary" :disabled="busy" @click="action('stop')">结束并复核</button>
+  <small v-if="job.config.previous_job" class="muted">原任务已扫 {{job.config.previous_scanned}} 帧，本任务单独统计续扫结果。</small>
   <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">在仓库查看已确认帧</router-link>
   <small v-if="job.fps" class="mono">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router || ''}}</small>
   <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
