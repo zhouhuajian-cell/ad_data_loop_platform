@@ -43,7 +43,7 @@ COMPONENTS = (
     "clip_lidar_evidence", "clip_traffic_rules", "clip_ru_event_audit", "lidar_depth_core",
     "clip_ten_rules", "clip_ru_geometry_supplement", "clip_ru_road_audit",
     "perception_objects", "perception_scenarios", "perception_bump", "bump_region", "bump_router",
-    "bump_context", "bump_stream", "modular_bump", "source_frames",
+    "bump_context", "bump_stream", "modular_bump", "bump_classifier", "source_frames",
     "perception_pipeline", "perception_rpc", "perception_server", "perception_visual",
     "perception_schedule", "perception_features", "perception_prompt", "perception_trt",
     "frame_screen", "frame_condition", "frame_fusion", "frame_supplement", "road_evidence",
@@ -77,6 +77,7 @@ def specialist_paths():
     paths = {k: os.getenv(k) for k in SPECIALISTS}
     paths["router"] = os.getenv("UE5_BUMP_ROUTER", str(root / "bump-router-1.1-rc3.pt"))
     paths["backbone"] = str(root / "yolo26n.pt")
+    paths["bump_head"] = os.getenv("UE5_BUMP_HEAD")
     paths["world_text"] = str(root / "clip" / "ViT-B-32.pt")
     paths["unet"] = os.getenv("UE5_GND_UNET", "/data/train/gnd_runs/unet/best.pth")
     if os.getenv("PERCEPTION_LAB_MODELS"):
@@ -93,7 +94,7 @@ def specialist_snapshot():
     for name, path in specialist_paths().items():
         identity = model_identity(path)
         digest = None
-        if identity[1] and name in (*SPECIALISTS, "router", "backbone", "unet"):
+        if identity[1] and name in (*SPECIALISTS, "router", "backbone", "unet", "bump_head"):
             digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
         result[name] = dict(identity=identity, sha256=digest)
     return result
@@ -125,6 +126,9 @@ def service_endpoint():
 def validate_profile():
     """Check optional model sets together; never advertise partial paint heads."""
     profile = manifest()["specialists"]
+    if "bump_head" in profile:
+        from bump_classifier import configured
+        configured()
     if os.environ.get("UE5_GND_TRIAL") == "1" or any(k in profile for k in SPECIALISTS[1:]):
         for name in SPECIALISTS[:3]:
             checked_path(name)

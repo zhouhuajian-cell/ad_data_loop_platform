@@ -18,6 +18,8 @@ def verify(matcher, images, metadata, rows):
         if BUMP in matcher.cfg["labels"] and matcher.cfg.get("expand"):
             bumps = [[h for h in row if h["label"] == BUMP] for row in rows]
             fuse(matcher, images, bumps, proposed)
+            from bump_classifier import filter_hits
+            filter_hits(matcher, images, bumps)
             for row, hits in zip(rows, bumps):
                 row[:] = [h for h in row if h["label"] != BUMP] + hits
 

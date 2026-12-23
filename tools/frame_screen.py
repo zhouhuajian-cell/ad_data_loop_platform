@@ -672,7 +672,7 @@ def pause_reference(folder,status,lock,timing):
 
 def bump_policy(cfg):
     fields = ("policy", "fusion_preview", "road_evidence", "bump_fusion",
-              "bump_stream", "bump_router", "router_sha256", "bump_resize",
+              "bump_stream", "bump_router", "router_sha256", "bump_resize", "bump_head_sha256",
               "inference_service", "expand", "stride", "per_second", "confidence")
     return {k: cfg.get(k) for k in fields}
 
@@ -745,9 +745,13 @@ def _screen(folder,cfg,status,db,worker_lock=None):
     bump_stream.configure(cfg,matcher)
     bump_stream.bind_router(cfg)
     cfg.pop("bump_fusion", None)
+    cfg.pop("bump_head_sha256", None)
     if cfg.get("road_evidence") and cfg.get("expand") and "减速带" in cfg.get("labels",[]):
         from perception_bump import VERSION
         cfg["bump_fusion"]=VERSION
+        from bump_classifier import configured
+        if configured() is not None:
+            cfg["bump_head_sha256"]=core.manifest()["specialists"]["bump_head"]["sha256"]
     if cfg["mode"] == "object" and "减速带" in cfg.get("labels", []):
         actual = bump_policy(cfg)
         if cfg.get("bump_lock", actual) != actual:
