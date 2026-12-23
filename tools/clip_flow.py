@@ -793,7 +793,8 @@ def evidence_detail(c,uid,revision=None):
                 weak_tags=(json.loads(zlib.decompress(row["context"])).get("weak_tags",{}) if row["context"] else {}),
                 quality=derive_quality(row) if "tags" in row.keys() else None,quality_version=quality.QUALITY_VERSION,
                 frames=summary["frames"],object_policy=summary.get("object_policy"),proof=summary["proof"],manual=summary.get("manual",{}),motion_candidates=summary["motion_candidates"],
-                scenario_candidates=summary.get("scenario_candidates", []),
+                scenario_candidates=summary.get("scenario_candidates", [])+(
+                    json.loads(zlib.decompress(row["context"])).get("contextual_scenarios",[]) if row["context"] else []),
                 speed_bump_candidates=summary.get("speed_bump_candidates", []),
                 context=json.loads(zlib.decompress(row["context"])) if row["context"] else None,updated=row["updated"])
 

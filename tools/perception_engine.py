@@ -10,11 +10,11 @@ from threading import RLock
 
 if __package__:
     from . import perception_pipeline as core, perception_rpc as rpc
-    from .perception_scenarios import SCENES, candidates, verify_scene
+    from .perception_scenarios import SCENES, candidates, contextual, query_tracks, verify_scene
 else:
     import perception_pipeline as core
     import perception_rpc as rpc
-    from perception_scenarios import SCENES, candidates, verify_scene
+    from perception_scenarios import SCENES, candidates, contextual, query_tracks, verify_scene
 
 _world_lock = RLock()
 
@@ -198,6 +198,7 @@ def __getattr__(name):
         "perception_objects": ("ObjectEncoder", "LABELS", "MODEL", "read_image"),
         "perception_visual": ("corroborate", "observe", "enabled", "output_evidence"),
         "frame_feedback": ("fit_feedback",),
+        "perception_learning": ("disagreements",),
         "clip_construction_vision": ("verify",),
         "clip_production_rules": ("Recovery",),
         "frame_condition": ("ConditionMatcher",),

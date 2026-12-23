@@ -556,6 +556,19 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <span v-else>加载中…</span>
   </div>
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
+   <details v-if="!job.config.validation_only&&!job.config.paint_trial">
+    <summary>整帧学习标注 · 不改变交付决定</summary>
+    <div class="muted">请检查整张图。驳回一个误检框不代表整张图没有目标。再次点击可撤销。</div>
+    <div v-for="category in job.config.labels" :key="category" class="line">
+     <b>{{category}}</b>
+     <button v-for="v in ['yes','no']" :key="v" class="btn sm"
+       :class="{secondary:selected.learning?.[category]?.answer!==v}"
+       :disabled="busy||!!targetPage||!images.has(url(selected))"
+       @click="action('learn_frame',{sha256:selected.sha256,label:category,decision:selected.learning?.[category]?.answer===v?'':v,revision:selected.learning?.[category]?.revision||0})">
+       {{v==='yes'?'画面有目标':'整帧无目标'}}
+     </button>
+    </div>
+   </details>
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
     <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>

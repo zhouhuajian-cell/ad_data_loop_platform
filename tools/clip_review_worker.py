@@ -236,6 +236,16 @@ def context(rows):
             result.pop("ru_focus_review",None)
             result.pop("ru_focus_revision",None)
             recovery.analyze(source_item,source,summary,result)
+        else:
+            summary=json.loads(zlib.decompress(record[0]))["summary"]
+            if sensor_future:
+                result["lidar_events"]=sensor_future.result()
+        frames=source["frames"]
+        tags={**summary["confirmed"],**(result.get("verified") or {})}
+        result["contextual_scenarios"]=engine.contextual(
+            evidence.tracks(frames,evidence.object_detections),result,
+            evidence.time_label(evidence.distinct_frames(frames)),tags)
+        if staged:
             refresh.publish(row["id"],row["src_hash"],record[0],result)
         else:
             result["perception_release"]=core.release_record("clip-context",core.CLIP,core.SIGLIP)
@@ -247,7 +257,7 @@ def context(rows):
         computed={}
         prefetched={}
         sensor_futures={entry[0]["id"]:sensor_workers.submit(sensor_analysis,entry[1],entry[4],json.loads(zlib.decompress(entry[3][0]))["summary"])
-                        for entry in group if entry[2] and entry[1].get('sensor_root')}
+                        for entry in group if entry[1].get('sensor_root')}
         for entry in group:
             if entry[5] is None:continue
             frames=evidence.distinct_frames(entry[4]["frames"])

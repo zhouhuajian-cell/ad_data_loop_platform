@@ -9,11 +9,12 @@ from urllib.parse import urlencode
 import zlib
 
 import clip_evidence as clip
-from perception_scenarios import TITLES, VERSION, candidates
+from perception_scenarios import TITLES, VERSION
+from perception_engine import candidates, contextual, query_tracks
 
 
-def replay(database, limit, project=None, code=None):
-    sql = """SELECT c.id,c.project,e.evidence,e.confirmed FROM evidence_records e
+def replay(database, limit, project=None, code=None, rule=None):
+    sql = """SELECT c.id,c.project,e.evidence,e.confirmed,e.context FROM evidence_records e
              JOIN clips c ON c.id=e.id AND c.src_hash=e.source_hash
              WHERE c.active=1 AND e.evidence IS NOT NULL"""
     params = []
@@ -26,7 +27,7 @@ def replay(database, limit, project=None, code=None):
     items = []
     scanned = frame_count = skipped = 0
     with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        for uid, name, payload, labels in db.execute(sql, [*params, limit]):
+        for uid, name, payload, labels, context in db.execute(sql, [*params, limit]):
             frames = json.loads(zlib.decompress(payload))["detection"]["frames"]
             if not frames or not all(f.get("readable") for f in frames):
                 skipped += 1
@@ -37,7 +38,12 @@ def replay(database, limit, project=None, code=None):
             weather = json.loads(labels or "{}").get("weather", [])
             conditions.update([time or "时段未知", *weather])
             tracks = clip.tracks(frames, clip.object_detections)
-            found = candidates(tracks, time)
+            details=json.loads(zlib.decompress(context)) if context else {}
+            tags=json.loads(labels or "{}")
+            if rule is None:
+                found=candidates(tracks,time)+contextual(tracks,details,time,tags)
+            else:
+                found=query_tracks(tracks,details,tags,rule)
             seen = set()
             for hit in found:
                 if (code and code != hit["code"]) or hit["code"] in seen:
@@ -56,8 +62,11 @@ if __name__ == "__main__":
     parser.add_argument("--database", default="/data/avsynth/state/clip_flow/clips.db")
     parser.add_argument("--limit", type=int, default=200)
     parser.add_argument("--project")
-    parser.add_argument("--code", choices=TITLES)
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--code", choices=TITLES)
+    group.add_argument("--query",type=Path,help="JSON scene conditions")
     args = parser.parse_args()
     if args.limit <= 0:
         parser.error("limit must be positive")
-    print(json.dumps(replay(args.database, args.limit, args.project, args.code), ensure_ascii=False))
+    rule=json.loads(args.query.read_bytes()) if args.query else None
+    print(json.dumps(replay(args.database,args.limit,args.project,args.code,rule),ensure_ascii=False))

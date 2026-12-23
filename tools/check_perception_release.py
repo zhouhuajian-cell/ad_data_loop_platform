@@ -9,9 +9,15 @@ from production_perception import INTEGRATION_RELEASE
 
 def verify(require_models=False, probe=False):
     from bump_region import VERSION as fusion
+    from perception_learning import VERSION as learner
+    from perception_validation import VERSION as evaluation
+    from perception_scenarios import VERSION as scenarios
     versions=json.loads((Path(__file__).resolve().parents[1]/"dashboard"/"release_versions.json").read_bytes())["versions"]
     if ("perception-"+versions["perception"] != core.RELEASE
             or versions["production_perception"] != INTEGRATION_RELEASE
+            or versions["perception_learning"] != learner
+            or versions["perception_evaluation"] != evaluation
+            or versions["perception_scenarios"] != scenarios
             or "bump-fusion-"+versions["bump_fusion"] != fusion):
         raise ValueError("perception release metadata mismatch")
     snapshot=core.manifest()

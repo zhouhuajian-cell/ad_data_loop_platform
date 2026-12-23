@@ -14,6 +14,8 @@ def bind(runtime):
     if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
         raise ValueError("private runtime directory required")
     build = core.release_id()
+    from perception_acceptance import production_check
+    production_check(build)
     sock = directory / (build[:20]+".sock")
     if len(os.fsencode(sock)) >= 108:
         raise ValueError("runtime socket path is too long")

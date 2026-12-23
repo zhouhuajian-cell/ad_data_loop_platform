@@ -342,6 +342,8 @@ class Server(socketserver.ThreadingMixIn, getattr(socketserver, "UnixStreamServe
 
 def main():
     import fcntl, signal, torch
+    from perception_acceptance import production_check
+    production_check(core.release_id())
 
     path = Path(os.environ.pop("PERCEPTION_SOCKET"))
     os.environ.pop("PERCEPTION_REQUIRE_SERVICE",None)

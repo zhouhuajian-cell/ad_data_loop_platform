@@ -1260,6 +1260,13 @@ def detail(d,page,label=""):
             dict(r,decision=("yes" if r["sha256"] in approved else "no" if r["sha256"] in excluded else ""))
             for r in items[start_at:start_at+15]])
         frame_tags.decorate(ROOT,d.name,s["config"],s["rows"])
+        from perception_feedback import decisions
+        votes={}
+        for item in decisions(ROOT,d.name):
+            votes.setdefault(item["sha"],{})[item["label"]]=dict(
+                answer=item["answer"],revision=item["revision"])
+        for row in s["rows"]:
+            row["learning"]=votes.get(row["sha256"],{})
     return s
 
 
@@ -1321,6 +1328,18 @@ def command(body):
             return s
         page=body.get("page",1)
         label=body.get("filter_label","")
+        if action=="learn_frame":
+            from perception_feedback import record
+            cfg=s["config"]
+            target=body.get("label")
+            if (cfg.get("mode")!="object" or cfg.get("validation_only") or cfg.get("target")
+                    or target not in cfg["labels"]):
+                raise ValueError("仅支持已选物体的整帧标注")
+            row=next((r for r in load(d/"rows.json") if r["sha256"]==body["sha256"]),None)
+            if row is None:raise ValueError("无效候选")
+            verified_source(row)
+            record(ROOT,d.name,row,target,body["decision"],body.get("revision"),body.get("reason",""))
+            return detail(d,page,label)
         if action in ("tag_hit","tag_frame"):
             row=next((r for r in load(d/"rows.json") if r["sha256"]==body["sha256"]),None)
             if not row:raise ValueError("无效候选")
