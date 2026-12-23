@@ -85,7 +85,31 @@ def inputs(cfg):
     elif cfg.get("project"):
         for path,_ in project_paths(cfg):yield path
     else:
-        yield from directory_frames(source_dir(cfg["directory"]),cfg)
+        roots=directory_roots(cfg)
+        if len(roots)==1:
+            yield from directory_frames(roots[0],cfg)
+            return
+        sources=cfg["sources"]=[]
+        formats=[]
+        import itertools
+        step=1 if cfg.get("per_second") else cfg.get("stride",1)
+        for root in roots:
+            part=dict(per_second=cfg.get("per_second",False))
+            try:
+                stream=itertools.islice(directory_frames(root,part),0,None,step)
+                first=next(stream,None)
+            except EmptySource:
+                sources.append(dict(path=str(root),source_files=0))
+                continue
+            sources.append(dict(path=str(root),**part))
+            if part["source_format"] not in formats:formats.append(part["source_format"])
+            cfg.update(source_format=" / ".join(formats),source_files=sum(s["source_files"] for s in sources),
+                       selected_2m=all(s.get("selected_2m") for s in sources if s["source_files"]))
+            if first is not None:yield first
+            yield from stream
+            sources[-1].update(part)
+            cfg["unreadable_videos"]=sum(s.get("unreadable_videos",0) for s in sources)
+        if not formats:raise EmptySource("所有目录都没有支持的图片、VIN 或视频")
 
 
 class IndexedPath(str):
@@ -118,6 +142,10 @@ _FORMATS = {".jpg":0, ".jpeg":0, ".png":0, ".webp":0, ".vin":1, **dict.fromkeys(
 _TWO_M = re.compile(r"(?<![a-z0-9])2m(?:p)?(?![a-z0-9])", re.I)
 
 
+class EmptySource(ValueError):
+    pass
+
+
 def scene_files(root):
     """One representation for the whole scene, including sibling folders."""
     best = (3, True)
@@ -139,7 +167,7 @@ def scene_files(root):
                 chosen.clear()
             chosen.append(str(path))
     if not chosen:
-        raise ValueError("目录中没有支持的图片、VIN 或视频（MP4、AVI、MOV、MKV 等）")
+        raise EmptySource("目录中没有支持的图片、VIN 或视频（MP4、AVI、MOV、MKV 等）")
     if best[0] == 2:
         # Keep distinct recordings in mixed containers. Prefer the existing AVI
         # representation if the same recording was also transcoded alongside it.
@@ -247,6 +275,8 @@ def reviewed_features(m, cfg):
         try:
             prior = load(folder/"config.json")
             if any(prior.get(k)!=cfg.get(k) for k in fields):
+                continue
+            if directory_list(prior)!=directory_list(cfg):
                 continue
             yes = set(load(path))
             no = set(load(folder/"excluded.json")) if (folder/"excluded.json").exists() else set()
@@ -548,7 +578,64 @@ def reviewed_batches(iterator, stop, cfg, reuse):
             yield batch, valid, known, decisions
 
 
+class ScanHistory:
+    """Commit only consumed, readable frames after the job's results are saved."""
+    def __init__(self, db, cfg, status):
+        from collections import deque
+        self.db=db
+        self.status=status
+        self.incremental=cfg.get("incremental",False)
+        self.pending=deque()
+        fields=("group","project","mode","target","condition","exclude","reference_sha256",
+                "visual_box","confidence","similarity","per_second","stride","policy","encoder",
+                "detector","perception_release","fusion_models","expand","reuse_tags",
+                "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
+        query={k:cfg.get(k) for k in fields}
+        query["labels"]=sorted(cfg.get("labels") or [])
+        self.key=sha(json.dumps(query,sort_keys=True).encode())
+        db.execute("CREATE TABLE IF NOT EXISTS scanned (query TEXT, token BLOB, PRIMARY KEY(query,token)) WITHOUT ROWID")
+        db.execute("CREATE TEMP TABLE completed (token BLOB PRIMARY KEY) WITHOUT ROWID")
+        status["skipped_unchanged"]=0
+
+    def filter(self, paths, stop):
+        import source_frames
+        for index,path in enumerate(paths):
+            if index%128==0 and stop.exists():return
+            # Video refs already include the recording version and frame number.
+            try:
+                version=""
+                if not source_frames.is_reference(path):
+                    st=os.stat(path)
+                    version=f"{st.st_size}:{st.st_mtime_ns}"
+                token=hashlib.sha256(os.fsencode(path)+b"\0"+version.encode()).digest()
+            except OSError:
+                token=None
+            if self.incremental and token and self.db.execute(
+                "SELECT 1 FROM scanned WHERE query=? AND token=?",(self.key,token)).fetchone():
+                self.status["skipped_unchanged"]+=1
+                continue
+            self.pending.append(token)
+            yield path
+
+    def consumed(self, readable):
+        token=self.pending.popleft()
+        if readable and token:
+            self.db.execute("INSERT OR IGNORE INTO completed VALUES (?)",(token,))
+
+    def publish(self):
+        self.db.execute("INSERT OR IGNORE INTO scanned SELECT ?,token FROM completed",(self.key,))
+        self.db.commit()
+
+
 def screen(folder,cfg,status):
+    import sqlite3
+    if not cfg.get("group"):
+        return _screen(folder,cfg,status,None)
+    with contextlib.closing(sqlite3.connect(str(ROOT/"scan-history.sqlite3"),timeout=30)) as db:
+        return _screen(folder,cfg,status,db)
+
+
+def _screen(folder,cfg,status,db):
     import itertools
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
@@ -610,8 +697,10 @@ def screen(folder,cfg,status):
     rows=[]
     recent=[]
     seen=set()
-    iterator=itertools.islice(inputs(cfg),0,None,1 if cfg.get("per_second") else cfg["stride"])
-    if cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
+    # Each directory starts its own sampling interval, even for a short final directory.
+    step=1 if cfg.get("per_second") or len(cfg.get("directories",[]))>1 else cfg["stride"]
+    iterator=itertools.islice(inputs(cfg),0,None,step)
+    if cfg["limit"] and not cfg.get("incremental"):iterator=itertools.islice(iterator,cfg["limit"])
     indexed=cfg.get("mode")=="object" and not cfg.get("target") and bool(cfg.get("project") or cfg.get("directory"))
     known=frame_tags.known(ROOT,cfg) if indexed and cfg.get("reuse_tags",True) else {}
     if known:
@@ -625,6 +714,10 @@ def screen(folder,cfg,status):
         file = (root / cfg["project"] / "index.faiss").resolve()
         if file.parent.parent == root:
             iterator = prioritize_conditions(iterator, file, condition_queries(matcher.condition), status)
+    history=ScanHistory(db,cfg,status) if db is not None else None
+    if history:
+        iterator=history.filter(iterator,folder/"stop")
+        if cfg.get("incremental") and cfg["limit"]:iterator=itertools.islice(iterator,cfg["limit"])
     started=time.monotonic()
     from screen_timing import ScanTiming
     timing=ScanTiming(started)
@@ -678,6 +771,7 @@ def screen(folder,cfg,status):
                     status["inference_skipped"] = status.get("inference_skipped", 0) + 1
         results=iter(matches)
         for item in batch:
+            if history:history.consumed(item is not None)
             status["scanned"]+=1
             if item is None:
                 status["unreadable"]+=1
@@ -726,13 +820,16 @@ def screen(folder,cfg,status):
     status["finish_reason"]=("goal" if goal_reached(goals,counts) else "stopped" if stopped else
                              "limit" if cfg["limit"] and status["scanned"]>=cfg["limit"] else "exhausted")
     status["published"]=len(rows)
-    if status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
+    if not status["scanned"] and status.get("skipped_unchanged"):
+        status["finish_reason"]="unchanged"
+    elif status["scanned"]<=status["unreadable"]:raise ValueError("没有可读取的源图片")
     rows.sort(key=candidate_score, reverse=True)
     if cfg.get("target"):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
     dump(folder/"approved.json",[])
     if indexed and rows:frame_tags.ingest(ROOT,folder.name,cfg,rows)
+    if history:history.publish()
     status["state"]="review" if rows else "empty"
 
 
@@ -821,23 +918,53 @@ def projects():
     return load(path) if path.exists() else {}
 
 
+def directory_list(body):
+    values=body.get("directories")
+    if values is None:values=[body.get("directory") or ""]
+    if not isinstance(values,list) or not all(isinstance(v,str) for v in values):
+        raise ValueError("目录格式不正确，请每行填写一个路径")
+    return list(dict.fromkeys(v.strip() for v in values if v.strip()))
+
+
+def directory_roots(body):
+    roots=[]
+    for i,value in enumerate(directory_list(body),1):
+        if not value.isprintable():raise ValueError("请每行填写一个目录")
+        try:root=source_dir(value)
+        except (OSError,ValueError) as exc:raise ValueError(f"第 {i} 个目录不可用：{value}") from exc
+        if root in roots:raise ValueError(f"第 {i} 个路径指向重复目录")
+        if any(root in other.parents or other in root.parents for other in roots):
+            raise ValueError(f"第 {i} 个目录和其他目录有包含关系，请勿重复扫描")
+        roots.append(root)
+    return roots
+
+
 def create_project(body):
     import fcntl
+    editing=body.get("action")=="update_project"
+    deleting=body.get("action")=="delete_project"
     name=str(body.get("name") or "").strip()
-    directory=str(body.get("directory") or "").strip()
+    directories=directory_list(body)
     project=str(body.get("project") or "").strip()
-    if not name or len(name)>80 or not name.isprintable():raise ValueError("请输入有效的项目名称")
-    if bool(directory)==bool(project):raise ValueError("请选择一个数据来源")
-    if directory:
-        if not directory.isprintable():raise ValueError("一次只能输入一个目录")
-        source_dir(directory)
-    elif next(inputs(dict(project=project)),None) is None:raise ValueError("仓库项目无图片")
+    if not deleting:
+        if not name or len(name)>80 or not name.isprintable():raise ValueError("请输入有效的项目名称")
+        if bool(directories)==bool(project):raise ValueError("请选择一个数据来源")
+        if directories:directory_roots(body)
+        elif next(inputs(dict(project=project)),None) is None:raise ValueError("仓库项目无图片")
     ROOT.mkdir(parents=True,exist_ok=True)
     with (ROOT/"projects.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         data=projects()
-        if any(p["name"].casefold()==name.casefold() for p in data.values()):raise ValueError("已存在同名项目")
-        item=dict(id=uuid.uuid4().hex,name=name,directory=directory,project=project)
+        key=body.get("group") if editing or deleting else uuid.uuid4().hex
+        if editing or deleting:
+            if key=="legacy" or key not in data or data[key].get("deleted"):
+                raise ValueError("该项目不存在或不可修改")
+        if deleting:
+            data[key]=dict(id=key,deleted=True)
+            dump(ROOT/"projects.json",data)
+            return data[key]
+        if any(k!=key and not p.get("deleted") and p["name"].casefold()==name.casefold() for k,p in data.items()):raise ValueError("已存在同名项目")
+        item=dict(id=key,name=name,directory=directories[0] if directories else "",directories=directories,project=project)
         data[item["id"]]=item
         dump(ROOT/"projects.json",data)
         return item
@@ -849,13 +976,14 @@ def visual_enabled():
 
 def create(body):
     group=projects().get(body.get("group"))
-    if body.get("group") and not group:raise ValueError("找不到清洗项目")
-    if group:body=dict(body,project=group["project"],directory=group["directory"])
+    if body.get("group") and (not group or group.get("deleted")):raise ValueError("找不到清洗项目")
+    if group:body=dict(body,project=group["project"],directory=group["directory"],directories=directory_list(group))
     from PIL import Image
     mode=body.get("mode")
     if mode not in ("object","image"):raise ValueError("请选择检索模式")
     project=str(body.get("project") or "").strip()
-    directory=str(body.get("directory") or "").strip()
+    directories=directory_list(body)
+    directory=directories[0] if directories else ""
     if bool(project)==bool(directory):raise ValueError("请选择项目或指定一个源数据路径")
     cfg=dict(group=group["id"] if group else "",group_name=group["name"] if group else "",mode=mode,project=project,directory=directory,policy=POLICY,
              labels=body.get("labels") or [],limit=int(body.get("limit",0)),
@@ -879,7 +1007,10 @@ def create(body):
     if not (0<=cfg["limit"]<=10000000 and 1<=cfg["stride"]<=1000 and
             .25<=cfg["confidence"]<=.95 and .5<=cfg["similarity"]<=1):
         raise ValueError("检索参数超出范围")
-    if directory:cfg["source_root"]=str(source_dir(directory))
+    cfg["incremental"]=bool(group) and body.get("incremental") is True
+    if directory:
+        roots=directory_roots(body)
+        cfg.update(directories=directories,source_root=str(roots[0]),source_roots=list(map(str,roots)))
     if mode=="object" and body.get("target"):
         for key in ("target","condition","exclude"):
             text=str(body.get(key) or "").strip()
@@ -999,7 +1130,7 @@ def detail(d,page,label=""):
 def command(body):
     import fcntl
     action=body.get("action")
-    if action=="new_project":return create_project(body)
+    if action in ("new_project","update_project","delete_project"):return create_project(body)
     if action=="search":return create(body)
     d=job(body.get("id"))
     with (d/"review.lock").open("a") as lock:
@@ -1064,6 +1195,7 @@ def _project_size(project, job_id):
 def task_rows():
     """Read compact task state only. Never open candidate manifests or source images."""
     rows=[]
+    removed={k for k,p in projects().items() if p.get("deleted")}
     for path in ROOT.glob("*/status.json"):
         try:
             s=status(path.parent)
@@ -1080,15 +1212,15 @@ def task_rows():
             if not frames and c.get("project") and not c.get("per_second") and state in ("queued","running"):
                 frames=(_project_size(c["project"],s["id"])+c["stride"]-1)//c["stride"]
             if not frames and c.get("source_format")=="image":
-                frames=(c["source_files"]+c["stride"]-1)//c["stride"]
+                frames=sum((s["source_files"]+c["stride"]-1)//c["stride"] for s in c.get("sources") or [c])
             if c.get("limit"):
                 frames=min(frames or c["limit"],c["limit"])
             if phase:frames=scanned
             rows.append(dict(job=s["id"],module="CLEAN",displayName=name,created=s["created"],
-                source=c.get("directory") or c["project"],country="",state=mapped,
+                source=" · ".join(directory_list(c)) or c["project"],country="",state=mapped,
                 done=scanned,frames=frames,n=s["matched"],error=s.get("error",""),
                 training_eligible=False if state=="review" else None,
-                screen=dict(mode=c["mode"],group=c.get("group") or "legacy",target=target,
+                screen=dict(mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
                     elapsed_seconds=s.get("elapsed_seconds"),recent_fps=s.get("recent_fps"),
                     router=c.get("bump_router"),
@@ -1099,6 +1231,31 @@ def task_rows():
     return rows
 
 
+def delivery_frames(selected="",offset=0,limit=30):
+    """Delivery approvals are whole-frame decisions, not confirmations of every box."""
+    tasks=[]
+    items=[]
+    for file in _recent_files("approved.json"):
+        d=file.parent
+        if not re.fullmatch("[0-9a-f]{32}",d.name):continue
+        try:
+            keys=set(load(file))
+            if not keys:continue
+            cfg=load(d/"config.json")
+            if cfg.get("validation_only") or cfg.get("paint_trial"):continue
+            title=cfg.get("task_name") or ("以图搜图" if cfg["mode"]=="image" else "、".join(cfg.get("labels") or []))
+            if not selected:selected=d.name
+            if d.name==selected:
+                items=[dict(id=r["sha256"],path=r["path"]) for r in load(d/"rows.json") if r["sha256"] in keys]
+            tasks.append(dict(id=d.name,name=cfg.get("group_name") or cfg.get("project") or "历史未分组任务",
+                              title=title,mode=cfg["mode"],group=cfg.get("group") or "legacy",count=len(keys)))
+        except FileNotFoundError:
+            continue
+    offset=max(0,offset)
+    return dict(ok=True,tasks=tasks,task=selected,items=items[offset:offset+limit],
+                next=offset+limit if offset+limit<len(items) else 0)
+
+
 def endpoint(handler,query,post=False):
     try:
         if post:
@@ -1106,16 +1263,22 @@ def endpoint(handler,query,post=False):
             return handler._send(200,dict(ok=True,job=command(handler._body())))
         if "paint_catalog" in query:
             return handler._send(200,dict(ok=True,**paint_catalog()))
+        if "delivery_frames" in query:
+            return handler._send(200,delivery_frames(query.get("task",[""])[0],int(query.get("offset",[0])[0])))
         if "tag_history" in query:
             return handler._send(200,dict(ok=True,reviews=frame_tags.history(ROOT,query["tag_history"][0])))
         if "tags" in query:
             result=frame_tags.search(ROOT,query.get("project",[""])[0],query.get("label",[]),
                 query.get("state",["human"])[0],int(query.get("before",[0])[0]))
+            result["project_names"]={"screen:"+gid:p.get("name","已删除项目 · "+gid[:6])
+                                     for gid,p in projects().items()}
             return handler._send(200,result)
         key=query.get("id",[""])[0]
         if not key and "tag_frame" not in query:
-            groups=list(projects().values())
+            records=projects()
+            groups=[p for p in records.values() if not p.get("deleted")]
             group=query.get("group",[""])[0]
+            if records.get(group,{}).get("deleted"):group="legacy"
             mode=query.get("mode",[""])[0]
             jobs=[]
             legacy=False
@@ -1130,6 +1293,7 @@ def endpoint(handler,query,post=False):
                     continue
                 cfg=saved["config"]
                 gid=cfg.get("group") or "legacy"
+                if records.get(gid,{}).get("deleted"):gid="legacy"
                 legacy |= gid=="legacy"
                 if group and gid!=group:continue
                 if mode and cfg["mode"]!=mode:continue
@@ -1143,6 +1307,8 @@ def endpoint(handler,query,post=False):
         if "image" in query or "tag_frame" in query:
             if "tag_frame" not in query:
                 key=query["image"][0]
+                if "delivery_only" in query and key not in load(d/"approved.json"):
+                    raise ValueError("该帧已撤销确认")
                 r=next(r for r in load(d/"rows.json") if r["sha256"]==key)
             raw,im,ext=read_image(r["path"])
             if sha(raw)!=key:raise ValueError("源图片已发生变化")

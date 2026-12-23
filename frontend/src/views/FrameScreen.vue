@@ -29,7 +29,8 @@ const goals=computed(()=>useGoals.value?Object.fromEntries(goalKeys.value.map(k=
 const goalsValid=computed(()=>!useGoals.value||(goalKeys.value.length>0&&Object.values(goals.value).every(v=>Number.isInteger(v)&&v>0&&v<=10000000)));
 const reasons:Record<string,string>={goal:"各类目标已达成",exhausted:"数据已遍历完",stopped:"已停止，候选已保留",limit:"已到旧版送检上限"};
 const sampling=ref<"second"|"all"|"interval">("second"),stride=ref(10),similarity=ref(.72),confidence=ref(.35);
-const directoryError=computed(()=>source.value==="directory" && /[\r\n]/.test(directory.value.trim())?"一次只能输入一个目录，长路径会自动换行":"");
+const directories=computed(()=>[...new Set(directory.value.split(/[\r\n]+/).map(v=>v.trim()).filter(Boolean))]);
+const incremental=ref(false);
 const samplingValid=computed(()=>sampling.value!=="interval"||(Number.isInteger(stride.value)&&stride.value>=1&&stride.value<=1000));
 const samplingHint=computed(()=>{
  if(!samplingValid.value)return "间隔请输入 1 至 1000 的整数";
@@ -121,10 +122,34 @@ const groups=ref<any[]>([]),group=ref(localStorage.getItem("screen-group")||"");
 const extraGroups=ref<string[]>([]),taskName=ref(""),submitted=ref("");
 const groupName=ref(""),creating=ref(false);
 const current=computed(()=>groups.value.find(g=>g.id===group.value));
+const editing=ref(false),deleting=ref(false),showPaths=ref(false);
+function paths(item:any):string[]{
+ return item?.directories?.length?item.directories:item?.directory?[item.directory]:[];
+}
+const currentPaths=computed(()=>paths(current.value));
+function editGroup(edit=false){
+ const item=edit?current.value:null;
+ editing.value=edit;deleting.value=false;error.value="";
+ groupName.value=item?.name||"";
+ source.value=item?.project?"project":"directory";
+ project.value=item?.project||"";
+ directory.value=paths(item).join("\n");
+ creating.value=true;
+}
+async function deleteGroup(){
+ if(!current.value||group.value==="legacy"||busy.value)return;
+ busy.value=true;
+ try{
+  await api("",{action:"delete_project",group:group.value});
+  group.value="";localStorage.removeItem("screen-group");
+  await init();
+ }catch(e:any){error.value=e.message}
+ finally{busy.value=false}
+}
 async function createGroup(){
  busy.value=true;
  try{
-  const r=await api("",{action:"new_project",name:groupName.value.trim(),directory:source.value==="directory"?directory.value.trim():"",project:source.value==="project"?project.value:""});
+  const r=await api("",{action:editing.value?"update_project":"new_project",group:editing.value?group.value:undefined,name:groupName.value.trim(),directories:source.value==="directory"?directories.value:[],project:source.value==="project"?project.value:""});
   group.value=r.job.id;groupName.value="";directory.value="";project.value="";
   await init();
  }catch(e:any){error.value=e.message}
@@ -134,7 +159,9 @@ let firstLoad=true;
 const visualPrompt=ref(false);
 async function init(){
  if(!firstLoad)composing.value=true;
- creating.value=false;extraGroups.value=[];submitted.value="";
+ incremental.value=false;
+ creating.value=false;editing.value=false;deleting.value=false;showPaths.value=false;
+ extraGroups.value=[];submitted.value="";taskName.value="";jobs.value=[];
  picture.value="";region.value=null;
  const n=++seq;
  cancelPage();
@@ -145,12 +172,13 @@ async function init(){
  visualPrompt.value=list.visual_prompt===true;
  groups.value=list.projects;
  if(!job.value&&route.query.screenJob&&route.query.group&&firstLoad)group.value=String(route.query.group);
- if(!current.value)group.value=groups.value[0]?.id||"";
- if(!group.value){creating.value=true;return}
+ if(!current.value)group.value=(firstLoad&&route.query.screenJob&&groups.value.some(g=>g.id==="legacy"))?"legacy":groups.value[0]?.id||"";
+ if(!group.value){firstLoad=false;editGroup();return}
  localStorage.setItem("screen-group",group.value);
  const r=await api("?group="+encodeURIComponent(group.value)+"&mode="+props.mode);
  if(n!==seq)return;
  jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
+ composing.value=!jobs.value.length;
  const requested=firstLoad?route.query.screenJob:null;firstLoad=false;
  if(requested&&!jobs.value.some(j=>j.id===requested)){error.value="清洗任务已删除或不存在";return}
  if(jobs.value.length)await open(String(requested||jobs.value[0].id));
@@ -216,7 +244,7 @@ async function action(name:string,data:any={}){
   for(const id of ids){
    const g=groups.value.find(item=>item.id===id);
    try{
-    const response=await api("",{...body,group:id,task_name:taskName.value.trim()});
+    const response=await api("",{...body,group:id,incremental:incremental.value,task_name:taskName.value.trim()});
     completed.push(g.name);
     if(n===seq&&id===group.value){update(response.job);page.value=1;idx.value=-1}
    }catch(e:any){failed.push(g.name+" · "+e.message)}
@@ -307,36 +335,80 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 <template>
 <section class="screen">
 <div class="panel form">
- <div class="line">
-  <select v-if="groups.length" aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
-   <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
-  </select>
-  <details v-if="composing&&!creating&&current&&group!=='legacy'&&groups.filter(g=>g.id!=='legacy').length>1">
-   <summary style="cursor:pointer">多项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
-   <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
-    <input type="checkbox" v-model="extraGroups" :disabled="busy" :value="g.id"/> {{g.name}}
-   </label></div>
-  </details>
-  <input v-if="composing&&current&&!creating" maxlength="80" v-model="taskName" placeholder="任务名称（可选）" aria-label="任务名称" />
-  <span class="path muted" v-if="current">{{current.directory||current.project}}</span>
-  <router-link class="btn secondary right" to="/tasks?module=CLEAN">清洗任务</router-link>
-  <button class="btn" v-if="current&&!creating&&!composing" @click="composing=true">＋ 新建任务</button>
-  <button class="btn secondary" v-if="!creating" @click="creating=true">＋ 新建项目</button>
- </div>
  <template v-if="creating">
- <div class="line">
-  <input v-model="groupName" placeholder="清洗项目名称" maxlength="80"/>
-  <select v-model="source"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
-  <textarea v-if="source==='directory'" class="source-path" v-model.trim="directory" rows="2" aria-label="网盘或挂载目录" placeholder="粘贴一个场景主目录，支持网盘或服务器挂载路径，例如 /mnt/logs_new/022_Mexico"></textarea>
-  <select class="grow" v-else v-model="project"><option value="">选择项目</option><option v-for="p in projects" :key="p.name" :value="p.name">{{p.display_name||p.name}} · {{p.asset_count}} 帧</option></select>
- </div>
- <div class="line">
-  <span class="muted">{{directoryError||"源数据只读，仅保存项目和任务记录，下载时读取原图。"}}</span>
-  <button v-if="groups.length" class="btn secondary" :disabled="busy" @click="creating=false">取消</button>
-  <button class="btn right" :disabled="busy||!!directoryError||!groupName.trim()||!(source==='directory'?directory.trim():project)" @click="createGroup">创建项目</button>
- </div>
+  <div class="line"><strong>{{editing?'编辑清洗项目':'新建清洗项目'}}</strong></div>
+  <div class="line">
+   <input class="grow" v-model.trim="groupName" aria-label="清洗项目名称" placeholder="清洗项目名称" maxlength="80"/>
+   <select v-model="source" aria-label="数据来源"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
+  </div>
+  <template v-if="source==='directory'">
+   <textarea class="source-path" v-model="directory" rows="4" aria-label="网盘或挂载目录" placeholder="粘贴网盘路径或服务器挂载目录，每行一个。"></textarea>
+   <small class="muted">共 {{directories.length}} 个目录 · 每行一个，自动去重。请勿同时添加父目录和子目录。</small>
+  </template>
+  <select v-else v-model="project" aria-label="数据仓库项目">
+   <option value="">选择项目</option>
+   <option v-if="project&&!projects.some(p=>p.name===project)" :value="project">{{project}}</option>
+   <option v-for="p in projects" :key="p.name" :value="p.name">{{p.display_name||p.name}} · {{p.asset_count}} 帧</option>
+  </select>
+  <div class="line">
+   <span class="muted">{{editing?'更改仅用于后续任务，历史任务保留原来源。':'源数据只读，项目仅保存来源配置。'}}</span>
+   <div class="line right">
+    <button v-if="groups.length" class="btn secondary" :disabled="busy" @click="creating=false;error=''">取消</button>
+    <button class="btn primary" :disabled="busy||!groupName.trim()||!(source==='directory'?directories.length:project)" @click="createGroup">{{editing?'保存修改':'创建项目'}}</button>
+   </div>
+  </div>
  </template>
- <template v-else-if="composing && current && group!=='legacy'">
+ <template v-else>
+  <div class="project-bar line">
+   <label class="project-select" v-if="groups.length&&!creating">清洗项目
+    <select aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
+     <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
+    </select>
+   </label>
+   <template v-if="current&&group!=='legacy'">
+    <button class="btn secondary" :disabled="busy" @click="editGroup(true)">编辑项目</button>
+    <button class="remove-project" :disabled="busy" @click="deleting=!deleting">删除项目</button>
+   </template>
+   <div class="line right">
+    <router-link class="btn secondary" to="/tasks?module=CLEAN">清洗任务</router-link>
+    <button class="btn secondary" :disabled="busy" @click="editGroup()">＋ 新建项目</button>
+    <button class="btn primary" v-if="current&&group!=='legacy'&&!composing" @click="composing=true">＋ 新建任务</button>
+   </div>
+  </div>
+  <div v-if="deleting" class="line delete-confirm" role="alert">
+   <span>删除「{{current?.name}}」？已有任务归入历史未分组任务，源文件和任务结果保留。</span>
+   <button class="btn secondary right" :disabled="busy" @click="deleting=false">取消</button>
+   <button class="btn confirm-remove" :disabled="busy" @click="deleteGroup">确认删除</button>
+  </div>
+  <div v-else-if="currentPaths.length" class="source-list">
+   <span class="source-count">{{currentPaths.length}} 个目录</span>
+   <div class="source-items">
+    <div v-for="path in (showPaths?currentPaths:currentPaths.slice(0,1))" :key="path" class="source-item" :class="{expanded:showPaths}" :title="path">{{path}}</div>
+   </div>
+   <button class="picker-link" :aria-expanded="showPaths" @click="showPaths=!showPaths">{{showPaths?'收起':'展开路径'}}</button>
+  </div>
+  <div v-else-if="current?.project" class="path muted">数据仓库 · {{current.project}}</div>
+  <div v-else-if="group==='legacy'" class="muted">这里保留未分组和已删除项目的历史任务。</div>
+ </template>
+ <div v-if="!creating&&jobs.length" class="line task-history">
+  <label>项目任务 · {{jobs.length}}
+   <select aria-label="项目任务" :value="job?.id" :disabled="busy" @change="open(($event.target as HTMLSelectElement).value)">
+    <option v-for="j in jobs" :key="j.id" :value="j.id">{{group==='legacy'&&j.config.group_name?j.config.group_name+' · ':''}}{{j.config.task_name||(imageMode?'以图搜图':j.config.labels.join(' / '))}} · {{statuses[j.state]}} · {{new Date(j.created*1000).toLocaleString()}}</option>
+   </select>
+  </label>
+  <button v-if="composing&&group!=='legacy'" class="btn secondary right" @click="composing=false">收起新建任务</button>
+ </div>
+ <template v-if="!creating && composing && current && group!=='legacy'">
+  <div class="line task-line">
+   <strong>新建任务</strong>
+   <input maxlength="80" v-model="taskName" placeholder="任务名称（可选）" aria-label="任务名称"/>
+   <details v-if="groups.filter(g=>g.id!=='legacy').length>1">
+    <summary>同时提交其他项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
+    <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
+     <input type="checkbox" v-model="extraGroups" :disabled="busy" :value="g.id"/> {{g.name}}
+    </label></div>
+   </details>
+  </div>
  <div v-if="imageMode" class="drop line" @drop.prevent="pick($event.dataTransfer?.files[0])" @dragover.prevent>
   <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref="input" @change="pick(input?.files?.[0]);if(input)input.value=''"/>
   <div v-if="picture" class="pic">
@@ -377,9 +449,11 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <label>抽帧策略 <select v-model="sampling"><option value="second">每秒 1 帧</option><option value="all">逐帧检测（已抽帧）</option><option value="interval">自定义间隔</option></select></label>
   <label v-if="sampling==='interval'">每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
   <label>结束条件 <select v-model="useGoals"><option :value="false">遍历全部数据</option><option :value="true">按目标张数</option></select></label>
+  <label class="increment-switch"><input type="checkbox" role="switch" aria-label="增量遍历" v-model="incremental" :disabled="busy"/>增量遍历</label>
   <button class="btn secondary" :aria-expanded="advanced" @click="advanced=!advanced">高级设置 {{advanced?'▴':'▾'}}</button>
   <button class="btn primary right" :disabled="busy||!samplingValid||!goalsValid||(!imageMode&&!goalKeys.length)||(imageMode&&!picture)" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
  </div>
+ <small v-if="incremental" class="muted">按当前抽帧策略，只检测新增或变化的帧。首次使用或切换筛选条件时，没有记录的帧会正常检测。</small>
  <div v-if="advanced" class="line">
   <label class="line" v-if="!imageMode&&!custom"><input type="checkbox" v-model="reuseTags"/>复用已确认标签</label>
   <label v-if="!forkOnly&&!trialChosen" class="line"><input type="checkbox" v-model="expand"/>扩展召回</label>
@@ -399,10 +473,12 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 <template v-if="job && !creating">
  <div class="line">
   <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</strong>
-  <span v-if="job.config.source_format">{{job.config.source_format==='image'?'图片':job.config.source_format}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
+  <span v-if="job.config.source_format">{{job.config.source_format.replace('image','图片')}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
+  <span v-if="job.config.incremental" class="source-count">增量遍历 · 跳过 {{job.skipped_unchanged||0}} 帧</span>
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
   <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
   <span>{{statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
+  <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">在仓库查看已确认帧</router-link>
   <small v-if="job.fps" class="mono">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router || ''}}</small>
   <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
 
@@ -412,17 +488,21 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
   <button v-else-if="!locked&&!job.config.paint_trial" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
  </div>
- <div class="line muted"><span class="path">来源 · {{job.config.directory||job.config.project}}</span>
-</div><span v-if="job.rows?.length">分数从高到低</span>
+ <details v-if="paths(job.config).length" class="muted task-sources">
+  <summary>任务来源 · {{paths(job.config).length}} 个目录 · {{job.config.group_name||'历史任务'}}</summary>
+  <div class="path" v-for="p in paths(job.config)" :key="p">{{p}}</div>
+ </details>
+ <div v-else class="path muted">来源 · {{job.config.project}}</div>
+ <span v-if="job.rows?.length">分数从高到低</span>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts">
-  <b v-if="job.finish_reason">{{reasons[job.finish_reason]}}</b>
+  <b v-if="job.finish_reason">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
   <span v-for="(n,k) in job.candidate_counts" :key="k">{{k}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张</span>
  </div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
  <p v-if="job.state==='running'" class="muted">{{job.candidate_counts?"候选约每分钟更新，结束后开放复核。":"旧版任务完成后显示图片，中途停止不会保存候选。"}}</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
- <p v-if="job.state==='empty'" class="muted">没有符合条件的图片</p>
+ <p v-if="job.state==='empty'&&job.finish_reason!=='unchanged'" class="muted">没有符合条件的图片</p>
  <div class="line" v-if="job.rows&&!imageMode&&Object.keys(job.label_counts||{}).length>1">
   <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 {{job.published??job.matched}}</button>
   <button v-for="(num,label) in job.label_counts" :key="label" class="btn sm" :class="{secondary:job.filter_label!==label}" :disabled="busy||!num" @click="open(job.id,1,-1,String(label))">{{label}} {{num}}</button>
@@ -500,6 +580,28 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </section>
 </template>
 <style scoped>
+.project-select,.increment-switch{display:inline-flex;align-items:center;gap:10px;font-weight:600;min-width:0}
+.project-select select{width:clamp(160px,19vw,310px);min-width:0}
+.project-bar{row-gap:12px}
+.project-bar button,.project-bar a{white-space:nowrap}
+.remove-project{border:0;background:none;color:#ff9797;padding:7px;cursor:pointer}
+.delete-confirm{padding:12px;background:#432127;border-radius:7px;color:#ffd3d3}
+.confirm-remove{background:#b93844;color:white}
+.source-list{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:12px;background:#101822;padding:10px 12px;border-radius:7px}
+.source-count{font-size:12px;color:#8ec2ff;background:#1c3351;padding:4px 8px;border-radius:5px}
+.source-items{min-width:0;max-height:190px;overflow-y:auto}
+.source-item{font:13px/25px monospace;color:#bdcce0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text}
+.source-item.expanded{white-space:normal;overflow-wrap:anywhere}
+.task-line{padding-top:14px;border-top:1px solid var(--border)}
+.task-history label{display:flex;align-items:center;gap:12px;max-width:100%;min-width:0;white-space:nowrap;color:#bdcce0}
+.task-history select{min-width:0;text-overflow:ellipsis}
+.task-line summary,.task-sources summary,.increment-switch{cursor:pointer}
+.task-sources div{padding:5px 0}
+.screen .increment-switch input[type=checkbox]{appearance:none;cursor:pointer;width:36px;height:20px;border:0;border-radius:20px;padding:3px;margin:0;background:#526077}
+.increment-switch input::after{display:block;content:"";width:14px;height:14px;border-radius:50%;background:white;transition:transform .15s}
+.screen .increment-switch input[type=checkbox]:checked{background:#327cf5}
+.increment-switch input:checked::after{transform:translateX(16px)}
+@media(max-width:680px){.project-select{width:100%}.project-select select{flex:1}.project-bar .right{margin-left:0}.source-list{gap:6px;padding:8px}.source-items{grid-column:1/-1;grid-row:2}.source-list button{grid-column:3}}
 .pagebar{position:sticky;bottom:0;background:#101923;padding:8px;z-index:2}
 .pagebar span{min-width:10ch;text-align:center;font-variant-numeric:tabular-nums}
 .viewport{width:100%;height:62vh;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;user-select:none;cursor:zoom-in;background:#060a10}

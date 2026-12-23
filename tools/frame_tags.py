@@ -53,6 +53,9 @@ def db(root):
 
 
 def project(cfg):
+    if len(cfg.get("directories") or []) > 1:
+        # A multi-root project must not publish every tag under its first path.
+        return "screen:" + (cfg.get("group") or json.dumps(sorted(cfg["directories"])))
     return cfg.get("project") or cfg.get("directory") or ""
 
 

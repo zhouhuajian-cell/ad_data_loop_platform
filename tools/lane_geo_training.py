@@ -55,10 +55,31 @@ def junctions(p, curves):
 
 
 class Camera:
-    def __init__(self, p, *, allow_dated_lidar=False):
+    @classmethod
+    def for_scoring(cls, p):
+        # Keep training defaults unchanged. The legacy sensor pair may be
+        # used only if its dated calibration actually exists.
+        legacy = (p / "parameter_yaml_bodypose").is_dir() or any(
+            (p / "parameter_yaml").glob("*/extrinsic/lidar-1_to_camera-1.yaml")
+        )
+        return cls(p, allow_dated_lidar=True, use_sensor_manifest=not legacy)
+
+    def __init__(self, p, *, allow_dated_lidar=False, use_sensor_manifest=False):
         self.pose = np.loadtxt(next((p / "pose_opt").glob("*.txt")), delimiter=",")
         d = p / "parameter_yaml_bodypose"
-        if allow_dated_lidar and not d.is_dir():
+        camera, lidar = "camera-1", "lidar-1"
+        if use_sensor_manifest:
+            candidates = list((p / "parameter_yaml").glob("*/sensors_used.yaml"))
+            if len(candidates) != 1:
+                raise ValueError("ambiguous sensor manifest")
+            d = candidates[0].parent
+            sensors = yaml.safe_load(candidates[0].read_text())["sensors"]
+            camera, lidar = [
+                sensors[k].split(",")[0].strip() for k in ("front", "lidar")
+            ]
+            if (camera, lidar) != ("camera-7", "lidar-2"):
+                raise ValueError("unverified sensor pair")
+        elif allow_dated_lidar and not d.is_dir():
             candidates = list(
                 (p / "parameter_yaml").glob("*/extrinsic/lidar-1_to_camera-1.yaml")
             )
@@ -77,15 +98,30 @@ class Camera:
             )
             if np.median(local[:, 1] / np.linalg.norm(local, axis=1)) < 0.95:
                 raise ValueError("pose and LiDAR axes disagree")
-        params = yaml.safe_load((d / "intrinsic/camera-1.yaml").read_text())
+        params = yaml.safe_load((d / "intrinsic" / (camera + ".yaml")).read_text())
         self.K = np.array(params["intrinsic"])
         self.D = np.array(params["distortion"])
         self.w, self.h = params["width"], params["height"]
         self.T = np.array(
-            yaml.safe_load((d / "extrinsic/lidar-1_to_camera-1.yaml").read_text())[
+            yaml.safe_load((d / "extrinsic" / f"{lidar}_to_{camera}.yaml").read_text())[
                 "transformation"
             ]
         )
+        if use_sensor_manifest:
+            delta = np.diff(self.pose[:, 1:4], axis=0)
+            moving = np.linalg.norm(delta, axis=1) > 0.25
+            if moving.sum() < 5:
+                raise ValueError("insufficient camera motion")
+            local = (
+                Rotation.from_quat(self.pose[:-1, 4:8][moving])
+                .inv()
+                .apply(delta[moving])
+            )
+            if (
+                np.median((local @ self.T[2, :3]) / np.linalg.norm(local, axis=1))
+                < 0.95
+            ):
+                raise ValueError("pose disagrees with camera forward axis")
 
     def project(self, xyz, row):
         camera = (xyz - row[1:4]) @ Rotation.from_quat(row[4:8]).as_matrix() @ self.T[
