@@ -60,8 +60,6 @@ def endpoint(handler, screen):
         if applies(body,screen):
             if PROFILE.is_file():
                 state = launch(body,json.loads(PROFILE.read_bytes()))
-            elif hasattr(screen,"bump_policy") and not os.getenv("UE5_REQUIRE_BUMP_REVIEW"):
-                state = screen.command(body)
             else:
                 raise RuntimeError("缺少减速带复核版本配置，禁止使用旧版扫描")
         else:
@@ -71,23 +69,10 @@ def endpoint(handler, screen):
         return handler._send(400,dict(ok=False,error=str(exc)[:200]))
 
 
-def dispatch(body, profile):
-    import frame_screen as screen
+def preflight(profile):
     import perception_pipeline as core
     import bump_stream, bump_router, bump_region, bump_classifier
     from check_perception_release import verify
-    if not applies(body,screen):
-        raise ValueError("非减速带复核请求")
-    if body["action"] != "search":
-        cfg = screen.load(screen.job(body["id"])/"config.json")
-        if not cfg.get("bump_lock") or cfg.get("perception_release",{}).get("build") != profile["build"]:
-            raise ValueError("旧任务没有相同版本的减速带断点，请保留复核记录并新建全量扫描")
-    else:
-        if body.get("target"):
-            from perception_engine import SCENES
-            if body.get("exclude") or (body.get("condition") and body["condition"] not in SCENES):
-                raise ValueError("该条件不支持专用减速带复核，请使用减速带类别和已支持的场景")
-        body = dict(body,expand=True)
     report = verify(require_models=True,probe=True)
     specialist = core.manifest()["specialists"]
     actual = dict(build=report["build"],router=bump_router.VERSION,stream=bump_stream.VERSION,
@@ -97,7 +82,54 @@ def dispatch(body, profile):
         raise RuntimeError("减速带路由、融合或专项模型版本不一致")
     if not bump_classifier.configured() or os.environ.get("UE5_BUMP_STREAM")!="1":
         raise RuntimeError("减速带复核未启用")
-    return screen.command(body)
+
+
+def dispatch(body, profile):
+    import bump_guard as guard
+    import frame_screen as screen
+    if not applies(body,screen):
+        raise ValueError("非减速带复核请求")
+    if body["action"] != "search":
+        cfg = screen.load(screen.job(body["id"])/"config.json")
+        if not cfg.get("bump_lock") or cfg.get("perception_release",{}).get("build") != profile["build"]:
+            raise ValueError("旧任务没有相同版本的减速带断点，请保留复核记录并新建全量扫描")
+        guard.verify_config(cfg,profile)
+    else:
+        if body.get("target"):
+            from perception_engine import SCENES
+            if body.get("exclude") or (body.get("condition") and body["condition"] not in SCENES):
+                raise ValueError("该条件不支持专用减速带复核，请使用减速带类别和已支持的场景")
+        body = dict(body,expand=True)
+    with guard.exclusive(PROFILE.with_suffix(".lock")):
+        if guard.read(PROFILE)!=profile:
+            raise ValueError("发布版本已切换，请重新加载任务")
+        folder,state = guard.gate(profile)
+        runtime = guard.read(PROFILE.with_name("release_versions.json"))["bump_review_runtime"]
+        if any(runtime.get(k)!=profile[k] for k in guard.FIELDS[2:]):
+            raise ValueError("平台登记版本与扫描组件不一致")
+        import time
+        heartbeat = guard.read(PROFILE.parent/"static"/"bump-quality.json")
+        if (heartbeat.get("build")!=profile["build"] or heartbeat.get("phase")=="blocked"
+                or not 0<=time.time()-heartbeat["updated"]<120):
+            raise ValueError("减速带监控未就绪或版本不一致，禁止扫描")
+        if state["phase"]=="checking" and not (
+                body["action"]=="resume" and body.get("id")==state.get("job")):
+            raise ValueError("新版本正在进行首次业务验收，请稍后重试")
+        if state["phase"]=="pending":
+            source = screen.projects().get(body.get("group"),body)
+            if (body["action"]!="search" or not source.get("directory") or
+                    not body.get("reuse_tags",True) or body.get("labels")!=[BUMP] or
+                    body.get("per_second","stride" not in body) or body.get("stride")!=1
+                    or body.get("incremental") or body.get("limit") or body.get("goals")):
+                raise ValueError("首次业务验收需开启复用，选择减速带单类目录视频逐帧全量扫描")
+        preflight(profile)
+        os.environ["UE5_BUMP_EXPECTED"] = json.dumps(profile)
+        os.environ["UE5_BUMP_PIN"] = str(PROFILE)
+        job = screen.command(body)
+        if state["phase"]=="pending":
+            state.update(phase="checking",job=job["id"],started=job["created"])
+            guard.save(folder/"state.json",state)
+        return job
 
 
 if __name__ == "__main__":

@@ -1,0 +1,18 @@
+[Unit]
+Description=Read-only monitoring for manual speed-bump review
+After=local-fs.target network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ue5_synth/dashboard
+ExecStart=/usr/bin/python3 -Bu /opt/ue5_synth/dashboard/bump_watch.py
+Restart=always
+RestartSec=10
+Nice=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ReadOnlyPaths=/data/avsynth/state/frame_screen
+Environment=CUDA_VISIBLE_DEVICES=-1
+
+[Install]
+WantedBy=multi-user.target

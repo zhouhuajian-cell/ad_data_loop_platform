@@ -757,6 +757,17 @@ def _screen(folder,cfg,status,db,worker_lock=None):
         if cfg.get("bump_lock", actual) != actual:
             raise ValueError("当前减速带检测配置与原任务不一致，禁止降级续扫")
         cfg["bump_lock"] = actual
+        # Recheck after the GPU queue, before opening history or consuming inputs.
+        if os.getenv("UE5_BUMP_EXPECTED"):
+            expected = json.loads(os.environ["UE5_BUMP_EXPECTED"])
+            if load(Path(os.environ["UE5_BUMP_PIN"])) != expected:
+                raise ValueError("等待期间减速带发布版本发生变化，禁止扫描")
+            required = {"bump_fusion":"fusion","bump_head_sha256":"head_sha256"}
+            if bump_stream.standalone(cfg):
+                required.update(bump_router="router",bump_stream="stream",router_sha256="router_sha256")
+            if (cfg["perception_release"]["build"]!=expected["build"]
+                    or any(actual.get(k)!=expected[v] for k,v in required.items())):
+                raise ValueError("工作进程实际加载的减速带版本不匹配，禁止扫描")
     examples=reviewed_features(matcher,cfg) if matcher is not None else None
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
