@@ -28,7 +28,10 @@ def encode(m, crops):
         return m.features(crops)
     size = proc.size["width"], proc.size["height"]
     with torch.inference_mode():
-        if m.cfg.get("bump_router") and len(crops) > 1 and crops[0].size != size:
+        if m.cfg.get("bump_stream") and all(im.size == size and im.mode == "RGB" for im in crops):
+            # Windows prepared by the video reader are already at encoder size.
+            pixels = np.stack([np.asarray(im) for im in crops])
+        elif m.cfg.get("bump_router") and len(crops) > 1 and crops[0].size != size:
             from bump_stream import resize_batch
             pixels = np.stack(resize_batch(crops, size, proc.resample))
         else:
@@ -429,6 +432,10 @@ def schedule(engine, images, ranked):
     # Object mode discards every generic BUMP box below. The dedicated
     # road pass consumes the original images, not those proposals.
     bump_only = not reference and labels == {BUMP}
+    if bump_only and cfg.get("bump_stream") and cfg.get("bump_fusion") and cfg.get("expand"):
+        # Use the existing geometry pool while the same batch waits for SigLIP.
+        from bump_region import prefetch_strips
+        prefetch_strips(images, engine.geometry_pool)
     results = (
         []
         if road or bump_only

@@ -79,6 +79,47 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(source.resize((31,29),proc.resample).tobytes(),
                              result.resize((31,29),proc.resample).tobytes())
 
+    def test_presized_stream_keeps_batch_order_and_pixels(self):
+        import torch
+        from modular_bump import prepared_batches
+        from perception_schedule import encode
+        proc = SimpleNamespace(do_resize=True, do_rescale=True, do_normalize=True,
+                               image_mean=[.5]*3, image_std=[.5]*3, rescale_factor=1/255,
+                               size={"width":31,"height":29}, resample=3)
+        m = self.engine.matcher
+        m.cfg.update(inference_service=True,bump_stream=True,bump_router=True)
+        m.proc = SimpleNamespace(image_processor=proc)
+        m.model = Mock()
+        m.model.get_image_features.side_effect=lambda pixel_values: torch.ones(len(pixel_values),3)
+        crops = [Image.new("RGB",(31,29),(i,0,0)) for i in range(25)]
+        expected = np.stack([np.asarray(im.resize((31,29),3)) for im in crops])
+        with patch.object(Image.Image,"resize",side_effect=AssertionError):
+            parts=list(prepared_batches(m,crops))
+            self.assertEqual([len(p) for p in parts],[24,1])
+            for part in parts:
+                encode(m,part)
+        seen=torch.cat([call.kwargs["pixel_values"] for call in m.model.get_image_features.call_args_list])
+        np.testing.assert_array_equal(expected,seen.permute(0,2,3,1).numpy())
+
+    def test_texture_prefetch_only_for_routed_video(self):
+        import bump_region
+        self.engine.labels={"减速带":"speed bump"}
+        self.engine.matcher.cfg.update(bump_stream=True,bump_fusion=True,expand=True)
+        self.im._bump_route = (12,3,0,"test")
+        self.im._road_future = Mock()
+        still = self.im.copy()
+        still._road_future = Mock()
+        with patch("perception_schedule.road_checks"),patch.object(
+                bump_region,"textured_strip",return_value=True) as strip,patch(
+                "frame_recall.supplement") as supplement:
+            rows=self.engine.schedule([self.im,still],[False,False])
+            self.addCleanup(self.engine.geometry_pool.shutdown)
+            self.assertFalse(hasattr(still,"_strip_future"))
+            bump_region.fuse(None,[self.im,still],rows,[False,True])
+            strip.assert_called_once_with(self.im,(0,0,*self.im.size))
+            self.assertEqual(supplement.call_args.args[1],[self.im])
+            self.assertFalse(hasattr(self.im,"_strip_future"))
+
     def test_blank(self):
         self.assertEqual(hazard_regions(self.im), [])
         self.assertFalse(striped_hump(self.im))

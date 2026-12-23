@@ -68,13 +68,12 @@ def band(im, alternatives=False):
             if not w:
                 continue
             diff = rows[:, pitch:] - rows[:, :-pitch]
-            alt = (
-                sum(
-                    (1 if k % 2 == 0 else -1) * diff[:, k * pitch : k * pitch + w]
-                    for k in range(4)
-                )
-                / 4
-            )
+            # Preserve the original float32 accumulation order. Keep diff
+            # intact for the transition test and reuse one temporary.
+            alt = diff[:, :w] - diff[:, pitch:pitch+w]
+            alt += diff[:, 2*pitch:2*pitch+w]
+            alt -= diff[:, 3*pitch:3*pitch+w]
+            alt *= .25
             bg = np.maximum(abs(alt[:5]).mean(0), abs(alt[-5:]).mean(0))
             score = abs(alt[6:-6]) - bg
             score = cv2.blur(score, (max(4, pitch), 2))
@@ -278,6 +277,10 @@ def prepared_batches(m, crops):
         yield from batches(crops)
         return
     size = (proc.size["width"], proc.size["height"])
+    if m.cfg.get("bump_stream") and all(im.size==size and im.mode=="RGB" for im in crops):
+        # Keep the 24-region boundary and ordering used for dedup and inference.
+        yield from batches(crops, 24)
+        return
     with ThreadPoolExecutor(max_workers=3) as pool:
         pending = []
         for part in batches(crops, 24 if m.cfg.get("bump_stream") else 12):

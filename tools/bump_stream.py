@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-VERSION = "bump-stream-1.1.0"
+VERSION = "bump-stream-1.2-rc1"
 _neighbors = ContextVar("bump_neighbors", default=None)
 _geometry = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bump-geometry")
 

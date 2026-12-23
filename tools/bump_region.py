@@ -165,6 +165,13 @@ def confirm_band(m, im, hit):
     return True
 
 
+def prefetch_strips(images, pool):
+    """Only fully decoded video frames. Do not prefetch on lazy image handles."""
+    for im in images:
+        if hasattr(im, "_bump_route") and not hasattr(im, "_strip_future"):
+            im._strip_future = pool.submit(textured_strip, im, (0, 0, *im.size))
+
+
 def fuse(m, images, rows, proposed):
     """Recover worn modules only when the specialist had no proposal."""
     from frame_recall import supplement
@@ -173,9 +180,14 @@ def fuse(m, images, rows, proposed):
         raise ValueError("bump fusion alignment")
     retry, targets = [], []
     for im, row, seen in zip(images, rows, proposed):
+        future = getattr(im, "_strip_future", None)
+        if future is not None:
+            del im._strip_future
+            if row or seen:
+                future.cancel()
         if row:
             row[:] = [h for h in row if confirm_band(m, im, h)]
-        elif not seen and textured_strip(im, (0, 0, *im.size)):
+        elif not seen and (future.result() if future is not None else textured_strip(im, (0, 0, *im.size))):
             retry.append(im)
             targets.append(row)
     if retry:
