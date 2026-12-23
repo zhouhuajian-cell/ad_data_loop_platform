@@ -1267,6 +1267,10 @@ def detail(d,page,label=""):
                 answer=item["answer"],revision=item["revision"])
         for row in s["rows"]:
             row["learning"]=votes.get(row["sha256"],{})
+        from model_feedback import visible
+        annotations=visible(ROOT,d.name,"box")
+        for row in s["rows"]:
+            row["box_feedback"]=annotations.get(row["sha256"],{})
     return s
 
 
@@ -1328,6 +1332,21 @@ def command(body):
             return s
         page=body.get("page",1)
         label=body.get("filter_label","")
+        if action=="learn_boxes":
+            from model_feedback import boxes, BOX_LABELS
+            cfg=s["config"]
+            allowed=set(cfg.get("labels",[]))|set(LABELS)|set(BOX_LABELS)
+            if cfg.get("target"):
+                allowed.add(cfg["target"])
+            if cfg["mode"]!="object" or cfg.get("validation_only") or body.get("label") not in allowed:
+                raise ValueError("该任务或类别不接受框标注")
+            row=next((r for r in load(d/"rows.json") if r["sha256"]==body["sha256"]),None)
+            if not row:
+                raise ValueError("候选帧已变化")
+            if body.get("decision")!="withdraw":
+                verified_source(row)
+            boxes(ROOT,d.name,row,body)
+            return detail(d,page,label)
         if action=="learn_frame":
             from perception_feedback import record
             cfg=s["config"]

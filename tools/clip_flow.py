@@ -789,7 +789,10 @@ def evidence_detail(c,uid,revision=None):
     if not row:return None
     stored=json.loads(zlib.decompress(row["evidence"]))
     summary=stored["summary"]
+    from model_feedback import visible
+    from perception_scenarios import TITLES
     return dict(policy=row["policy"],revision=evidence_revision(row),source_hash=row["source_hash"],models=stored["detection"]["models"],source_lineage=stored["detection"].get("source_lineage"),confirmed=json.loads(row["confirmed"]),pending=json.loads(row["pending"]),
+                event_types=TITLES,event_feedback=visible(ROOT,uid,"event").get(row["source_hash"],{}),
                 weak_tags=(json.loads(zlib.decompress(row["context"])).get("weak_tags",{}) if row["context"] else {}),
                 quality=derive_quality(row) if "tags" in row.keys() else None,quality_version=quality.QUALITY_VERSION,
                 frames=summary["frames"],object_policy=summary.get("object_policy"),proof=summary["proof"],manual=summary.get("manual",{}),motion_candidates=summary["motion_candidates"],
@@ -1188,6 +1191,18 @@ def verify_dimension(body):
 
 def act(body):
     action = body.get("action")
+    if action=="learn_event":
+        from model_feedback import event
+        uid=ids_checked(body.get("ids"))[0]
+        with db() as c:
+            clip=c.execute("SELECT src_hash,video FROM clips WHERE id=? AND active=1",(uid,)).fetchone()
+            row=c.execute("SELECT * FROM evidence_records WHERE id=? AND source_hash=?",
+                          (uid,clip["src_hash"] if clip else "")).fetchone()
+            if not row or evidence_revision(row)!=body.get("evidence_revision"):
+                raise ValueError("检测证据已变化，请刷新后标注")
+            frames=json.loads(zlib.decompress(row["evidence"]))["detection"]["frames"]
+            version=event(ROOT,uid,clip,evidence_revision(row),frames,body)
+            return dict(ok=True,revision=version)
     if action == "sync":
         start_sync()
         return dict(ok=True)

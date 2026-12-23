@@ -1,0 +1,22 @@
+{
+  "screens": "/data/avsynth/state/frame_screen",
+  "clips": "/data/avsynth/state/clip_flow",
+  "reserve": "/data/avsynth/state/model-training/reserved.json",
+  "profiles": [
+    {"family":"yolo","label":"行人","phrase":"person","size":960,"threshold":0.25,"nms":0.7,"lr":0.00001,"epochs":1},
+    {"family":"tsr","label":"限速标志","phrase":"speed_limit","size":960,"threshold":0.25,"nms":0.7,"lr":0.00001,"epochs":1},
+    {"family":"world","label":"叉车","phrase":"forklift","prompts":["forklift","truck","car"],"size":640,"threshold":0.35,"nms":0.7,"lr":0.00001,"epochs":1},
+    {"family":"grounding_dino","label":"叉车","phrase":"forklift","size":480,"threshold":0.35,"nms":0.45,"lr":0.00001,"epochs":1},
+    {"family":"dinov2","label":"叉车","phrase":"forklift","size":336,"threshold":0.35,"nms":0.45,"lr":0.00001,"epochs":1},
+    {"family":"temporal","label":"back_truck","threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"pr_between_nearby_car","sensors":true,"threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"pr_ahead_car","threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"rd_ahead_car","threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"motorcycle_back_veh","threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"following_truck","sensors":true,"threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"motorcycle_depth","sensors":true,"threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"urban_turn","sensors":true,"threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"near_obstacle","sensors":true,"threshold":0.5,"lr":0.002,"epochs":4},
+    {"family":"temporal","label":"snow_rider","threshold":0.5,"lr":0.002,"epochs":4}
+  ]
+}

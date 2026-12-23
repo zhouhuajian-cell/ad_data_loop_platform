@@ -44,6 +44,40 @@ let origin:number[]|null=null;
 const imageMode=computed(()=>props.mode==="image");
 const job=ref<any>(),jobs=ref<any[]>([]),page=ref(1),idx=ref(-1),busy=ref(false),error=ref(""),notice=ref("");
 const selected=computed(()=>job.value?.rows?.[idx.value]);
+type Rect=[number,number,number,number];
+const editingBoxes=ref(false), boxLabel=ref(""), draftBoxes=ref<Rect[]>([]);
+const boxClasses=computed(()=>Array.from(new Set<string>([job.value?.config?.target,
+ ...(job.value?.config?.labels||[]),"叉车","水马","路桩","行人","自行车","摩托车","小车","货车","公交车",
+ "限速标志","禁令标志","警告标志","指示标志","指路标志","信号灯","人行横道标志"].filter(Boolean))));
+const drawing=ref<Rect|null>(null);
+let anchor:{x:number,y:number,id:number}|undefined;
+function loadBoxes(){
+ anchor=undefined; drawing.value=null;
+ draftBoxes.value=(selected.value?.box_feedback?.[boxLabel.value]?.boxes||[]).map((x:Rect)=>[...x]);
+}
+watch(boxLabel,loadBoxes);
+watch(()=>selected.value?.sha256,()=>{
+ editingBoxes.value=false;boxLabel.value=boxClasses.value[0]||"";loadBoxes();
+});
+function pointOnFrame(e:PointerEvent){
+ const r=canvas.value!.getBoundingClientRect();
+ return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};
+}
+function finishBox(e:PointerEvent){
+ if(!anchor||anchor.id!==e.pointerId)return;
+ slide(e);
+ const r=drawing.value;
+ if(r&&(r[2]-r[0])*selected.value.width>=2&&(r[3]-r[1])*selected.value.height>=2)draftBoxes.value.push(r);
+ anchor=undefined;drawing.value=null;
+}
+async function saveBoxes(decision:"save"|"absent"|"withdraw"){
+ const row=selected.value,label=boxLabel.value;
+ if(!row||!label)return;
+ if(decision==="absent"&&!window.confirm("确认整张图没有"+label+"？"))return;
+ await action("learn_boxes",{sha256:row.sha256,label,decision,complete:true,absent:decision==="absent",
+  boxes:decision==="save"?draftBoxes.value:[],revision:row.box_feedback?.[label]?.revision||0});
+ if(!error.value){editingBoxes.value=false;loadBoxes()}
+}
 const boxPreference="cleaning.viewer.showBoxes";
 const showBoxes=ref(localStorage.getItem(boxPreference)!=="0");
 watch(showBoxes,enabled=>localStorage.setItem(boxPreference,enabled?"1":"0"));
@@ -313,11 +347,19 @@ function zoom(factor:number,event?:MouseEvent){
  pan(x+(dx.value-x)*scale.value/before,y+(dy.value-y)*scale.value/before);
 }
 function grab(e:PointerEvent){
+ if(editingBoxes.value&&canvas.value&&e.button===0&&e.isPrimary&&!busy.value){
+  viewport.value!.setPointerCapture(e.pointerId);
+  anchor={...pointOnFrame(e),id:e.pointerId};return;
+ }
  if(scale.value<=1||e.button!==0)return;
  viewport.value!.setPointerCapture(e.pointerId);
  drag={x:e.clientX-dx.value,y:e.clientY-dy.value,id:e.pointerId};
 }
 function slide(e:PointerEvent){
+ if(anchor?.id===e.pointerId&&canvas.value){
+  const p=pointOnFrame(e);
+  drawing.value=[Math.min(anchor.x,p.x),Math.min(anchor.y,p.y),Math.max(anchor.x,p.x),Math.max(anchor.y,p.y)];return;
+ }
  if(drag?.id===e.pointerId)pan(e.clientX-drag.x,e.clientY-drag.y);
 }
 function box(row:any,h:any){
@@ -545,11 +587,26 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
-  <div class="viewport" ref="viewport" :class="{magnified:scale>1}" @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @dblclick="scale>1?resetZoom():zoom(2,$event)" @pointerdown="grab" @pointermove="slide" @lostpointercapture="drag=undefined">
+  <div v-if="!locked&&!imageMode&&!job.config.validation_only&&!job.config.paint_trial" class="line">
+    <button class="btn sm secondary" @click="editingBoxes=!editingBoxes;loadBoxes()">{{editingBoxes?'取消编辑':'精确框标注'}}</button>
+    <template v-if="editingBoxes">
+      <select v-model="boxLabel" aria-label="标注类别"><option v-for="c in boxClasses" :key="c">{{c}}</option></select>
+      <span>拖框标全该类所有实例 · {{draftBoxes.length}} 个</span>
+      <button class="btn sm secondary" :disabled="!draftBoxes.length||busy" @click="draftBoxes.pop()">撤回一框</button>
+      <button class="btn sm" :disabled="!draftBoxes.length||busy||!images.has(url(selected))" @click="saveBoxes('save')">确认已标全</button>
+      <button class="btn sm secondary" :disabled="busy||!!draftBoxes.length||!images.has(url(selected))" @click="saveBoxes('absent')">确认全图无此类</button>
+      <button v-if="selected.box_feedback?.[boxLabel]?.boxes" class="btn sm secondary" :disabled="busy" @click="saveBoxes('withdraw')">撤销标注</button>
+    </template>
+  </div>
+  <div class="viewport" ref="viewport" :class="{magnified:scale>1}" :style="editingBoxes?{cursor:'crosshair'}:{}" @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @dblclick="scale>1?resetZoom():zoom(2,$event)" @pointerdown="grab" @pointermove="slide" @pointerup="finishBox" @lostpointercapture="drag=undefined;anchor=undefined;drawing=null">
    <div v-if="images.has(url(selected))||images.has(url(selected,true))" class="pic" ref="canvas" :key="selected.sha256"
     :style="{width:'min(100%, '+(62*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
     <img draggable="false" :src="images.get(url(selected))||images.get(url(selected,true))"/>
-    <template v-if="showBoxes">
+    <template v-if="editingBoxes">
+     <i v-for="(r,i) in (drawing?[...draftBoxes,drawing]:draftBoxes)" :key="i"
+       :style="{left:r[0]*100+'%',top:r[1]*100+'%',width:(r[2]-r[0])*100+'%',height:(r[3]-r[1])*100+'%',border:'2px solid #4ade80'}"><b>{{i+1}}</b></i>
+    </template>
+    <template v-else-if="showBoxes">
      <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
     </template>
    </div>

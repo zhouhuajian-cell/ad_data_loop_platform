@@ -417,6 +417,32 @@ function togglePlay(){
   };
   playTimer=window.setTimeout(tick,Math.round(1000/playSpeed.value));
 }
+const eventLabel=ref(""),segStart=ref(1),segEnd=ref(3);
+const eventVote=computed(()=>detail.value?.evidence?.event_feedback?.[eventLabel.value]);
+function loadEventRange(){
+ segStart.value=(eventVote.value?.start??0)+1;
+ segEnd.value=(eventVote.value?.end??Math.min(2,(detail.value?.n||3)-1))+1;
+}
+watch(()=>detail.value?.evidence?.revision,()=>{
+ eventLabel.value=Object.keys(detail.value?.evidence?.event_types||{})[0]||"";
+ loadEventRange();
+});
+watch(eventLabel,loadEventRange);
+async function labelEvent(decision:string){
+ const item=detail.value;if(!item?.evidence||busy.value)return;
+ busy.value=true;error.value="";
+ try{
+  const data=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({action:"learn_event",ids:[item.id],label:eventLabel.value,decision,
+    start:segStart.value-1,end:segEnd.value-1,evidence_revision:item.evidence.revision,
+    revision:eventVote.value?.revision||0})})).json();
+  if(!data.ok)throw Error(data.error);
+  if(detail.value?.id===item.id){
+   item.evidence.event_feedback[eventLabel.value]={revision:data.revision,...(decision==="withdraw"?{}:
+    {start:segStart.value-1,end:segEnd.value-1,answer:decision==="yes"?1:0})};
+  }
+ }catch(e:any){error.value=e.message}finally{busy.value=false}
+}
 async function verifyDimension(){
   if(!detail.value)return; busy.value=true;
   try{const x=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"verify_dimension",ids:[detail.value.id],dim:verifyDim.value,values:verifyValues.value.split("、").map(v=>v.trim()).filter(Boolean),frames:verifyFrames.value.split(/[,，]/).map(v=>Number(v.trim())-1),note:verifyNote.value})})).json();if(!x.ok)throw new Error(x.error);await inspect(detail.value);await load(page.value);verifyNote.value="";}catch(e:any){error.value=e.message;}finally{busy.value=false;}
@@ -634,6 +660,20 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
+        <details v-if="detail.evidence.event_types">
+          <summary>时序训练标注 · 独立于正式标签</summary>
+          <div class="bar">
+            <select v-model="eventLabel" :disabled="busy" aria-label="时序场景"><option v-for="(title,code) in detail.evidence.event_types" :key="code" :value="code">{{title}}</option></select>
+            <button class="btn secondary" :disabled="busy||displayedFrame<0" @click="segStart=displayedFrame+1">设为起点</button>
+            <input type="number" :disabled="busy" v-model.number="segStart" min="1" :max="detail.n" aria-label="起始帧" style="width:80px"/>
+            <button class="btn secondary" :disabled="busy||displayedFrame<0" @click="segEnd=displayedFrame+1">设为终点</button>
+            <input type="number" :disabled="busy" v-model.number="segEnd" min="1" :max="detail.n" aria-label="结束帧" style="width:80px"/>
+            <button v-for="v in ['yes','no']" :key="v" class="btn" :class="{secondary:eventVote?.answer!==(v==='yes'?1:0)}"
+             :disabled="busy||segEnd-segStart<2||segEnd-segStart>=512" @click="labelEvent(v)">{{v==='yes'?'区间有该事件':'区间无该事件'}}</button>
+            <button v-if="eventVote?.answer!=null" class="btn secondary" :disabled="busy" @click="labelEvent('withdraw')">撤销</button>
+          </div>
+          <small>每个片段每类保留一个区间，包含起止帧，长度为 3 至 512 帧。重新提交会替换上次标注。</small>
+        </details>
         <div v-if="detail.evidence.scenario_candidates?.length || detail.evidence.speed_bump_candidates?.length" class="bar">
           <strong>待复核场景</strong>
           <button v-for="(item,i) in detail.evidence.scenario_candidates" :key="'scene'+i"
