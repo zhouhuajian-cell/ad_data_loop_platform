@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.3-rc1"
+RELEASE = "perception-v5.3.0"
 PROTOCOL = "perception-ipc-v3"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
@@ -28,6 +28,7 @@ DETECTORS = frozenset((*LANE_MODELS, OBJECT_MODEL, SIGN_MODEL, SIGN_FALLBACK, WO
 ENCODERS = (SIGLIP, CLIP)
 MASKS = (ROAD_MODEL, ROAD_PUBLIC)
 COMPONENTS = (
+    "perception_engine_release",
     "perception_acceptance", "perception_validation", "perception_feedback", "perception_learning",
     "gnd_mask_v2", "clip_ru_focus_publish", "clip_event_rules", "screen_timing",
     "frame_feedback", "perception_legacy", "sign_shape_vlm", "vlm_shape_pass", "clip_pilot",

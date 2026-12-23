@@ -74,6 +74,12 @@ def production_check(build):
         return
     if channel!="production":
         raise ValueError("unknown perception channel")
+    kind=os.getenv("PERCEPTION_RELEASE_KIND","model")
+    if kind=="engine-only":
+        from perception_engine_release import check
+        return check(build)
+    if kind!="model":
+        raise ValueError("unknown perception release kind")
     root=Path(os.environ["PERCEPTION_ACCEPTANCE_DIR"])
     plan=read_json(root/"plan.json")
     if digest(plan)!=os.environ["PERCEPTION_PLAN_SHA256"]:
