@@ -737,8 +737,8 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width:36px"/><col style="width:26%"/><col style="width:11%"/><col style="width:12%"/>
-          <col style="width:19%"/><col style="width:11%"/><col style="width:21%"/>
+          <col style="width:36px"/><col/><col style="width:110px"/><col style="width:120px"/>
+          <col style="width:18%"/><col style="width:104px"/><col style="width:206px"/>
         </colgroup>
         <thead><tr>
           <th></th><th>任务名称</th><th>模块</th><th>状态</th><th>进度</th><th>产出</th><th>操作</th>
@@ -1183,8 +1183,8 @@ onUnmounted(() => {
 .task-center .data-table :is(td,th){padding:3px 12px!important;height:38px!important;box-sizing:border-box;vertical-align:middle}
 .task-center .data-table th{height:34px!important;color:var(--text-muted,#9ab0c4)}
 .task-center .data-table td{font-variant-numeric:tabular-nums}
-.task-center .data-table :is(td,th):last-child{text-align:right}
-.task-center .row-actions{gap:7px;flex-wrap:nowrap;justify-content:flex-end}
+.task-center .data-table :is(td,th):last-child{text-align:left}
+.task-center .row-actions{gap:7px;flex-wrap:nowrap;justify-content:flex-start}
 .task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:54px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
 .task-center .row-actions .btn:hover{color:#a7d2ff;border-color:#548ec9;background:#3c8ad91a}
 .task-link,.copy-id{background:none;border:none;padding:0;text-align:left;color:#8fc7ff;cursor:pointer}
