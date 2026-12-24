@@ -10,6 +10,7 @@
     "obj": "1.15.1",
     "gnd": "1.3.0",
     "perception": "v5.5-rc4",
+    "perception_hub": "hub-1.0.0",
     "scene_index": "1.0-rc4",
     "scene_review": "1.0-rc4",
     "truck_front": "1.0-rc1",
@@ -25,6 +26,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "perception_hub",
+      "version": "hub-1.0.0",
+      "summary": "正式、人工复核和实验共用 IPC v3 调度与模型缓存，保留各策略原构建锁，7B 按需独占"
+    },
     {
       "date": "2026-12-24",
       "component": "perception",

@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitor perception registrations and policy isolation
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

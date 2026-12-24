@@ -1,0 +1,17 @@
+[Unit]
+Description=Verify live perception policies against the platform registry
+After=ue5-perception.service
+
+[Service]
+Type=oneshot
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+EnvironmentFile=/etc/ue5-perception-check.env
+ExecStart=/opt/ad_mining/venv/bin/python -B ${HUB_HOME}/check_perception_hub.py ${HUB_HOME}/registry.json --platform /opt/ue5_synth/dashboard/release_versions.json
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+TimeoutStartSec=150
+StandardError=journal
+SyslogLevel=err
+StandardOutput=null
