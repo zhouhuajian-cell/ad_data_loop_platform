@@ -60,8 +60,8 @@ async function refreshScenes(){
     const data=await response.json();
     if(!data.ok)throw Error(data.error);
     sceneTasks.value=data.tasks.map((s:any)=>({
-      job:"scene:"+s.id,displayName:s.query,module:"SCENE",source:s.project,country:"",
-      state:s.state,created:s.created,frames:s.total,done:s.visited,n:s.found,
+      job:"scene:"+s.id,displayName:s.query,module:"SCENE",source:s.path||s.project,country:"",
+      state:s.state,created:s.created,frames:s.indexing?s.files:s.total,done:s.indexing?s.indexed:s.visited,n:s.found,
       sceneTask:s,training_eligible:s.found>0?false:undefined
     }));
     sceneError.value="";
@@ -116,6 +116,26 @@ const pickedOutputs=computed(()=>allTasks.value.filter(t=>pickedDelete.value[t.j
 async function deleteSelectedTasks(jobs?: string[]) {
   const list = jobs || pickedDeleteIds.value;
   if (!list.length || deletingBatch.value) return;
+  const scenes=list.filter(j=>j.startsWith("scene:"));
+  if(scenes.length){
+    if(scenes.length!==list.length){
+      ui.toast("场景任务请单独勾选删除，避免误删其他项目","error");return;
+    }
+    if(!window.confirm("删除 "+scenes.length+" 个自然语言挖掘任务及候选记录？保留原始文件、Clip 项目和人工标注。删除后不可恢复。"))return;
+    deletingBatch.value=true;
+    try{
+      const response=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action:"mine_scene",job_action:"delete",jobs:scenes.map(k=>k.slice(6))})});
+      const data=await response.json();
+      if(!response.ok||!data.ok)throw Error(data.error||"删除失败");
+      for(const key of scenes)delete pickedDelete.value[key];
+      sceneTasks.value=sceneTasks.value.filter(t=>!scenes.includes(t.job));
+      ui.toast("已删除 "+data.deleted.length+" 个场景任务","success");
+      await refreshScenes();
+    }catch(e:any){ui.toast(e.message,"error")}
+    finally{deletingBatch.value=false}
+    return;
+  }
   const screens = list.filter(j => /^[0-9a-f]{32}$/.test(j)).length;
   const clips = list.filter(j => j.startsWith("clip:")).length;
   const confirmText = [
@@ -258,6 +278,7 @@ function rowBadgeClass(t: TaskRow): string {
 }
 
 function rowBadgeText(t: TaskRow): string {
+  if(t.state==="running"&&(t as any).sceneTask?.indexing)return "建立索引中";
   if(t.screen?.phase)return t.screen.phase;
   if (t.state === "running") return "运行中";
   if (t.state === "paused") return "已暂停";
@@ -369,9 +390,19 @@ async function controlScreen(t:TaskRow,action:"pause"|"resume"|"stop"|"continue_
   await store.fetchAll(true);
  }catch(e:any){ui.toast(e.message,"error")}
 }
+async function controlScene(t:any,action:"pause"|"resume"){
+  try{
+    const res=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"mine_scene",job_action:action,job:t.sceneTask.id})});
+    const result=await res.json();
+    if(!result.ok)throw Error(result.error);
+    await refreshScenes();
+  }catch(e:any){ui.toast(e.message,"error")}
+}
 function openTaskDetail(t: TaskRow) {
   if((t as any).sceneTask){
     const s=(t as any).sceneTask;
+    if(s.indexing){ui.toast(s.error||"路径索引完成后可查看 Clip","info");return}
     router.push({path:"/cleaning",query:{tab:"clips",project:s.project,sceneTask:s.id}});
     return;
   }
@@ -544,7 +575,7 @@ onUnmounted(() => {
         <button type="button" class="btn secondary" @click="openDelivery()">
           交付记录 · {{store.deliveryJobs.length}}
         </button>
-        <router-link class="btn" :to="activeModule==='CLEAN'?'/cleaning?tab=objects&mode=object':'/workbench'">
+        <router-link class="btn" :to="activeModule==='SCENE'?'/cleaning?tab=clips&source=path':activeModule==='CLEAN'?'/cleaning?tab=objects&mode=object':'/workbench'">
           <SvgIcon name="plus" :size="15" />
           <span>新建任务</span>
         </router-link>
@@ -762,7 +793,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="!!t.sceneTask || deletingBatch || t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
+                :disabled="deletingBatch || t.state === 'running' || (!t.sceneTask && t.state === 'paused') || t.state === 'queued'"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -792,7 +823,9 @@ onUnmounted(() => {
               <span>{{t.screen.target}} · <span class="mono">{{t.screen.per_second?"1 帧/秒":t.screen.stride===1?"逐帧检测":"1/"+t.screen.stride}}</span></span>
               <small v-if="t.screen.groupName!==t.screen.target" class="muted" style="display:block">{{t.screen.groupName}}</small>
             </td>
-            <td v-else-if="t.sceneTask">{{t.source}}<small class="muted" style="display:block">自然语言 · 仅供复核</small></td>
+            <td v-else-if="t.sceneTask" :title="t.source" style="overflow-wrap:anywhere">{{t.source}}<small class="muted" style="display:block">{{t.sceneTask.error||"自然语言 · 仅供复核"}}</small>
+              <small v-if="t.sceneTask.skipped_images">未成段图片 {{t.sceneTask.skipped_images}} 张</small>
+            </td>
             <td v-else :title="moduleFeatureSummary(t)">
               <span class="muted" style="color: var(--text)">{{ moduleFeatureSummary(t) }}</span>
             </td>
@@ -816,7 +849,7 @@ onUnmounted(() => {
                     <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
                     <small v-if="t.screen.fps" style="flex-basis:100%;white-space:normal" :title="t.screen.router || t.screen.policy">{{timingText(t.state==='running' && liveTiming[t.job]?.elapsed_seconds!=null ? liveTiming[t.job] : t.screen,t.done,t.state==='running')}}</small>
                   </div>
-                  <div v-else-if="t.sceneTask" class="progress-tags">已查 {{t.done}} / {{t.frames}} 段</div>
+                  <div v-else-if="t.sceneTask" class="progress-tags">{{t.sceneTask.indexing?'索引':'已查'}} {{t.done}} / {{t.frames||'…'}} {{t.sceneTask.indexing?'个文件':'段'}}</div>
                   <div v-else class="progress-tags">
                     <span v-if="t.frames > 0" class="pm-valid">
                       有效 <b>{{ t.state === "done" ? (t.n || t.frames) : t.done }}/{{ t.frames }}</b>
@@ -855,7 +888,10 @@ onUnmounted(() => {
 
             <td class="col-sticky-right allow-overflow" @click.stop>
               <div v-if="t.sceneTask" class="row-actions">
-                <button class="btn sm" @click="openTaskDetail(t)">查看 Clip ({{t.n}})</button>
+                <button v-if="!t.sceneTask.indexing" class="btn sm" @click="openTaskDetail(t)">查看 Clip ({{t.n}})</button>
+                <button v-if="['running','queued'].includes(t.state)" class="btn sm secondary" :disabled="t.sceneTask.stopping" @click="controlScene(t,'pause')">{{t.sceneTask.stopping?'暂停中':'暂停'}}</button>
+                <button v-if="['paused','failed'].includes(t.state)" class="btn sm secondary" @click="controlScene(t,'resume')">继续</button>
+                <button v-if="['done','paused','failed'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
               </div>
               <div v-else-if="t.screen" class="row-actions">
                 <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>

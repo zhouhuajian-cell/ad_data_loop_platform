@@ -657,7 +657,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <button class="btn secondary" :class="{chosen:registerOpen}" title="有标注的 XML / 标定源数据" @click="toggleEntry('gt')">新增真值数据</button>
       <button class="btn secondary" :class="{chosen:intakeOpen}" title="图片 / 视频 / Lidar 无标注源数据" @click="toggleEntry('full')">新增全量数据</button>
     </div>
-    <SceneSearch v-if="project && !productionModule" :project="project" :key="project+String(route.query.sceneTask||'')" @change="changeScene"/>
+    <SceneSearch v-if="!productionModule && (project||!loading)" :project="project" :key="project+String(route.query.sceneTask||'')" @change="changeScene"/>
     <div v-if="intakeOpen" style="display:grid;gap:8px">
       <div class="bar"><strong>新增全量数据</strong><span class="muted">图片/视频或 Lidar 片段，自动识别</span><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="图片/视频目录，或含相机帧与 Lidar/雷达目录的片段目录" />
         <input v-model="intakeProject" placeholder="项目名称" />

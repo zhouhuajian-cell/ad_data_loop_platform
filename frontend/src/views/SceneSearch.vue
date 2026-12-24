@@ -6,6 +6,7 @@ const props=defineProps<{project:string}>();
 const emit=defineEmits<{change:[id:string]}>();
 const router=useRouter(), route=useRoute();
 const query=ref(""),mode=ref("auto"),busy=ref(false),message=ref("");
+const sourcePath=ref(""),direct=ref(route.query.source==="path"||!props.project);
 const page=ref<any>(null), totals=ref<Record<string,number>>({});
 const continuous=ref(true);
 const samples=["夜间摩托车","前方货车","雨天路口有行人","叉车","水马或路桩","夜间雨天前方有摩托车，后面跟着大货车"];
@@ -36,11 +37,16 @@ async function request(action:string,n=1){
  try{
   const response=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({action:"mine_scene",job_action:action,job,page:n,
-     ...(starting?{query:query.value.trim(),project:props.project,mode:mode.value}:{}),
+     ...(starting?{query:query.value.trim(),project:props.project,mode:direct.value?"raw":mode.value,
+                   ...(direct.value?{path:sourcePath.value.trim()}:{})}:{}),
      ...(["start","resume"].includes(action)?{continuous:continuous.value}:{})})});
   const data=await response.json();
   if(disposed)return;
   if(!data.ok)throw new Error(data.error||"挖掘失败");
+  if(starting&&direct.value){
+   await router.push({path:"/tasks",query:{module:"SCENE"}});
+   return;
+  }
   if(data.task.project!==props.project)throw Error("任务与当前项目不一致，请从任务中心重新打开");
   if(!page.value||starting){
    query.value=data.task.query;
@@ -63,16 +69,23 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 </script>
 <template>
  <section class="scene-query" aria-label="自然语言场景挖掘">
+  <div class="bar" style="margin-bottom:10px">
+   <button class="btn" :class="{secondary:direct}" :disabled="!project||busy" @click="direct=false">当前项目</button>
+   <button class="btn" :class="{secondary:!direct}" :disabled="busy" @click="direct=true">直接用路径挖掘</button>
+   <input v-if="direct" v-model="sourcePath" style="flex:1;min-width:230px" aria-label="数据路径"
+      placeholder="输入服务器挂载目录、网盘 UNC 路径或视频文件"/>
+  </div>
+  <small v-if="direct" class="muted">自动登记 Clip 后从原帧挖掘，不复制视频。支持 MP4、AVI、MKV、MOV、VIN，或时间戳命名的连续图片目录（每组至少 30 帧）。</small>
   <form class="bar" @submit.prevent="request('start')">
    <strong>场景挖掘</strong>
    <input v-model="query" maxlength="160" placeholder="描述目标、环境或时序条件，例如夜间雨天前方有摩托车" aria-label="场景描述" />
-   <select v-model="mode" aria-label="挖掘模式">
+   <select v-if="!direct" v-model="mode" aria-label="挖掘模式">
     <option value="auto">智能选择</option>
     <option value="raw">从原始帧挖掘（无需标签）</option>
     <option value="evidence">查已有证据</option><option value="ground">开放词汇补检</option>
     <option value="vote">已有候选 + 7B 复核</option>
    </select>
-   <button type="submit" class="btn" :disabled="busy||!query.trim()">{{running?'新建另一任务':'开始挖掘'}}</button>
+   <button type="submit" class="btn" :disabled="busy||!query.trim()||(direct?!sourcePath.trim():!project)">{{running?'新建另一任务':'开始挖掘'}}</button>
    <router-link class="btn secondary" to="/tasks?module=SCENE">任务中心</router-link>
   </form>
   <div class="examples"><button v-for="s in samples" :key="s" type="button" @click="query=s">{{s}}</button></div>

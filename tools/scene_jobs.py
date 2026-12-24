@@ -46,6 +46,8 @@ def summary(row):
     spec=json.loads(row["spec"])
     details=json.loads(row["details"])
     return dict(id=row["id"],project=spec["project"],query=spec["query"],requested=spec["mode"],
+                path=spec.get("path",""),indexing=bool(spec.get("path") and not row["total"]),
+                files=spec.get("files",0),indexed=spec.get("indexed",0),skipped_images=spec.get("skipped_images",0),
                 continuous=spec["continuous"],created=row["created"],updated=row["updated"],
                 state=row["state"],total=row["total"],visited=row["visited"],found=row["found"],
                 mode=details.get("mode"),stopping=bool(row["pause"]),error=row["error"],
@@ -69,15 +71,24 @@ def create(db,root,body):
     plan=plan_scene(body.get("query"))
     project=body.get("project")
     mode=body.get("mode","auto")
+    path=body.get("path","")
+    if path:
+        from scene_source import normalize
+        source=normalize(path)
+        path=str(source)
+        project="路径索引·"+source.name[:52]
+        mode="raw"
     continuous=body.get("continuous",False)
     if (not isinstance(project,str) or not project.strip() or len(project)>160 or
             mode not in ("auto","vote","ground","evidence","raw") or type(continuous)!=bool):
         raise ValueError("无效的项目或挖掘模式")
-    with closing(sqlite3.connect((Path(root)/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as source:
-        total=source.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
-    if not total:
+    total=0
+    if not path:
+        with closing(sqlite3.connect((Path(root)/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as source:
+            total=source.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
+    if not total and not path:
         raise ValueError("所选项目没有可查询的 Clip")
-    spec=dict(version=VERSION,project=project,query=body["query"],mode=mode,continuous=continuous,
+    spec=dict(version=VERSION,project=project,path=path,query=body["query"],mode=mode,continuous=continuous,
               plan_id=plan["plan_id"],pin=os.environ.get("SCENE_HUB_SHA256",""))
     job=uuid.uuid4().hex
     now=time.time()
@@ -126,6 +137,34 @@ def run(root,job,token):
             return
         initial=row["found"]
         db.execute("UPDATE jobs SET state='running',updated=? WHERE id=?",(time.time(),job))
+    spec=json.loads(row["spec"])
+    if spec["version"]!=VERSION or spec["pin"]!=os.environ.get("SCENE_HUB_SHA256",""):
+        raise ValueError("运行版本与任务不一致")
+    if not row["total"] and spec.get("path"):
+        from scene_source import prepare
+        class Interrupted(Exception):
+            pass
+        last=0.
+        def progress(n,total):
+            nonlocal last
+            if time.monotonic()-last<.6 and (not total or n!=total):return
+            last=time.monotonic()
+            with transaction(root) as db:
+                current=lookup(db,job)
+                if current["token"]!=token or current["state"]!="running" or current["pause"]:
+                    raise Interrupted()
+                spec.update(indexed=n,files=total)
+                db.execute("UPDATE jobs SET spec=?,updated=? WHERE id=?",(json.dumps(spec),time.time(),job))
+        try:
+            project,total,files,skipped=prepare(spec["path"],progress)
+        except Interrupted:
+            with transaction(root) as db:
+                db.execute("UPDATE jobs SET state='paused',pause=0 WHERE id=? AND token=? AND state='running'",(job,token))
+            return
+        spec.update(project=project,indexed=files,files=files,skipped_images=skipped)
+        with transaction(root) as db:
+            db.execute("UPDATE jobs SET spec=?,total=?,updated=? WHERE id=? AND token=? AND state='running'",
+                       (json.dumps(spec),total,time.time(),job,token))
     while True:
         with transaction(root) as db:
             row=lookup(db,job)
@@ -199,6 +238,18 @@ def handle(root,body):
                    WHERE state IN ('running','queued') AND updated<?""",(time.time()-900,))
         if action=="list":
             return dict(ok=True,tasks=[summary(r) for r in db.execute("SELECT * FROM jobs ORDER BY created DESC")])
+        if action=="delete":
+            targets=body.get("jobs",[job])
+            if (not isinstance(targets,list) or not 1<=len(targets)<=100 or
+                    any(not isinstance(x,str) or not re.fullmatch("[0-9a-f]{32}",x) for x in targets)):
+                raise ValueError("无效的挖掘任务编号")
+            for key in set(targets):
+                if lookup(db,key)["state"] not in ("paused","done","failed"):
+                    raise ValueError("请先暂停正在运行的场景任务，再删除")
+            for key in set(targets):
+                db.execute("DELETE FROM hits WHERE job=?",(key,))
+                db.execute("DELETE FROM jobs WHERE id=?",(key,))
+            return dict(ok=True,deleted=list(dict.fromkeys(targets)),tasks=[])
         if action=="start":
             job=create(db,root,body)
         if not isinstance(job,str) or not re.fullmatch("[0-9a-f]{32}",job):
