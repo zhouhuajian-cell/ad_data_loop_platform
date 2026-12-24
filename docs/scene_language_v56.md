@@ -1,6 +1,14 @@
 # Clip 自然语言挖掘 · V5.6-RC1
 
-平台候选版 2.15.0-rc1，场景编排 1.0-rc1，增量训练 adaptive-models-1.1。仅挖掘候选。原平台和扫描进程未切换。
+平台 2.15.0-rc1 的场景编排 1.0-rc1 已开放人工复核。正式检测仍运行 V5.3，Hub 1.0.1、扫描断点及线上增量训练计划未切换。
+
+## 复核发布记录
+
+2026-12-24 仅更新 8010 面板和网页资源。旧面板通过 dashboard/scene_panel.py 在独立解释器中调用 1010c9c 冻结的 Clip SDK，复用原登记的 Hub 策略。生产适配层只转发 mine_scene、learn_event，并为原片段详情补充人工反馈信息。查询结果强制 review_only 且 training_eligible 为假。人工复核使用独立反馈库。兼容层仅用于旧面板，仓库新版 clip_flow.act 已直接支持同一接口。
+
+本次发布目录 /opt/ue5_releases/scene-panel-vHcR2ExH。scene_panel.json 绑定解释器、冻结目录、模块摘要和 Hub 注册表摘要。installed.json 记录上线文件摘要，before/ 保存原 server.py、index.html 和 release_versions.json。回退前核对文件没有后续变更，确认无活动手工仿真、入库、交付任务后恢复三份备份并仅重载面板。不得重启扫描或 Hub。
+
+真实浏览器验证 TH_2M 夜间摩托车，首批 100 段返回 21 段候选，首条链接正确选中查询并预填 1–50 帧，未提交标注。扫描占用 GPU 时叉车与前方货车的智能选择明确提示仅查询已有证据。尚未在生产空闲窗口重验新入口的 GPU 补检或 7B 投票。
 
 ## 如何使用
 
