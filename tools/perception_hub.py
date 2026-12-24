@@ -16,8 +16,11 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
+import math
 
-VERSION = "hub-1.0.0"
+VERSION = "hub-1.0.1"
+COOLDOWN = 60
 ROLES = ("production", "review", "experiment")
 SHARED = {"image", "text", "detect", "names", "bump_scores", "verify", "translate", "score"}
 SCRIPT = Path(__file__).resolve()
@@ -181,7 +184,13 @@ class VoteWorker:
                 self.child.wait(timeout=6)
             except subprocess.TimeoutExpired:
                 self.child.terminate()
-                self.child.wait(timeout=10)
+                try:
+                    self.child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.child.kill()
+                    # Keep the handle and propagate on failure. Never allocate
+                    # another model while the previous process is unreaped.
+                    self.child.wait(timeout=5)
             self.child=None
 
     def vote(self,params,arrays):
@@ -201,6 +210,12 @@ class VoteWorker:
             raise
 
 
+class VoteBusy(RuntimeError):
+    def __init__(self,seconds):
+        self.retry_after=max(1,math.ceil(seconds))
+        super().__init__("scene_vote busy; retry_after_s="+str(self.retry_after))
+
+
 class UnifiedEngine:
     def __init__(self,backend,worker):
         self.backend=backend
@@ -210,16 +225,41 @@ class UnifiedEngine:
         self.calls=collections.Counter()
         self.last_vote=0.
         self.mutex=threading.Lock()
+        self.admission=threading.Lock()
+        self.idle_after=0.
+        self.busy_rejections=0
+
+    def admit(self,op):
+        # Never hold this lock across inference, queue waits or CUDA cleanup.
+        with self.admission:
+            now=time.monotonic()
+            if op=="scene_vote":
+                if now<self.idle_after:
+                    self.busy_rejections+=1
+                    raise VoteBusy(self.idle_after-now)
+            elif op!="health":
+                self.idle_after=now+COOLDOWN
+
+    def health(self,scheduler,registration,profile):
+        if not scheduler.thread.is_alive():
+            raise RuntimeError("GPU scheduler stopped")
+        hub=dict(registration,cache_entries=len(self.cache),calls=self.calls.copy(),
+                 vote_resident=self.worker.child is not None,
+                 vote_retry_after_s=max(0,math.ceil(self.idle_after-time.monotonic())),
+                 vote_busy_total=self.busy_rejections)
+        return dict(counts=dict(self.counts),pending=len(scheduler.pending),
+                    manifest=profile["manifest"],hub=hub)
 
     def run(self,op,params,arrays):
-        import time
         params=params.copy()
         role=params.pop("_policy")
-        self.calls[role+"/"+op]+=1
+        if op=="scene_vote" and role!="experiment":
+            raise ValueError("experiment only")
         with self.mutex:
+            # A foreground request may have arrived since a vote was queued.
+            self.admit(op)
+            self.calls[role+"/"+op]+=1
             if op=="scene_vote":
-                if role!="experiment":
-                    raise ValueError("experiment only")
                 if self.worker.child is None:
                     import torch,gc
                     self.cache.clear()
@@ -231,12 +271,14 @@ class UnifiedEngine:
                 result=self.worker.vote(params,arrays)
                 self.last_vote=time.monotonic()
                 return result
-            if self.worker.child is not None:
-                self.worker.close()
-            return self.backend.run(op,params,arrays)
+            try:
+                if self.worker.child is not None:
+                    self.worker.close()
+                return self.backend.run(op,params,arrays)
+            finally:
+                self.admit(op)
 
     def reap(self):
-        import time
         if self.mutex.acquire(False):
             try:
                 if self.worker.child is not None and time.monotonic()-self.last_vote>60:
@@ -255,16 +297,17 @@ class Client(socketserver.BaseRequestHandler):
             profile=self.server.profile
             req,arrays=rpc.receive(self.request)
             info=authorize(profile,req)
-            fut=self.server.scheduler.submit(info,arrays)
-            meta,outputs=fut.result(timeout=110)
             op=req["op"]
+            scheduler=self.server.scheduler
+            if op=="health":
+                meta=scheduler.engine.health(scheduler,self.server.hub,profile)
+                outputs=[]
+            else:
+                scheduler.engine.admit(op)
+                fut=scheduler.submit(info,arrays)
+                meta,outputs=fut.result(timeout=110)
             if op=="detect":
                 rpc.validate_boxes(meta["names"],outputs,arrays)
-            if op=="health":
-                engine=self.server.scheduler.engine
-                hub=dict(self.server.hub,cache_entries=len(engine.cache),calls=engine.calls.copy(),
-                         vote_resident=engine.worker.child is not None)
-                meta=dict(meta,manifest=profile["manifest"],hub=hub)
             model=req["params"].get("weight") if op in ("detect","names") else (
                 req["params"].get("name") if op in ("mask_logits","image","text") else None)
             model={"verify":core.POSE,"score":core.POSE,"translate":core.POSE,
@@ -282,7 +325,10 @@ class Client(socketserver.BaseRequestHandler):
             if fut:
                 fut.cancel()
             try:
-                rpc.send(self.request,{"error":str(exc)[:400]})
+                error={"error":str(exc)[:400]}
+                if isinstance(exc,VoteBusy):
+                    error.update(code="busy",retry_after_s=exc.retry_after)
+                rpc.send(self.request,error)
             except OSError:
                 pass
 

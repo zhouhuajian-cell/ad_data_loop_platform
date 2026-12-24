@@ -10,6 +10,72 @@ import perception_hub as hub
 
 
 class Hub(unittest.TestCase):
+    def test_busy_evaluation_leaves_no_partial_results(self):
+        import tempfile
+        from hub_evaluation import evaluate
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/"run100"
+            cmd=[sys.executable,"-c","import pathlib,sys; p=pathlib.Path(sys.argv[1]); p.mkdir(); "
+                 "raise RuntimeError('GPU service: scene_vote busy; retry_after_s=30')",str(out)]
+            health=dict(vote_retry_after_s=0,vote_resident=False)
+            with self.assertRaises(SystemExit) as busy:
+                evaluate(cmd,out,health)
+            self.assertEqual(busy.exception.code,75)
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+            cmd[2]=cmd[2].split("raise")[0]+"(p/'report.json').touch(); (p/'predictions.json').touch()"
+            evaluate(cmd,out,health)
+            self.assertTrue((out/"report.json").exists())
+            with self.assertRaises(FileExistsError):
+                evaluate(cmd,out,health)
+
+    def test_vote_rechecked_before_eviction(self):
+        worker=Mock(child=None)
+        engine=hub.UnifiedEngine(Mock(counts=Counter(),cache={"model":1}),worker)
+        with patch.object(hub.time,"monotonic",return_value=0) as clock:
+            engine.admit("scene_vote")
+            engine.admit("image")
+            clock.return_value=59.8
+            engine.admit("health")
+            with self.assertRaises(hub.VoteBusy) as busy:
+                engine.run("scene_vote",dict(_policy="experiment"),[])
+            self.assertEqual(busy.exception.retry_after,1)
+            self.assertEqual(engine.cache,{"model":1})
+            worker.vote.assert_not_called()
+            clock.return_value=60
+            engine.admit("scene_vote")
+            engine.backend.run.side_effect=lambda *_:setattr(clock,"return_value",130)
+            engine.run("image",dict(_policy="review"),[])
+            with self.assertRaises(hub.VoteBusy):
+                engine.admit("scene_vote")
+
+    def test_health_while_locked(self):
+        engine=hub.UnifiedEngine(Mock(counts=Counter(),cache={}),Mock(child=object()))
+        scheduler=Mock(pending=[1])
+        with engine.mutex:
+            meta=engine.health(scheduler,{},dict(manifest={}))
+        self.assertEqual(meta["pending"],1)
+        self.assertTrue(meta["hub"]["vote_resident"])
+        self.assertEqual(meta["hub"]["vote_retry_after_s"],0)
+        scheduler.thread.is_alive.return_value=False
+        with self.assertRaises(RuntimeError):
+            engine.health(scheduler,{},dict(manifest={}))
+
+    def test_kill_fallback_and_unreaped_process(self):
+        for final in [0,hub.subprocess.TimeoutExpired("vote",5)]:
+            worker=hub.VoteWorker({})
+            child=worker.child=Mock()
+            child.wait.side_effect=[hub.subprocess.TimeoutExpired("vote",n) for n in (6,10)]+[final]
+            if final:
+                with self.assertRaises(hub.subprocess.TimeoutExpired):
+                    worker.close()
+                self.assertIs(worker.child,child)
+            else:
+                worker.close()
+                self.assertIsNone(worker.child)
+            child.terminate.assert_called_once()
+            child.kill.assert_called_once()
+            self.assertEqual([c.kwargs["timeout"] for c in child.wait.call_args_list],[6,10,5])
+
     def test_live_registration_must_match_platform(self):
         from check_perception_hub import validate_states
         builds=dict(production="p",review="r",experiment="e")
