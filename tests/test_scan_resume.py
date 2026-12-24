@@ -71,6 +71,35 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.state["candidate_counts"]["路桩"], self.state["matched"])
         self.assertFalse((self.folder/"resume.sqlite3").exists())
 
+    def test_exception_rolls_back_uncommitted_batch(self):
+        def fault(images):
+            if self.calls:raise RuntimeError("worker failed")
+            self.calls.extend(im.getpixel((0,0))[0] for im in images)
+            return [[dict(label="路桩",score=.8,box=[1,1,21,21])] for _ in images]
+        self.engine.match.side_effect=fault
+        with self.assertRaisesRegex(RuntimeError,"worker failed"):
+            fs.screen(self.folder,self.cfg,self.state)
+        original=fs.load(self.folder/"rows.json")
+        self.state.update(state="failed",scanned=10,matched=0)
+        fs.dump(self.folder/"status.json",self.state)
+        fs.dump(self.folder/"rows.json",[])
+        self.assertTrue(fs.status(self.folder)["resumable"])
+        self.resume()
+        self.assertEqual(self.state["scanned"],6)
+        self.assertEqual(fs.load(self.folder/"rows.json"),original)
+        self.scan()
+        self.assertEqual(self.calls,list(range(17)))
+        self.assertEqual(self.state["scanned"],17)
+
+    def test_abrupt_exit_rejects_changed_directories(self):
+        self.scan("pause")
+        self.state.update(state="running",pid=99999999)
+        fs.dump(self.folder/"status.json",self.state)
+        cfg=fs.load(self.folder/"config.json")
+        fs.dump(self.folder/"config.json",dict(cfg,directories=["other"]))
+        with self.assertRaisesRegex(ValueError,"不匹配"):
+            self.resume()
+
     def test_empty_and_changed_input(self):
         self.scan("pause",True)
         Image.new("RGB",(70,70),(25,0,0)).save(self.paths[0])

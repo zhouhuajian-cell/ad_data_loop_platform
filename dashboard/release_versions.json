@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc7",
+    "platform": "2.18.0-rc8",
     "mining_queue": "1.1.0",
     "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
@@ -14,7 +14,7 @@
     "scene_jobs": "2.1.0-rc1",
     "scene_quality": "1.0-rc1",
     "scene_raw": "1.1-rc1",
-    "frame_screen": "1.6.0",
+    "frame_screen": "1.7.0",
     "bump_router": "1.1-rc3",
     "tsr": "1.14.0",
     "obj": "1.15.1",
@@ -37,6 +37,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "frame_screen",
+      "version": "1.7.0",
+      "date": "2026-12-24",
+      "summary": "VIN 异常文件隔离及覆盖提示，物体扫描定期保存原子断点，异常退出后可校验恢复"
+    },
     {
       "component": "platform",
       "version": "2.18.0-rc7",

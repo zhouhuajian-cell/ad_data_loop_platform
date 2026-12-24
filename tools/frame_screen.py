@@ -615,18 +615,22 @@ class ScanHistory:
         self.resuming=True
         return saved
 
-    def checkpoint(self,folder,recent,signatures):
-        temp=folder/"resume.next"
+    def checkpoint(self,folder,recent,signatures,rows):
+        # Never reuse a partially written SQLite file or its rollback journal.
+        temp=folder/("resume."+uuid.uuid4().hex+".next")
         self.db.execute("ATTACH DATABASE ? AS checkpoint",(str(temp),))
         self.db.execute("DROP TABLE IF EXISTS checkpoint.frames")
         self.db.execute("DROP TABLE IF EXISTS checkpoint.meta")
         self.db.execute("CREATE TABLE checkpoint.frames AS SELECT token FROM completed")
         self.db.execute("CREATE TABLE checkpoint.meta(query TEXT,payload TEXT)")
         payload=dict(job=folder.name,scanned=self.status["scanned"],recent=recent,signatures=signatures)
-        self.db.execute("INSERT INTO checkpoint.meta VALUES (?,?)",(self.key,json.dumps(payload)))
+        payload.update(rows=rows,config_sha=sha((folder/"config.json").read_bytes()),
+                       status={k:v for k,v in self.status.items() if k!="config"})
+        self.db.execute("INSERT INTO checkpoint.meta VALUES (?,?)",(self.key,json.dumps(payload,allow_nan=False)))
         self.db.commit()
         self.db.execute("DETACH DATABASE checkpoint")
         os.replace(temp,folder/"resume.sqlite3")
+        self.status["checkpoint_scanned"]=self.status["scanned"]
 
     def filter(self, paths, stop):
         import source_frames
@@ -662,6 +666,30 @@ class ScanHistory:
     def publish(self):
         self.db.execute("INSERT OR IGNORE INTO scanned SELECT ?,token FROM completed",(self.key,))
         self.db.commit()
+
+
+def recover_checkpoint(folder,status):
+    """Roll back only to a committed batch, never to prefetched paths or live counters."""
+    import sqlite3
+    path=folder/"resume.sqlite3"
+    try:
+        with contextlib.closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            if db.execute("PRAGMA quick_check").fetchone()[0]!="ok":
+                raise ValueError("断点校验失败")
+            saved=json.loads(db.execute("SELECT payload FROM meta").fetchone()[0])
+        snap=saved["status"]
+        rows=saved["rows"]
+        if (saved["job"]!=folder.name or snap["id"]!=folder.name or
+                snap["scanned"]!=saved["scanned"] or len(rows)!=snap["matched"] or
+                saved["config_sha"]!=sha((folder/"config.json").read_bytes())):
+            raise ValueError("任务、扫描配置或候选与断点不匹配")
+    except (sqlite3.Error,KeyError,TypeError,OSError) as exc:
+        raise ValueError("断点不可用，请保留已有结果并重新扫描") from exc
+    dump(folder/"rows.json",rows)
+    if not (folder/"approved.json").exists():dump(folder/"approved.json",[])
+    return dict(snap,config=status["config"],resumable=True,state="paused",
+                checkpoint_scanned=snap["scanned"],published=len(rows),
+                resume_count=status.get("resume_count",0))
 
 
 def screen(folder,cfg,status,worker_lock=None):
@@ -855,6 +883,10 @@ def _screen(folder,cfg,status,db,worker_lock=None):
                 counts[label]+=1
     published=len(rows)
     last_update=started
+    durable=history is not None and cfg["mode"]=="object" and status.get("id")==folder.name
+    if durable and not resume:
+        history.checkpoint(folder,recent,signatures,rows)
+    last_save=started
     reuse = indexed and cfg.get("reuse_tags", True)
     for batch, valid, cached, reviews in reviewed_batches(iterator, folder/"stop", cfg, reuse):
         missing = [set(cfg.get("labels") or []) - {k[0] for k in prior} for prior in cached]
@@ -941,8 +973,12 @@ def _screen(folder,cfg,status,db,worker_lock=None):
         timing.update(status,time.monotonic())
         status["matched"]=len(rows)
         if goal_reached(goals,counts):break
-        # Publish an append-only view for long searches. Only metadata is persisted.
-        if len(rows)>published and (not published or time.monotonic()-last_update>=60):
+        now=time.monotonic()
+        publish=len(rows)>published and (not published or now-last_update>=60)
+        if durable and (publish or last_save==started or now-last_save>=60):
+            history.checkpoint(folder,recent,signatures,rows)
+            last_save=now
+        if publish:
             dump(folder/"rows.json",rows)
             if not published and not (folder/"approved.json").exists():dump(folder/"approved.json",[])
             published=status["published"]=len(rows)
@@ -967,13 +1003,17 @@ def _screen(folder,cfg,status,db,worker_lock=None):
     if history:
         history.publish()
         if status["finish_reason"]=="stopped" and cfg["mode"]=="object":
-            history.checkpoint(folder,recent,signatures)
+            history.checkpoint(folder,recent,signatures,rows)
             status["resumable"]=True
-        elif resume:
-            (folder/"resume.sqlite3").unlink(missing_ok=True)
+        elif durable or resume:
+            status.pop("checkpoint_scanned",None)
     status["state"]="review" if rows else "stopped" if stopped else "empty"
     if status.get("resumable") and (folder/"pause").exists():
         status["state"]="paused"
+    if durable and not status.get("resumable"):
+        # The final state must be durable before retiring the recovery point.
+        dump(folder/"status.json",status)
+        (folder/"resume.sqlite3").unlink(missing_ok=True)
 
 
 def approved_rows(folder):
@@ -1296,6 +1336,9 @@ def status(d):
                 s.update(state="failed",error="进程已中断，请重新筛选或重试打包")
     if s["state"] in ("running","queued") and ((d/"stop").exists() or (d/"pause").exists()):
         s["stopping"]=True
+    if s["state"]=="failed" and s["config"]["mode"]=="object" and (d/"resume.sqlite3").is_file():
+        s.update(resumable=True,legacy_resume=False)
+        return s
     s["legacy_resume"]=can_continue_legacy(s)
     return s
 
@@ -1358,6 +1401,9 @@ def command(body):
             (d/"pause").unlink(missing_ok=True)
             return dict(s,state="queued",resumable=False)
         if action=="resume":
+            if s["state"]=="failed" and s.get("resumable"):
+                check_continuation(load(d/"config.json"),s)
+                s=recover_checkpoint(d,s)
             if s["state"] not in ("paused","review","stopped") or not s.get("resumable"):
                 raise ValueError("此任务没有可用的断点，或已在运行")
             if not (d/"resume.sqlite3").is_file():
@@ -1499,7 +1545,7 @@ def task_rows():
                 screen=dict(mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
                     unreadable_videos=sum(part.get("unreadable_videos",0) for part in c.get("sources") or [c]),
-                    resumable=s.get("resumable",False) and state in ("paused","review","stopped"),
+                    resumable=s.get("resumable",False) and state in ("paused","review","stopped","failed"),
                     legacy_resume=can_continue_legacy(s),
                     stopping=s.get("stopping",False),
                     elapsed_seconds=s.get("elapsed_seconds"),recent_fps=s.get("recent_fps"),

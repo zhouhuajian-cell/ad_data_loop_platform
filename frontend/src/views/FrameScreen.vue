@@ -614,7 +614,8 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
   <span>{{job.stopping?'正在保存进度':job.state==='paused'?'已暂停':statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
   <button v-if="job.state==='running'" class="btn secondary" :disabled="busy||job.stopping" @click="action('pause')">暂停扫描</button>
-  <button v-if="job.resumable&&['paused','review','stopped'].includes(job.state)" class="btn primary" :disabled="busy" @click="action('resume')">继续扫描</button>
+  <button v-if="job.resumable&&['paused','review','stopped','failed'].includes(job.state)" class="btn primary" :disabled="busy" @click="action('resume')">{{job.state==='failed'?'从断点继续':'继续扫描'}}</button>
+  <span v-if="job.state==='failed'&&job.resumable&&job.checkpoint_scanned!=null">已保存 {{job.checkpoint_scanned}} 帧，未保存部分将重新检测</span>
   <button v-else-if="job.legacy_resume" class="btn primary" :disabled="busy" @click="action('continue_remaining')">续扫剩余</button>
   <button v-if="job.state==='paused'" class="btn secondary" :disabled="busy" @click="action('stop')">结束并复核</button>
   <small v-if="job.config.previous_job" class="muted">原任务已扫 {{job.config.previous_scanned}} 帧，本任务单独统计续扫结果。</small>
