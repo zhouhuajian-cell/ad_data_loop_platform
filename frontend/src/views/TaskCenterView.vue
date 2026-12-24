@@ -122,6 +122,38 @@ async function submitDelivery(){
 
 
 const selectedJob = ref("");
+const overviewId=ref("");
+const overview=computed(()=>allTasks.value.find(t=>t.job===overviewId.value));
+const activeSlot=computed(()=>gpuQueue.value.find(r=>r.job===overviewId.value));
+function taskName(t:any){return t.displayName||t.customName||t.screen?.target||t.sceneTask?.query||t.job}
+function taskModule(t:any){
+ return t.sceneTask?"Clip 挖掘":t.screen?.mode==="object"?"指定物体":t.screen?.mode==="image"?"以图搜图":t.module==="CLIP"?"Clip 重判":t.module==="CLEAN"?"清洗":t.module;
+}
+function showOverview(t:any){
+ closeDropdowns();
+ if(t.sceneTask||t.screen||t.module==="CLIP")overviewId.value=t.job;
+ else openTaskDetail(t);
+}
+function progressText(t:any){
+ const unit=t.sceneTask?.indexing?"文件":t.sceneTask||t.module==="CLIP"?"段":"帧";
+ const done=Number(t.done||0).toLocaleString();
+ if(t.frames>0)return done+" / "+Number(t.frames).toLocaleString()+" "+unit;
+ if(t.state==="queued"&&!t.done)return "等待执行";
+ return (t.screen||t.sceneTask?"已扫 ":"")+done+" "+unit;
+}
+function taskOutput(t:any){
+ if(t.sceneTask||t.screen)return Number(t.n||0).toLocaleString()+(t.sceneTask?" 段":" 张");
+ if(t.module==="CLIP")return Number(t.done||0).toLocaleString()+" 段";
+ if(!t.n&&!t.outputFrames&&t.state!=="done")return "—";
+ return formatOutput(t);
+}
+function scanPaths(t:any):string[]{
+ return t.sceneTask?.paths?.length?t.sceneTask.paths:t.source?String(t.source).split(t.screen?" · ":"\n"):[];
+}
+function openBusiness(t:any){
+ overviewId.value="";
+ openTaskDetail(t);
+}
 const openMenuJob = ref("");
 const editingName = ref("");
 const savingName = ref(false);
@@ -287,6 +319,7 @@ const filtered = computed(() => {
 });
 
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
+watch(pageCount,count=>{if(page.value>count)page.value=count});
 const paged = computed(() => {
   const start = (page.value - 1) * pageSize;
   return filtered.value.slice(start, start + pageSize);
@@ -311,7 +344,7 @@ function rowBadgeClass(t: TaskRow): string {
 
 function rowBadgeText(t: TaskRow): string {
   const slot=gpuQueue.value.find(row=>row.job===t.job);
-  if(slot?.reason)return slot.reason;
+  if(slot?.reason)return slot.monitor_alert?"监测异常":slot.reason.split(" · ")[0].split("，")[0];
   if(t.state==="queued"&&slot?.position)return "排队第 "+slot.position+" 位";
   if((t as any).sceneTask?.waiting_gpu)return "等待 GPU";
   if((t as any).sceneTask?.goal_met)return "已达目标";
@@ -322,49 +355,11 @@ function rowBadgeText(t: TaskRow): string {
   if (t.state === "paused") return "已暂停";
   if (t.state === "queued") return "排队中";
   if (t.state === "stopped") return "已停止";
-  if (t.state === "failed") return "异常失败";
+  if (t.state === "failed") return "失败";
   if (isShortfall(t)) return "存在缺额";
   if (isPendingReview(t)) return "待复核";
   if (t.state === "done") return "已完成";
   return t.state || "未知";
-}
-
-function rowProgressPct(t: TaskRow): number {
-  if (t.state === "done") return 100;
-  if (isFailed(t)) return t.frames > 0 && t.done > 0 ? Math.min(100, Number(((t.done / t.frames) * 100).toFixed(2))) : 100;
-  if (t.frames > 0) return Math.max(2, Math.min(99.99, Number(((t.done / t.frames) * 100).toFixed(2))));
-  return t.state === "running" ? 30 : 8;
-}
-
-function rowProgressLabel(t: TaskRow): string {
-  if((t as any).sceneTask&&t.frames)return (100*t.done/t.frames).toFixed(1)+"%";
-  if (t.module === "CLIP") return `${t.done || 0}/${t.frames || 0} 已完成`;
-  if (t.state === "done") return "100.00%";
-  if (t.frames > 0) {
-    const pct = Math.min(100, Math.max(0, (t.done / t.frames) * 100));
-    return `${pct.toFixed(2)}%`;
-  }
-  return t.state === "running" ? "运行中" : "0.00%";
-}
-
-function formatCompactNum(n?: number): string {
-  const v = Number(n || 0);
-  if (v >= 10000) return `${(v / 10000).toFixed(1)}w`;
-  return String(v);
-}
-
-function rowProgressMeta(t: TaskRow): string {
-  const pctStr = rowProgressLabel(t);
-  const parts: string[] = [];
-  if (t.frames > 0) {
-    const valid = t.state === "done" ? (t.n || t.frames) : t.done;
-    parts.push(`有效 ${valid}/${t.frames}`);
-  }
-  if (t.scanned && t.scanned > 0) {
-    parts.push(`已扫 ${formatCompactNum(t.scanned)}`);
-  }
-  parts.push(pctStr);
-  return parts.join(" · ");
 }
 
 function formatOutput(t: TaskRow): string {
@@ -544,7 +539,7 @@ function toggleMenu(ev: MouseEvent, job: string) {
   }
   const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
   const menuW = 190;
-  const menuH = 330;
+  const menuH = allTasks.value.some(t=>t.job===job&&(t.screen||t.sceneTask))?162:330;
   const top = r.bottom + 4 + menuH > window.innerHeight ? Math.max(8, r.top - menuH - 4) : r.bottom + 4;
   menuPos.value = { top, left: Math.max(8, r.right - menuW) };
   openMenuJob.value = job;
@@ -591,7 +586,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page task-center">
     <div class="page-head">
       <h1>任务中心</h1>
       <span v-if="sceneError" role="alert">{{sceneError}}</span>
@@ -621,21 +616,27 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <section class="panel mining-queue" v-if="queueRows.length">
-      <strong>挖掘 GPU 队列</strong> · 指定物体与 Clip 依次执行 · {{queueRows.filter(r=>r.position).length}} 个等待
+    <div v-for="r in queueRows.filter(r=>r.monitor_alert)" :key="r.job" role="alert" class="gpu-alert">
+      {{r.name}} · 显存监测连续失败 {{r.monitor_seconds}} 秒，已暂缓启动，恢复后自动继续。
+    </div>
+    <div class="queue-bar" v-if="queueRows.length||productionBatches.length||store.activeCount">
+    <details class="mining-queue" v-if="queueRows.length">
+      <summary>挖掘队列　{{queueRows.filter(r=>!r.position).length}} 运行中 · {{queueRows.filter(r=>r.position).length}} 排队</summary>
       <div class="mining-slots">
         <div v-for="r in queueRows" :key="r.job" class="mining-slot">
           <b>{{r.position?'排队第 '+r.position+' 位':'执行中'}}</b>
-          <span>{{r.kind}} · {{r.name}} <small v-if="r.monitor_alert" class="gpu-alert" role="alert">显存监测已连续失败 {{r.monitor_seconds}} 秒，任务暂缓。请检查 GPU 驱动和 nvidia-smi，恢复后自动继续。</small><small v-else-if="r.reason">{{r.reason}}</small></span>
+          <button class="task-link" :title="r.name" @click="overviewId=r.job">{{r.kind}} · {{r.name}}</button>
           <progress v-if="r.total" :max="r.total" :value="r.done" :aria-label="r.name+'进度'"/>
           <span v-else class="muted">{{r.position?'等待启动':'统计中'}}</span>
           <span>{{r.done.toLocaleString()}} / {{r.total?r.total.toLocaleString():'…'}} {{r.unit}}</span>
         </div>
       </div>
-    </section>
-    <div v-if="productionBatches.length" class="panel" style="padding:12px 16px">
+    </details>
+    <button v-if="store.activeCount" class="btn secondary" @click="ui.queueDrawerOpen=true">渲染队列 ({{store.activeCount}})</button>
+    <details v-if="productionBatches.length" class="batch-list">
+      <summary>批量生产 ({{productionBatches.length}})</summary>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <b>批量生产</b>
+
         <button v-for="b in productionBatches.slice(0,5)" :key="b.job" class="btn sm secondary" @click="activeBatchDetail=activeBatchDetail?.job===b.job?null:b">
           {{b.module.toUpperCase()}} · {{b.clips.filter((c:any)=>c.state==='done').length}}/{{b.clips.length}} 段 · {{b.phase==='done'?'已结束':b.phase==='failed'?'中断':'处理中'}}
         </button>
@@ -645,6 +646,7 @@ onUnmounted(() => {
           <span>{{i+1}} · {{c.state}}</span><span class="mono">{{c.job||c.path}}</span><span v-if="c.error">{{c.error}}</span>
         </div>
       </div>
+    </details>
     </div>
 
     <div v-if="store.error" class="alert-box danger">
@@ -652,87 +654,13 @@ onUnmounted(() => {
       <span>任务同步异常：{{ store.error }}</span>
     </div>
 
-    <!-- 实时 GPU 任务队列提示条 (§6.5) -->
-    <div
-      v-if="store.activeCount > 0"
-      class="alert-box info"
-      style="justify-content: space-between; flex-wrap: wrap"
-    >
-      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-        <SvgIcon name="gpu" :size="16" />
-        <strong>GPU 渲染队列运行中 ({{ store.activeCount }})：</strong>
-        <span v-for="(qt, idx) in store.activeQueue.slice(0, 2)" :key="qt.job" class="mono">
-          [{{ idx + 1 }}] {{ qt.module }} · {{ qt.displayName }} ({{ qt.done }}/{{ qt.frames || "—" }})
-        </span>
-      </div>
-      <button type="button" class="link-btn" @click="ui.queueDrawerOpen = true">查看完整队列 →</button>
-    </div>
-
-    <!-- Clip 自动判定任务：与生产任务统一的列表样式 -->
-    <section v-if="false" class="panel" style="margin-bottom: 14px">
-      <div class="panel-head-row">
-        <h2 style="margin: 0">Clip 判定任务</h2>
-        <span class="muted" style="font-size: 12px">
-          {{ store.clipJobs.length }} 个项目队列 · 共 {{ store.clipJobs.reduce((s, j) => s + Number(j.n || 0), 0) }} 段
-        </span>
-      </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>项目</th><th>任务类型</th><th>阶段</th><th>状态</th><th>数量</th><th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="j in store.clipJobs" :key="j.project + j.state">
-              <td><strong class="mono">{{ j.project }}</strong></td>
-              <td>Clip 标签重判</td>
-              <td>Detect / Context</td>
-              <td>
-                <span class="status-pill" :class="j.state === 'running' ? 'running' : j.state === 'failed' ? 'failed' : 'queued'">
-                  <i class="status-dot" />{{ j.state === 'running' ? '判定中' : j.state === 'failed' ? '判定失败' : '待判定' }}
-                </span>
-              </td>
-              <td class="mono">{{ Number(j.n || 0).toLocaleString() }} 段</td>
-              <td>
-                <router-link class="btn sm secondary" :to="{ path: '/warehouse', query: { tab: 'clips', project: j.project, job: j.state } }">
-                  查看队列
-                </router-link>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 生产概览指标卡（点击快捷筛选） -->
-    <div class="stat-row">
-      <div class="stat-card clickable" :class="{ 'active-card': activeTab === 'ALL' }" @click="activeTab = 'ALL'">
-        <span>生产任务总数</span>
-        <b>{{ tabCounts.ALL }}</b>
-      </div>
-      <div class="stat-card blue clickable" :class="{ 'active-card': activeTab === 'running' }" @click="activeTab = 'running'">
-        <span>运行 / 排队中</span>
-        <b>{{ tabCounts.running + tabCounts.queued }}</b>
-      </div>
-      <div class="stat-card green clickable" :class="{ 'active-card': activeTab === 'done' }" @click="activeTab = 'done'">
-        <span>已完成生产</span>
-        <b>{{ tabCounts.done }}</b>
-      </div>
-      <div class="stat-card warn clickable" :class="{ 'active-card': activeTab === 'pending_review' }" @click="activeTab = 'pending_review'">
-        <span>待复核 / 存在缺额</span>
-        <b>{{ tabCounts.pending_review + tabCounts.shortfall }}</b>
-      </div>
-    </div>
-
-    <!-- 状态与多维筛选栏 (§6.1) -->
     <div class="filters">
       <div class="tabs" style="flex-wrap: wrap">
         <button type="button" :class="{ active: activeTab === 'ALL' }" @click="activeTab = 'ALL'">
-          全部 <small>{{ tabCounts.ALL }}</small>
+          全部 <span>{{ tabCounts.ALL }}</span>
         </button>
         <button type="button" :class="{ active: activeTab === 'running' }" @click="activeTab = 'running'">
-          运行中 <small>{{ tabCounts.running }}</small>
+          运行中 <span>{{ tabCounts.running }}</span>
         </button>
         <button
           v-if="tabCounts.paused > 0 || activeTab === 'paused'"
@@ -740,13 +668,13 @@ onUnmounted(() => {
           :class="{ active: activeTab === 'paused' }"
           @click="activeTab = 'paused'"
         >
-          已暂停 <small>{{ tabCounts.paused }}</small>
+          已暂停 <span>{{ tabCounts.paused }}</span>
         </button>
         <button type="button" :class="{ active: activeTab === 'queued' }" @click="activeTab = 'queued'">
-          排队中 <small>{{ tabCounts.queued }}</small>
+          排队中 <span>{{ tabCounts.queued }}</span>
         </button>
         <button type="button" :class="{ active: activeTab === 'done' }" @click="activeTab = 'done'">
-          已完成 <small>{{ tabCounts.done }}</small>
+          已完成 <span>{{ tabCounts.done }}</span>
         </button>
         <button
           v-if="tabCounts.shortfall > 0"
@@ -754,13 +682,13 @@ onUnmounted(() => {
           :class="{ active: activeTab === 'shortfall' }"
           @click="activeTab = 'shortfall'"
         >
-          存在缺额 <small>{{ tabCounts.shortfall }}</small>
+          存在缺额 <span>{{ tabCounts.shortfall }}</span>
         </button>
         <button type="button" :class="{ active: activeTab === 'pending_review' }" @click="activeTab = 'pending_review'">
-          待复核 <small>{{ tabCounts.pending_review }}</small>
+          待复核 <span>{{ tabCounts.pending_review }}</span>
         </button>
         <button type="button" :class="{ active: activeTab === 'failed' }" @click="activeTab = 'failed'">
-          异常 <small>{{ tabCounts.failed }}</small>
+          异常 <span>{{ tabCounts.failed }}</span>
         </button>
         <button
           v-if="tabCounts.archived > 0 || activeTab === 'archived'"
@@ -768,7 +696,7 @@ onUnmounted(() => {
           :class="{ active: activeTab === 'archived' }"
           @click="activeTab = 'archived'"
         >
-          已归档 <small>{{ tabCounts.archived }}</small>
+          已归档 <span>{{ tabCounts.archived }}</span>
         </button>
       </div>
 
@@ -809,38 +737,19 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width: 36px" />
-          <col style="width: 16%" />
-          <col style="width: 7.3%" />
-          <col style="width: 12.4%" />
-          <col style="width: 7.6%" />
-          <col style="width: 9.1%" />
-          <col style="width: 18.7%" />
-          <col style="width: 8.2%" />
-          <col style="width: 9.4%" />
-          <col style="width: 172px" />
+          <col style="width:38px"/><col/><col style="width:108px"/><col style="width:132px"/>
+          <col style="width:20%"/><col style="width:114px"/><col style="width:216px"/>
         </colgroup>
-        <thead>
-          <tr>
-            <th></th>
-            <th>任务名称 / ID</th>
-            <th>模块</th>
-            <th>策略与特征</th>
-            <th>国家</th>
-            <th>状态</th>
-            <th>进度</th>
-            <th>产出</th>
-            <th>时间</th>
-            <th class="col-sticky-right">操作</th>
-          </tr>
-        </thead>
+        <thead><tr>
+          <th></th><th>任务名称</th><th>模块</th><th>状态</th><th>进度</th><th>产出</th><th>操作</th>
+        </tr></thead>
         <tbody>
           <tr
             v-for="t in paged"
             :key="t.job"
-            :class="{ selected: selectedJob === t.job }"
+            :class="{ selected: selectedJob === t.job||overviewId===t.job }"
             style="cursor: pointer"
-            @click="openTaskDetail(t)"
+            @click="showOverview(t)"
           >
             <td @click.stop>
               <input
@@ -851,145 +760,40 @@ onUnmounted(() => {
               />
             </td>
             <td>
-              <div class="task-title-cell">
-                <strong :title="t.displayName">{{ t.displayName }}</strong>
-                <div class="task-id-sub mono">
-                  <span :title="t.job">{{ t.job }}</span>
-                  <button
-                    type="button"
-                    class="icon-btn"
-                    style="width: 20px; height: 20px"
-                    title="复制原始任务 ID"
-                    @click.stop="ui.copyText(t.job, '任务 ID')"
-                  >
-                    <SvgIcon name="copy" :size="11" />
-                  </button>
-                </div>
+              <button type="button" class="task-link" :title="taskName(t)" @click.stop="showOverview(t)">{{taskName(t)}}</button>
+            </td>
+            <td>{{taskModule(t)}}</td>
+            <td><span class="state-text" :class="rowBadgeClass(t)"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{rowBadgeText(t)}}</span></td>
+            <td>
+              <div class="task-progress">{{progressText(t)}}
+                <progress v-if="t.frames>0&&['running','paused'].includes(t.state)" :value="t.done||0" :max="t.frames" :aria-label="taskName(t)+'进度'"/>
               </div>
             </td>
-
-            <td>
-              <span class="badge" :class="t.module.toLowerCase()">{{ t.sceneTask?'Clip 挖掘':t.screen?.mode==='object'?'物体清洗':t.screen?.mode==='image'?'以图搜图':t.module }}</span>
-            </td>
-
-            <td v-if="t.screen" :title="t.source+(t.screen.per_second?' · 每秒 1 帧，无时间信息按 10 抽 1':' · 每 '+t.screen.stride+' 帧取 1 帧')">
-              <span>{{t.screen.target}} · <span class="mono">{{t.screen.per_second?"1 帧/秒":t.screen.stride===1?"逐帧检测":"1/"+t.screen.stride}}</span></span>
-              <small v-if="t.screen.groupName!==t.screen.target" class="muted" style="display:block">{{t.screen.groupName}}</small>
-            </td>
-            <td v-else-if="t.sceneTask" :title="t.source" style="overflow-wrap:anywhere">
-              <details v-if="t.sceneTask.paths?.length>1" @click.stop>
-                <summary style="cursor:pointer">查看 {{t.sceneTask.paths.length}} 条路径</summary>
-                <div v-for="p in t.sceneTask.paths" :key="p">{{p}}</div>
-              </details>
-              <span v-else>{{t.source}}</span>
-              <small class="muted" style="display:block">{{t.sceneTask.error||"自然语言 · 仅供复核"}}</small>
-              <small v-if="t.sceneTask.skipped_images">未成段图片 {{t.sceneTask.skipped_images}} 张</small>
-              <small v-if="t.sceneTask.sampling" style="display:block">{{t.sceneTask.sampling.unit==='seconds'?'每 '+t.sceneTask.sampling.value+' 秒 1 帧':t.sceneTask.sampling.value===1?'逐帧':'每 '+t.sceneTask.sampling.value+' 帧取 1 帧'}}</small>
-            </td>
-            <td v-else :title="moduleFeatureSummary(t)">
-              <span class="muted" style="color: var(--text)">{{ moduleFeatureSummary(t) }}</span>
-            </td>
-
-            <td>{{ countryLabel(t.country) }}</td>
-
-            <td>
-              <span class="badge" :class="rowBadgeClass(t)">
-                <i class="status-lamp" :class="rowBadgeClass(t)" />
-                {{ rowBadgeText(t) }}
-              </span>
-            </td>
-
-            <td>
-              <div class="progress-cell">
-                <div class="progress-meta-row mono">
-                  <div v-if="t.screen" class="progress-tags" :title="t.screen.policy">
-                    已扫 {{t.done.toLocaleString()}}{{t.frames?' / '+t.frames.toLocaleString():''}}
-                    <small v-if="t.screen.reason">{{({goal:"目标达成",exhausted:"遍历完成",stopped:"手动停止",limit:"达到上限"} as Record<string,string>)[t.screen.reason]}}</small>
-                    <small v-else-if="t.screen.goals && Object.keys(t.screen.goals).length">{{Object.entries(t.screen.goals).map(([k,n])=>k+' '+(t.screen?.counts?.[k]||0)+'/'+n).join(' · ')}}</small>
-                    <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
-                    <small v-if="t.screen.unreadable_videos||savedScans[t.job]?.skipped">已跳过 {{t.screen.unreadable_videos||savedScans[t.job]?.skipped}} 个不可读文件</small>
-                    <small v-if="['running','failed'].includes(t.state)&&savedScans[t.job]?.frames!=null">断点 {{savedScans[t.job].frames}} 帧</small>
-                    <small v-if="t.screen.fps" style="flex-basis:100%;white-space:normal" :title="t.screen.router || t.screen.policy">{{timingText(t.state==='running' && liveTiming[t.job]?.elapsed_seconds!=null ? liveTiming[t.job] : t.screen,t.done,t.state==='running')}}</small>
-                  </div>
-                  <div v-else-if="t.sceneTask" class="progress-tags">{{t.sceneTask.indexing?'索引':'已查'}} {{t.done}} / {{t.frames||'…'}} {{t.sceneTask.indexing?'个文件':'段'}}</div>
-                  <div v-else class="progress-tags">
-                    <span v-if="t.frames > 0" class="pm-valid">
-                      有效 <b>{{ t.state === "done" ? (t.n || t.frames) : t.done }}/{{ t.frames }}</b>
-                    </span>
-                    <template v-if="t.scanned && t.scanned > 0">
-                      <span class="pm-sep">·</span>
-                      <span class="pm-scan">已扫 <b>{{ formatCompactNum(t.scanned) }}</b></span>
-                    </template>
-                  </div>
-                  <span
-                    class="pm-pct"
-                    :class="t.state === 'running' ? 'running' : isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : 'done'"
-                  >
-                    {{ rowProgressLabel(t) }}
-                  </span>
-                </div>
-                <progress v-if="t.sceneTask" aria-label="场景挖掘进度" :value="t.done" :max="t.frames" style="display:block;width:100%;height:12px;accent-color:#249bdc"/>
-                <div v-else
-                  class="progress-track"
-                  :class="t.state === 'running' ? 'running' : isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : t.state === 'done' ? 'done' : ''"
-                >
-                  <span class="progress-fill" :style="{ width: rowProgressPct(t) + '%' }"></span>
-                </div>
-              </div>
-            </td>
-
-            <td>
-              <div class="num" style="font-weight: 600">{{ t.sceneTask ? t.n+' 段候选' : t.screen ? t.n.toLocaleString()+' 张候选' : formatOutput(t) }}</div>
-              <small v-if="t.sceneTask?.goal">{{t.sceneTask.basis==='confirmed'?'确认':'有效'}} {{t.sceneTask.counted}} / {{t.sceneTask.goal}} · 缺 {{t.sceneTask.remaining}}</small>
-              <small v-if="t.outputJob" class="muted">{{t.module==='GND' ? (t.outputSyntheticFrames||0).toLocaleString()+' 标线帧' : (t.outputTargets||0).toLocaleString()+' 合成实例'}}</small>
-              <div v-if="t.auto_qc_rate != null" class="muted mono" style="font-size: 11px">
-                QC {{ pct(t.auto_qc_rate) }}
-              </div>
-            </td>
-
-            <td class="mono muted">{{ formatTime(t.created) }}</td>
-
-            <td class="col-sticky-right allow-overflow" @click.stop>
-              <div v-if="t.sceneTask" class="row-actions">
-                <button v-if="!t.sceneTask.indexing" class="btn sm" @click="openTaskDetail(t)">查看 Clip ({{t.n}})</button>
-                <button v-if="['running','queued'].includes(t.state)" class="btn sm secondary" :disabled="t.sceneTask.stopping" @click="controlScene(t,'pause')">{{t.sceneTask.stopping?'暂停中':'暂停'}}</button>
-                <button v-if="['paused','failed'].includes(t.state)" class="btn sm secondary" @click="controlScene(t,'resume')">继续</button>
-                <button v-if="['queued','done','paused','failed'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
-              </div>
-              <div v-else-if="t.screen" class="row-actions">
-                <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>
-                <span v-if="t.screen.stopping" class="muted">保存中</span>
-                <template v-else>
-                  <button v-if="!t.screen.phase&&t.state==='running'" class="btn sm secondary" @click="controlScreen(t,'pause')">暂停</button>
-                  <button v-if="t.screen.resumable||(t.state==='failed'&&savedScans[t.job]?.frames!=null)" class="btn sm" @click="controlScreen(t,'resume')">{{t.state==='failed'?'从断点继续':'继续扫描'}}</button>
-                  <button v-else-if="t.screen.legacy_resume" class="btn sm" @click="controlScreen(t,'continue_remaining')">续扫剩余</button>
-                  <button v-if="!t.screen.phase&&['running','queued','paused'].includes(t.state)" class="btn sm secondary" @click="controlScreen(t,'stop')">{{t.state==='queued'?'取消排队':t.state==='paused'?'结束并复核':'停止'}}</button>
+            <td>{{taskOutput(t)}}</td>
+            <td class="allow-overflow" @click.stop>
+              <div v-if="t.sceneTask||t.screen" class="row-actions">
+                <button class="btn secondary" @click="t.sceneTask?.indexing?showOverview(t):openTaskDetail(t)">{{t.sceneTask?.indexing?'明细':'查看'}}</button>
+                <template v-if="t.sceneTask">
+                  <button v-if="['running','queued'].includes(t.state)" class="btn secondary" :disabled="t.sceneTask.stopping" @click="controlScene(t,'pause')">{{t.sceneTask.stopping?'暂停中':'暂停'}}</button>
+                  <button v-else-if="['paused','failed'].includes(t.state)" class="btn secondary" @click="controlScene(t,'resume')">继续</button>
                 </template>
-                <button v-if="['done','failed','stopped'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
+                <template v-else>
+                  <button v-if="t.screen.stopping" class="btn secondary" disabled>保存中</button>
+                  <button v-else-if="!t.screen.phase&&t.state==='running'" class="btn secondary" @click="controlScreen(t,'pause')">暂停</button>
+                  <button v-else-if="t.screen.resumable||(t.state==='failed'&&savedScans[t.job]?.frames!=null)" class="btn secondary" @click="controlScreen(t,'resume')">继续</button>
+                  <button v-else-if="t.screen.legacy_resume" class="btn secondary" @click="controlScreen(t,'continue_remaining')">续扫</button>
+                </template>
+                <button class="btn secondary" :aria-label="'更多操作 '+taskName(t)" @click.stop="toggleMenu($event,t.job)">更多</button>
+                <Teleport to="body">
+                  <div v-if="openMenuJob===t.job" class="dropdown-menu task-menu" :style="{position:'fixed',top:menuPos.top+'px',left:menuPos.left+'px',right:'auto',zIndex:2000}" @click.stop="closeDropdowns">
+                    <button @click="showOverview(t)">任务明细</button>
+                    <button @click="ui.copyText(t.job,'任务 ID')">复制任务 ID</button>
+                    <button v-if="t.screen&&!t.screen.stopping&&!t.screen.phase&&['running','queued','paused'].includes(t.state)" @click="controlScreen(t,'stop')">{{t.state==='queued'?'取消排队':t.state==='paused'?'结束并复核':'停止扫描'}}</button>
+                    <button v-if="t.sceneTask?['queued','done','paused','failed'].includes(t.state):['done','failed','stopped'].includes(t.state)" :disabled="deletingBatch" style="color:var(--danger)" @click="deleteSelectedTasks([t.job])">删除任务</button>
+                  </div>
+                </Teleport>
               </div>
               <div v-else class="row-actions">
-                <button
-                  v-if="t.state === 'running' || t.state === 'queued'"
-                  type="button"
-                  class="btn sm secondary"
-                  style="color: #F5B84B; border-color: rgba(245, 184, 75, 0.45)"
-                  :disabled="pausingJob === t.job"
-                  title="暂停当前任务（保留全部进度，可随时继续）"
-                  @click.stop="onTogglePause(t)"
-                >
-                  暂停
-                </button>
-                <button
-                  v-else-if="t.state === 'paused'"
-                  type="button"
-                  class="btn sm"
-                  :disabled="pausingJob === t.job"
-                  title="从暂停断点继续执行"
-                  @click.stop="onTogglePause(t)"
-                >
-                  继续
-                </button>
-
                 <router-link
                   v-if="t.module === 'CLEAN'"
                   class="btn sm secondary"
@@ -1008,22 +812,43 @@ onUnmounted(() => {
                   v-else
                   type="button"
                   class="btn sm secondary"
-                  @click.stop="openResult(t)"
+                  @click.stop="t.module==='CLIP'?openTaskDetail(t):openResult(t)"
                 >查看</button>
 
                 <button
+                  v-if="t.state === 'running' || t.state === 'queued'"
                   type="button"
-                  class="icon-btn"
+                  class="btn sm secondary"
+                  :disabled="pausingJob === t.job"
+                  title="暂停当前任务（保留全部进度，可随时继续）"
+                  @click.stop="onTogglePause(t)"
+                >
+                  暂停
+                </button>
+                <button
+                  v-else-if="t.state === 'paused'"
+                  type="button"
+                  class="btn sm"
+                  :disabled="pausingJob === t.job"
+                  title="从暂停断点继续执行"
+                  @click.stop="onTogglePause(t)"
+                >
+                  继续
+                </button>
+
+                <button
+                  type="button"
+                  class="btn secondary"
                   title="更多操作"
                   @click.stop="toggleMenu($event, t.job)"
                 >
-                  <SvgIcon name="more" :size="15" />
+                  更多
                 </button>
 
                 <Teleport to="body">
                   <div
                     v-if="openMenuJob === t.job"
-                    class="dropdown-menu"
+                    class="dropdown-menu task-menu"
                     :style="{ position: 'fixed', top: menuPos.top + 'px', left: menuPos.left + 'px', right: 'auto', zIndex: 2000 }"
                     @click.stop
                   >
@@ -1082,7 +907,7 @@ onUnmounted(() => {
           </tr>
 
           <tr v-if="!filtered.length">
-            <td colspan="9" class="empty">
+            <td colspan="7" class="empty">
               {{ store.loading ? "加载中…" : "暂无任务" }}
             </td>
           </tr>
@@ -1092,7 +917,7 @@ onUnmounted(() => {
 
     <div class="pager">
       <span>
-        共 <b>{{ filtered.length }}</b> 条任务 · 当前第 {{ page }} / {{ pageCount }} 页（每页 {{ pageSize }} 条）
+        共 {{filtered.length}} 条　{{page}} / {{pageCount}} 页
       </span>
       <div class="pager-btns">
         <button type="button" class="btn sm ghost" :disabled="page <= 1" @click="page = Math.max(1, page - 1)">
@@ -1109,6 +934,44 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <SlideDrawer :open="!!overview" title="任务明细" width="560px" @close="overviewId=''">
+      <section class="panel task-info" v-if="overview">
+        <button class="task-link full-name" v-if="!overview.sceneTask?.indexing" @click="openBusiness(overview)">{{taskName(overview)}} ↗</button>
+        <strong v-else>{{taskName(overview)}}</strong>
+        <dl>
+          <dt>任务 ID</dt><dd>{{overview.job}} <button class="copy-id" @click="ui.copyText(overview.job,'任务 ID')">复制</button></dd>
+          <dt>模块</dt><dd>{{taskModule(overview)}}</dd>
+          <dt>创建时间</dt><dd>{{formatTime(overview.created)}}</dd>
+          <dt>状态</dt><dd>{{activeSlot?.reason||rowBadgeText(overview)}}</dd>
+          <dt>进度</dt><dd>{{progressText(overview)}} · {{taskOutput(overview)}}</dd>
+          <template v-if="overview.screen">
+            <dt>清洗项目</dt><dd>{{overview.screen.groupName}}</dd>
+            <dt>目标</dt><dd>{{overview.screen.target}}</dd>
+            <dt>抽帧</dt><dd>{{overview.screen.per_second?'每秒 1 帧':'每 '+overview.screen.stride+' 帧取 1 帧'}}</dd>
+            <template v-if="savedScans[overview.job]?.frames!=null"><dt>断点</dt><dd>已保存 {{savedScans[overview.job].frames}} 帧</dd></template>
+            <template v-if="overview.screen.fps"><dt>速度</dt><dd>{{timingText(liveTiming[overview.job]||overview.screen,overview.done,overview.state==='running')}}</dd></template>
+            <dt>不可读</dt><dd>{{overview.screen.unreadable||0}} 帧 · 跳过 {{overview.screen.unreadable_videos||savedScans[overview.job]?.skipped||0}} 个文件</dd>
+            <dt>检测策略</dt><dd>{{overview.screen.policy}} {{overview.screen.router}}</dd>
+            <template v-for="(n,k) in overview.screen.goals" :key="k"><dt>{{k}}</dt><dd>{{overview.screen.counts?.[k]||0}} / {{n}} 张</dd></template>
+          </template>
+          <template v-if="overview.sceneTask">
+            <dt>项目</dt><dd>{{overview.sceneTask.project}}</dd>
+            <template v-if="overview.sceneTask.sampling"><dt>抽帧</dt><dd>每 {{overview.sceneTask.sampling.value}} {{overview.sceneTask.sampling.unit==='seconds'?'秒':'帧'}} 取 1 帧</dd></template>
+            <template v-if="overview.sceneTask.goal"><dt>目标</dt><dd>{{overview.sceneTask.basis==='confirmed'?'确认':'有效'}} {{overview.sceneTask.counted}} / {{overview.sceneTask.goal}} 段</dd></template>
+            <template v-if="overview.sceneTask.skipped_images"><dt>未成段</dt><dd>{{overview.sceneTask.skipped_images}} 张</dd></template>
+          </template>
+        </dl>
+        <p v-if="overview.error||overview.sceneTask?.error" class="alert-box danger">{{overview.error||overview.sceneTask?.error}}</p>
+        <details v-if="overview.source" open>
+          <summary>数据来源 ({{scanPaths(overview).length}})</summary>
+          <ol><li v-for="(p,i) in scanPaths(overview)" :key="i">{{p}}</li></ol>
+        </details>
+      </section>
+      <template #footer>
+        <button v-if="overview" class="btn secondary" @click="ui.copyText(taskName(overview),'任务名称')">复制名称</button>
+        <button v-if="overview&&!overview.sceneTask?.indexing" class="btn" @click="openBusiness(overview)">打开任务</button>
+      </template>
+    </SlideDrawer>
     <!-- 右侧滑出任务详情抽屉 (§8.1 五维独立状态 + 可读重命名 + 缺额补齐) -->
     <SlideDrawer :open="deliveryOpen" title="数据交付" :subtitle="deliverySelection.length ? '选中 '+deliverySelection.length+' 项仿真产出' : '交付任务记录'" @close="deliveryOpen=false">
       <div v-if="deliverySelection.length" class="panel" style="padding:14px">
@@ -1136,7 +999,9 @@ onUnmounted(() => {
 
       <!-- 可读任务名称编辑 (§6.2) -->
       <section class="panel">
-        <label class="field-label">可读任务名称（原始 ID 永久保留用于溯源）</label>
+        <strong class="full-name">{{selectedTaskRow?.displayName||selectedJob}}</strong>
+        <div class="task-info-line" v-if="selectedTaskRow">{{formatTime(selectedTaskRow.created)}} · {{countryLabel(selectedTaskRow.country)}} · {{moduleFeatureSummary(selectedTaskRow)}}</div>
+        <button class="copy-id" @click="ui.copyText(selectedJob,'任务 ID')">复制任务 ID</button>
         <div class="path-row">
           <input v-model="editingName" placeholder="输入便于团队识别的任务名称…" />
           <button type="button" class="btn secondary" :disabled="savingName" @click="saveCustomName">
@@ -1305,11 +1170,45 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.mining-queue{padding:14px 16px;margin:12px 0;font-size:13px}
+
+.task-center :is(.btn,.tabs button,.filter-right,.filter-right input,.filter-right select,.pager,.queue-bar,.data-table th,.data-table td,.task-link),
+.task-menu :is(button,a),.task-info,.copy-id{font-family:inherit;font-size:14px;font-weight:400;line-height:1.5}
+.task-center :is(.btn,.filter-right select,.search-box,.tabs button){height:36px;box-sizing:border-box;border-radius:7px}
+.task-center .filters{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.task-center .filter-right,.queue-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.task-center .filter-right label{white-space:nowrap}
+.task-center .tabs button span{font-size:inherit;margin-left:4px;font-variant-numeric:tabular-nums}
+.task-center .table-wrap{overflow-x:auto}
+.task-center .data-table{min-width:990px}
+.task-center .data-table :is(td,th){padding:8px 10px!important;height:52px!important;box-sizing:border-box}
+.task-center .data-table th{height:44px!important;color:var(--text-muted,#9ab0c4)}
+.task-center .data-table td{font-variant-numeric:tabular-nums}
+.task-center .data-table :is(td,th):last-child{text-align:right;padding-right:16px!important}
+.task-center .row-actions{gap:7px;flex-wrap:nowrap;justify-content:flex-end}
+.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:32px;min-width:54px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
+.task-center .row-actions .btn:hover{color:#a7d2ff;border-color:#548ec9;background:#3c8ad91a}
+.task-link,.copy-id{background:none;border:none;padding:0;text-align:left;color:#8fc7ff;cursor:pointer}
+.task-link{width:100%;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.task-link:hover,.copy-id:hover{text-decoration:underline}
+.task-link.full-name,.full-name{white-space:normal;overflow-wrap:anywhere;font-size:16px;font-weight:600;line-height:1.6}
+.task-progress{display:grid;gap:4px;text-overflow:ellipsis;white-space:nowrap}
+.task-progress progress,.mining-slot progress{width:100%;height:6px;accent-color:#52adfb}
+.state-text{display:flex;align-items:center;gap:7px}
+.state-text.running{color:#80c1ff}.state-text.failed{color:#ff9393}.state-text.warn{color:#f3c26b}.state-text.done{color:#65d3a3}
+.queue-bar{margin-bottom:12px}
+.queue-bar details{padding:6px 12px;border:1px solid var(--border);border-radius:7px;background:var(--panel)}
+.queue-bar details[open]{flex:1 0 100%;min-width:0;box-sizing:border-box}
+.queue-bar summary,.task-info summary{cursor:pointer}
 .mining-slots{max-height:230px;overflow:auto;margin-top:8px}
-.mining-slot{display:grid;grid-template-columns:88px minmax(120px,1fr) 18% minmax(150px,auto);align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
-.mining-slot progress{width:100%;accent-color:#249bdc}
-.mining-slot small{display:block;color:var(--text-muted)}
-.mining-slot .gpu-alert{background:#fff2c7;color:#704700;border-left:3px solid #d99000;padding:6px 9px;margin-top:4px;border-radius:3px}
-@media(max-width:740px){.mining-slot{grid-template-columns:90px 1fr}}
+.mining-slot{display:grid;grid-template-columns:100px minmax(120px,1fr) 18% minmax(150px,auto);align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border-subtle)}
+.gpu-alert{background:#fff2c7;color:#704700;border-left:3px solid #d99000;padding:8px 12px;margin-bottom:10px;border-radius:4px}
+.task-info{padding:18px;overflow-wrap:anywhere}
+.task-info dl{display:grid;grid-template-columns:92px minmax(0,1fr);gap:14px 10px;margin:20px 0}
+.task-info dt,.task-info-line{color:var(--text-muted,#9ab0c4)}
+.task-info dd{margin:0}
+.task-info-line{margin:12px 0}
+.task-info ol{padding-left:24px;max-height:350px;overflow:auto}
+.task-info li{padding:8px 0;border-bottom:1px solid var(--border-subtle)}
+.task-menu{max-height:min(330px,85vh);overflow:auto}
+@media(max-width:740px){.mining-slot{grid-template-columns:90px 1fr}.filter-right .search-box{width:100%}}
 </style>

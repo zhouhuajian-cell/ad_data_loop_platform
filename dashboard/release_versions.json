@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc8",
+    "platform": "2.18.0-rc9",
     "mining_queue": "1.1.0",
     "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
@@ -38,6 +38,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "platform",
+      "version": "2.18.0-rc9",
+      "date": "2026-12-25",
+      "summary": "任务列表精简为六列，点击任务名称查看明细，统一操作按钮与队列入口"
+    },
     {
       "component": "frame_screen_review",
       "version": "1.7.0",
