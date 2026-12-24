@@ -1195,6 +1195,12 @@ def verify_dimension(body):
 def act(body):
     action = body.get("action")
     if action=="mine_scene":
+        if "job_action" in body:
+            if __package__:
+                from . import scene_jobs
+            else:
+                import scene_jobs
+            return scene_jobs.handle(ROOT,body)
         if __package__:
             from . import perception_engine as engine
         else:

@@ -49,7 +49,26 @@ const clipFallbackTasks = computed<any[]>(() =>
   })
   .filter((t: any) => !store.tasks.some((s: any) => s.job === t.job))
 );
-const allTasks = computed<any[]>(() => [...store.tasks, ...clipFallbackTasks.value]);
+const sceneTasks=ref<any[]>([]),sceneError=ref("");
+let fetchingScenes=false;
+async function refreshScenes(){
+  if(fetchingScenes)return;
+  fetchingScenes=true;
+  try{
+    const response=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"mine_scene",job_action:"list"})});
+    const data=await response.json();
+    if(!data.ok)throw Error(data.error);
+    sceneTasks.value=data.tasks.map((s:any)=>({
+      job:"scene:"+s.id,displayName:s.query,module:"SCENE",source:s.project,country:"",
+      state:s.state,created:s.created,frames:s.total,done:s.visited,n:s.found,
+      sceneTask:s,training_eligible:s.found>0?false:undefined
+    }));
+    sceneError.value="";
+  }catch(e:any){sceneError.value="场景任务加载失败："+e.message}
+  finally{fetchingScenes=false}
+}
+const allTasks = computed<any[]>(() => [...sceneTasks.value,...store.tasks, ...clipFallbackTasks.value]);
 const ui = useUiStore();
 
 const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
@@ -351,6 +370,11 @@ async function controlScreen(t:TaskRow,action:"pause"|"resume"|"stop"|"continue_
  }catch(e:any){ui.toast(e.message,"error")}
 }
 function openTaskDetail(t: TaskRow) {
+  if((t as any).sceneTask){
+    const s=(t as any).sceneTask;
+    router.push({path:"/cleaning",query:{tab:"clips",project:s.project,sceneTask:s.id}});
+    return;
+  }
   if(t.screen){
     router.push({path:"/cleaning",query:{tab:"objects",mode:t.screen.mode,group:t.screen.group,screenJob:t.job}});
     return;
@@ -471,12 +495,14 @@ async function fetchProductionBatches(){
 
 function refreshVisibleTasks(){
   if(document.hidden)return;
+  void refreshScenes();
   void store.fetchAll(true).then(refreshTiming);
   void fetchProductionBatches();
   if(selectedJob.value)void store.fetchDetail(selectedJob.value,true);
 }
 
 onMounted(() => {
+  void refreshScenes();
   applyRoute();
   void store.fetchAll().then(refreshTiming);
   fetchProductionBatches();
@@ -498,6 +524,7 @@ onUnmounted(() => {
   <div class="page">
     <div class="page-head">
       <h1>任务中心</h1>
+      <span v-if="sceneError" role="alert">{{sceneError}}</span>
       <router-link v-for="j in store.intakeJobs.filter(j=>j.state!=='done')" :key="j.id" class="btn secondary"
         :title="j.error" :to="{path:'/warehouse',query:{tab:'clips',intake:'1'}}">
         {{j.project}} · 入库{{j.state==='running'?'处理中':j.state==='failed'?'失败':'排队中'}}
@@ -668,6 +695,7 @@ onUnmounted(() => {
         <button v-if="outputClass" class="btn sm secondary" @click="outputClass=''">{{outputClass}} ×</button>
         <select v-model="activeModule" title="按感知模块筛选">
           <option value="ALL">模块：全部</option>
+          <option value="SCENE">自然语言挖掘</option>
           <option value="CLIP">CLIP</option>
           <option value="CLEAN">CLEAN</option>
           <option value="TSR">TSR</option>
@@ -734,7 +762,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="deletingBatch || t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
+                :disabled="!!t.sceneTask || deletingBatch || t.state === 'running' || t.state === 'paused' || t.state === 'queued'"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -757,13 +785,14 @@ onUnmounted(() => {
             </td>
 
             <td>
-              <span class="badge" :class="t.module.toLowerCase()">{{ t.module }}</span>
+              <span class="badge" :class="t.module.toLowerCase()">{{ t.sceneTask?'场景挖掘':t.module }}</span>
             </td>
 
             <td v-if="t.screen" :title="t.source+(t.screen.per_second?' · 每秒 1 帧，无时间信息按 10 抽 1':' · 每 '+t.screen.stride+' 帧取 1 帧')">
               <span>{{t.screen.target}} · <span class="mono">{{t.screen.per_second?"1 帧/秒":t.screen.stride===1?"逐帧检测":"1/"+t.screen.stride}}</span></span>
               <small v-if="t.screen.groupName!==t.screen.target" class="muted" style="display:block">{{t.screen.groupName}}</small>
             </td>
+            <td v-else-if="t.sceneTask">{{t.source}}<small class="muted" style="display:block">自然语言 · 仅供复核</small></td>
             <td v-else :title="moduleFeatureSummary(t)">
               <span class="muted" style="color: var(--text)">{{ moduleFeatureSummary(t) }}</span>
             </td>
@@ -787,6 +816,7 @@ onUnmounted(() => {
                     <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
                     <small v-if="t.screen.fps" style="flex-basis:100%;white-space:normal" :title="t.screen.router || t.screen.policy">{{timingText(t.state==='running' && liveTiming[t.job]?.elapsed_seconds!=null ? liveTiming[t.job] : t.screen,t.done,t.state==='running')}}</small>
                   </div>
+                  <div v-else-if="t.sceneTask" class="progress-tags">已查 {{t.done}} / {{t.frames}} 段</div>
                   <div v-else class="progress-tags">
                     <span v-if="t.frames > 0" class="pm-valid">
                       有效 <b>{{ t.state === "done" ? (t.n || t.frames) : t.done }}/{{ t.frames }}</b>
@@ -803,7 +833,8 @@ onUnmounted(() => {
                     {{ rowProgressLabel(t) }}
                   </span>
                 </div>
-                <div
+                <progress v-if="t.sceneTask" aria-label="场景挖掘进度" :value="t.done" :max="t.frames" style="display:block;width:100%;height:12px;accent-color:#249bdc"/>
+                <div v-else
                   class="progress-track"
                   :class="t.state === 'running' ? 'running' : isFailed(t) ? 'failed' : isShortfall(t) ? 'warn' : t.state === 'done' ? 'done' : ''"
                 >
@@ -813,7 +844,7 @@ onUnmounted(() => {
             </td>
 
             <td>
-              <div class="num" style="font-weight: 600">{{ t.screen ? t.n.toLocaleString()+' 张候选' : formatOutput(t) }}</div>
+              <div class="num" style="font-weight: 600">{{ t.sceneTask ? t.n+' 段候选' : t.screen ? t.n.toLocaleString()+' 张候选' : formatOutput(t) }}</div>
               <small v-if="t.outputJob" class="muted">{{t.module==='GND' ? (t.outputSyntheticFrames||0).toLocaleString()+' 标线帧' : (t.outputTargets||0).toLocaleString()+' 合成实例'}}</small>
               <div v-if="t.auto_qc_rate != null" class="muted mono" style="font-size: 11px">
                 QC {{ pct(t.auto_qc_rate) }}
@@ -823,7 +854,10 @@ onUnmounted(() => {
             <td class="mono muted">{{ formatTime(t.created) }}</td>
 
             <td class="col-sticky-right allow-overflow" @click.stop>
-              <div v-if="t.screen" class="row-actions">
+              <div v-if="t.sceneTask" class="row-actions">
+                <button class="btn sm" @click="openTaskDetail(t)">查看 Clip ({{t.n}})</button>
+              </div>
+              <div v-else-if="t.screen" class="row-actions">
                 <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>
                 <span v-if="t.screen.stopping" class="muted">保存中</span>
                 <template v-else>

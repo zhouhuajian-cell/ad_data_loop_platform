@@ -70,6 +70,10 @@ def dispatch(body):
     if action!="mine_scene":
         raise ValueError("仅允许场景查询和人工反馈")
     result=clip_flow.act(body)
+    if "job_action" in body:
+        if any(not x.get("review_only") for x in result.get("tasks",[result.get("task",{})])):
+            raise ValueError("任务不是复核模式")
+        return result
     if not result.get("review_only") or any(x.get("training_eligible") is not False for x in result["items"]):
         raise ValueError("候选策略不匹配")
     return result
