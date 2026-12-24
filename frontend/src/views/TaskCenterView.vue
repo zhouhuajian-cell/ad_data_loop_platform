@@ -752,9 +752,9 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width:36px"/><col/><col style="width:104px"/><col style="width:118px"/>
-          <col style="width:112px"/><col style="width:88px"/><col style="width:16%"/>
-          <col style="width:92px"/><col style="width:196px"/>
+          <col style="width:42px"/><col style="width:20%"/><col style="width:10%"/><col style="width:11%"/>
+          <col style="width:11%"/><col style="width:9%"/><col style="width:15%"/>
+          <col style="width:9%"/><col style="width:15%"/>
         </colgroup>
         <thead><tr>
           <th></th><th>任务名称</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
@@ -1197,20 +1197,21 @@ onUnmounted(() => {
 .task-center .filter-right label{white-space:nowrap}
 .task-center .tabs button span{font-size:inherit;margin-left:4px;font-variant-numeric:tabular-nums}
 .task-center .table-wrap{overflow-x:auto}
-.task-center .data-table{min-width:1120px;width:100%}
-.task-center .data-table :is(td,th){padding:3px 12px!important;height:38px!important;box-sizing:border-box;vertical-align:middle}
+.task-center .data-table{min-width:1240px;width:100%;table-layout:fixed}
+.task-center .data-table :is(td,th){padding:3px 14px!important;height:38px!important;box-sizing:border-box;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task-center .data-table :is(td,th):first-child{text-align:center;padding:3px 0!important}
 .task-center .data-table th{height:34px!important;color:var(--text-muted,#9ab0c4)}
 .task-center .data-table td{font-variant-numeric:tabular-nums}
-.task-center .data-table :is(td,th):last-child{text-align:left}
-.task-center .row-actions{gap:7px;flex-wrap:nowrap;justify-content:flex-start}
-.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:54px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
+.task-center .data-table :is(td,th):last-child{text-align:left;overflow:visible}
+.task-center .row-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;justify-content:flex-start}
+.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:50px;padding:0 9px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
 .task-center .row-actions .btn:hover{color:#a7d2ff;border-color:#548ec9;background:#3c8ad91a}
 .task-link,.copy-id{background:none;border:none;padding:0;text-align:left;color:#8fc7ff;cursor:pointer}
 .task-link{width:100%;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .task-link:hover,.copy-id:hover{text-decoration:underline}
 .task-link.full-name,.full-name{white-space:normal;overflow-wrap:anywhere;font-size:16px;font-weight:600;line-height:1.6}
-.task-progress{display:grid;gap:2px;text-overflow:ellipsis;white-space:nowrap}
-.task-progress progress,.mining-slot progress{width:100%;height:5px;accent-color:#52adfb}
+.task-progress{display:grid;gap:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-progress progress,.mining-slot progress{width:100%;max-width:160px;height:5px;accent-color:#52adfb}
 .state-text{display:flex;align-items:center;gap:7px;white-space:nowrap}
 .state-text.running{color:#80c1ff}.state-text.failed{color:#ff9393}.state-text.warn{color:#f3c26b}.state-text.done{color:#65d3a3}
 .queue-bar{margin-bottom:8px}
