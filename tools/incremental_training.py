@@ -17,7 +17,7 @@ import perception_pipeline as core
 from perception_learning import atomic
 from perception_validation import audit, digest, read_json, score
 
-VERSION="adaptive-models-1"
+VERSION="adaptive-models-1.1"
 
 
 def clip_window(root,row,sensors=False):
@@ -253,6 +253,32 @@ def train(profile,rows,root,out,identity,device="cpu",reserved=()):
     return summary
 
 
+def scene_profiles(plan):
+    """Opt-in discovery for event features represented in the existing GRU input."""
+    if not plan.get("scene_language"):
+        return []
+    from scene_language import plan_scene,VERSION
+    from scene_search import label_for
+    template=plan["scene_language"]
+    if not isinstance(template,dict) or set(template)!={"threshold","lr","epochs","min_each"}:
+        raise ValueError("invalid shadow profile")
+    explicit={p["label"] for p in plan["profiles"]}
+    labels=set()
+    for record in feedback.latest(Path(plan["clips"]),kind="event"):
+        label=record["label"]
+        entry=record["payload"]
+        if not entry or label in explicit or not label.startswith("nl:") or entry.get("scene_version")!=VERSION:
+            continue
+        query=plan_scene(entry["scene_query"])
+        if label_for(query)!=label or query["plan_id"]!=entry["plan_id"]:
+            raise ValueError("feedback query mismatch")
+        if all(b["targets"] and set(b["targets"])<={"person","car","truck","bus","bicycle","motorcycle"}
+               and not b["exclude"] and not b["tags"] and not set(b["rule"])&{"min_m","max_m","ttc_s"}
+               for b in query["branches"]):
+            labels.add(label)
+    return [dict(template,label=label,family="temporal",scene_version=VERSION) for label in sorted(labels)]
+
+
 def main():
     import fcntl
     import torch
@@ -277,17 +303,22 @@ def main():
             p.error("continuous monitoring is CPU only")
         fcntl.flock(gpu,fcntl.LOCK_EX|fcntl.LOCK_NB)
     frozen=[(p,fingerprint(p)) for p in plan["profiles"]]
-    if not frozen:
+    if not frozen and not plan.get("scene_language"):
         raise ValueError("empty training plan")
     while True:
         reserved=set(read_json(plan["reserve"]))
-        for profile,identity in frozen:
+        discovered=scene_profiles(plan)
+        if discovered:
+            from scene_search import reserved as held_out
+            protected=reserved|held_out(Path(plan["clips"]))[2]
+        for profile,identity in frozen+[(p,fingerprint(p)) for p in discovered]:
             try:
                 root=Path(plan["clips" if profile["family"]=="temporal" else "screens"])
-                rows=collect(profile,root,reserved)
+                excluded=protected if profile in discovered else reserved
+                rows=collect(profile,root,excluded)
                 if profile.get("manifest"):
                     rows.extend(read_json(profile["manifest"]))
-                result=train(profile,rows,root,args.out,identity,args.device,reserved)
+                result=train(profile,rows,root,args.out,identity,args.device,excluded)
                 print(json.dumps({k:v for k,v in result.items() if k!="members"},ensure_ascii=False),flush=True)
             except Exception as exc:
                 if not args.watch:

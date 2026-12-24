@@ -209,6 +209,8 @@ def __getattr__(name):
     # Avoid importing Clip queues, databases or large models at engine startup.
     import importlib
     modules = {
+        "scene_language": ("plan_scene", "language_events"),
+        "scene_search": ("search_page",),
         "scene_truck": ("truck_event",),
         "scene_mining": ("SceneIndex", "mine_events", "select_events"),
         "scene_review": ("review_event", "review_queue", "MultiFrameJudge", "feedback_request"),

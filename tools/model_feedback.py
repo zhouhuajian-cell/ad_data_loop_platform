@@ -73,8 +73,16 @@ def boxes(root,job,row,body):
 
 def event(root,uid,clip,revision,frames,body):
     from perception_scenarios import TITLES
+    plan=None
     if body.get("label") not in TITLES:
-        raise ValueError("未知事件标签")
+        from scene_language import plan_scene
+        from scene_search import label_for,reserved
+        plan=plan_scene(body.get("scene_query"))
+        if label_for(plan)!=body.get("label"):
+            raise ValueError("查询与事件标签不一致")
+        ids,videos,held=reserved(Path(root))
+        if uid in ids or digest(clip["video"]) in videos or any(f.get("source_sha256") in held for f in frames):
+            raise ValueError("冻结验证样本禁止回流")
     data=None
     if body.get("decision")!="withdraw":
         start,end=body.get("start"),body.get("end")
@@ -90,6 +98,8 @@ def event(root,uid,clip,revision,frames,body):
         data=dict(uid=uid,group=clip["video"],source_hash=clip["src_hash"],evidence_revision=revision,
                   start=start,end=end,answer=int(body["decision"]=="yes"),
                   sha256=digest([f["source_sha256"] for f in window]))
+        if plan:
+            data.update(scene_query=plan["query"],scene_version=plan["version"],plan_id=plan["plan_id"])
     return write(root,uid,clip["src_hash"],"event",body["label"],data,body.get("revision"))
 
 

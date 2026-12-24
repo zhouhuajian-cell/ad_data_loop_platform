@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {ref, computed, onMounted, onUnmounted, watch, nextTick} from "vue";
+import SceneSearch from "./SceneSearch.vue";
 const emit = defineEmits(["pool","project"]);
 const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",APPROVED:"人工通过",AUTO_PASS:"自动通过",REJECTED:"已驳回",failed:"判定失败",running:"判定中",queued:"排队中",qc_passed:"质检通过",rendered:"已渲染",no_output:"未产出",unverified:"待核验",done:"已完成",verify_dimension:"维度复核"};
 const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",static_obstacles:"静态障碍物",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
@@ -481,6 +482,7 @@ async function labelEvent(decision:string){
  try{
   const data=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({action:"learn_event",ids:[item.id],label:eventLabel.value,decision,
+    scene_query:eventLabel.value.startsWith("nl:")?String(route.query.sceneQuery||""):undefined,
     start:segStart.value-1,end:segEnd.value-1,evidence_revision:item.evidence.revision,
     revision:eventVote.value?.revision||0})})).json();
   if(!data.ok)throw Error(data.error);
@@ -547,6 +549,11 @@ onMounted(async()=>{
     const item=detail.value;
     const label=String(route.query.event||"");
     if(item?.id===uid && label){
+      const text=String(route.query.sceneQuery||"");
+      if(/^nl:[a-f0-9]{32}$/.test(label) && text && text.length<=160 &&
+         item.evidence?.revision===route.query.evidence && item.evidence.event_types){
+        item.evidence.event_types[label]=text;
+      }
       const a=Number(route.query.fromFrame), b=Number(route.query.toFrame);
       if(!item.evidence?.revision || item.evidence.revision!==route.query.evidence){
         error.value="挖掘时的检测证据已变化，未预填事件区间。请重新核对。";
@@ -585,6 +592,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <button class="btn secondary" :class="{chosen:registerOpen}" title="有标注的 XML / 标定源数据" @click="toggleEntry('gt')">新增真值数据</button>
       <button class="btn secondary" :class="{chosen:intakeOpen}" title="图片 / 视频 / Lidar 无标注源数据" @click="toggleEntry('full')">新增全量数据</button>
     </div>
+    <SceneSearch v-if="project && !productionModule" :project="project" :key="project"/>
     <div v-if="intakeOpen" style="display:grid;gap:8px">
       <div class="bar"><strong>新增全量数据</strong><span class="muted">图片/视频或 Lidar 片段，自动识别</span><label class="muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="intakeEvent" /> 事件窗口</label><input v-model="intakePath" style="flex:1" placeholder="图片/视频目录，或含相机帧与 Lidar/雷达目录的片段目录" />
         <input v-model="intakeProject" placeholder="项目名称" />
@@ -762,7 +770,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
-        <details v-if="detail.evidence.event_types">
+        <details v-if="detail.evidence.event_types" :open="Boolean(route.query.event && route.query.id===detail.id)">
           <summary>时序训练标注 · 独立于正式标签</summary>
           <div class="bar">
             <select v-model="eventLabel" :disabled="busy" aria-label="时序场景"><option v-for="(title,code) in detail.evidence.event_types" :key="code" :value="code">{{title}}</option></select>

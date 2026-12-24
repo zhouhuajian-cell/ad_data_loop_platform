@@ -1,0 +1,134 @@
+"""Use immutable client SDKs for the two pinned Hub policies. No local model fallback."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from contextlib import contextmanager
+
+import numpy as np
+
+
+class GpuBusy(RuntimeError):
+    """No inference was started. An evidence-only first page is safe."""
+
+
+def _rpc():
+    if __package__:
+        from . import perception_rpc
+    else:
+        import perception_rpc
+    return perception_rpc
+
+
+def _client(fd,role,pin):
+    # This interpreter imports the selected release before any SDK module.
+    import perception_rpc as rpc
+    with socket.socket(fileno=fd) as pipe:
+        try:
+            if not rpc.endpoint():
+                raise RuntimeError("missing Hub endpoint")
+            meta=rpc.call("health")[0]
+            hub=meta["hub"]
+            if (hub["config"]!=pin or hub["policy"]!=role or hub["quarantined"]
+                    or meta["perception_release"]["build"]!=os.environ["PERCEPTION_BUILD"]):
+                raise RuntimeError("感知组件版本不匹配")
+            rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],
+                               cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
+            while True:
+                msg,arrays=rpc.receive(pipe)
+                op=msg["op"]
+                if op=="close":
+                    return
+                if op not in (("ground","translate") if role=="production" else ("scene_vote",)):
+                    raise ValueError("请求未授权")
+                reply=rpc.call(op,arrays,**msg["params"])[0]
+                rpc.send(pipe,{k:reply[k] for k in ("value","hits","votes") if k in reply})
+        except Exception as exc:
+            rpc.send(pipe,dict(error=str(exc)[:240]))
+
+
+class Adapter:
+    def __init__(self,pipe):
+        self.pipe=pipe
+        self.rpc=_rpc()
+        handshake=self.receive()
+        if handshake["cooling"]:
+            raise GpuBusy("7B 冷却中，请稍后复核")
+        self.identity=handshake["identity"]
+        self.phrases={}
+
+    def receive(self):
+        reply=self.rpc.receive(self.pipe)[0]
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        return reply
+
+    def call(self,op,images=(),**params):
+        self.rpc.send(self.pipe,dict(op=op,params=params),[np.asarray(im) for im in images])
+        return self.receive()
+
+    def __call__(self,image,labels):
+        for name in labels:
+            if name not in self.phrases:
+                self.phrases[name]=name if name.isascii() else self.call("translate",text=name)["value"]
+        return self.call("ground",[image],labels={k:self.phrases[k] for k in labels},threshold=.25)["hits"]
+
+    def vote(self,images,description,swap=False,semantic=True):
+        return self.call("scene_vote",images,description=description,swap=swap,semantic=semantic)["votes"]
+
+
+@contextmanager
+def bound_models(mode):
+    role={"ground":"production","vote":"experiment"}[mode]
+    if not os.getenv("SCENE_HUB_REGISTRY"):
+        raise RuntimeError("未绑定模型服务，请先使用已有证据查询")
+    import fcntl
+    path=Path(os.environ["SCENE_HUB_REGISTRY"])
+    raw=path.read_bytes()
+    pin=hashlib.sha256(raw).hexdigest()
+    if pin!=os.environ.get("SCENE_HUB_SHA256"):
+        raise RuntimeError("感知注册表摘要不匹配")
+    spec=json.loads(raw)["profiles"][role]
+    with open("/data/render_hybrid/.objtask.lock","r+") as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise GpuBusy("扫描或生产任务正在使用 GPU，请先使用已有证据查询")
+        env={k:v for k,v in os.environ.items() if not k.startswith(
+            ("PERCEPTION_","UE5_","FRAME_","PYTHONPATH","SCENE_"))}
+        if role=="production":
+            for config in (Path("/etc/ue5-perception.env"),Path(spec["tools"]).parent/"engine.env"):
+                env.update(line.split("=",1) for line in config.read_text().splitlines()
+                           if line and not line.startswith("#"))
+        else:
+            env.update(spec["env"])
+        if env["PERCEPTION_BUILD"]!=spec["build"]:
+            raise RuntimeError("客户端构建不匹配")
+        env.update(PERCEPTION_REQUIRE_SERVICE="1",PERCEPTION_SOCKET=spec["socket"],
+                   OPENBLAS_NUM_THREADS="1",HF_HUB_OFFLINE="1")
+        a,b=socket.socketpair()
+        with a,b:
+            a.settimeout(130)
+            proc=subprocess.Popen([sys.executable,"-B",str(Path(__file__).resolve()),str(b.fileno()),
+                                   role,pin,spec["tools"]],pass_fds=(b.fileno(),),cwd=spec["tools"],env=env)
+            b.close()
+            try:
+                yield Adapter(a)
+            finally:
+                try:
+                    _rpc().send(a,dict(op="close"))
+                except OSError:
+                    pass
+                try:
+                    proc.wait(3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(5)
+
+
+if __name__=="__main__":
+    sys.path.insert(0,sys.argv[4])
+    _client(int(sys.argv[1]),sys.argv[2],sys.argv[3])

@@ -1194,6 +1194,12 @@ def verify_dimension(body):
 
 def act(body):
     action = body.get("action")
+    if action=="mine_scene":
+        if __package__:
+            from . import perception_engine as engine
+        else:
+            import perception_engine as engine
+        return engine.search_page(ROOT,{k:v for k,v in body.items() if k!="action"})
     if action=="calibration_vote":
         from clip_calibration import handle
         return handle(ROOT,body.get("review_batch"),body)
