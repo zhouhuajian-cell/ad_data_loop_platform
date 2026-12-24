@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MiningPaths from "./MiningPaths.vue";
 import MiningControls from "./MiningControls.vue";
 import {computed,onMounted,onUnmounted,ref} from "vue";
 import {useRoute,useRouter} from "vue-router";
@@ -92,8 +93,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
     <option :value="false" :disabled="!project">当前项目</option>
     <option :value="true">数据路径</option>
    </select>
-   <textarea v-if="direct" class="path" rows="1" v-model="sourcePath" :disabled="busy" aria-label="数据路径"
-     placeholder="目录或视频文件，每行一条" :style="{height:Math.min(120,36+22*Math.max(0,paths.length-1))+'px'}"></textarea>
+   <MiningPaths v-if="direct" v-model="sourcePath" :disabled="busy" aria-label="数据路径" placeholder="目录或视频文件，支持多条路径，每行一条"/>
    <small v-if="direct&&paths.length>1">{{paths.length>64?'最多 64 条路径':paths.length+' 条路径 · 共享目标 · 合并排队'}}</small>
    <template v-if="direct">
     <select v-model="cadence" aria-label="路径抽帧策略">
@@ -158,8 +158,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 <style scoped>
 .scene-query{margin:12px 0;padding:12px 0 0;border-top:1px solid var(--border,#2a3545);min-width:0}
 .controls,.examples,.controls label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
-.controls input.query,.controls textarea.path{flex:1 1 235px;min-width:0;height:36px}
-.controls textarea.path{resize:vertical;line-height:22px;padding:6px 10px;box-sizing:border-box}
+.controls input.query{flex:1 1 235px;min-width:0;height:36px}
 .controls input.query{flex-grow:1.3}
 .controls input.quota{width:112px;height:36px}
 .controls input.step{width:76px;height:36px}
@@ -176,5 +175,5 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 .scene-query pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .scene-query summary{cursor:pointer}
 .scene-query [role=alert]{color:var(--warning,#eb9943)}
-@media(max-width:720px){.controls input.query,.controls textarea.path{flex-basis:100%}.controls{gap:8px}}
+@media(max-width:720px){.controls input.query{flex-basis:100%}.controls{gap:8px}}
 </style>

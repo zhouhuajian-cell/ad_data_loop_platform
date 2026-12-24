@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc6",
+    "platform": "2.18.0-rc7",
     "mining_queue": "1.1.0",
     "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
@@ -37,6 +37,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "platform",
+      "version": "2.18.0-rc7",
+      "date": "2026-12-24",
+      "summary": "三个挖掘入口共用整行多路径输入框，长路径自动折行并按内容增高"
+    },
     {
       "component": "platform",
       "version": "2.18.0-rc6",

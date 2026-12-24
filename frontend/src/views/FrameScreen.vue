@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MiningPaths from "./MiningPaths.vue";
 import MiningControls from "./MiningControls.vue";
 import {useRoute,useRouter} from "vue-router";
 import { ref,computed,onMounted,onUnmounted,watch } from "vue";
@@ -470,8 +471,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
      @change="($event.target as HTMLSelectElement).value==='path'?beginPath():returnToProjects()">
     <option value="project">当前项目</option><option value="path">数据路径</option>
    </select>
-   <textarea v-if="pathMode" aria-label="数据路径" rows="1" v-model="pathInput" :disabled="busy"
-     class="inline-path" placeholder="网盘或服务器目录，每行一个" :style="{height:Math.min(120,36+22*Math.max(0,sourcePaths.length-1))+'px'}"></textarea>
+   <MiningPaths v-if="pathMode" v-model="pathInput" :disabled="busy" aria-label="数据路径" placeholder="网盘或服务器目录，支持多条路径，每行一条"/>
    <select v-else class="source-project" aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
     <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
    </select>
@@ -578,7 +578,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <select v-model="source" aria-label="数据来源"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
   </div>
   <template v-if="source==='directory'">
-   <textarea class="source-path" v-model="directory" rows="4" aria-label="网盘或挂载目录" placeholder="粘贴网盘路径或服务器挂载目录，每行一个。"></textarea>
+   <MiningPaths v-model="directory" aria-label="网盘或挂载目录" placeholder="粘贴网盘路径或服务器挂载目录，每行一个。"/>
    <small class="muted">共 {{directories.length}} 个目录 · 每行一个，自动去重。请勿同时添加父目录和子目录。</small>
   </template>
   <select v-else v-model="project" aria-label="数据仓库项目">
@@ -740,8 +740,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </section>
 </template>
 <style scoped>
-.object-controls .inline-path,.object-controls .source-project{flex:1 1 205px;min-width:0;max-width:100%}
-.object-controls .inline-path{min-height:36px;resize:vertical;box-sizing:border-box;background:#0d141e;color:inherit;border:1px solid var(--border);border-radius:7px;padding:7px 10px;line-height:20px;font:inherit}
+.object-controls .source-project{flex:1 1 205px;min-width:0;max-width:100%}
 .object-controls select,.object-controls input{height:36px}
 .object-controls .amount{width:112px}
 .object-controls .step{width:66px}
@@ -753,7 +752,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 .object-entry .object-picker>summary{min-width:0;height:36px;box-sizing:border-box;gap:6px;border-radius:0 7px 7px 0}
 .object-entry .picker-panel{left:auto;right:0}
 .object-options{background:#7995b010;border-radius:8px;padding:12px;display:grid;gap:10px}
-@media(max-width:720px){.object-controls .inline-path,.object-entry,.object-controls .source-project{flex-basis:100%}}
+@media(max-width:720px){.object-entry,.object-controls .source-project{flex-basis:100%}}
 
 .project-select,.increment-switch{display:inline-flex;align-items:center;gap:10px;font-weight:600;min-width:0}
 .project-select select{width:clamp(160px,19vw,310px);min-width:0}
@@ -791,8 +790,6 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 .box-legend b{color:#32e5b4}.box-legend b.region{color:#ffd072}
 .viewport .pic i.region b{background:#49320c;color:#ffe0a0}
 .box-help{font-size:12px}
-.source-path{box-sizing:border-box;flex:1 1 100%;min-width:0;width:100%;min-height:72px;resize:vertical;overflow-wrap:anywhere;border:1px solid #415878;border-radius:7px;background:#0d141e;color:inherit;padding:11px 14px;font:15px/1.55 monospace}
-.source-path:focus{outline:1px solid #3986ff}
 .object-picker{position:relative}
 .object-picker summary{display:flex;align-items:center;gap:15px;justify-content:space-between;cursor:pointer;background:#0d141e;border:1px solid var(--border);border-radius:7px;padding:0 12px;min-width:155px;height:34px}
 .object-picker summary::after{content:"▾";color:#9bb0c7}
