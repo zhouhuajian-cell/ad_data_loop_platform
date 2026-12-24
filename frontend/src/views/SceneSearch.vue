@@ -80,7 +80,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
    <input class="query" v-model="query" maxlength="160" aria-label="场景描述" placeholder="想找什么场景？例如：雨夜前方有摩托车"/>
    <button class="btn" type="submit" :disabled="busy||!query.trim()||(direct?!sourcePath.trim():!project)">{{running?'新建另一任务':'开始挖掘'}}</button>
    <button class="plain" type="button" :aria-expanded="advanced" @click="advanced=!advanced">{{advanced?'收起':'更多选项'}}{{!advanced&&((direct?refresh:mode!=='auto')||!continuous)?' · 已调整':''}} {{advanced?'▴':'▾'}}</button>
-   <router-link to="/tasks?module=SCENE">任务中心</router-link>
+   <router-link to="/tasks?module=SCENE">Clip 挖掘任务</router-link>
   </form>
   <div v-if="advanced" class="options">
    <div class="controls">

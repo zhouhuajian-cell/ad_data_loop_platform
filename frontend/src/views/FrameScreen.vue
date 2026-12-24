@@ -450,7 +450,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <strong>指定物体清洗</strong>
   <span class="muted">数据路径</span>
   <button class="btn secondary right" :disabled="busy" @click="returnToProjects">切换到清洗项目</button>
-  <router-link class="btn secondary" to="/tasks?module=CLEAN">清洗任务</router-link>
+  <router-link class="btn secondary" to="/tasks?module=OBJECT_FRAME">物体清洗任务</router-link>
  </div>
  <template v-if="pathMode">
   <textarea class="source-path" rows="2" v-model="pathInput" :disabled="busy" aria-label="筛帧数据路径"
@@ -494,7 +494,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <button class="remove-project" :disabled="busy" @click="deleting=!deleting">删除项目</button>
    </template>
    <div class="line right">
-    <router-link class="btn secondary" to="/tasks?module=CLEAN">清洗任务</router-link>
+    <router-link class="btn secondary" :to="imageMode?'/tasks?module=IMAGE_FRAME':'/tasks?module=OBJECT_FRAME'">{{imageMode?'搜图任务':'物体清洗任务'}}</router-link>
     <button class="btn secondary" :disabled="busy" @click="editGroup()">＋ 新建项目</button>
     <button class="btn primary" v-if="current&&group!=='legacy'&&!composing" @click="composing=true">＋ 新建任务</button>
    </div>

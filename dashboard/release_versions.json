@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.17.0-rc2",
+    "platform": "2.17.0-rc3",
     "scene_source": "2.0.0",
     "scene_assets": "1.0.0",
     "scene_clip_view": "2.0.0-rc1",
@@ -33,6 +33,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "platform",
+      "version": "2.17.0-rc3",
+      "summary": "分开指定物体清洗、Clip 场景挖掘与以图搜图入口，按业务筛选任务和统计"
+    },
     {
       "date": "2026-12-24",
       "component": "frame_screen",

@@ -180,6 +180,19 @@ function isFailed(t: TaskRow): boolean {
   return t.state === "failed" || t.state === "stopped";
 }
 
+function inModule(t:any){
+  if(activeModule.value==="OBJECT_FRAME")return t.screen?.mode==="object";
+  if(activeModule.value==="IMAGE_FRAME")return t.screen?.mode==="image";
+  return activeModule.value==="ALL"||t.module===activeModule.value;
+}
+watch(activeModule,()=>{pickedDelete.value={};activeTab.value="ALL";});
+const createRoute=computed(()=>{
+  if(activeModule.value==="SCENE")return "/cleaning?tab=clips&source=path";
+  if(activeModule.value==="IMAGE_FRAME")return "/cleaning?tab=objects";
+  if(["CLEAN","OBJECT_FRAME"].includes(activeModule.value))return "/cleaning?tab=objects&mode=object&source=path";
+  if(activeModule.value==="CLIP")return "/cleaning?tab=clips";
+  return "/workbench";
+});
 const availableCountries = computed(() => {
   const s = new Set<string>();
   for (const t of allTasks.value) {
@@ -201,6 +214,7 @@ const tabCounts = computed(() => {
     archived: 0,
   };
   for (const t of allTasks.value) {
+    if(!inModule(t))continue;
     if (t.archived) {
       c.archived++;
       continue;
@@ -244,7 +258,7 @@ const filtered = computed(() => {
     if (activeTab.value === "pending_review" && !isPendingReview(t)) return false;
     if (activeTab.value === "failed" && !isFailed(t)) return false;
 
-    if (activeModule.value !== "ALL" && t.module !== activeModule.value) return false;
+    if(!inModule(t))return false;
     if (activeCountry.value !== "ALL" && t.country !== activeCountry.value) return false;
     if (minCreated > 0 && (t.created || 0) < minCreated) return false;
 
@@ -575,7 +589,7 @@ onUnmounted(() => {
         <button type="button" class="btn secondary" @click="openDelivery()">
           交付记录 · {{store.deliveryJobs.length}}
         </button>
-        <router-link class="btn" :to="activeModule==='SCENE'?'/cleaning?tab=clips&source=path':activeModule==='CLEAN'?'/cleaning?tab=objects&mode=object&source=path':'/workbench'">
+        <router-link class="btn" :to="createRoute">
           <SvgIcon name="plus" :size="15" />
           <span>新建任务</span>
         </router-link>
@@ -726,9 +740,11 @@ onUnmounted(() => {
         <button v-if="outputClass" class="btn sm secondary" @click="outputClass=''">{{outputClass}} ×</button>
         <select v-model="activeModule" title="按感知模块筛选">
           <option value="ALL">模块：全部</option>
-          <option value="SCENE">自然语言挖掘</option>
-          <option value="CLIP">CLIP</option>
-          <option value="CLEAN">CLEAN</option>
+          <option value="SCENE">Clip 场景挖掘</option>
+          <option value="OBJECT_FRAME">指定物体清洗</option>
+          <option value="IMAGE_FRAME">以图搜图</option>
+          <option value="CLIP">Clip 标签重判</option>
+          <option value="CLEAN">全部清洗</option>
           <option value="TSR">TSR</option>
           <option value="OBJ">OBJ</option>
           <option value="GND">GND</option>
@@ -816,7 +832,7 @@ onUnmounted(() => {
             </td>
 
             <td>
-              <span class="badge" :class="t.module.toLowerCase()">{{ t.sceneTask?'场景挖掘':t.module }}</span>
+              <span class="badge" :class="t.module.toLowerCase()">{{ t.sceneTask?'Clip 挖掘':t.screen?.mode==='object'?'物体清洗':t.screen?.mode==='image'?'以图搜图':t.module }}</span>
             </td>
 
             <td v-if="t.screen" :title="t.source+(t.screen.per_second?' · 每秒 1 帧，无时间信息按 10 抽 1':' · 每 '+t.screen.stride+' 帧取 1 帧')">
