@@ -2,7 +2,18 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { timingText, type ScreenTiming } from "../screenTiming";
 const liveTiming = ref<Record<string, ScreenTiming>>({});
+const savedScans=ref<Record<string,{frames?:number;skipped:number}>>({});
 async function refreshTiming(){
+  // Some panel versions only expose the worker checkpoint in the object list.
+  if(store.tasks.some(t=>t.screen?.mode==="object"&&["running","failed"].includes(t.state))){
+    try{
+      const data=await fetch("/api/frame-screen?mode=object",{cache:"no-store"}).then(r=>r.json());
+      if(data.ok)savedScans.value=Object.fromEntries(data.jobs.map((j:any)=>[j.id,{
+        frames:j.checkpoint_scanned,
+        skipped:j.config.sources?.reduce((n:number,s:any)=>n+(s.unreadable_videos||0),0)??j.config.unreadable_videos??0
+      }]));
+    }catch{savedScans.value={}}
+  }
   // Older dashboard processes only forward fps in their summary.
   if(!store.tasks.some(t=>t.screen && t.state==="running" && t.screen.elapsed_seconds==null))return;
   try {
@@ -896,7 +907,8 @@ onUnmounted(() => {
                     <small v-if="t.screen.reason">{{({goal:"目标达成",exhausted:"遍历完成",stopped:"手动停止",limit:"达到上限"} as Record<string,string>)[t.screen.reason]}}</small>
                     <small v-else-if="t.screen.goals && Object.keys(t.screen.goals).length">{{Object.entries(t.screen.goals).map(([k,n])=>k+' '+(t.screen?.counts?.[k]||0)+'/'+n).join(' · ')}}</small>
                     <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
-                    <small v-if="t.screen.unreadable_videos">已跳过 {{t.screen.unreadable_videos}} 个不可读文件</small>
+                    <small v-if="t.screen.unreadable_videos||savedScans[t.job]?.skipped">已跳过 {{t.screen.unreadable_videos||savedScans[t.job]?.skipped}} 个不可读文件</small>
+                    <small v-if="['running','failed'].includes(t.state)&&savedScans[t.job]?.frames!=null">断点 {{savedScans[t.job].frames}} 帧</small>
                     <small v-if="t.screen.fps" style="flex-basis:100%;white-space:normal" :title="t.screen.router || t.screen.policy">{{timingText(t.state==='running' && liveTiming[t.job]?.elapsed_seconds!=null ? liveTiming[t.job] : t.screen,t.done,t.state==='running')}}</small>
                   </div>
                   <div v-else-if="t.sceneTask" class="progress-tags">{{t.sceneTask.indexing?'索引':'已查'}} {{t.done}} / {{t.frames||'…'}} {{t.sceneTask.indexing?'个文件':'段'}}</div>
@@ -949,7 +961,7 @@ onUnmounted(() => {
                 <span v-if="t.screen.stopping" class="muted">保存中</span>
                 <template v-else>
                   <button v-if="!t.screen.phase&&t.state==='running'" class="btn sm secondary" @click="controlScreen(t,'pause')">暂停</button>
-                  <button v-if="t.screen.resumable" class="btn sm" @click="controlScreen(t,'resume')">继续扫描</button>
+                  <button v-if="t.screen.resumable||(t.state==='failed'&&savedScans[t.job]?.frames!=null)" class="btn sm" @click="controlScreen(t,'resume')">{{t.state==='failed'?'从断点继续':'继续扫描'}}</button>
                   <button v-else-if="t.screen.legacy_resume" class="btn sm" @click="controlScreen(t,'continue_remaining')">续扫剩余</button>
                   <button v-if="!t.screen.phase&&['running','queued','paused'].includes(t.state)" class="btn sm secondary" @click="controlScreen(t,'stop')">{{t.state==='queued'?'取消排队':t.state==='paused'?'结束并复核':'停止'}}</button>
                 </template>
