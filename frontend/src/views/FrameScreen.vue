@@ -507,7 +507,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <input v-if="!separateGoals" type="number" class="amount" v-model.number="amount" min="1" max="10000000"
     placeholder="目标张数" aria-label="目标张数" title="留空遍历全部，选多个物体时每类分别计数"/>
   </MiningControls>
-  <small v-if="pathMode&&sourcePaths.length" class="muted">{{sourcePaths.length}} 个目录 · {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'自动创建清洗项目'}} · 候选单独保存，等待人工复核</small>
+  <small v-if="pathMode&&sourcePaths.length" class="muted">{{sourcePaths.length}} 个目录 · 共享目标 · 排队执行 · {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'自动创建清洗项目'}} · 候选单独保存，等待人工复核</small>
   <small v-if="amount!==''||separateGoals" class="muted">按去重图片计数，每类达到目标或遍历完即停。</small>
   <small v-if="custom&&(condition||exclude)" class="muted">自定义条件 {{condition}} {{exclude?'· 排除 '+exclude:''}}</small>
   <div v-if="advanced" class="object-options">

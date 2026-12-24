@@ -8,6 +8,7 @@ const emit=defineEmits<{change:[id:string]}>();
 const router=useRouter(), route=useRoute();
 const query=ref(""),mode=ref("auto"),busy=ref(false),message=ref("");
 const sourcePath=ref(""),direct=ref(route.query.source==="path"||!props.project);
+const paths=computed(()=>Array.from(new Set(sourcePath.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))));
 const page=ref<any>(null), totals=ref<Record<string,number>>({});
 const continuous=ref(true),advanced=ref(false),expanded=ref(false),refresh=ref(false);
 const goal=ref<number|''>(''),basis=ref('candidates');
@@ -50,12 +51,12 @@ async function request(action:string,n=1){
    body:JSON.stringify({action:"mine_scene",job_action:action,job,page:n,
      ...(starting?{query:query.value.trim(),project:props.project,mode:direct.value?"raw":mode.value,
                    goal:goal.value||0,basis:basis.value,
-                   ...(direct.value?{path:sourcePath.value.trim(),refresh:refresh.value,sampling:sampling.value}:{})}:{}),
+                   ...(direct.value?{paths:paths.value,refresh:refresh.value,sampling:sampling.value}:{})}:{}),
      ...(["start","resume"].includes(action)?{continuous:continuous.value}:{})})});
   const data=await response.json();
   if(disposed)return;
   if(!data.ok)throw new Error(data.error||"挖掘失败");
-  if(starting&&direct.value){
+  if(starting){
    await router.push({path:"/tasks",query:{module:"SCENE"}});
    return;
   }
@@ -70,7 +71,7 @@ async function request(action:string,n=1){
   const changed=starting||!!page.value&&(data.task.found!==page.value.task.found||data.task.state!==page.value.task.state);
   page.value=data;
   totals.value=data.coverage||{};
-  if(starting)await router.replace({path:route.path,query:{tab:"clips",project:props.project,sceneTask:data.task.id}});
+
   if(changed)emit("change",data.task.id);
  }catch(e:any){message.value=e.message;}
  finally{
@@ -84,14 +85,16 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 <template>
  <section class="scene-query" aria-label="自然语言场景挖掘">
   <MiningControls class="controls" title="场景挖掘" :start-label="running?'新建另一任务':'开始挖掘'"
-    :disabled="busy||!query.trim()||(direct?!sourcePath.trim():!project)" :advanced="advanced"
+    :disabled="busy||!query.trim()||(direct?(!paths.length||paths.length>64):!project)" :advanced="advanced"
     :adjusted="(direct?refresh:mode!=='auto')||!continuous" tasks="/tasks?module=SCENE" task-label="Clip 挖掘任务"
     @start="request('start')" @toggle="advanced=!advanced">
    <select v-model="direct" aria-label="数据来源" :disabled="busy">
     <option :value="false" :disabled="!project">当前项目</option>
     <option :value="true">数据路径</option>
    </select>
-   <input v-if="direct" class="path" v-model="sourcePath" aria-label="数据路径" placeholder="网盘路径或视频文件"/>
+   <textarea v-if="direct" class="path" rows="1" v-model="sourcePath" :disabled="busy" aria-label="数据路径"
+     placeholder="目录或视频文件，每行一条" :style="{height:Math.min(120,36+22*Math.max(0,paths.length-1))+'px'}"></textarea>
+   <small v-if="direct&&paths.length>1">{{paths.length>64?'最多 64 条路径':paths.length+' 条路径 · 共享目标 · 合并排队'}}</small>
    <template v-if="direct">
     <select v-model="cadence" aria-label="路径抽帧策略">
      <option value="second">每秒 1 帧</option><option value="all">逐帧</option>
@@ -155,7 +158,8 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 <style scoped>
 .scene-query{margin:12px 0;padding:12px 0 0;border-top:1px solid var(--border,#2a3545);min-width:0}
 .controls,.examples,.controls label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
-.controls input.query,.controls input.path{flex:1 1 235px;min-width:0;height:36px}
+.controls input.query,.controls textarea.path{flex:1 1 235px;min-width:0;height:36px}
+.controls textarea.path{resize:vertical;line-height:22px;padding:6px 10px;box-sizing:border-box}
 .controls input.query{flex-grow:1.3}
 .controls input.quota{width:112px;height:36px}
 .controls input.step{width:76px;height:36px}
@@ -172,5 +176,5 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 .scene-query pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .scene-query summary{cursor:pointer}
 .scene-query [role=alert]{color:var(--warning,#eb9943)}
-@media(max-width:720px){.controls input.query,.controls input.path{flex-basis:100%}.controls{gap:8px}}
+@media(max-width:720px){.controls input.query,.controls textarea.path{flex-basis:100%}.controls{gap:8px}}
 </style>

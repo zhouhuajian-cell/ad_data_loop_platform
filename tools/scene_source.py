@@ -34,6 +34,14 @@ def normalize(value):
     return path
 
 
+def normalize_paths(value):
+    values=value.splitlines() if isinstance(value,str) else value
+    if not isinstance(values,list) or not values or len(values)>64:
+        raise ValueError("每个任务请填写 1 至 64 条数据路径")
+    paths=list(dict.fromkeys(normalize(v) for v in values))
+    return paths
+
+
 def manifest(path,progress):
     from raw_intake import IMAGE_EXTS,VIDEO_EXTS,revision
     files=[]
@@ -69,10 +77,16 @@ def prepare(value,progress,dense=False,sampling=None):
     import time
     from contextlib import closing
 
-    path=normalize(value)
+    paths=normalize_paths(value)
+    path=paths[0]
     if sampling is not None:
         sampling=assets.sampling_spec(sampling)
     files=manifest(path,progress)
+    if len(paths)>1:
+        unique=dict(files)
+        for other in paths[1:]:
+            unique.update(manifest(other,lambda n,_:progress(len(unique)+n,0)))
+        files=list(unique.items())
     catalog=assets.Catalog(clip_flow.ROOT)
     skipped=0
     seen=set()

@@ -43,7 +43,7 @@ def lookup(db,job):
     return row
 
 
-def summary(row):
+def summary(row,positions=None):
     spec=json.loads(row["spec"])
     details=json.loads(row["details"])
     goal=spec.get("goal",0)
@@ -55,6 +55,8 @@ def summary(row):
                 remaining=max(0,goal-counted),reason=details.get("reason",""),
                 goal_met=bool(goal and counted>=goal),dense=spec.get("dense",False),
                 sampling=spec.get("sampling"),
+                queue_position=(positions or {}).get(row["id"]),
+                paths=spec.get("path","").splitlines(),
                 path=spec.get("path",""),indexing=bool(spec.get("path") and not row["total"]),
                 files=spec.get("files",0),indexed=spec.get("indexed",0),skipped_images=spec.get("skipped_images",0),
                 continuous=spec["continuous"],created=row["created"],updated=row["updated"],
@@ -63,12 +65,17 @@ def summary(row):
                 review_only=True,version=spec["version"])
 
 
+def positions(db):
+    return {r[0]:i for i,r in enumerate(db.execute(
+        "SELECT id FROM jobs WHERE state='queued' ORDER BY updated,rowid"),1)}
+
+
 def details(db,row,page):
     if type(page)!=int or not 1<=page<=1000000:
         raise ValueError("无效页码")
     results=db.execute("SELECT item FROM hits WHERE job=? ORDER BY seq LIMIT ? OFFSET ?",
                        (row["id"],PAGE,(page-1)*PAGE))
-    return dict(ok=True,task=summary(row),page=page,size=PAGE,
+    return dict(ok=True,task=summary(row,positions(db)),page=page,size=PAGE,
                 items=[json.loads(x["item"]) for x in results],**json.loads(row["details"]))
 
 
@@ -98,15 +105,15 @@ def create(db,root,body):
     plan=plan_scene(query)
     project=body.get("project")
     mode=body.get("mode","auto")
-    path=body.get("path","")
+    path=body.get("paths",body.get("path",""))
     sampling=None
     if path:
-        from scene_source import normalize
+        from scene_source import normalize_paths
         from scene_assets import sampling_spec
         sampling=sampling_spec(body.get("sampling"))
-        source=normalize(path)
-        path=str(source)
-        project="路径索引·"+source.name[:52]
+        sources=normalize_paths(path)
+        path="\n".join(map(str,sources))
+        project="路径索引·"+sources[0].name[:52]
         mode="raw" if body.get("refresh") is True else "indexed"
     continuous=body.get("continuous",False)
     if (not isinstance(project,str) or not project.strip() or len(project)>160 or
@@ -239,7 +246,6 @@ def run(root,job,token):
         try:
             data=search_page(root,request)
         except GpuBusy:
-            if not spec.get("goal"):raise
             with transaction(root) as db:
                 current=lookup(db,job)
                 if current["token"]!=token or current["state"]!="running":return
@@ -341,10 +347,13 @@ def handle(root,body):
         return raw_vote(root,body)
     job=body.get("job")
     with transaction(root) as db:
-        db.execute("""UPDATE jobs SET state='failed',error='工作进程超时，请从已保存进度继续',pause=0
-                   WHERE state IN ('running','queued') AND updated<?""",(time.time()-900,))
+        if action in ("list","detail") and db.execute(
+                "SELECT 1 FROM jobs WHERE state IN ('running','queued') AND updated<? LIMIT 1",
+                (time.time()-60,)).fetchone():
+            wake(root,db)
         if action=="list":
-            return dict(ok=True,tasks=[summary(r) for r in db.execute("SELECT * FROM jobs ORDER BY created DESC")])
+            order=positions(db)
+            return dict(ok=True,tasks=[summary(r,order) for r in db.execute("SELECT * FROM jobs ORDER BY created DESC")])
         if action=="delete":
             targets=body.get("jobs",[job])
             if (not isinstance(targets,list) or not 1<=len(targets)<=100 or
@@ -352,7 +361,7 @@ def handle(root,body):
                 raise ValueError("无效的挖掘任务编号")
             for key in set(targets):
                 db.execute("DELETE FROM goal_keys WHERE job=?",(key,))
-                if lookup(db,key)["state"] not in ("paused","done","failed"):
+                if lookup(db,key)["state"] not in ("paused","done","failed","queued"):
                     raise ValueError("请先暂停正在运行的场景任务，再删除")
             for key in set(targets):
                 db.execute("DELETE FROM hits WHERE job=?",(key,))
@@ -364,33 +373,65 @@ def handle(root,body):
             raise ValueError("无效的挖掘任务编号")
         row=lookup(db,job)
         if action=="pause" and row["state"] in ("queued","running"):
-            db.execute("UPDATE jobs SET pause=1 WHERE id=?",(job,))
+            if row["state"]=="queued":
+                db.execute("UPDATE jobs SET state='paused',token='',updated=? WHERE id=?",(time.time(),job))
+            else:
+                db.execute("UPDATE jobs SET pause=1 WHERE id=?",(job,))
             row=lookup(db,job)
         if action in ("detail","pause"):
             return details(db,row,body.get("page",1))
         if action not in ("start","resume") or row["state"] not in ("paused","failed"):
             raise ValueError("任务已结束或正在运行")
-        if db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]>=2:
-            raise ValueError("有两个场景任务正在执行，请稍后再试")
         spec=json.loads(row["spec"])
         if type(body.get("continuous"))==bool:
             spec["continuous"]=body["continuous"]
         token=uuid.uuid4().hex
         db.execute("""UPDATE jobs SET state='queued',pause=0,updated=?,error='',token=?,spec=? WHERE id=?""",
                    (time.time(),token,json.dumps(spec),job))
-    try:
-        subprocess.Popen([sys.executable,"-IB",str(Path(__file__).resolve()),str(Path(root).resolve()),job,token],
-                         start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    except OSError as exc:
-        fail(root,job,token,exc)
-    with transaction(root) as db:
+        wake(root,db)
         return details(db,lookup(db,job),body.get("page",1))
+
+
+def wake(root,db):
+    # Acquire while holding the same DB transaction used at dispatcher exit.
+    import fcntl
+    with (Path(root)/".scene-dispatch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        # Only the lock owner can have a running job. Recover interrupted work
+        # from the last committed cursor, respecting any pending pause.
+        db.execute("""UPDATE jobs SET state=CASE WHEN pause THEN 'paused' ELSE 'queued' END,
+                   pause=0 WHERE state='running'""")
+        if not positions(db):
+            return
+        fd=lock.fileno()
+        try:
+            subprocess.Popen([sys.executable,"-IB",str(Path(__file__).resolve()),
+                              str(Path(root).resolve()),str(fd)],pass_fds=(fd,),
+                             start_new_session=True,stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise ValueError("无法启动挖掘队列，请稍后重试") from exc
+
+
+def drain(root,lock):
+    with lock:
+        while True:
+            with transaction(root) as db:
+                row=db.execute("SELECT id,token FROM jobs WHERE state='queued' ORDER BY updated,rowid LIMIT 1").fetchone()
+                if not row:
+                    lock.close()
+                    return
+                job,token=row
+            try:
+                run(root,job,token)
+            except Exception as exc:
+                fail(root,job,token,exc)
 
 
 if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
-    root,job,token=sys.argv[1:]
-    try:
-        run(Path(root),job,token)
-    except Exception as exc:
-        fail(root,job,token,exc)
+    root,fd=sys.argv[1:]
+    drain(Path(root),os.fdopen(int(fd),"a"))

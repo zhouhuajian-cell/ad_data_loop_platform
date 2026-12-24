@@ -74,6 +74,26 @@ class Jobs(TestCase):
         with self.assertRaises(ValueError):
             self.call("detail",page=-1)
 
+    def test_queue_order_cancel_resume_and_failure_isolation(self):
+        with patch.object(jobs.subprocess,"Popen"):
+            second,third,fourth=[self.call("start",**self.spec)["task"]["id"] for _ in range(3)]
+            self.assertEqual([t["queue_position"] for t in self.call("list")["tasks"]],[4,3,2,1])
+            self.call("pause")
+            self.call("delete",jobs=[third])
+            self.assertEqual(self.call("resume")["task"]["queue_position"],3)
+        with patch("perception_engine.search_page",side_effect=[
+                ValueError("bad input"),self.data(0,2,""),self.data(0,3,"")]):
+            jobs.drain(self.root,(self.root/"lock").open("a"))
+        by_id={t["id"]:t for t in self.call("list")["tasks"]}
+        self.assertNotIn(third,by_id)
+        self.assertEqual(by_id[second]["state"],"failed")
+        self.assertEqual((by_id[fourth]["found"],by_id[self.uid]["found"]),(2,3))
+
+    def test_invalid_multi_path_is_atomic(self):
+        with self.assertRaises(ValueError):
+            self.call("start",paths=["/etc/passwd","/mnt/missing"],**self.spec)
+        self.assertEqual(len(self.call("list")["tasks"]),1)
+
     def quota(self,n,basis="candidates"):
         with patch.object(jobs.subprocess,"Popen"):
             self.uid=jobs.handle(self.root,dict(self.spec,job_action="start",goal=n,basis=basis))["task"]["id"]

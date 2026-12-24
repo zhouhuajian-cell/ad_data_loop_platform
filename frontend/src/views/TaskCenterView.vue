@@ -292,6 +292,7 @@ function rowBadgeClass(t: TaskRow): string {
 }
 
 function rowBadgeText(t: TaskRow): string {
+  if(t.state==="queued"&&(t as any).sceneTask?.queue_position)return "排队第 "+(t as any).sceneTask.queue_position+" 位";
   if((t as any).sceneTask?.waiting_gpu)return "等待 GPU";
   if((t as any).sceneTask?.goal_met)return "已达目标";
   if((t as any).sceneTask?.goal&&(t as any).sceneTask.reason==="exhausted")return "遍历完 · 未达标";
@@ -813,7 +814,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="deletingBatch || t.state === 'running' || (!t.sceneTask && t.state === 'paused') || t.state === 'queued'"
+                :disabled="deletingBatch || t.state === 'running' || (!t.sceneTask && ['paused','queued'].includes(t.state))"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -843,7 +844,13 @@ onUnmounted(() => {
               <span>{{t.screen.target}} · <span class="mono">{{t.screen.per_second?"1 帧/秒":t.screen.stride===1?"逐帧检测":"1/"+t.screen.stride}}</span></span>
               <small v-if="t.screen.groupName!==t.screen.target" class="muted" style="display:block">{{t.screen.groupName}}</small>
             </td>
-            <td v-else-if="t.sceneTask" :title="t.source" style="overflow-wrap:anywhere">{{t.source}}<small class="muted" style="display:block">{{t.sceneTask.error||"自然语言 · 仅供复核"}}</small>
+            <td v-else-if="t.sceneTask" :title="t.source" style="overflow-wrap:anywhere">
+              <details v-if="t.sceneTask.paths?.length>1" @click.stop>
+                <summary style="cursor:pointer">查看 {{t.sceneTask.paths.length}} 条路径</summary>
+                <div v-for="p in t.sceneTask.paths" :key="p">{{p}}</div>
+              </details>
+              <span v-else>{{t.source}}</span>
+              <small class="muted" style="display:block">{{t.sceneTask.error||"自然语言 · 仅供复核"}}</small>
               <small v-if="t.sceneTask.skipped_images">未成段图片 {{t.sceneTask.skipped_images}} 张</small>
               <small v-if="t.sceneTask.sampling" style="display:block">{{t.sceneTask.sampling.unit==='seconds'?'每 '+t.sceneTask.sampling.value+' 秒 1 帧':t.sceneTask.sampling.value===1?'逐帧':'每 '+t.sceneTask.sampling.value+' 帧取 1 帧'}}</small>
             </td>
@@ -913,7 +920,7 @@ onUnmounted(() => {
                 <button v-if="!t.sceneTask.indexing" class="btn sm" @click="openTaskDetail(t)">查看 Clip ({{t.n}})</button>
                 <button v-if="['running','queued'].includes(t.state)" class="btn sm secondary" :disabled="t.sceneTask.stopping" @click="controlScene(t,'pause')">{{t.sceneTask.stopping?'暂停中':'暂停'}}</button>
                 <button v-if="['paused','failed'].includes(t.state)" class="btn sm secondary" @click="controlScene(t,'resume')">继续</button>
-                <button v-if="['done','paused','failed'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
+                <button v-if="['queued','done','paused','failed'].includes(t.state)" class="btn sm secondary" style="color:var(--danger)" :disabled="deletingBatch" @click="deleteSelectedTasks([t.job])">删除</button>
               </div>
               <div v-else-if="t.screen" class="row-actions">
                 <button class="btn sm secondary" @click="openTaskDetail(t)">{{t.screen.phase==='待复核'?'复核':'查看'}}</button>
