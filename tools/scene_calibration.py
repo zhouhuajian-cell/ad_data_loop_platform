@@ -100,15 +100,26 @@ def evaluate(manifest,expected,scene,split,reviews,bundle,calibration=None):
     result=dict(identity=identity,predictions_sha256=digest(bundle),reviews_sha256=digest(reviews.read_text(encoding="utf8")),
                 samples=len(rows),review_only=True,missing_score=sum(v is None for v in values.values()))
     if split=="calibration":
-        return dict(result,**curve(labels(rows,reviews),values))
+        truth=labels(rows,reviews)
+        operating=curve(truth,values)
+        if min(sum(truth.values()),len(rows)-sum(truth.values()))<10:
+            operating.update(threshold=None,blocked="insufficient_class_support")
+        return dict(result,positives=sum(truth.values()),**operating)
     if split!="test" or not calibration or calibration["identity"]!=identity or calibration["threshold"] is None:
         raise ValueError("no matching calibrated operating point")
     threshold=calibration["threshold"]
     predicted={k:int(v is not None and v>=threshold) for k,v in values.items()}
     baseline={k:r["baseline"] for k,r in bundle["clips"].items()}
     truth=labels(rows,reviews)
+    comparison=compare([counts(truth,baseline),counts(truth,predicted)])
+    if min(sum(truth.values()),len(rows)-sum(truth.values()))<10:
+        comparison["issues"].append("insufficient_class_support")
+    hours=sum(r["duration"] for r in rows)/3600
+    if not math.isfinite(hours) or hours<=0:
+        raise ValueError("invalid exposure")
     return dict(result,threshold=threshold,calibration_sha256=digest(calibration),
-                comparison=compare([counts(truth,baseline),counts(truth,predicted)]))
+                sampled_hours=hours,false_positive_clips_per_hour=comparison["candidate"]["fp"]/hours,
+                comparison=comparison)
 
 
 if __name__=="__main__":

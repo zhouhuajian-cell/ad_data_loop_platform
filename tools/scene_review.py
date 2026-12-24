@@ -2,7 +2,7 @@
 import math
 from PIL import Image, ImageDraw
 
-VERSION = "scene-review-1.0-rc2"
+VERSION = "scene-review-1.0-rc3"
 
 
 def keyframes(event):

@@ -1,0 +1,26 @@
+﻿mode,vision_nf4,image_dtype,index,uid,ABC,Yes_No,description
+baseline,130,torch.uint8,3,07acbf5b22df13270cee4e0b55dbc9f18c303e289b75244672b522ea48bf93ac,B,No,The yellow boxes contain text.
+baseline,130,torch.uint8,6,00953d1bf180063b0f9be8dbd03126b20e3ccd087842aa5ed3cfcda6bb517136,B,No,The yellow boxes contain text that is not visible in the image.
+baseline,130,torch.uint8,9,0a8165353f6b092e946fbe44696cee4bc6c5bbfac5d39f6b422befa94580642f,B,No,The yellow boxes contain text.
+baseline,130,torch.uint8,13,088c5bd29dd8d3497ae6d9def970ca4851ef1851cdd5a645a21da4422930effd,B,No,The yellow boxes contain text that is not visible in the image.
+baseline,130,torch.uint8,17,0884c5790c21ae8a1e195883b0fdf2a312845c628deb6ef4f612d2423c800612,B,No,"The yellow boxes contain the words ""no people"" and ""no people""."
+bf16,130,torch.uint8,3,07acbf5b22df13270cee4e0b55dbc9f18c303e289b75244672b522ea48bf93ac,B,No,The yellow boxes contain text that is not visible in the image.
+bf16,130,torch.uint8,6,00953d1bf180063b0f9be8dbd03126b20e3ccd087842aa5ed3cfcda6bb517136,B,No,The yellow boxes contain text that is not visible in the image.
+bf16,130,torch.uint8,9,0a8165353f6b092e946fbe44696cee4bc6c5bbfac5d39f6b422befa94580642f,B,No,The yellow boxes contain text.
+bf16,130,torch.uint8,13,088c5bd29dd8d3497ae6d9def970ca4851ef1851cdd5a645a21da4422930effd,B,No,The yellow boxes contain text that is not visible in the image.
+bf16,130,torch.uint8,17,0884c5790c21ae8a1e195883b0fdf2a312845c628deb6ef4f612d2423c800612,B,No,"The yellow boxes contain the words ""no people"" and ""no people""."
+input,130,torch.float16,3,07acbf5b22df13270cee4e0b55dbc9f18c303e289b75244672b522ea48bf93ac,A,Yes,A truck.
+input,130,torch.float16,6,00953d1bf180063b0f9be8dbd03126b20e3ccd087842aa5ed3cfcda6bb517136,A,Yes,"The yellow boxes in these dashcam frames indicate a large truck, specifically a cement mixer truck, on the road."
+input,130,torch.float16,9,0a8165353f6b092e946fbe44696cee4bc6c5bbfac5d39f6b422befa94580642f,A,Yes,truck
+input,130,torch.float16,13,088c5bd29dd8d3497ae6d9def970ca4851ef1851cdd5a645a21da4422930effd,A,Yes,A person on a scooter.
+input,130,torch.float16,17,0884c5790c21ae8a1e195883b0fdf2a312845c628deb6ef4f612d2423c800612,B,Yes,motorcycle
+bfinput,130,torch.bfloat16,3,07acbf5b22df13270cee4e0b55dbc9f18c303e289b75244672b522ea48bf93ac,A,Yes,A truck.
+bfinput,130,torch.bfloat16,6,00953d1bf180063b0f9be8dbd03126b20e3ccd087842aa5ed3cfcda6bb517136,A,Yes,"The yellow boxes in these dashcam frames indicate a large truck, specifically a cement mixer truck, on the road."
+bfinput,130,torch.bfloat16,9,0a8165353f6b092e946fbe44696cee4bc6c5bbfac5d39f6b422befa94580642f,A,Yes,truck
+bfinput,130,torch.bfloat16,13,088c5bd29dd8d3497ae6d9def970ca4851ef1851cdd5a645a21da4422930effd,B,Yes,A person on a scooter.
+bfinput,130,torch.bfloat16,17,0884c5790c21ae8a1e195883b0fdf2a312845c628deb6ef4f612d2423c800612,B,Yes,motorcycle
+visual,0,torch.bfloat16,3,07acbf5b22df13270cee4e0b55dbc9f18c303e289b75244672b522ea48bf93ac,A,Yes,A truck.
+visual,0,torch.bfloat16,6,00953d1bf180063b0f9be8dbd03126b20e3ccd087842aa5ed3cfcda6bb517136,A,Yes,"The yellow boxes in the dashcam frames indicate a large truck, specifically a cement mixer truck, on the road."
+visual,0,torch.bfloat16,9,0a8165353f6b092e946fbe44696cee4bc6c5bbfac5d39f6b422befa94580642f,A,Yes,truck
+visual,0,torch.bfloat16,13,088c5bd29dd8d3497ae6d9def970ca4851ef1851cdd5a645a21da4422930effd,B,Yes,A person on a scooter.
+visual,0,torch.bfloat16,17,0884c5790c21ae8a1e195883b0fdf2a312845c628deb6ef4f612d2423c800612,B,Yes,The yellow boxes are around a motorcycle.

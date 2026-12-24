@@ -83,7 +83,7 @@ def scene_judge(model_path=None):
         else:
             from perception_pose import MultiFrameJudge
         vote=MultiFrameJudge(root).vote
-    return str(root)+":nf4@"+core.release_id(),vote
+    return str(root)+":nf4:bf16:visual_native@"+core.release_id(),vote
 
 
 def verifier():

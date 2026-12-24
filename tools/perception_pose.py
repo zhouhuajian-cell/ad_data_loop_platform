@@ -4,7 +4,7 @@ from pathlib import Path
 
 class MultiFrameJudge:
     """Offline local Qwen2-VL worker. Load once per isolated evaluation."""
-    def __init__(self,model_path,quantize=True):
+    def __init__(self,model_path,quantize=True,*,precision="bf16",keep_visual=True):
         import torch
         from transformers import AutoProcessor,Qwen2VLForConditionalGeneration,BitsAndBytesConfig
         if os.getenv("PERCEPTION_CHANNEL")=="production":
@@ -17,13 +17,17 @@ class MultiFrameJudge:
         if quantize and torch.cuda.mem_get_info()[0]<8*1024**3:
             layout={"model.embed_tokens":"cpu","lm_head":"cpu","model.layers":0,
                     "model.norm":0,"model.rotary_emb":0,"visual":0}
-        kwargs=dict(torch_dtype=torch.float16,device_map=layout,local_files_only=True,
+        dtype={"fp16":torch.float16,"bf16":torch.bfloat16}[precision]
+        kwargs=dict(torch_dtype=dtype,device_map=layout,local_files_only=True,
                     attn_implementation="sdpa")
         if quantize:
             kwargs["quantization_config"]=BitsAndBytesConfig(load_in_4bit=True,
-                bnb_4bit_compute_dtype=torch.float16,bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=dtype,bnb_4bit_quant_type="nf4",
+                llm_int8_skip_modules=["visual","lm_head"] if keep_visual else None,
                 bnb_4bit_use_double_quant=True,llm_int8_enable_fp32_cpu_offload=True)
         self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(root),**kwargs).eval()
+        if keep_visual:
+            validate_visual(self.model.visual,dtype)
         # The A/B/C decision only needs three rows of the output projection.
         from safetensors import safe_open
         import json
@@ -36,18 +40,19 @@ class MultiFrameJudge:
             # each forward pass. Transfer only the requested token vectors.
             class HostEmbedding(torch.nn.Embedding):
                 def forward(self, ids):
-                    return super().forward(ids.cpu()).to(ids.device,dtype=torch.float16)
+                    return super().forward(ids.cpu()).to(ids.device,dtype=dtype)
             with safe_open(str(root/files["model.embed_tokens.weight"]),framework="pt",device="cpu") as f:
                 self.model.model.embed_tokens=HostEmbedding.from_pretrained(f.get_tensor("model.embed_tokens.weight"))
         with safe_open(str(root/files["lm_head.weight"]),framework="pt",device="cpu") as f:
             weights=f.get_slice("lm_head.weight")
-            choices=torch.cat([weights[i:i+1] for i, in ids]).to("cuda",dtype=torch.float16)
+            choices=torch.cat([weights[i:i+1] for i, in ids]).to("cuda",dtype=dtype)
         self.model.lm_head=torch.nn.Linear(choices.shape[1],3,bias=False)
         self.model.lm_head.weight=torch.nn.Parameter(choices,requires_grad=False)
-        self.identity += ":nf4" if quantize else ":fp16"
+        self.identity += (":nf4" if quantize else "")+":"+precision+(":visual_native" if keep_visual else "")
 
     def vote(self,images,description,swap=False):
         import torch
+        validate_visual(self.model.visual,self.model.visual.patch_embed.proj.weight.dtype)
         options="A = no, B = yes" if swap else "A = yes, B = no"
         prompt=("These chronological dashcam images show the trigger interval. "
                 "Use numbered boxes to locate the same targets across frames. "
@@ -61,6 +66,16 @@ class MultiFrameJudge:
         with torch.inference_mode():
             logits=self.model(**batch,use_cache=False).logits[0,-1].float()
             return logits.softmax(0).cpu().tolist()
+
+
+def validate_visual(tower,expected):
+    """Transformers casts normalized pixel_values to get_dtype before patch embedding."""
+    import torch
+    if expected not in (torch.float16,torch.float32,torch.bfloat16) or tower.get_dtype()!=expected:
+        raise RuntimeError("unsafe visual input dtype")
+    if any(getattr(m,"weight",None) is not None and not m.weight.is_floating_point()
+           for m in tower.modules()):
+        raise RuntimeError("quantized vision block is not permitted for review")
 
 NAMES={"撑伞":"holding an umbrella","打伞":"holding an umbrella","停放":"parked without a rider","正在骑行":"a person riding a bicycle","骑行":"being ridden","倒地":"lying on its side on the ground","自行车":"bicycle","单车":"bicycle","摩托车":"motorcycle","电动车":"electric scooter",
        "叉车":"forklift","水马":"plastic water filled traffic barrier","路桩":"traffic bollard",
