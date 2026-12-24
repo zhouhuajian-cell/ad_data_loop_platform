@@ -1,6 +1,4 @@
 import { createRouter, createWebHistory } from "vue-router";
-import WorkbenchView from "./views/WorkbenchView.vue";
-import TaskCenterView from "./views/TaskCenterView.vue";
 
 const router=createRouter({
   history: createWebHistory("/v2/"),
@@ -12,8 +10,8 @@ const router=createRouter({
       component: () => import("./views/DataCleaningView.vue"),
     },
     { path: "/workbench/prepare", component: () => import("./views/ProductionPreparation.vue") },
-    { path: "/workbench", name: "workbench", component: WorkbenchView },
-    { path: "/tasks", name: "tasks", component: TaskCenterView },
+    { path: "/workbench", name: "workbench", component: () => import("./views/WorkbenchView.vue") },
+    { path: "/tasks", name: "tasks", component: () => import("./views/TaskCenterView.vue") },
     {
       path: "/delivery",
       name: "delivery",

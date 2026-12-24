@@ -1,0 +1,1 @@
+function f(t,n,o){if(!t.fps||!Number.isFinite(t.fps))return"";const e=Math.floor(t.elapsed_seconds??n/t.fps),r=p=>String(p).padStart(2,"0"),c=[Math.floor(e/3600),Math.floor(e/60)%60,e%60].map(r).join(":"),s=o&&t.recent_fps!=null?" · 近30秒 "+t.recent_fps.toFixed(2):"";return(t.elapsed_seconds==null?"扫描约 ":"耗时 ")+c+" · 平均 "+t.fps.toFixed(2)+s+" 帧/秒"}export{f as t};
