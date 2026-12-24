@@ -1242,6 +1242,9 @@ def act(body):
                 raise ValueError("检测证据已变化，请刷新后标注")
             frames=json.loads(zlib.decompress(row["evidence"]))["detection"]["frames"]
             version=event(ROOT,uid,clip,evidence_revision(row),frames,body)
+            if body.get("scene_job"):
+                from scene_jobs import record_review
+                record_review(ROOT,body["scene_job"],uid,body,version)
             return dict(ok=True,revision=version)
     if action == "sync":
         start_sync()

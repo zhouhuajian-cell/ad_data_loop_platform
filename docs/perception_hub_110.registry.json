@@ -1,0 +1,63 @@
+{
+  "host_sha256": "004a55d64e34e024492f7350dac4dd406e0b99c2118e23efc93cf1f2c2e44272",
+  "dashboard": "/opt/ue5_synth/dashboard",
+  "profiles": {
+    "production": {
+      "build": "0bc98a544064f6ab0ce2477f70d714a93c936a69559a61ee6b8f23965c9a1979",
+      "tools": "/opt/ue5_releases/engine53-stable-4n5ryhgs/tools",
+      "socket": "/run/ue5-perception/gpu.sock"
+    },
+    "review": {
+      "build": "10222c856aa7f2b8cca7b41087370a6fdf4eb47675e218e1301c07dcc8e4155d",
+      "tools": "/opt/ue5_releases/bump-head-4nwzw4tr/candidate/tools",
+      "env": {
+        "PERCEPTION_CHANNEL": "candidate",
+        "PERCEPTION_BUILD": "10222c856aa7f2b8cca7b41087370a6fdf4eb47675e218e1301c07dcc8e4155d",
+        "PERCEPTION_GPU_FRACTION": ".45",
+        "PYTHONPATH": "/opt/ue5_releases/ae5cc6c-1797910931064/deps",
+        "FRAME_DINO_PATH": "/opt/ue5_releases/ae5cc6c-1797910931064/models",
+        "UE5_BUMP_HEAD": "/opt/ue5_releases/bump-head-4nwzw4tr/head1.json",
+        "UE5_BUMP_STREAM": "1",
+        "HF_HUB_OFFLINE": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "2",
+        "TOKENIZERS_PARALLELISM": "false"
+      },
+      "ops": [
+        "bump_scores",
+        "detect",
+        "image",
+        "names",
+        "score",
+        "text",
+        "translate",
+        "verify"
+      ],
+      "socket": "/run/ue5-bump-review/10222c856aa7f2b8cca7.sock"
+    },
+    "experiment": {
+      "build": "c72aceca89d11f97c07cc280e556dc09ddce7b0e74e1cc4127caac11911afd84",
+      "tools": "/opt/ue5_releases/truck2-rqsJKCTx/tools",
+      "env": {
+        "PERCEPTION_CHANNEL": "candidate",
+        "PERCEPTION_BUILD": "c72aceca89d11f97c07cc280e556dc09ddce7b0e74e1cc4127caac11911afd84",
+        "UE5_SCENE_VLM": "/root/.cache/huggingface/hub/models--Qwen--Qwen2-VL-7B-Instruct/snapshots/eed13092ef92e448dd6875b2a00151bd3f7db0ac",
+        "PYTHONPATH": "/opt/ue5_releases/truck2-rqsJKCTx/vlm-deps:/opt/ue5_releases/ae5cc6c-1797910931064/deps",
+        "OMP_NUM_THREADS": "3",
+        "OPENBLAS_NUM_THREADS": "1",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+      },
+      "ops": [
+        "scene_vote",
+        "image",
+        "text"
+      ],
+      "socket": "/run/ue5-perception/experiment.sock"
+    }
+  },
+  "frame_cache": {
+    "sha256": "af2885724ba049a0eb42a47b4c3928cda2b24732189116526605f1d0c9119127",
+    "path": "/var/cache/ue5-perception/results.sqlite3",
+    "limit": 8589934592
+  }
+}

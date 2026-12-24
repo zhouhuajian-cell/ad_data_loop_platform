@@ -29,6 +29,7 @@ def transaction(root):
             CREATE TABLE IF NOT EXISTS hits (
               job TEXT NOT NULL, uid TEXT NOT NULL, seq INTEGER NOT NULL, item TEXT NOT NULL,
               PRIMARY KEY(job,uid), UNIQUE(job,seq));
+            CREATE TABLE IF NOT EXISTS goal_keys(job TEXT,content TEXT,PRIMARY KEY(job,content));
         """)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -45,7 +46,14 @@ def lookup(db,job):
 def summary(row):
     spec=json.loads(row["spec"])
     details=json.loads(row["details"])
+    goal=spec.get("goal",0)
+    counted=details.get(spec.get("basis","candidates"),row["found"])
     return dict(id=row["id"],project=spec["project"],query=spec["query"],requested=spec["mode"],
+                goal=goal,basis=spec.get("basis","candidates"),counted=counted,
+                confirmed=details.get("confirmed",0),rejected=details.get("rejected",0),
+                waiting_gpu=bool(row["state"]=="running" and details.get("waiting_gpu")),
+                remaining=max(0,goal-counted),reason=details.get("reason",""),
+                goal_met=bool(goal and counted>=goal),dense=spec.get("dense",False),
                 path=spec.get("path",""),indexing=bool(spec.get("path") and not row["total"]),
                 files=spec.get("files",0),indexed=spec.get("indexed",0),skipped_images=spec.get("skipped_images",0),
                 continuous=spec["continuous"],created=row["created"],updated=row["updated"],
@@ -63,12 +71,30 @@ def details(db,row,page):
                 items=[json.loads(x["item"]) for x in results],**json.loads(row["details"]))
 
 
+def goal_query(body):
+    query=body.get("query")
+    goal=body.get("goal",0)
+    basis=body.get("basis","candidates")
+    if type(goal)!=int or not 0<=goal<=1000000 or basis not in ("candidates","confirmed"):
+        raise ValueError("目标数量需为 1 到 100 万的整数，留空表示遍历全部")
+    if isinstance(query,str):
+        m=re.fullmatch(r"\s*(?:(?:请|帮我|给我|我要|我想|找出|寻找|查找|找|搜索|挖掘|收集)\s*)*([1-9][0-9]{0,6})\s*(?:段|条|个)\s*(.+?)\s*",query)
+        if m and (not re.search(r"\d+\s*个",query) or m[2].endswith(("场景","片段","视频","样本"))
+                  or int(m[1])>9):
+            if int(m[1])>1000000 or goal and int(m[1])!=goal:
+                raise ValueError("描述中的目标数量与设置不一致或超出范围")
+            goal=int(m[1])
+            query=re.sub(r"(?:的)?(?:视频|样本|片段)$","",m[2])
+    return query,goal,basis
+
+
 def create(db,root,body):
     if __package__:
         from .scene_language import plan_scene
     else:
         from scene_language import plan_scene
-    plan=plan_scene(body.get("query"))
+    query,goal,basis=goal_query(body)
+    plan=plan_scene(query)
     project=body.get("project")
     mode=body.get("mode","auto")
     path=body.get("path","")
@@ -88,7 +114,9 @@ def create(db,root,body):
             total=source.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
     if not total and not path:
         raise ValueError("所选项目没有可查询的 Clip")
-    spec=dict(version=VERSION,project=project,path=path,query=body["query"],mode=mode,continuous=continuous,
+    dense=bool(path and goal and any("speed_bump" in b["targets"] for b in plan["branches"]))
+    spec=dict(version=VERSION,project=project,path=path,query=query,mode=mode,continuous=continuous,
+              goal=goal,basis=basis,dense=dense,
               plan_id=plan["plan_id"],pin=os.environ.get("SCENE_HUB_SHA256",""))
     job=uuid.uuid4().hex
     now=time.time()
@@ -97,26 +125,45 @@ def create(db,root,body):
     return job
 
 
+def credit(hit):
+    human=hit.get("decision",hit.get("focus",{}).get("human"))
+    eligible=human is True or (human is None and hit.get("vote") not in ("reject","unclear")
+                              and hit.get("focus",{}).get("grade")!="uncertain")
+    return dict(candidates=int(eligible),confirmed=int(human is True),rejected=int(human is False))
+
+
 def save_batch(db,row,data,initial,continuous):
     if not data.get("review_only") or any(e.get("training_eligible") is not False for e in data["items"]):
         raise ValueError("非复核候选禁止入库")
     spec=json.loads(row["spec"])
     previous=json.loads(row["details"])
-    if data["plan"]["plan_id"]!=spec["plan_id"] or (previous and previous["plan_id"]!=data["plan_id"]):
+    if data["plan"]["plan_id"]!=spec["plan_id"] or ("plan_id" in previous and previous["plan_id"]!=data["plan_id"]):
         raise ValueError("任务版本或执行条件变更，禁止混用")
     if data["next"] and data["next"]<=row["cursor"]:
         raise ValueError("无效的续查位置")
     count=row["found"]
+    goal=spec.get("goal",0)
+    amounts={k:previous.get(k,0) for k in ("candidates","confirmed","rejected","duplicates")}
     for e in data["items"]:
+        if goal:
+            key=e.get("match_sha") or e["uid"]
+            if not db.execute("INSERT OR IGNORE INTO goal_keys VALUES(?,?)",(row["id"],key)).rowcount:
+                amounts["duplicates"]+=1
+                continue
+        for name,value in credit(e).items():
+            amounts[name]+=value
         db.execute("INSERT INTO hits VALUES(?,?,?,?)",(row["id"],e["uid"],count,json.dumps(e)))
         count+=1
     meta={key:data[key] for key in ("mode","model","plan","plan_id","label")}
+    meta.update(amounts)
     meta["warnings"]=list(dict.fromkeys(previous.get("warnings",[])+data["warnings"]))
     meta["coverage"]=previous.get("coverage",{})
     for k,v in data["coverage"].items():
         meta["coverage"][k]=meta["coverage"].get(k,0)+v
-    state="done" if not data["next"] else "paused" if (
-        row["pause"] or not continuous or count-initial>=100) else "running"
+    met=bool(goal and amounts[spec["basis"]]>=goal)
+    state="done" if met or not data["next"] else "paused" if (
+        row["pause"] or (not goal and (not continuous or count-initial>=100))) else "running"
+    meta["reason"]="goal" if met else "exhausted" if not data["next"] else "paused" if state=="paused" else ""
     db.execute("""UPDATE jobs SET found=?,visited=?,details=?,updated=?,cursor=?,state=?,pause=0 WHERE id=?""",
                (count,meta["coverage"]["visited"],json.dumps(meta),time.time(),data["next"],state,row["id"]))
     return state
@@ -131,6 +178,7 @@ def fail(root,job,token,error):
 
 def run(root,job,token):
     from perception_engine import search_page
+    from scene_adapter import GpuBusy
     with transaction(root) as db:
         row=lookup(db,job)
         if row["token"]!=token or row["state"]!="queued":
@@ -156,7 +204,7 @@ def run(root,job,token):
                 spec.update(indexed=n,files=total)
                 db.execute("UPDATE jobs SET spec=?,updated=? WHERE id=?",(json.dumps(spec),time.time(),job))
         try:
-            project,total,files,skipped=prepare(spec["path"],progress)
+            project,total,files,skipped=prepare(spec["path"],progress,dense=spec.get("dense",False))
         except Interrupted:
             with transaction(root) as db:
                 db.execute("UPDATE jobs SET state='paused',pause=0 WHERE id=? AND token=? AND state='running'",(job,token))
@@ -179,11 +227,27 @@ def run(root,job,token):
         previous=json.loads(row["details"])
         request=dict(project=spec["project"],query=spec["query"],mode=previous.get("mode",spec["mode"]),
                      cursor=row["cursor"],plan_id=previous.get("plan_id"))
-        data=search_page(root,request)
+        if spec.get("goal"):
+            remaining=spec["goal"]-previous.get(spec["basis"],0)
+            request["size"]=min(100 if request["mode"]=="evidence" else 2,max(1,remaining))
+            request["fill"]=True
+        try:
+            data=search_page(root,request)
+        except GpuBusy:
+            if not spec.get("goal"):raise
+            with transaction(root) as db:
+                current=lookup(db,job)
+                if current["token"]!=token or current["state"]!="running":return
+                waiting=dict(json.loads(current["details"]),waiting_gpu=True)
+                db.execute("UPDATE jobs SET updated=?,details=? WHERE id=?",(time.time(),json.dumps(waiting),job))
+            time.sleep(5)
+            continue
         with transaction(root) as db:
             current=lookup(db,job)
             if current["token"]!=token or current["state"]!="running":
                 return
+            if spec.get("goal") and json.loads(current["details"]).get(spec["basis"],0)!=previous.get(spec["basis"],0):
+                continue
             if save_batch(db,current,data,initial,spec["continuous"])!="running":
                 return
         time.sleep(.3)
@@ -226,7 +290,44 @@ def raw_vote(root,body):
     owner=raw.get("asset_clip") or uid
     revision=model_feedback.event(root,owner,clip,hit["evidence_revision"],frames,
                                  dict(body,scene_query=summary(row)["query"]),raw=True)
+    record_review(root,job=row["id"],uid=uid,body=body,revision=revision)
     return dict(ok=True,task=summary(row),revision=revision)
+
+
+def record_review(root,job,uid,body,revision):
+    """Keep quotas aligned with explicit human revisions without touching other jobs."""
+    again=False
+    with transaction(root) as db:
+        row=db.execute("SELECT * FROM jobs WHERE id=?",(job,)).fetchone()
+        if not row:return
+        spec=json.loads(row["spec"])
+        meta=json.loads(row["details"])
+        if not spec.get("goal") or body.get("label")!=meta.get("label"):return
+        item=db.execute("SELECT item FROM hits WHERE job=? AND uid=?",(job,uid)).fetchone()
+        if not item:return
+        hit=json.loads(item[0])
+        if hit["evidence_revision"]!=body.get("evidence_revision") or hit.get("credit_revision",0)>=revision:return
+        before=credit(hit)
+        hit.update(decision={"yes":True,"no":False,"withdraw":None}[body["decision"]],credit_revision=revision)
+        db.execute("UPDATE hits SET item=? WHERE job=? AND uid=?",(json.dumps(hit),job,uid))
+        for k,v in credit(hit).items():
+            meta[k]+=v-before[k]
+        state=row["state"]
+        if meta[spec["basis"]]>=spec["goal"]:
+            state,meta["reason"]="done","goal"
+        elif state=="done":
+            if row["cursor"]:
+                state,meta["reason"],again="paused","refill",True
+            else:
+                meta["reason"]="exhausted"
+        db.execute("UPDATE jobs SET state=?,details=?,updated=? WHERE id=?",
+                   (state,json.dumps(meta),time.time(),job))
+    if again:
+        try:
+            handle(root,dict(job_action="resume",job=job))
+        except ValueError:
+            # A user may have resumed or removed the job after the vote committed.
+            pass
 
 
 def handle(root,body):
@@ -245,6 +346,7 @@ def handle(root,body):
                     any(not isinstance(x,str) or not re.fullmatch("[0-9a-f]{32}",x) for x in targets)):
                 raise ValueError("无效的挖掘任务编号")
             for key in set(targets):
+                db.execute("DELETE FROM goal_keys WHERE job=?",(key,))
                 if lookup(db,key)["state"] not in ("paused","done","failed"):
                     raise ValueError("请先暂停正在运行的场景任务，再删除")
             for key in set(targets):

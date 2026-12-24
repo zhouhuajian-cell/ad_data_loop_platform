@@ -73,3 +73,56 @@ class Jobs(TestCase):
         self.assertEqual(self.call("detail")["task"]["state"],"paused")
         with self.assertRaises(ValueError):
             self.call("detail",page=-1)
+
+    def quota(self,n,basis="candidates"):
+        with patch.object(jobs.subprocess,"Popen"):
+            self.uid=jobs.handle(self.root,dict(self.spec,job_action="start",goal=n,basis=basis))["task"]["id"]
+
+    def test_goal_phrase_and_conflict(self):
+        self.assertEqual(jobs.goal_query({"query":"给我找500个减速带场景"}),("减速带场景",500,"candidates"))
+        self.assertEqual(jobs.goal_query({"query":"至少两辆货车"})[1],0)
+        with self.assertRaises(ValueError):
+            jobs.goal_query({"query":"找500段减速带", "goal":20})
+
+    def test_500_not_stopped_at_100(self):
+        self.quota(500)
+        with jobs.transaction(self.root) as db:
+            for i in range(5):
+                state=jobs.save_batch(db,jobs.lookup(db,self.uid),self.data(100*i,100*(i+1),str(i+1)),0,False)
+                self.assertEqual(state,"running" if i<4 else "done")
+        task=self.call("detail")["task"]
+        self.assertTrue(task["goal_met"])
+        self.assertEqual((task["reason"],task["counted"]),("goal",500))
+
+    def test_exhaustion_and_duplicate(self):
+        self.quota(5)
+        data=self.data(0,4,"")
+        for item in data["items"][:2]:
+            item["match_sha"]="same"
+        data["items"][2]["vote"]="reject"
+        data["items"][3]["focus"]={"grade":"uncertain"}
+        self.run_worker(data)
+        task=self.call("detail")["task"]
+        self.assertEqual((task["reason"],task["found"],task["remaining"]),("exhausted",3,4))
+
+    def test_refill_on_reject(self):
+        self.quota(1)
+        data=self.data(0,1,"next")
+        data["items"][0]["evidence_revision"]="r"
+        self.run_worker(data)
+        with patch.object(jobs.subprocess,"Popen") as launch:
+            jobs.record_review(self.root,self.uid,"0",dict(label="x",decision="no",evidence_revision="r"),1)
+            launch.assert_called_once()
+        request=self.run_worker(self.data(1,2,"z"))
+        self.assertEqual(request.call_args.args[1]["cursor"],"next")
+        self.assertEqual(self.call("detail")["task"]["rejected"],1)
+        self.assertTrue(self.call("detail")["task"]["goal_met"])
+
+    def test_confirmation_goal_counts_only_humans(self):
+        self.quota(1,"confirmed")
+        data=self.data(0,1,"")
+        data["items"][0].update(evidence_revision="r",vote="support")
+        self.run_worker(data)
+        self.assertFalse(self.call("detail")["task"]["goal_met"])
+        jobs.record_review(self.root,self.uid,"0",dict(label="x",decision="yes",evidence_revision="r"),1)
+        self.assertTrue(self.call("detail")["task"]["goal_met"])

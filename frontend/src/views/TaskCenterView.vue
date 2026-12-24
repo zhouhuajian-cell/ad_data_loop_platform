@@ -292,6 +292,9 @@ function rowBadgeClass(t: TaskRow): string {
 }
 
 function rowBadgeText(t: TaskRow): string {
+  if((t as any).sceneTask?.waiting_gpu)return "等待 GPU";
+  if((t as any).sceneTask?.goal_met)return "已达目标";
+  if((t as any).sceneTask?.goal&&(t as any).sceneTask.reason==="exhausted")return "遍历完 · 未达标";
   if(t.state==="running"&&(t as any).sceneTask?.indexing)return "建立索引中";
   if(t.screen?.phase)return t.screen.phase;
   if (t.state === "running") return "运行中";
@@ -313,6 +316,7 @@ function rowProgressPct(t: TaskRow): number {
 }
 
 function rowProgressLabel(t: TaskRow): string {
+  if((t as any).sceneTask&&t.frames)return (100*t.done/t.frames).toFixed(1)+"%";
   if (t.module === "CLIP") return `${t.done || 0}/${t.frames || 0} 已完成`;
   if (t.state === "done") return "100.00%";
   if (t.frames > 0) {
@@ -894,6 +898,7 @@ onUnmounted(() => {
 
             <td>
               <div class="num" style="font-weight: 600">{{ t.sceneTask ? t.n+' 段候选' : t.screen ? t.n.toLocaleString()+' 张候选' : formatOutput(t) }}</div>
+              <small v-if="t.sceneTask?.goal">{{t.sceneTask.basis==='confirmed'?'确认':'有效'}} {{t.sceneTask.counted}} / {{t.sceneTask.goal}} · 缺 {{t.sceneTask.remaining}}</small>
               <small v-if="t.outputJob" class="muted">{{t.module==='GND' ? (t.outputSyntheticFrames||0).toLocaleString()+' 标线帧' : (t.outputTargets||0).toLocaleString()+' 合成实例'}}</small>
               <div v-if="t.auto_qc_rate != null" class="muted mono" style="font-size: 11px">
                 QC {{ pct(t.auto_qc_rate) }}

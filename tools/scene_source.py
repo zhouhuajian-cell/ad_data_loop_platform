@@ -61,7 +61,7 @@ def manifest(path,progress):
     return files
 
 
-def prepare(value,progress):
+def prepare(value,progress,dense=False):
     from raw_intake import VIDEO_EXTS,image_clip_records,revision
     import clip_flow
     import scene_assets as assets
@@ -102,7 +102,7 @@ def prepare(value,progress):
             checked[name]=(sha,rev)
             if p.suffix.lower() in VIDEO_EXTS:
                 if sha not in seen:
-                    yield from catalog.video(p,sha)
+                    yield from catalog.video(p,sha,dense=dense)
                     seen.add(sha)
             else:
                 pictures.append(p)

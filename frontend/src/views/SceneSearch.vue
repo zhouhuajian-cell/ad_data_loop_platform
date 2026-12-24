@@ -9,9 +9,10 @@ const query=ref(""),mode=ref("auto"),busy=ref(false),message=ref("");
 const sourcePath=ref(""),direct=ref(route.query.source==="path"||!props.project);
 const page=ref<any>(null), totals=ref<Record<string,number>>({});
 const continuous=ref(true),advanced=ref(false),expanded=ref(false),refresh=ref(false);
+const goal=ref<number|''>(''),basis=ref('candidates');
 const modes:Record<string,string>={raw:"原始帧",hybrid:"已有证据＋按需检测",ground:"开放词汇",vote:"多帧复核",evidence:"已有证据",indexed:"共享感知索引"};
 const samples=["夜间摩托车","前方货车","雨天路口有行人","叉车","水马或路桩","夜间雨天前方有摩托车，后面跟着大货车"];
-const names:Record<string,string>={reused_object_clips:'复用目标检测',reused_vectors:'复用视觉特征',reused_environment:'复用环境判断',reused_ground:'复用开放词汇',reused_bumps:'复用减速带',reserved:"冻结集隔离",missing_evidence:"缺少证据",invalid_evidence:"证据异常",
+const names:Record<string,string>={supplemented_clips:"已补检片段",reused_object_frames:"复用检测帧",reused_object_clips:'复用目标检测',reused_vectors:'复用视觉特征',reused_environment:'复用环境判断',reused_ground:'复用开放词汇',reused_bumps:'复用减速带',reserved:"冻结集隔离",missing_evidence:"缺少证据",invalid_evidence:"证据异常",
  vote_support:"模型支持",vote_reject:"模型反对",vote_unclear:"模型不确定",
  raw_clips:"原始片段",detected_frames:"目标检测帧",environment_frames:"环境判断帧",unreadable_clips:"不可读片段",specialist_frames:"减速带专项帧",
  quality_priority:"优先复核",quality_standard:"普通",quality_uncertain:"证据不足",missing_source:"缺原始数据",
@@ -26,7 +27,7 @@ const running=computed(()=>["running","queued"].includes(page.value?.task.state)
 const progress=computed(()=>{
  const task=page.value?.task;
  if(!task?.total)return "0.0";
- return task.state==="done"?"100.0":Math.min(99.9,100*task.visited/task.total).toFixed(1);
+ return Math.min(100,100*task.visited/task.total).toFixed(1);
 });
 const states:Record<string,string>={running:"挖掘中",queued:"已排队",done:"已查完",paused:"已暂停",failed:"执行异常"};
 async function request(action:string,n=1){
@@ -39,6 +40,7 @@ async function request(action:string,n=1){
   const response=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({action:"mine_scene",job_action:action,job,page:n,
      ...(starting?{query:query.value.trim(),project:props.project,mode:direct.value?"raw":mode.value,
+                   goal:goal.value||0,basis:basis.value,
                    ...(direct.value?{path:sourcePath.value.trim(),refresh:refresh.value}:{})}:{}),
      ...(["start","resume"].includes(action)?{continuous:continuous.value}:{})})});
   const data=await response.json();
@@ -51,6 +53,8 @@ async function request(action:string,n=1){
   if(data.task.project!==props.project)throw Error("任务与当前项目不一致，请从任务中心重新打开");
   if(!page.value||starting){
    query.value=data.task.query;
+   goal.value=data.task.goal||"";
+   basis.value=data.task.basis||"candidates";
    mode.value=data.task.requested==="indexed"?"auto":data.task.requested;
    continuous.value=data.task.continuous;
   }
@@ -62,7 +66,7 @@ async function request(action:string,n=1){
  }catch(e:any){message.value=e.message;}
  finally{
   busy.value=false;
-  if(!disposed && running.value)timer=window.setTimeout(()=>request("detail",page.value.page),3500);
+  if(!disposed && (running.value||page.value?.task.goal))timer=window.setTimeout(()=>request("detail",page.value.page),running.value?3500:12000);
  }
 }
 onMounted(()=>{if(route.query.sceneTask)void request("detail")});
@@ -78,10 +82,15 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
    </select>
    <input v-if="direct" class="path" v-model="sourcePath" aria-label="数据路径" placeholder="网盘路径或视频文件"/>
    <input class="query" v-model="query" maxlength="160" aria-label="场景描述" placeholder="想找什么场景？例如：雨夜前方有摩托车"/>
+   <input class="quota" type="number" min="1" max="1000000" step="1" aria-label="目标段数" v-model.number="goal" placeholder="目标段数" title="留空按原批次策略执行"/>
+   <select v-if="goal" v-model="basis" aria-label="达标条件">
+    <option value="candidates">按有效候选</option><option value="confirmed">按人工确认</option>
+   </select>
    <button class="btn" type="submit" :disabled="busy||!query.trim()||(direct?!sourcePath.trim():!project)">{{running?'新建另一任务':'开始挖掘'}}</button>
    <button class="plain" type="button" :aria-expanded="advanced" @click="advanced=!advanced">{{advanced?'收起':'更多选项'}}{{!advanced&&((direct?refresh:mode!=='auto')||!continuous)?' · 已调整':''}} {{advanced?'▴':'▾'}}</button>
    <router-link to="/tasks?module=SCENE">Clip 挖掘任务</router-link>
   </form>
+  <small v-if="goal" class="muted">按去重 Clip 计数，达标或遍历完即停。{{basis==='confirmed'?'仅人工确认计入目标。':'排除或撤回后数量不足，有剩余数据时自动续查。'}}{{direct?'减速带目标任务对视频逐帧检测。':''}}</small>
   <div v-if="advanced" class="options">
    <div class="controls">
     <label v-if="!direct">模式
@@ -94,7 +103,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
      </select>
     </label>
     <label v-else><input type="checkbox" v-model="refresh"/> 重新推理，跳过已有感知结果</label>
-    <label><input type="checkbox" v-model="continuous"/> 连续挖掘，满 100 条候选暂停</label>
+    <label v-if="!goal"><input type="checkbox" v-model="continuous"/> 连续挖掘，满 100 条候选暂停</label>
    </div>
    <div class="examples"><span>试一试</span><button v-for="s in samples" :key="s" type="button" @click="query=s">{{s}}</button></div>
    <small v-if="direct" class="muted">自动登记 Clip，不复制视频。支持挂载目录、网盘 UNC、MP4、AVI、MKV、MOV、VIN 和时间戳图片序列（每组至少 30 帧）。首次读取会校验内容。</small>
@@ -103,10 +112,11 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
   <p v-if="message" role="alert">{{message}}</p>
   <div v-if="page" class="status" aria-live="polite">
    <div class="controls">
-    <strong>{{states[page.task.state]}}</strong>
+    <strong>{{page.task.waiting_gpu?'等待 GPU':page.task.goal_met?'目标已达':page.task.goal&&page.task.reason==='exhausted'?'已遍历完':states[page.task.state]}}</strong>
     <progress :value="Number(progress)" max="100" aria-label="场景挖掘进度"></progress>
     <span>{{progress}}% · 已查 {{page.task.visited}} / {{page.task.total}} 段</span>
     <strong>候选 {{page.task.found}} 段</strong>
+    <span v-if="page.task.goal">{{page.task.basis==='confirmed'?'人工确认':'有效候选'}} {{page.task.counted}} / {{page.task.goal}} · 还差 {{page.task.remaining}} 段</span>
     <span v-if="totals.reused_object_clips" class="muted">复用检测 {{totals.reused_object_clips}} 段</span>
     <button v-if="running" class="btn secondary" :disabled="busy||page.task.stopping" @click="request('pause',page.page)">{{page.task.stopping?'保存中…':'暂停'}}</button>
     <button v-else-if="page.task.state!=='done'" class="btn secondary" :disabled="busy" @click="request('resume',page.page)">继续挖掘</button>
@@ -129,6 +139,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 .controls,.examples,.controls label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .controls input.query,.controls input.path{flex:1 1 235px;min-width:0;height:36px}
 .controls input.query{flex-grow:1.3}
+.controls input.quota{width:112px;height:36px}
 .controls select{height:36px}
 .controls a,.plain{font-size:13px;white-space:nowrap;text-decoration:none;color:var(--text-muted,#9bb0c4)}
 .plain{background:transparent;border:0;cursor:pointer;padding:6px}

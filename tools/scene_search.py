@@ -147,7 +147,7 @@ def search_page(root,body,*,ground=None,judge=None):
                     return _page(Path(root),body,adapter if mode!="vote" else None,
                                  adapter if mode=="vote" else None)
             except GpuBusy as exc:
-                if mode in ("hybrid","indexed") or not auto or body.get("cursor"):
+                if mode in ("hybrid","indexed") or body.get("fill") or not auto or body.get("cursor"):
                     raise
                 deferred=str(exc)+"，本轮只查询已有证据"
                 body=dict(body,mode="evidence")
@@ -160,7 +160,7 @@ def search_page(root,body,*,ground=None,judge=None):
 
 
 def _page(root,body,ground,judge):
-    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode"}:
+    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill"}:
         raise ValueError("未知查询参数")
     plan=language.plan_scene(body.get("query"))
     project=body.get("project")
@@ -174,7 +174,8 @@ def _page(root,body,ground,judge):
     if type(size)!=int or not 1<=size<=(200 if mode=="evidence" else 4):
         raise ValueError("批量超出限制")
     model=getattr(ground or judge,"identity",None)
-    identity=digest([plan["plan_id"],project,mode,model,quality.VERSION,scene_raw.VERSION])
+    identity=digest([plan["plan_id"],project,mode,model,quality.VERSION,scene_raw.VERSION]+
+                    (["fill-1"] if body.get("fill") else []))
     if not isinstance(cursor,str) or len(cursor)>160 or (cursor and body.get("plan_id")!=identity):
         raise ValueError("条件已变更，请重新开始")
     if (mode in ("ground","raw","hybrid","indexed") and ground is None) or (mode=="vote" and judge is None):
@@ -271,6 +272,17 @@ def _page(root,body,ground,judge):
             else:
                 augment(clip,labels,ground,counts)
         events=language.language_events(clip,plan,stats)
+        if (body.get("fill") and not events and mode in ("raw","hybrid","indexed")
+                and any(language._common(clip,b,stats) for b in plan["branches"])):
+            extra={t:t for b in plan["branches"] for t in b["targets"]
+                   if t in language.TRACKED and t not in ("vehicle","rider")}
+            if extra:
+                if indexed:
+                    scene_indexed.augment(root,clip,extra,ground,counts,mode=="raw",augment)
+                else:
+                    augment(clip,extra,ground,counts)
+                events=language.language_events(clip,plan,stats)
+                counts["supplemented_clips"]+=1
         # Sparse detections support several observed instants, not unobserved frames.
         # Keep existing proposals. Extra grouping is for choosing a review view only.
         if events and labels and mode in ("ground","hybrid","raw","indexed"):
@@ -339,12 +351,14 @@ def _page(root,body,ground,judge):
             records=latest(root,clip.get("asset_clip",clip["uid"]),"raw_event" if raw else "event")
             quality.apply_feedback(best,records,label_for(plan))
         counts["quality_"+best["focus"]["grade"]]+=1
+        if body.get("fill"):
+            best["match_sha"]=clip["frames"][best["focus"].get("frame",best["keyframe"])].get("source_sha256")
         # A single sighting can still open a three-frame human annotation window.
         # Do not extend the trigger or supply interpolated evidence to the judge.
         if best["end"]-best["start"]<2 and len(clip["frames"])>=3:
             start=min(max(0,best["keyframe"]-1),len(clip["frames"])-3)
             best=dict(best,start=start,end=start+2)
-        fields=("uid","trigger","keyframe","start","end","difficulty","complete","needs","routes","focus","raw_ref",
+        fields=("uid","trigger","keyframe","start","end","difficulty","complete","needs","routes","focus","raw_ref","match_sha",
                 "evidence_revision","vote","order_agreement","branch","code","training_eligible")
         result.append({k:best[k] for k in fields if k in best})
     return dict(ok=True,model=model,plan=plan,plan_id=identity,label=label_for(plan),coverage=dict(counts),

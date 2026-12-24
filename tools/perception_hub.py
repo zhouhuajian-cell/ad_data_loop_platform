@@ -19,7 +19,7 @@ import threading
 import time
 import math
 
-VERSION = "hub-1.0.1"
+VERSION = "hub-1.1.0"
 COOLDOWN = 60
 ROLES = ("production", "review", "experiment")
 SHARED = {"image", "text", "detect", "names", "bump_scores", "verify", "translate", "score"}
@@ -75,14 +75,15 @@ def authorize(profile,info):
     if op!="health" and op not in profile["ops"]:
         raise ValueError("operation not admitted for this policy")
     params=info["params"]
-    if not isinstance(params,dict) or "_policy" in params:
+    if (not isinstance(params,dict) or "_policy" in params or "_refresh" in params
+            or type(info.get("refresh",False)) is not bool):
         raise ValueError("invalid options")
     if op in ("image","text","detect","names"):
         name=params.get("name" if op in ("image","text") else "weight")
         if name not in profile["manifest"]["registry"]:
             raise ValueError("unregistered model")
     # Policy is part of the batch key. No merging across policy boundaries.
-    return dict(info,params=dict(params,_policy=profile["role"]),
+    return dict(info,params=dict(params,_policy=profile["role"],_refresh=info.get("refresh",False)),
                 priority=ROLES.index(profile["role"]))
 
 
@@ -217,7 +218,8 @@ class VoteBusy(RuntimeError):
 
 
 class UnifiedEngine:
-    def __init__(self,backend,worker):
+    def __init__(self,backend,worker,results=None):
+        self.results=results
         self.backend=backend
         self.cache=backend.cache
         self.counts=backend.counts
@@ -244,6 +246,7 @@ class UnifiedEngine:
         if not scheduler.thread.is_alive():
             raise RuntimeError("GPU scheduler stopped")
         hub=dict(registration,cache_entries=len(self.cache),calls=self.calls.copy(),
+                 frame_results=self.results.status() if self.results else None,
                  vote_resident=self.worker.child is not None,
                  vote_retry_after_s=max(0,math.ceil(self.idle_after-time.monotonic())),
                  vote_busy_total=self.busy_rejections)
@@ -253,6 +256,7 @@ class UnifiedEngine:
     def run(self,op,params,arrays):
         params=params.copy()
         role=params.pop("_policy")
+        refresh=params.pop("_refresh",False)
         if op=="scene_vote" and role!="experiment":
             raise ValueError("experiment only")
         with self.mutex:
@@ -274,6 +278,10 @@ class UnifiedEngine:
             try:
                 if self.worker.child is not None:
                     self.worker.close()
+                # The review worker also sends plain image ops from its head.
+                # Keep its original batch composition and every specialist score.
+                if self.results and role=="production":
+                    return self.results.run(self.backend,op,params,arrays,refresh)
                 return self.backend.run(op,params,arrays)
             finally:
                 self.admit(op)
@@ -344,11 +352,27 @@ def serve(cfg):
     torch.cuda.set_per_process_memory_fraction(float(os.environ.get("PERCEPTION_GPU_FRACTION",".54")))
     worker=VoteWorker(cfg["profiles"]["experiment"])
     engine=UnifiedEngine(server.Engine(0),worker)
+    if "frame_cache" in cfg:
+        import perception_pipeline as core
+        config=cfg["frame_cache"]
+        module=SCRIPT.with_name("perception_frame_cache.py")
+        if sha(module)!=config["sha256"]:
+            raise ValueError("frame cache code mismatch")
+        import perception_frame_cache as results
+        if Path(results.__file__).resolve()!=module:
+            raise ValueError("incorrect frame cache module")
+        store=Path(config["path"])
+        if (not store.is_absolute() or store.is_symlink() or store.parent.stat().st_uid!=os.getuid()
+                or store.parent.stat().st_mode&0o077):
+            raise ValueError("private frame cache directory required")
+        engine.results=results.FrameCache(store,results.contract(core,0),config["limit"])
     scheduler=server.Scheduler(engine)
     stop=threading.Event()
     for sig in (signal.SIGINT,signal.SIGTERM):
         signal.signal(sig,lambda *_:stop.set())
     with contextlib.ExitStack() as stack:
+        if engine.results:
+            stack.callback(engine.results.close)
         stack.callback(worker.close)
         stack.callback(scheduler.close)
         for role,profile in profiles.items():

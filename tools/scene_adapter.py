@@ -26,6 +26,15 @@ def _rpc():
 def _client(fd,role,pin):
     # This interpreter imports the selected release before any SDK module.
     import perception_rpc as rpc
+    if os.environ.get("SCENE_FORCE_INFERENCE")=="1":
+        # This short-lived client owns its transport. Preserve the frozen model
+        # SDK and add a cache refresh flag only to outgoing visual requests.
+        send=rpc.send
+        def send_fresh(sock,header,arrays=()):
+            if header.get("op") in ("detect","ground","image","describe"):
+                header=dict(header,refresh=True)
+            return send(sock,header,arrays)
+        rpc.send=send_fresh
     with socket.socket(fileno=fd) as pipe:
         try:
             if not rpc.endpoint():
@@ -187,17 +196,17 @@ def bound_models(mode,bump=False):
         if mode!="indexed":
             acquire()
         with ExitStack() as stack:
-            adapter=stack.enter_context(_client_process(profiles[role],role,pin))
+            adapter=stack.enter_context(_client_process(profiles[role],role,pin,mode=="raw"))
             adapter.acquire=acquire
             if bump:
-                adapter.specialist=stack.enter_context(_client_process(profiles["review"],"review",pin))
+                adapter.specialist=stack.enter_context(_client_process(profiles["review"],"review",pin,mode=="raw"))
                 adapter.specialist.acquire=acquire
                 adapter.identity+="+"+adapter.specialist.identity
             yield adapter
 
 
 @contextmanager
-def _client_process(spec,role,pin):
+def _client_process(spec,role,pin,refresh=False):
     env={k:v for k,v in os.environ.items() if not k.startswith(
         ("PERCEPTION_","UE5_","FRAME_","PYTHONPATH","SCENE_"))}
     if role=="production":
@@ -209,6 +218,7 @@ def _client_process(spec,role,pin):
     if env["PERCEPTION_BUILD"]!=spec["build"]:
         raise RuntimeError("客户端构建不匹配")
     env.update(PERCEPTION_REQUIRE_SERVICE="1",PERCEPTION_SOCKET=spec["socket"],
+               SCENE_FORCE_INFERENCE="1" if refresh else "0",
                OPENBLAS_NUM_THREADS="1",HF_HUB_OFFLINE="1")
     a,b=socket.socketpair()
     with a,b:

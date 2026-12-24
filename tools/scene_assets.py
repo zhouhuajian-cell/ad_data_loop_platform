@@ -120,17 +120,20 @@ class Catalog:
                 if not actual or actual!=(sha,stamp(path.stat())) or path.resolve()!=path:
                     raise ValueError("源文件已改变或移动，请重新提交当前路径校验")
 
-    def video(self,path,sha):
+    def video(self,path,sha,dense=False):
         from raw_intake import decode_video
         import source_frames
         # VIN and ordinary videos use distinct timestamp policies.
         reader=source_frames.reader()
         policy="vin" if reader.is_vin(str(path)) else "video"
-        version=digest([VERSION,policy,"0.5s",20])
+        version=digest([VERSION,policy,"native-frames",120]) if dense else digest([VERSION,policy,"0.5s",20])
         timeline=self.get(sha,"timeline",version)
         if timeline is None:
-            timeline=[{k:v for k,v in r.items() if k not in ("video_id","clip_id","frame_paths","source_revision")}
-                      for r in decode_video(path)]
+            if dense:
+                timeline=native_windows(path,reader,policy)
+            else:
+                timeline=[{k:v for k,v in r.items() if k not in ("video_id","clip_id","frame_paths","source_revision")}
+                          for r in decode_video(path)]
             self.put(sha,"timeline",version,timeline)
         tag=reader.version(str(path))
         for i,r in enumerate(timeline):
@@ -138,6 +141,40 @@ class Catalog:
             yield dict(r,clip_id=f"{path.stem}-{i:06d}",video_id=str(path),source_revision=sha,
                        frame_paths=frames,asset_refs=[[str(path),sha]],asset_id=sha,
                        asset_clip=digest([sha,version,r["source_frame_indices"],r["frame_timestamps"]]))
+
+
+def native_windows(path,reader,policy):
+    """Full-rate, non-overlapping windows for short speed-bump events."""
+    import math
+    import cv2
+    source=str(path)
+    capture=reader.capture(source)
+    try:
+        fps=float(capture.get(cv2.CAP_PROP_FPS))
+        count=int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if not capture.isOpened() or not math.isfinite(fps) or not 0<fps<1000 or count<=0:
+            raise ValueError("无法获取视频帧率或帧数")
+    finally:
+        capture.release()
+    if policy=="vin":
+        from vin_reader import index
+        frames=index(source,reader.version(source))
+        if not frames:raise ValueError("VIN 无有效帧")
+        times=[(f.ns-frames[0].ns)/1e9 for f in frames]
+        if any(a>=b for a,b in zip(times,times[1:])):
+            raise ValueError("VIN 时间戳不连续")
+        count=len(times)
+    else:
+        times=[i/fps for i in range(count)]
+    size=min(120,max(3,round(fps*5)))
+    windows=math.ceil(count/size)
+    result=[]
+    for i in range(windows):
+        a,b=i*count//windows,(i+1)*count//windows
+        result.append(dict(fps=fps,start_timestamp=times[a],end_timestamp=times[b-1],
+            frame_timestamps=times[a:b],source_frame_indices=list(range(a,b)),
+            timestamp_basis="vin_timestamp_relative" if policy=="vin" else "frame_index/fps"))
+    return result
 
 
 def evidence_key(capability,model,extra=None):

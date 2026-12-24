@@ -1,0 +1,92 @@
+{
+  "build": "10222c856aa7f2b8cca7b41087370a6fdf4eb47675e218e1301c07dcc8e4155d",
+  "reference_build": "50fb72f01e53421acdae60640fc4b169302cc86e83e6db584da878707fbe1091",
+  "suites": {
+    "external": {
+      "reference": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 21,
+        "tn": 16,
+        "p": 1.0,
+        "r": 0.704225352112676
+      },
+      "observed": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 21,
+        "tn": 16,
+        "p": 1.0,
+        "r": 0.704225352112676
+      },
+      "changed": [],
+      "samples": 87,
+      "output_sha256": "07b715d4524c493e12291a95aba21a73d0ca4e70fbbb79ac4968288916bd941b"
+    },
+    "74": {
+      "reference": {
+        "tp": 65,
+        "fp": 0,
+        "fn": 0,
+        "tn": 9,
+        "p": 1.0,
+        "r": 1.0
+      },
+      "observed": {
+        "tp": 65,
+        "fp": 0,
+        "fn": 0,
+        "tn": 9,
+        "p": 1.0,
+        "r": 1.0
+      },
+      "changed": [],
+      "samples": 74,
+      "output_sha256": "00df1eb8e1e826475eefbc2f059d2857b0f6fc4c64470ec136c2aeb52f64d1d5"
+    },
+    "97": {
+      "reference": {
+        "tp": 41,
+        "fp": 0,
+        "fn": 0,
+        "tn": 56,
+        "p": 1.0,
+        "r": 1.0
+      },
+      "observed": {
+        "tp": 41,
+        "fp": 0,
+        "fn": 0,
+        "tn": 56,
+        "p": 1.0,
+        "r": 1.0
+      },
+      "changed": [],
+      "samples": 97,
+      "output_sha256": "8f8dce969ebe3eebe880a442fe14535119e1218ab9092015db66a8c4af62bce7"
+    },
+    "210": {
+      "reference": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "tn": 209,
+        "p": 1.0,
+        "r": 1.0
+      },
+      "observed": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "tn": 209,
+        "p": 1.0,
+        "r": 1.0
+      },
+      "changed": [],
+      "samples": 210,
+      "output_sha256": "afac694ba327dea294b8266b88a1eaddad1f4153e55f40c950824284568c053f"
+    }
+  },
+  "diagnostic_only": true,
+  "parity": true
+}

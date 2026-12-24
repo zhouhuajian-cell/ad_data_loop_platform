@@ -3,7 +3,9 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.17.0-rc3",
+    "platform": "2.18.0-rc1",
+    "frame_results": "1.1.0",
+    "scene_goals": "1.0.0",
     "scene_source": "2.0.0",
     "scene_assets": "1.0.0",
     "scene_clip_view": "2.0.0-rc1",
@@ -17,7 +19,7 @@
     "gnd": "1.3.0",
     "perception": "v5.7-rc1",
     "scene_language": "1.0-rc1",
-    "perception_hub": "hub-1.0.1",
+    "perception_hub": "hub-1.1.0",
     "scene_index": "1.0-rc4",
     "scene_review": "1.0-rc4",
     "truck_front": "1.0-rc1",
@@ -33,6 +35,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "perception_hub",
+      "version": "hub-1.1.0",
+      "summary": "基础推理按输入和检测策略复用，专项独立；Clip 路径任务增加候选或人工确认目标及缺口续查"
+    },
     {
       "date": "2026-12-24",
       "component": "platform",

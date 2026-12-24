@@ -545,7 +545,7 @@ async function labelEvent(decision:string){
  busy.value=true;error.value="";
  try{
   const response=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({...(item.scene_hit?.raw_ref?{action:"mine_scene",job_action:"raw_vote",job:sceneId.value}:{action:"learn_event"}),
+   body:JSON.stringify({...(item.scene_hit?.raw_ref?{action:"mine_scene",job_action:"raw_vote",job:sceneId.value}:{action:"learn_event",scene_job:sceneId.value}),
     ids:[item.id],label:eventLabel.value,decision,
     scene_query:eventLabel.value.startsWith("nl:")?String(data.value?.scene_scope?.task.query||route.query.sceneQuery||""):undefined,
     start:segStart.value-1,end:segEnd.value-1,evidence_revision:item.evidence.revision,
