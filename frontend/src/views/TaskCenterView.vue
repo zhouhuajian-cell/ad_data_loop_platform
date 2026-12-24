@@ -62,7 +62,6 @@ const clipFallbackTasks = computed<any[]>(() =>
 );
 const sceneTasks=ref<any[]>([]),sceneError=ref("");
 const gpuQueue=ref<any[]>([]);
-const gpuOrder=computed(()=>new Map<string,number>(gpuQueue.value.map((r,i)=>[r.job,i])));
 const queueRows=computed(()=>gpuQueue.value.map(r=>{
   const item=store.tasks.find(t=>t.job===r.job);
   return {...r,total:r.total||item?.frames||0};
@@ -86,7 +85,7 @@ async function refreshScenes(){
   }catch(e:any){sceneError.value="场景任务加载失败："+e.message}
   finally{fetchingScenes=false}
 }
-const allTasks = computed<any[]>(() => [...sceneTasks.value,...store.tasks, ...clipFallbackTasks.value].sort((a,b)=>(gpuOrder.value.get(a.job)??Infinity)-(gpuOrder.value.get(b.job)??Infinity)));
+const allTasks = computed<any[]>(() => [...sceneTasks.value,...store.tasks, ...clipFallbackTasks.value].sort((a,b)=>Number(b.created||0)-Number(a.created||0)));
 const ui = useUiStore();
 
 const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
@@ -382,6 +381,22 @@ function formatTime(ts?: number): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mi = String(d.getMinutes()).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function durationText(t: any): string {
+  let sec: number | undefined;
+  const lt = liveTiming.value[t.job];
+  const s = t.screen;
+  if (lt?.elapsed_seconds != null) sec = lt.elapsed_seconds;
+  else if (s?.elapsed_seconds != null) sec = s.elapsed_seconds;
+  else if (s?.fps && Number.isFinite(s.fps) && t.done > 0) sec = t.done / s.fps;
+  else if (t.sceneTask?.updated && t.created && ["done", "failed", "stopped", "paused"].includes(t.state))
+    sec = Math.max(0, t.sceneTask.updated - t.created);
+  else if (t.elapsed_seconds != null) sec = t.elapsed_seconds;
+  if (sec == null || !Number.isFinite(sec) || sec < 0) return "—";
+  const n = Math.floor(sec);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60].map(pad).join(":");
 }
 
 function stateCn(s?: string): string {
@@ -737,11 +752,12 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width:36px"/><col/><col style="width:110px"/><col style="width:120px"/>
-          <col style="width:18%"/><col style="width:104px"/><col style="width:206px"/>
+          <col style="width:36px"/><col/><col style="width:104px"/><col style="width:118px"/>
+          <col style="width:112px"/><col style="width:88px"/><col style="width:16%"/>
+          <col style="width:92px"/><col style="width:196px"/>
         </colgroup>
         <thead><tr>
-          <th></th><th>任务名称</th><th>模块</th><th>状态</th><th>进度</th><th>产出</th><th>操作</th>
+          <th></th><th>任务名称</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
         </tr></thead>
         <tbody>
           <tr
@@ -764,6 +780,8 @@ onUnmounted(() => {
             </td>
             <td>{{taskModule(t)}}</td>
             <td><span class="state-text" :class="rowBadgeClass(t)"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{rowBadgeText(t)}}</span></td>
+            <td :title="t.created ? new Date(t.created * 1000).toLocaleString() : ''">{{formatTime(t.created)}}</td>
+            <td>{{durationText(t)}}</td>
             <td>
               <div class="task-progress">{{progressText(t)}}
                 <progress v-if="t.frames>0&&['running','paused'].includes(t.state)" :value="t.done||0" :max="t.frames" :aria-label="taskName(t)+'进度'"/>
@@ -1179,7 +1197,7 @@ onUnmounted(() => {
 .task-center .filter-right label{white-space:nowrap}
 .task-center .tabs button span{font-size:inherit;margin-left:4px;font-variant-numeric:tabular-nums}
 .task-center .table-wrap{overflow-x:auto}
-.task-center .data-table{min-width:990px;width:100%}
+.task-center .data-table{min-width:1120px;width:100%}
 .task-center .data-table :is(td,th){padding:3px 12px!important;height:38px!important;box-sizing:border-box;vertical-align:middle}
 .task-center .data-table th{height:34px!important;color:var(--text-muted,#9ab0c4)}
 .task-center .data-table td{font-variant-numeric:tabular-nums}
