@@ -50,6 +50,12 @@ const clipFallbackTasks = computed<any[]>(() =>
   .filter((t: any) => !store.tasks.some((s: any) => s.job === t.job))
 );
 const sceneTasks=ref<any[]>([]),sceneError=ref("");
+const gpuQueue=ref<any[]>([]);
+const gpuOrder=computed(()=>new Map<string,number>(gpuQueue.value.map((r,i)=>[r.job,i])));
+const queueRows=computed(()=>gpuQueue.value.map(r=>{
+  const item=store.tasks.find(t=>t.job===r.job);
+  return {...r,total:r.total||item?.frames||0};
+}));
 let fetchingScenes=false;
 async function refreshScenes(){
   if(fetchingScenes)return;
@@ -59,6 +65,7 @@ async function refreshScenes(){
       body:JSON.stringify({action:"mine_scene",job_action:"list"})});
     const data=await response.json();
     if(!data.ok)throw Error(data.error);
+    gpuQueue.value=data.gpu_queue||[];
     sceneTasks.value=data.tasks.map((s:any)=>({
       job:"scene:"+s.id,displayName:s.query,module:"SCENE",source:s.path||s.project,country:"",
       state:s.state,created:s.created,frames:s.indexing?s.files:s.total,done:s.indexing?s.indexed:s.visited,n:s.found,
@@ -68,7 +75,7 @@ async function refreshScenes(){
   }catch(e:any){sceneError.value="场景任务加载失败："+e.message}
   finally{fetchingScenes=false}
 }
-const allTasks = computed<any[]>(() => [...sceneTasks.value,...store.tasks, ...clipFallbackTasks.value]);
+const allTasks = computed<any[]>(() => [...sceneTasks.value,...store.tasks, ...clipFallbackTasks.value].sort((a,b)=>(gpuOrder.value.get(a.job)??Infinity)-(gpuOrder.value.get(b.job)??Infinity)));
 const ui = useUiStore();
 
 const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
@@ -292,7 +299,9 @@ function rowBadgeClass(t: TaskRow): string {
 }
 
 function rowBadgeText(t: TaskRow): string {
-  if(t.state==="queued"&&(t as any).sceneTask?.queue_position)return "排队第 "+(t as any).sceneTask.queue_position+" 位";
+  const slot=gpuQueue.value.find(row=>row.job===t.job);
+  if(slot?.reason)return slot.reason;
+  if(t.state==="queued"&&slot?.position)return "排队第 "+slot.position+" 位";
   if((t as any).sceneTask?.waiting_gpu)return "等待 GPU";
   if((t as any).sceneTask?.goal_met)return "已达目标";
   if((t as any).sceneTask?.goal&&(t as any).sceneTask.reason==="exhausted")return "遍历完 · 未达标";
@@ -601,6 +610,18 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <section class="panel mining-queue" v-if="queueRows.length">
+      <strong>挖掘 GPU 队列</strong> · 指定物体与 Clip 依次执行 · {{queueRows.filter(r=>r.position).length}} 个等待
+      <div class="mining-slots">
+        <div v-for="r in queueRows" :key="r.job" class="mining-slot">
+          <b>{{r.position?'排队第 '+r.position+' 位':'执行中'}}</b>
+          <span>{{r.kind}} · {{r.name}} <small v-if="r.reason">{{r.reason}}</small></span>
+          <progress v-if="r.total" :max="r.total" :value="r.done" :aria-label="r.name+'进度'"/>
+          <span v-else class="muted">{{r.position?'等待启动':'统计中'}}</span>
+          <span>{{r.done.toLocaleString()}} / {{r.total?r.total.toLocaleString():'…'}} {{r.unit}}</span>
+        </div>
+      </div>
+    </section>
     <div v-if="productionBatches.length" class="panel" style="padding:12px 16px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <b>批量生产</b>
@@ -1269,3 +1290,12 @@ onUnmounted(() => {
     </SlideDrawer>
   </div>
 </template>
+
+<style scoped>
+.mining-queue{padding:14px 16px;margin:12px 0;font-size:13px}
+.mining-slots{max-height:230px;overflow:auto;margin-top:8px}
+.mining-slot{display:grid;grid-template-columns:88px minmax(120px,1fr) 18% minmax(150px,auto);align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.mining-slot progress{width:100%;accent-color:#249bdc}
+.mining-slot small{display:block;color:var(--text-muted)}
+@media(max-width:740px){.mining-slot{grid-template-columns:90px 1fr}}
+</style>

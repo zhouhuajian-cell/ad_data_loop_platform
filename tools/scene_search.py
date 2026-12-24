@@ -147,7 +147,7 @@ def search_page(root,body,*,ground=None,judge=None):
                     return _page(Path(root),body,adapter if mode!="vote" else None,
                                  adapter if mode=="vote" else None)
             except GpuBusy as exc:
-                if mode in ("hybrid","indexed") or body.get("fill") or not auto or body.get("cursor"):
+                if mode in ("hybrid","indexed") or body.get("queued_mining") or body.get("fill") or not auto or body.get("cursor"):
                     raise
                 deferred=str(exc)+"，本轮只查询已有证据"
                 body=dict(body,mode="evidence")
@@ -160,7 +160,7 @@ def search_page(root,body,*,ground=None,judge=None):
 
 
 def _page(root,body,ground,judge):
-    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill"}:
+    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining"}:
         raise ValueError("未知查询参数")
     plan=language.plan_scene(body.get("query"))
     project=body.get("project")

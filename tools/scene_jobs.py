@@ -10,6 +10,13 @@ import sys
 import time
 import uuid
 
+if __name__=="__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+if __package__:
+    from . import mining_queue
+else:
+    import mining_queue
+
 VERSION="scene-jobs-2"
 PAGE=24
 
@@ -65,9 +72,8 @@ def summary(row,positions=None):
                 review_only=True,version=spec["version"])
 
 
-def positions(db):
-    return {r[0]:i for i,r in enumerate(db.execute(
-        "SELECT id FROM jobs WHERE state='queued' ORDER BY updated,rowid"),1)}
+def positions(queue):
+    return {r["job"][6:]:r.get("position") for r in queue if r["kind"]=="Clip"}
 
 
 def details(db,row,page):
@@ -75,7 +81,11 @@ def details(db,row,page):
         raise ValueError("无效页码")
     results=db.execute("SELECT item FROM hits WHERE job=? ORDER BY seq LIMIT ? OFFSET ?",
                        (row["id"],PAGE,(page-1)*PAGE))
-    return dict(ok=True,task=summary(row,positions(db)),page=page,size=PAGE,
+    order={}
+    if row["state"]=="queued":
+        root=Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
+        order=positions(mining_queue.snapshot(root,db))
+    return dict(ok=True,task=summary(row,order),page=page,size=PAGE,
                 items=[json.loads(x["item"]) for x in results],**json.loads(row["details"]))
 
 
@@ -128,6 +138,7 @@ def create(db,root,body):
     dense=sampling==dict(unit="frames",value=1)
     spec=dict(version=VERSION,project=project,path=path,query=query,mode=mode,continuous=continuous,
               goal=goal,basis=basis,dense=dense,sampling=sampling,
+              vote=mode=="vote" or (mode=="auto" and plan.get("recommended")=="vote"),
               plan_id=plan["plan_id"],pin=os.environ.get("SCENE_HUB_SHA256",""))
     job=uuid.uuid4().hex
     now=time.time()
@@ -237,7 +248,7 @@ def run(root,job,token):
         if spec["version"]!=VERSION or spec["pin"]!=os.environ.get("SCENE_HUB_SHA256",""):
             raise ValueError("运行版本与任务不一致")
         previous=json.loads(row["details"])
-        request=dict(project=spec["project"],query=spec["query"],mode=previous.get("mode",spec["mode"]),
+        request=dict(queued_mining=True,project=spec["project"],query=spec["query"],mode=previous.get("mode",spec["mode"]),
                      cursor=row["cursor"],plan_id=previous.get("plan_id"))
         if spec.get("goal"):
             remaining=spec["goal"]-previous.get(spec["basis"],0)
@@ -352,8 +363,9 @@ def handle(root,body):
                 (time.time()-60,)).fetchone():
             wake(root,db)
         if action=="list":
-            order=positions(db)
-            return dict(ok=True,tasks=[summary(r,order) for r in db.execute("SELECT * FROM jobs ORDER BY created DESC")])
+            queue=mining_queue.snapshot(Path(root),db)
+            order=positions(queue)
+            return dict(ok=True,gpu_queue=queue,tasks=[summary(r,order) for r in db.execute("SELECT * FROM jobs ORDER BY created DESC")])
         if action=="delete":
             targets=body.get("jobs",[job])
             if (not isinstance(targets,list) or not 1<=len(targets)<=100 or
@@ -385,6 +397,7 @@ def handle(root,body):
         spec=json.loads(row["spec"])
         if type(body.get("continuous"))==bool:
             spec["continuous"]=body["continuous"]
+        spec["queued_at"]=time.time()
         token=uuid.uuid4().hex
         db.execute("""UPDATE jobs SET state='queued',pause=0,updated=?,error='',token=?,spec=? WHERE id=?""",
                    (time.time(),token,json.dumps(spec),job))
@@ -404,7 +417,7 @@ def wake(root,db):
         # from the last committed cursor, respecting any pending pause.
         db.execute("""UPDATE jobs SET state=CASE WHEN pause THEN 'paused' ELSE 'queued' END,
                    pause=0 WHERE state='running'""")
-        if not positions(db):
+        if not db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone():
             return
         fd=lock.fileno()
         try:
@@ -420,18 +433,21 @@ def drain(root,lock):
     with lock:
         while True:
             with transaction(root) as db:
-                row=db.execute("SELECT id,token FROM jobs WHERE state='queued' ORDER BY updated,rowid LIMIT 1").fetchone()
+                row=db.execute("SELECT id,token FROM jobs WHERE state='queued' ORDER BY coalesce(json_extract(spec,'$.queued_at'),updated),rowid LIMIT 1").fetchone()
                 if not row:
                     lock.close()
                     return
                 job,token=row
             try:
-                run(root,job,token)
+                with mining_queue.permit(root,"scene:"+job) as lease:
+                    if lease is not None:
+                        run(root,job,token)
+                        continue
+                time.sleep(2)
             except Exception as exc:
                 fail(root,job,token,exc)
 
 
 if __name__=="__main__":
-    sys.path.insert(0,str(Path(__file__).resolve().parent))
     root,fd=sys.argv[1:]
     drain(Path(root),os.fdopen(int(fd),"a"))

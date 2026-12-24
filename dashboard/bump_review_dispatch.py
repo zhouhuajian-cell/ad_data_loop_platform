@@ -52,6 +52,17 @@ def launch(body, profile):
     return response["job"]
 
 
+def scheduled_command(screen,body):
+    # The launcher execs the unmodified worker under its original interpreter.
+    # It must cover the normal panel and the separately pinned review process.
+    if body.get("action") in ("search","resume","continue_remaining"):
+        launcher=Path(__file__).resolve().parents[1]/"tools"/"mining_queue.py"
+        if not os.access(launcher,os.X_OK):
+            raise RuntimeError("统一挖掘调度不可用，禁止绕过队列")
+        screen.PYTHON=str(launcher)
+    return screen.command(body)
+
+
 def endpoint(handler, screen):
     try:
         if int(handler.headers.get("Content-Length") or 0) > 7500000:
@@ -63,7 +74,7 @@ def endpoint(handler, screen):
             else:
                 raise RuntimeError("缺少减速带复核版本配置，禁止使用旧版扫描")
         else:
-            state = screen.command(body)
+            state = scheduled_command(screen,body)
         return handler._send(200,dict(ok=True,job=state))
     except Exception as exc:
         return handler._send(400,dict(ok=False,error=str(exc)[:200]))
@@ -125,7 +136,7 @@ def dispatch(body, profile):
         preflight(profile)
         os.environ["UE5_BUMP_EXPECTED"] = json.dumps(profile)
         os.environ["UE5_BUMP_PIN"] = str(PROFILE)
-        job = screen.command(body)
+        job = scheduled_command(screen,body)
         if state["phase"]=="pending":
             state.update(phase="checking",job=job["id"],started=job["created"])
             guard.save(folder/"state.json",state)

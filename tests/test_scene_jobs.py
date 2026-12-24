@@ -81,7 +81,7 @@ class Jobs(TestCase):
             self.call("pause")
             self.call("delete",jobs=[third])
             self.assertEqual(self.call("resume")["task"]["queue_position"],3)
-        with patch("perception_engine.search_page",side_effect=[
+        with patch("mining_queue.memory_wait",return_value=""), patch("perception_engine.search_page",side_effect=[
                 ValueError("bad input"),self.data(0,2,""),self.data(0,3,"")]):
             jobs.drain(self.root,(self.root/"lock").open("a"))
         by_id={t["id"]:t for t in self.call("list")["tasks"]}
