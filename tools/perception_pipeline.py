@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.5-rc1"
+RELEASE = "perception-v5.5-rc2"
 PROTOCOL = "perception-ipc-v3"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"

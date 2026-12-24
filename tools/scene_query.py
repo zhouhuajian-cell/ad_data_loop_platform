@@ -170,8 +170,9 @@ def run(args,index):
         return index.sync(args.source,args.project,args.limit)
     if args.action=="embed":
         model,version=visual_encoder()
-        n=index.embed(version,lambda f:embed_frames(model,f),args.stride,args.limit)
-        return dict(embedded=n,version=version)
+        n=index.embed(version,lambda f:embed_frames(model,f),args.stride or 5,args.limit,
+                      interval=None if args.stride else args.interval)
+        return dict(embedded=n,version=version,coverage=index.coverage(model=version))
     if args.action in ("review","temporal"):
         if not args.model or not args.events:
             raise ValueError("missing model or event manifest")
@@ -221,7 +222,9 @@ def run(args,index):
     if args.complete_only:
         events=[e for e in events if e["complete"]]
     selected=engine.select_events(events,limit,vectors,quotas=json.loads(args.quotas) if args.quotas else None)
-    return dict(candidates=len(events),events=current(args.source,selected),vector_keys=len(vectors))
+    coverage=(index.coverage(model=version,project=args.project) if args.action=="visual"
+              else index.coverage(rule=json.loads(args.rule),project=args.project))
+    return dict(candidates=len(events),events=current(args.source,selected),vector_keys=len(vectors),coverage=coverage)
 
 
 def main():
@@ -230,7 +233,9 @@ def main():
     parser.add_argument("index",type=Path)
     parser.add_argument("--source",type=Path,default=Path("/data/avsynth/state/clip_flow/clips.db"))
     parser.add_argument("--limit",type=int)
-    parser.add_argument("--stride",type=int,default=1)
+    sampling=parser.add_mutually_exclusive_group()
+    sampling.add_argument("--stride",type=int)
+    sampling.add_argument("--interval",type=float,default=.5)
     parser.add_argument("--project")
     parser.add_argument("--rule")
     parser.add_argument("--quotas")
@@ -243,6 +248,8 @@ def main():
     parser.add_argument("--events",type=Path)
     parser.add_argument("--output",type=Path)
     args=parser.parse_args()
+    if args.stride is not None and args.stride<1:
+        parser.error("stride must be positive")
     if args.index.resolve()==args.source.resolve() or (args.limit is not None and args.limit<1):
         parser.error("invalid index or limit")
     if args.action=="query" and not args.rule:

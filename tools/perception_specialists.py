@@ -32,16 +32,17 @@ def run(engine, op, params, arrays):
     """Resolve weights from the service profile, never from request parameters."""
     if op=="scene_vote":
         text=params.get("description")
-        if (set(params)!={"description"} or not isinstance(text,str) or not 1<=len(text)<=512
+        swap=params.get("swap",False)
+        if (set(params)-{"description","swap"} or type(swap)!=bool or not isinstance(text,str) or not 1<=len(text)<=512
                 or not 3<=len(arrays)<=5):
             raise ValueError("invalid multi-frame request")
         views=[_pixels([a]) for a in arrays]
-        if any(max(im.size)>560 for im in views):
+        if any(max(im.size)>768 for im in views):
             raise ValueError("oversized review image")
         from perception_pose import MultiFrameJudge
         path=core.scene_weights()
         model=engine.load(("scene_vote",path),lambda:MultiFrameJudge(path))
-        return dict(votes=model.vote(views,text)),[]
+        return dict(votes=model.vote(views,text,swap)),[]
     if set(params) - ({"labels"} if op == "paint_hits" else set()):
         raise ValueError("unexpected specialist options")
     if op == "bump_scores":

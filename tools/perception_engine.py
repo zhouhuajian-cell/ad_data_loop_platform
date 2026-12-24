@@ -73,9 +73,9 @@ def scene_judge(model_path=None):
     if model_path is not None and Path(model_path).resolve()!=root:
         raise ValueError("wrong registered scene model")
     if core.service_endpoint():
-        def vote(images,description):
+        def vote(images,description,swap=False):
             import numpy as np
-            result,_=rpc.call("scene_vote",[np.asarray(im) for im in images],description=description)
+            result,_=rpc.call("scene_vote",[np.asarray(im) for im in images],description=description,swap=swap)
             return result["votes"]
     else:
         if __package__:

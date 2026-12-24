@@ -29,7 +29,7 @@ def write_review(output, file, platform):
     h1{margin-bottom:0}small,p{color:#48627a}details{background:white;padding:12px 20px;border-bottom:1px solid #dee6ed}
     summary{cursor:pointer;font-weight:bold}a{color:#00675c}span{float:right;color:#48627a}
     table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:8px;border-bottom:1px solid #eee}
-    </style><body><small>PerceptionSim · V5.5 RC1 · 人工复核</small>''',
+    </style><body><small>PerceptionSim · V5.5 RC2 · 人工复核</small>''',
           f'<h1>{count} 条待复核记录</h1>',
           '<p>同一片段可能命中不同场景。相似图仅用于检索，不代表目标已确认。点击关键帧回到原清洗页面，按表内范围核对上下文。帧号从 1 开始。需连接内网。</p>']
     for name,record in output.items():
@@ -37,6 +37,11 @@ def write_review(output, file, platform):
         if digest(rows)!=record["events_sha256"]:
             raise ValueError("event report changed")
         html.append(f'<details><summary><span>{len(rows)} 条</span>{escape(names.get(name,name))}</summary>')
+        cov=record.get("coverage",{})
+        if cov.get("vector_fraction") is not None:
+            html.append(f'<p>向量覆盖 {cov["indexed_frames"]}/{cov["frames"]} 帧（{cov["vector_fraction"]:.1%}），未建向量帧未参与检索。</p>')
+        elif cov.get("skipped"):
+            html.append(f'<p>缺有效物理观测 {cov["missing_metric"]}，缺时间戳 {cov["missing_time"]}，去重后 {cov["skipped"]}/{cov["clips"]} 个 Clip 不具备所需证据（{cov["skipped_fraction"]:.1%}）。</p>')
         if not rows:
             html.append('<p>无候选，可能缺少所需证据。</p></details>')
             continue
@@ -74,6 +79,7 @@ def batch(index, source, book, limit=20, include_visual=False):
     for name,rule in book["queries"].items():
         start=time.perf_counter()
         collect(name,list(index.search(rule)),start)
+        output[name]["coverage"]=index.coverage(rule=rule)
     if include_visual:
         model,version=visual_encoder()
         if not index.db.execute("SELECT 1 FROM vectors WHERE model=? LIMIT 1",(version,)).fetchone():
@@ -85,6 +91,7 @@ def batch(index, source, book, limit=20, include_visual=False):
             for e in events:
                 e["visibility"]=e["similarity"]
             collect(name,events,start)
+            output[name]["coverage"]=index.coverage(model=version)
     return output
 
 

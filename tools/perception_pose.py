@@ -12,7 +12,7 @@ class MultiFrameJudge:
         root=Path(model_path).resolve(strict=True)
         self.identity = str(root)
         self.processor=AutoProcessor.from_pretrained(str(root),local_files_only=True,
-                                                   min_pixels=56*56,max_pixels=448*280)
+                                                   min_pixels=56*56,max_pixels=768*448)
         layout={"":0}
         if quantize and torch.cuda.mem_get_info()[0]<8*1024**3:
             layout={"model.embed_tokens":"cpu","lm_head":"cpu","model.layers":0,
@@ -46,11 +46,15 @@ class MultiFrameJudge:
         self.model.lm_head.weight=torch.nn.Parameter(choices,requires_grad=False)
         self.identity += ":nf4" if quantize else ":fp16"
 
-    def vote(self,images,description):
+    def vote(self,images,description,swap=False):
         import torch
-        prompt=("Chronological dashcam images. Numbers identify tracked objects. "
-                "Is this event visibly supported across time: "+description+
-                "? Answer A for yes, B for no, C for unclear. Do not infer hidden actions.")
+        options="A = no, B = yes" if swap else "A = yes, B = no"
+        prompt=("These chronological dashcam images show the trigger interval. "
+                "Use numbered boxes to locate the same targets across frames. "
+                "Question: "+description.rstrip("?")+"? A clear appearance in any trigger frame "
+                "is sufficient for presence. For motion or interaction, require temporal evidence. "
+                "Partial occlusion alone does not mean no. "+options+", C = uncertain. "
+                "Respond with one letter only.")
         messages=[dict(role="user",content=[dict(type="image") for _ in images]+[dict(type="text",text=prompt)])]
         text=self.processor.apply_chat_template(messages,tokenize=False,add_generation_prompt=True)
         batch=self.processor(text=[text],images=images,return_tensors="pt").to("cuda")

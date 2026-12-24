@@ -14,7 +14,7 @@ if __package__:
 else:
     import perception_scenarios as scenarios
 
-VERSION = "scene-index-1.0-rc1"
+VERSION = "scene-index-1.0-rc2"
 
 
 def _unit(vector):
@@ -36,7 +36,7 @@ def _positions(context):
     return depth, positions
 
 
-def _motion(track, times, depth, positions):
+def _motion(track, times, depth, positions, max_gap=0):
     previous = None
     for det in track:
         i = det["frame"]
@@ -44,12 +44,11 @@ def _motion(track, times, depth, positions):
         if key in depth:
             det["range_m"] = depth[key]
         if key not in positions:
-            previous = None
             continue
         x,y = positions[key]
         det.update(x_m=x,y_m=y)
-        if previous and times and previous["frame"]==i-1:
-            dt = times[i]-times[i-1]
+        if previous and times and 1<=i-previous["frame"]<=max_gap+1:
+            dt = times[i]-times[previous["frame"]]
             if .01 <= dt <= 1:
                 vx = (x-previous["x_m"])/dt
                 vy = (y-previous["y_m"])/dt
@@ -59,10 +58,11 @@ def _motion(track, times, depth, positions):
         previous = det
 
 
-def _runs(track):
+def _runs(track,max_gap=0,blocked=()):
     run = []
     for item in track:
-        if run and item["frame"]!=run[-1]["frame"]+1:
+        if run and (not 1<=item["frame"]-run[-1]["frame"]<=max_gap+1 or
+                    any(i in blocked for i in range(run[-1]["frame"]+1,item["frame"]))):
             yield run
             run = []
         run.append(item)
@@ -94,7 +94,7 @@ def _event(clip, code, indices, tids, needs, before, after):
     key = max(indices,key=visibility)
     strength = visibility(key)
     return dict(uid=clip["uid"],group=clip["group"],source_hash=clip["source_hash"],
-                evidence_revision=clip["revision"],code=code,tracks=tids,trigger=[start,end],
+                evidence_revision=clip["revision"],code=code,tracks=tids,trigger=[start,end],observed_frames=list(indices),
                 start=a,end=b,keyframe=key,complete=complete,visibility=strength,
                 difficulty="hard" if strength<.06 else "medium" if strength<.18 else "easy",
                 marks=dict(marks),status="review",training_eligible=False,needs=needs,
@@ -127,12 +127,17 @@ def mine_events(clip, rule):
         rule.setdefault("frames",1)
     elif code!="custom":
         raise ValueError("unknown scene")
+    gap=rule.pop("max_gap",0)
+    if type(gap)!=int or not 0<=gap<=5:
+        raise ValueError("max_gap must be 0 to 5")
     allowed={"classes","frames","min_m","max_m","ego_half_width_m","lateral_speed_mps",
              "ttc_s","min_seconds","rider","lane_id","count","ahead_of","corridor"}
     if set(rule)-allowed:
         raise ValueError("unknown scene rule")
     metric={"ego_half_width_m","lateral_speed_mps","ttc_s","min_seconds","lane_id"}
     if not (metric & rule.keys()) and any(k in rule for k in ("count","ahead_of","corridor")):
+        if gap:
+            raise ValueError("gap tolerance requires a single-track rule")
         for hit in scenarios.query_tracks(clip["tracks"],clip["context"],clip["tags"],rule):
             emit(code,hit["frames"],hit["tracks"],hit["needs"])
         return result
@@ -163,7 +168,26 @@ def mine_events(clip, rule):
             return False
         return True
     for tid,track in enumerate(clip["tracks"]):
-        for run in _runs(d for d in track if match(d)):
+        if gap and set(rule)&{"ttc_s","lateral_speed_mps"}:
+            track=[dict(d) for d in track]
+            positions={(d["frame"],d.get("raw_label",d["label"]),tuple(d["box"])):(d["x_m"],d["y_m"])
+                       for d in track if "x_m" in d and "y_m" in d}
+            _motion(track,clip.get("times"),{},positions,gap)
+        # A measured contradiction is not missing data.
+        matched=[]
+        blocked=set()
+        for d in track:
+            if match(d):
+                matched.append(d)
+            elif (d.get("raw_label",d["label"]) not in classes
+                  or ("range_m" in d and not rule.get("min_m",0)<=d["range_m"]<=rule.get("max_m",250))
+                  or ("ego_half_width_m" in rule and "x_m" in d and
+                      (d["x_m"]<=0 or abs(d["y_m"])>rule["ego_half_width_m"]))
+                  or ("ttc_s" in rule and "relative_vx" in d)
+                  or ("lateral_speed_mps" in rule and "relative_vy" in d)
+                  or ("lane_id" in rule and "lane_id" in d) or rule.get("rider")):
+                blocked.add(d["frame"])
+        for run in _runs(matched,gap,blocked):
             ids=[d["frame"] for d in run]
             if len(ids)<duration:
                 continue
@@ -367,17 +391,56 @@ class SceneIndex:
                     yield float(score),key
         return heapq.nlargest(limit,scores())
 
-    def embed(self, model, encode, stride=1, limit=None):
+    def coverage(self,model=None,rule=None,project=None):
+        rule=rule or {}
+        need_time=bool(set(rule)&{"min_seconds","ttc_s","lateral_speed_mps"})
+        need_xy=bool(set(rule)&{"ego_half_width_m","ttc_s","lateral_speed_mps"})
+        need_range=bool(set(rule)&{"min_m","max_m","ahead_of"}) or rule.get("code") in {
+            "following_truck","motorcycle_depth","near_obstacle"}
+        counts=dict(clips=0,frames=0,indexed_frames=0,missing_time=0,missing_metric=0,skipped=0)
+        for uid, in self.db.execute("SELECT uid FROM clips WHERE ? IS NULL OR project=?",(project,project)):
+            rec=self.get(uid)
+            counts["clips"]+=1
+            counts["frames"]+=len(rec["frames"])
+            if model:
+                counts["indexed_frames"]+=self.db.execute(
+                    "SELECT COUNT(*) FROM sources JOIN vectors USING(sha) WHERE uid=? AND model=?",
+                    (uid,model)).fetchone()[0]
+            detections=[d for t in rec["tracks"] for d in t]
+            no_time=need_time and not rec["times"]
+            no_metric=(need_xy and not any("x_m" in d for d in detections)) or (
+                need_range and not any("range_m" in d for d in detections))
+            counts["missing_time"]+=int(no_time)
+            counts["missing_metric"]+=int(no_metric)
+            counts["skipped"]+=int(no_time or no_metric)
+        counts["skipped_fraction"]=counts["skipped"]/counts["clips"] if counts["clips"] else None
+        if model:
+            counts["vector_fraction"]=counts["indexed_frames"]/counts["frames"] if counts["frames"] else None
+        return counts
+
+    def embed(self, model, encode, stride=1, limit=None,interval=None):
         """Materialize missing vectors only. encode receives digest-bound frame records."""
         if type(stride)!=int or stride<1 or (limit is not None and limit<1):
             raise ValueError("invalid embedding budget")
-        cursor=self.db.execute("""SELECT sha,min(uid),frame FROM sources
-            WHERE frame % ? = 0 AND NOT EXISTS (
-            SELECT 1 FROM vectors v WHERE v.model=? AND v.sha=sources.sha)
-            GROUP BY sha ORDER BY sha LIMIT ?""",(stride,model,limit or -1))
+        if interval is not None and (not math.isfinite(interval) or interval<=0):
+            raise ValueError("invalid time interval")
+        def missing():
+            seen=set()
+            for uid, in self.db.execute("SELECT uid FROM clips ORDER BY uid"):
+                rec=self.get(uid)
+                for i in sampling_indices(rec,stride,interval):
+                    f=rec["frames"][i]
+                    key=f.get("source_sha256")
+                    if not key or key in seen or not f.get("readable"):
+                        continue
+                    seen.add(key)
+                    if not self.db.execute("SELECT 1 FROM vectors WHERE model=? AND sha=?",(model,key)).fetchone():
+                        yield key,uid,i
+        import itertools
+        cursor=itertools.islice(missing(),limit)
         count=0
         while True:
-            batch=cursor.fetchmany(6)
+            batch=list(itertools.islice(cursor,6))
             if not batch:
                 break
             frames=[self.get(uid)["frames"][i] for _,uid,i in batch]
@@ -399,6 +462,20 @@ class SceneIndex:
                     a,b=max(0,i-2),min(len(clip["frames"])-1,i+2)
                     event.update(start=a,end=b,frame_hashes=[f.get("source_sha256") for f in clip["frames"][a:b+1]])
                 yield dict(event,similarity=score,query=description,embedding_model=model)
+
+def sampling_indices(clip,stride=5,interval=.5):
+    times=clip.get("times")
+    n=len(clip["frames"])
+    if not times or interval is None:
+        return range(0,n,stride)
+    chosen=[]
+    next_time=times[0]
+    for i,t in enumerate(times):
+        if t>=next_time-1e-6:
+            chosen.append(i)
+            next_time=times[0]+(math.floor((t-times[0]+1e-6)/interval)+1)*interval
+    return chosen
+
 
 
 

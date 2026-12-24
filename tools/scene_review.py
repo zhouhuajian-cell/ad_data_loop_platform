@@ -2,18 +2,27 @@
 import math
 from PIL import Image, ImageDraw
 
-VERSION = "scene-review-1.0-rc1"
+VERSION = "scene-review-1.0-rc2"
 
 
 def keyframes(event):
     a,b=event["trigger"]
-    ids=sorted(set([event["start"],a,event["keyframe"],b,event["end"]]))
-    if len(ids)<3:
-        ids=sorted(set(ids+[(a+b)//2,max(event["start"],a-1),min(event["end"],b+1)]))
-    return [i for i in ids if event["start"]<=i<=event["end"]]
+    if not 0<=event["start"]<=a<=event["keyframe"]<=b<=event["end"]:
+        raise ValueError("invalid trigger")
+    ids=sorted(set(event.get("observed_frames",range(a,b+1))))
+    if any(not a<=i<=b for i in ids):
+        raise ValueError("observation outside trigger")
+    if len(ids)<=5:
+        return ids
+    selected={ids[0],ids[-1],event["keyframe"]}
+    if not selected.issubset(ids):
+        raise ValueError("unobserved keyframe")
+    while len(selected)<5:
+        selected.add(max(ids,key=lambda i:min(abs(i-j) for j in selected)))
+    return sorted(selected)
 
 
-def marked_frame(frame,marks):
+def marked_frame(frame,marks,key=False):
     if __package__:
         from .clip_evidence import read_matching_frame
     else:
@@ -21,15 +30,28 @@ def marked_frame(frame,marks):
     if not frame.get("source_sha256"):
         raise ValueError("missing source digest")
     im=Image.fromarray(read_matching_frame(frame)[:,:,::-1]).convert("RGB")
-    im.thumbnail((560,336))
+    if key and marks:
+        l=min(m["box"][0] for m in marks)
+        t=min(m["box"][1] for m in marks)
+        r=max(m["box"][2] for m in marks)
+        b=max(m["box"][3] for m in marks)
+        if 0<=l<r<=1 and 0<=t<b<=1 and max(r-l,b-t)<.28:
+            w,h=im.size
+            x=max(0,min(w//2,int((l+r)*w/2-w/4)))
+            y=max(0,min(h//2,int((t+b)*h/2-h/4)))
+            im=im.crop((x,y,x+w//2,y+h//2))
+            marks=[dict(m,box=[(v*(w if j%2==0 else h)-(x if j%2==0 else y))/
+                               (im.width if j%2==0 else im.height)
+                               for j,v in enumerate(m["box"])]) for m in marks]
+    im.thumbnail((768,448) if key else (448,252))
     draw=ImageDraw.Draw(im,"RGBA")
     for mark in marks:
         l,t,r,b=mark["box"]
         if not (0<=l<r<=1 and 0<=t<b<=1):
             raise ValueError("invalid normalized box")
         xy=(l*im.width,t*im.height,r*im.width,b*im.height)
-        draw.rectangle(xy,outline=(255,192,0,220),width=2)
-        draw.text(xy[:2],str(mark["track"]),fill="white",stroke_width=1,stroke_fill="black")
+        draw.rectangle(xy,outline=(255,192,0,190),width=1)
+        draw.text((xy[0],max(0,xy[1]-13)),str(mark["track"]),fill="white",stroke_width=1,stroke_fill="black")
     return im
 
 
@@ -50,13 +72,22 @@ def review_event(index,event,judge,description):
     ids=keyframes(event)
     if len(ids)<3 or len({rec["frames"][i].get("source_sha256") for i in ids})<3:
         raise ValueError("insufficient distinct evidence")
-    views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[]))) for i in ids]
-    votes=judge.vote(views,description)
-    if len(votes)!=3 or not all(0<=v<=1 for v in votes) or not math.isclose(sum(votes),1,abs_tol=1e-5):
-        raise ValueError("invalid visual votes")
-    choice=votes.index(max(votes)) if max(votes)>=.65 else 2
+    views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
+                        i==event["keyframe"]) for i in ids]
+    first=judge.vote(views,description)
+    swapped=judge.vote(views,description,swap=True)
+    for raw in (first,swapped):
+        if len(raw)!=3 or not all(0<=v<=1 for v in raw) or not math.isclose(sum(raw),1,abs_tol=1e-5):
+            raise ValueError("invalid visual votes")
+    second=[swapped[1],swapped[0],swapped[2]]
+    agree=first.index(max(first))==second.index(max(second))
+    means=[math.sqrt(a*b) for a,b in zip(first,second)]
+    votes=[v/sum(means) for v in means] if sum(means)>0 else [0.,0.,1.]
+    margin=math.log(max(votes[0],1e-12)/max(votes[1],1e-12))
+    choice=votes.index(max(votes)) if agree and votes[0]!=votes[1] else 2
     return dict(event,review_version=VERSION,model=judge.identity,description=description,
                 vote=("support","reject","unclear")[choice],votes=votes,review_frames=ids,
+                votes_ab=first,votes_ba=swapped,order_agreement=agree,log_odds=margin,calibrated=False,
                 reason=("visible_support","insufficient_visual_support","ambiguous")[choice],
                 status="review",training_eligible=False)
 
