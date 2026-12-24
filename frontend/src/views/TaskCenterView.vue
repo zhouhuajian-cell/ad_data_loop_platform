@@ -1171,8 +1171,9 @@ onUnmounted(() => {
 
 <style scoped>
 
-.task-center :is(.btn,.tabs button,.filter-right,.filter-right input,.filter-right select,.pager,.queue-bar,.data-table th,.data-table td,.task-link),
+.task-center :is(.btn,.tabs button,.filter-right,.filter-right input,.filter-right select,.pager,.queue-bar),
 .task-menu :is(button,a),.task-info,.copy-id{font-family:inherit;font-size:14px;font-weight:400;line-height:1.5}
+.task-center :is(.data-table th,.data-table td,.task-link){font-family:inherit;font-size:13px;font-weight:400;line-height:1.25}
 .task-center :is(.btn,.filter-right select,.search-box,.tabs button){height:36px;box-sizing:border-box;border-radius:7px}
 .task-center .filters{display:flex;align-items:center;gap:8px;margin:0 0 10px}
 .task-center .filter-right,.queue-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
@@ -1180,20 +1181,21 @@ onUnmounted(() => {
 .task-center .tabs button span{font-size:inherit;margin-left:4px;font-variant-numeric:tabular-nums}
 .task-center .table-wrap{overflow-x:auto}
 .task-center .data-table{min-width:990px}
-.task-center .data-table :is(td,th){padding:3px 10px!important;height:38px!important;box-sizing:border-box}
-.task-center .data-table th{height:34px!important;color:var(--text-muted,#9ab0c4)}
+.task-center .data-table :is(td,th){padding:2px 10px!important;height:30px!important;box-sizing:border-box;vertical-align:middle}
+.task-center .data-table th{height:30px!important;font-size:12.5px;color:var(--text-muted,#9ab0c4)}
 .task-center .data-table td{font-variant-numeric:tabular-nums}
-.task-center .data-table :is(td,th):last-child{text-align:right;padding-right:16px!important}
-.task-center .row-actions{gap:7px;flex-wrap:nowrap;justify-content:flex-end}
-.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:54px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
+.task-center .data-table td:first-child input[type="checkbox"]{margin:0;vertical-align:middle}
+.task-center .data-table :is(td,th):last-child{text-align:right;padding-right:14px!important}
+.task-center .row-actions{gap:6px;flex-wrap:nowrap;justify-content:flex-end;align-items:center}
+.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:48px;padding:0 8px;font-size:12.5px;line-height:1;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
 .task-center .row-actions .btn:hover{color:#a7d2ff;border-color:#548ec9;background:#3c8ad91a}
 .task-link,.copy-id{background:none;border:none;padding:0;text-align:left;color:#8fc7ff;cursor:pointer}
 .task-link{width:100%;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .task-link:hover,.copy-id:hover{text-decoration:underline}
 .task-link.full-name,.full-name{white-space:normal;overflow-wrap:anywhere;font-size:16px;font-weight:600;line-height:1.6}
-.task-progress{display:grid;gap:2px;text-overflow:ellipsis;white-space:nowrap}
-.task-progress progress,.mining-slot progress{width:100%;height:5px;accent-color:#52adfb}
-.state-text{display:flex;align-items:center;gap:7px}
+.task-progress{display:grid;gap:1px;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
+.task-progress progress,.mining-slot progress{width:100%;height:4px;accent-color:#52adfb}
+.state-text{display:flex;align-items:center;gap:6px;line-height:1.2;white-space:nowrap}
 .state-text.running{color:#80c1ff}.state-text.failed{color:#ff9393}.state-text.warn{color:#f3c26b}.state-text.done{color:#65d3a3}
 .queue-bar{margin-bottom:8px}
 .queue-bar details{padding:6px 12px;border:1px solid var(--border);border-radius:7px;background:var(--panel)}
