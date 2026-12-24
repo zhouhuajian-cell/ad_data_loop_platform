@@ -575,7 +575,7 @@ onUnmounted(() => {
         <button type="button" class="btn secondary" @click="openDelivery()">
           交付记录 · {{store.deliveryJobs.length}}
         </button>
-        <router-link class="btn" :to="activeModule==='SCENE'?'/cleaning?tab=clips&source=path':activeModule==='CLEAN'?'/cleaning?tab=objects&mode=object':'/workbench'">
+        <router-link class="btn" :to="activeModule==='SCENE'?'/cleaning?tab=clips&source=path':activeModule==='CLEAN'?'/cleaning?tab=objects&mode=object&source=path':'/workbench'">
           <SvgIcon name="plus" :size="15" />
           <span>新建任务</span>
         </router-link>

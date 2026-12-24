@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import {useRoute} from "vue-router";
+import {useRoute,useRouter} from "vue-router";
 import { ref,computed,onMounted,onUnmounted,watch } from "vue";
 import {useFrameImages} from "./frameImages";
 import {timingText} from "../screenTiming";
 const {images,failed,plan,retry}=useFrameImages();
 const route=useRoute();
+const router=useRouter();
 const composing=ref(!route.query.screenJob);
 const props=defineProps<{projects:any[],mode:string}>();
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
@@ -161,6 +162,52 @@ function paths(item:any):string[]{
  return item?.directories?.length?item.directories:item?.directory?[item.directory]:[];
 }
 const currentPaths=computed(()=>paths(current.value));
+const pathMode=ref(false),pathInput=ref("");
+function comparablePath(input:string){
+ const s=input.trim().replace(/^"|"$/g,"").replace(/\\/g,"/").replace(/\/+$/,"");
+ return s.replace(/^\/\/192\.168\.20\.206\//,"/mnt/")
+   .replace(/^w:\//i,"/mnt/Data_Platform/").replace(/^v:\//i,"/mnt/logs_new/").replace(/^z:\//i,"/mnt/");
+}
+const sourcePaths=computed(()=>Array.from(new Set(pathInput.value.split(/[\r\n]+/).map(comparablePath).filter(Boolean))));
+const sourceKey=(items:string[])=>JSON.stringify(items.map(comparablePath));
+function matchPaths(items:any[],key:string){
+ const matching=items.filter(g=>!g.project&&g.id!=="legacy"&&sourceKey(paths(g))===key);
+ return matching.find(g=>g.id===group.value)||matching[0];
+}
+const matchedPathGroup=computed(()=>sourcePaths.value.length?matchPaths(groups.value,sourceKey(sourcePaths.value)):null);
+function beginPath(){
+ cancelPage();seq++;
+ pathMode.value=true;composing.value=true;creating.value=false;deleting.value=false;
+ extraGroups.value=[];submitted.value="";error.value="";notice.value="";incremental.value=false;
+}
+function returnToProjects(){
+ pathMode.value=false;
+ if(groups.value.length)void init();else editGroup();
+}
+async function pathGroup(){
+ const dirs=sourcePaths.value;
+ if(!dirs.length)throw Error("请输入源数据目录");
+ if(dirs.some(path=>/\.(mp4|avi|mkv|mov|vin|jpg|jpeg|png|webp)$/i.test(path)))
+   throw Error("按物体筛帧需填写源目录，不能用单个文件代替目录");
+ const key=sourceKey(dirs);
+ const list=await api("?group=none");
+ let item=matchPaths(list.projects,key);
+ if(!item){
+   const leaf=dirs[0].split("/").pop()||"数据";
+   let hash=2166136261;
+   for(let i=0;i<key.length;i++)hash=Math.imul(hash^key.charCodeAt(i),16777619);
+   const name="路径 · "+leaf.slice(0,44)+(dirs.length>1?" 等 "+dirs.length+" 个目录":"")+" · "+(hash>>>0).toString(16);
+   try{
+     item=(await api("",{action:"new_project",name,directories:dirs,project:""})).job;
+   }catch(e){
+     // A second tab may have registered this source between lookup and create.
+     item=matchPaths((await api("?group=none")).projects,key);
+     if(!item)throw e;
+   }
+ }
+ if(!item?.id||sourceKey(paths(item))!==key)throw Error("目录与清洗项目不一致，请重新确认");
+ return item;
+}
 function editGroup(edit=false){
  const item=edit?current.value:null;
  editing.value=edit;deleting.value=false;error.value="";
@@ -192,6 +239,7 @@ async function createGroup(){
 let firstLoad=true;
 const visualPrompt=ref(false);
 async function init(){
+ pathMode.value=false;
  if(!firstLoad)composing.value=true;
  incremental.value=false;
  creating.value=false;editing.value=false;deleting.value=false;showPaths.value=false;
@@ -205,9 +253,12 @@ async function init(){
  if(n!==seq)return;
  visualPrompt.value=list.visual_prompt===true;
  groups.value=list.projects;
+ if(firstLoad&&!imageMode.value&&route.query.source==="path"&&!route.query.screenJob){
+   firstLoad=false;beginPath();return;
+ }
  if(!job.value&&route.query.screenJob&&route.query.group&&firstLoad)group.value=String(route.query.group);
  if(!current.value)group.value=(firstLoad&&route.query.screenJob&&groups.value.some(g=>g.id==="legacy"))?"legacy":groups.value[0]?.id||"";
- if(!group.value){firstLoad=false;editGroup();return}
+ if(!group.value){firstLoad=false;if(imageMode.value)editGroup();else beginPath();return}
  localStorage.setItem("screen-group",group.value);
  const r=await api("?group="+encodeURIComponent(group.value)+"&mode="+props.mode);
  if(n!==seq)return;
@@ -263,7 +314,7 @@ async function action(name:string,data:any={}){
  try{
  const body:any={id:job.value?.id,action:name,page:page.value,filter_label:job.value?.filter_label||"",...data};
  if(name==="search"){
- if(!current.value||group.value==="legacy")throw Error("请选择清洗项目");
+ if(!pathMode.value&&(!current.value||group.value==="legacy"))throw Error("请选择清洗项目");
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
  Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:sampling.value==="second",stride:sampling.value==="all"?1:sampling.value==="second"?10:stride.value,similarity:similarity.value,confidence:confidence.value,
@@ -273,6 +324,22 @@ async function action(name:string,data:any={}){
   body.reference=picture.value.split(",")[1];
   body.reference_region=region.value;
  }
+  if(pathMode.value){
+   const g=await pathGroup();
+   if(n!==seq)return;
+   const result=await api("",{...body,id:undefined,group:g.id,incremental:incremental.value,task_name:taskName.value.trim()});
+   if(n!==seq)return;
+   group.value=g.id;localStorage.setItem("screen-group",g.id);
+   groups.value=[g,...groups.value.filter(x=>x.id!==g.id)];
+   jobs.value=[];update(result.job);page.value=1;idx.value=-1;
+   pathMode.value=false;composing.value=false;submitted.value="已提交 · "+g.name;
+   void router.replace({path:route.path,query:{tab:"objects",mode:"object",group:g.id,screenJob:result.job.id}});
+   try{
+    const history=await api("?group="+encodeURIComponent(g.id)+"&mode=object");
+    if(n===seq)jobs.value=[result.job,...history.jobs.filter((x:any)=>x.id!==result.job.id&&x.config.mode==="object")];
+   }catch{notice.value="任务已提交，刷新后可查看项目历史"}
+   return;
+  }
   const ids=[group.value,...extraGroups.value.filter(x=>x!==group.value)];
   const completed:string[]=[],failed:string[]=[];
   submitted.value="";
@@ -372,14 +439,26 @@ function copy(text:string){
 }
 onMounted(()=>{
  void init();window.addEventListener("paste",paste);window.addEventListener("keydown",keys);
- timer=window.setInterval(()=>{if(!request&&!document.hidden&&idx.value<0&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
+ timer=window.setInterval(()=>{if(!pathMode.value&&!request&&!document.hidden&&idx.value<0&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
 });
 onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListener("paste",paste);window.removeEventListener("keydown",keys)});
 </script>
 <template>
 <section class="screen">
 <div class="panel form">
- <template v-if="creating">
+ <div v-if="pathMode" class="line">
+  <strong>指定物体清洗</strong>
+  <span class="muted">数据路径</span>
+  <button class="btn secondary right" :disabled="busy" @click="returnToProjects">切换到清洗项目</button>
+  <router-link class="btn secondary" to="/tasks?module=CLEAN">清洗任务</router-link>
+ </div>
+ <template v-if="pathMode">
+  <textarea class="source-path" rows="2" v-model="pathInput" :disabled="busy" aria-label="筛帧数据路径"
+    placeholder="粘贴网盘或服务器目录，每行一个，例如 /mnt/logs_new/项目/视频"></textarea>
+  <small v-if="!sourcePaths.length" class="muted">支持图片、VIN 和视频目录。每行一个目录，不复制源文件。</small>
+  <small v-else class="muted">{{sourcePaths.length}} 个目录 · {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'提交后自动创建清洗项目'}} · 本次候选单独保存，等待人工复核</small>
+ </template>
+ <template v-else-if="creating">
   <div class="line"><strong>{{editing?'编辑清洗项目':'新建清洗项目'}}</strong></div>
   <div class="line">
    <input class="grow" v-model.trim="groupName" aria-label="清洗项目名称" placeholder="清洗项目名称" maxlength="80"/>
@@ -404,6 +483,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  </template>
  <template v-else>
   <div class="project-bar line">
+   <button v-if="!imageMode" class="btn primary" :disabled="busy" @click="beginPath">直接用路径挖掘</button>
    <label class="project-select" v-if="groups.length&&!creating">清洗项目
     <select aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
      <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
@@ -434,7 +514,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div v-else-if="current?.project" class="path muted">数据仓库 · {{current.project}}</div>
   <div v-else-if="group==='legacy'" class="muted">这里保留未分组和已删除项目的历史任务。</div>
  </template>
- <div v-if="!creating&&jobs.length" class="line task-history">
+ <div v-if="!pathMode&&!creating&&jobs.length" class="line task-history">
   <label>项目任务 · {{jobs.length}}
    <select aria-label="项目任务" :value="job?.id" :disabled="busy" @change="open(($event.target as HTMLSelectElement).value)">
     <option v-for="j in jobs" :key="j.id" :value="j.id">{{group==='legacy'&&j.config.group_name?j.config.group_name+' · ':''}}{{j.config.task_name||(imageMode?'以图搜图':j.config.labels.join(' / '))}} · {{statuses[j.state]}} · {{new Date(j.created*1000).toLocaleString()}}</option>
@@ -442,11 +522,11 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </label>
   <button v-if="composing&&group!=='legacy'" class="btn secondary right" @click="composing=false">收起新建任务</button>
  </div>
- <template v-if="!creating && composing && current && group!=='legacy'">
+ <template v-if="!creating && composing && (pathMode||(current && group!=='legacy'))">
   <div class="line task-line">
    <strong>新建任务</strong>
    <input maxlength="80" v-model="taskName" placeholder="任务名称（可选）" aria-label="任务名称"/>
-   <details v-if="groups.filter(g=>g.id!=='legacy').length>1">
+   <details v-if="!pathMode&&groups.filter(g=>g.id!=='legacy').length>1">
     <summary>同时提交其他项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
     <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
      <input type="checkbox" v-model="extraGroups" :disabled="busy" :value="g.id"/> {{g.name}}
@@ -495,7 +575,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <label>结束条件 <select v-model="useGoals"><option :value="false">遍历全部数据</option><option :value="true">按目标张数</option></select></label>
   <label class="increment-switch"><input type="checkbox" role="switch" aria-label="增量遍历" v-model="incremental" :disabled="busy"/>增量遍历</label>
   <button class="btn secondary" :aria-expanded="advanced" @click="advanced=!advanced">高级设置 {{advanced?'▴':'▾'}}</button>
-  <button class="btn primary right" :disabled="busy||!samplingValid||!goalsValid||(!imageMode&&!goalKeys.length)||(imageMode&&!picture)" @click="action('search')">{{extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
+  <button class="btn primary right" :disabled="busy||(pathMode&&!sourcePaths.length)||!samplingValid||!goalsValid||(!imageMode&&!goalKeys.length)||(imageMode&&!picture)" @click="action('search')">{{pathMode?'开始挖掘':extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始筛帧'}}</button>
  </div>
  <small v-if="incremental" class="muted">按当前抽帧策略，只检测新增或变化的帧。首次使用或切换筛选条件时，没有记录的帧会正常检测。</small>
  <div v-if="advanced" class="line">
@@ -514,7 +594,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </div>
 <p class="muted" v-if="submitted">{{submitted}}</p>
 <p v-if="error" class="alert-box danger">{{error}}</p>
-<template v-if="job && !creating">
+<template v-if="job && !creating && !pathMode">
  <div class="line">
   <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</strong>
   <span v-if="job.config.source_format">{{job.config.source_format.replace('image','图片')}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
