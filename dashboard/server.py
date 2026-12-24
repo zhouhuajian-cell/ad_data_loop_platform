@@ -2266,6 +2266,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/frame-screen":
             if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
             import frame_screen
+            if "selection" in q:
+                import frame_delivery
+                return frame_delivery.download(self,frame_screen,q)
             return frame_screen.endpoint(self,q,False)
         if u.path == "/api/mining/projects":
             try:

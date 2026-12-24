@@ -52,7 +52,63 @@ def launch(body, profile):
     return response["job"]
 
 
+def frame_learning(screen, body):
+    """Only observed full-frame decisions, independent of export and scan state."""
+    import fcntl
+    import time
+    from perception_feedback import decisions, record
+    folder=screen.job(body.get("id"))
+    with (folder/"review.lock").open("a") as lock:
+        writing=body["action"]=="review_frame"
+        fcntl.flock(lock,fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
+        status=screen.status(folder)
+        cfg=status["config"]
+        if (cfg.get("mode")!="object" or cfg.get("target") or cfg.get("validation_only")
+                or cfg.get("paint_trial") or not cfg.get("labels")):
+            raise ValueError("此任务不支持整帧学习")
+        if writing:
+            if status["state"] not in ("running","paused","review","failed","stopped"):
+                raise ValueError("当前任务不可修改")
+            label=body.get("label")
+            if label not in cfg["labels"]:
+                raise ValueError("仅允许复核本任务的物体类别")
+            # Published rows can be re-sorted on completion. Never bind by page or position.
+            row=next((r for r in screen.load(folder/"rows.json") if r["sha256"]==body.get("sha256")),None)
+            if not row:
+                raise ValueError("候选已变化，请刷新")
+            screen.verified_source(row)
+            record(screen.ROOT,folder.name,row,label,body.get("decision"),body.get("revision"))
+        votes=decisions(screen.ROOT,folder.name)
+    current={(v["sha"],v["label"]):v["answer"] for v in votes if v["answer"]}
+    result=dict(id=folder.name,reviewed=len({k[0] for k in current}),labels=len(current),
+                included=None,online=False)
+    if writing:
+        result["learning"]={v["label"]:dict(answer=v["answer"],revision=v["revision"])
+                            for v in votes if v["sha"]==row["sha256"]}
+    work=screen.ROOT.parent/"perception-shadow-53"
+    try:
+        report=screen.load(work/"shadow.json")
+        version=report["id"]
+        if report["mode"]!="shadow" or len(version)!=64 or not all(c in "0123456789abcdef" for c in version):
+            return result
+        included=0
+        if current:
+            inventory=screen.load(work/version/"inventory.json")
+            included=sum(current.get((r["sha256"],k))==("yes" if v else "no")
+                         for r in inventory if r["split"]=="train" and r.get("origin")=="human"
+                         for k,v in r["truth"].items())
+        result.update(included=included,version=version,online=time.time()-(work/"last-success").stat().st_mtime<180)
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    return result
+
+
 def scheduled_command(screen,body):
+    if body.get("action") in ("selection_keys","export_selection"):
+        import frame_delivery
+        return frame_delivery.handle(screen,body)
+    if body.get("action") in ("review_frame","frame_learning_status"):
+        return frame_learning(screen,body)
     # The launcher execs the unmodified worker under its original interpreter.
     # It must cover the normal panel and the separately pinned review process.
     if body.get("action") in ("search","resume","continue_remaining"):

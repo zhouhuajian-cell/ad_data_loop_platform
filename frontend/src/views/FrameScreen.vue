@@ -120,6 +120,80 @@ const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.d
 function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
 const paintPresets: Record<string,string> = {[forkLabel]:"fork",分岔点:"fork",汇入点:"merge",虚实变化点:"transition",三色线:"tricolor",双黄线:"double_yellow",纵向减速标线:"longitudinal",斑马线:"zebra",黄实线:"solid",停止线:"stop"};
+const chosen=ref(new Set<string>());
+const reviewStats=ref<any>();
+const downloadLink=ref("");
+const canSelect=computed(()=>!!job.value?.rows?.length&&!job.value.config.validation_only&&!job.value.config.paint_trial);
+const canLearn=computed(()=>canSelect.value&&!imageMode.value&&!job.value.config.target&&
+ ["running","paused","review","failed","stopped"].includes(job.value.state));
+const selectable=computed(()=>job.value?.rows?.filter((r:any)=>r.decision!=="no")||[]);
+const pageChecked=computed(()=>selectable.value.length>0&&selectable.value.every((r:any)=>chosen.value.has(r.sha256)));
+let statsTimer:number, statsSeq=0;
+async function refreshStats(){
+ if(!canLearn.value)return;
+ const id=job.value.id,n=++statsSeq;
+ try{
+  const data=await api("",{id,action:"frame_learning_status"});
+  if(job.value?.id===id&&statsSeq===n)reviewStats.value=data.job;
+ }catch{if(statsSeq===n)reviewStats.value=undefined}
+}
+watch(()=>[job.value?.id,job.value?.filter_label].join("|"),()=>{
+ chosen.value.clear();downloadLink.value="";
+});
+watch(()=>job.value?.id,()=>{reviewStats.value=undefined;statsSeq++});
+watch(()=>canLearn.value?job.value.id:"",id=>{
+ clearInterval(statsTimer);
+ if(id){void refreshStats();statsTimer=window.setInterval(()=>{if(!document.hidden)void refreshStats()},60000)}
+},{flush:"post"});
+onUnmounted(()=>clearInterval(statsTimer));
+function selectPage(){
+ const remove=pageChecked.value;
+ for(const r of selectable.value){
+  if(remove)chosen.value.delete(r.sha256);
+  else chosen.value.add(r.sha256);
+ }
+}
+async function selectAll(confirmed=false){
+ if(busy.value)return;
+ busy.value=true;error.value="";
+ const id=job.value.id;
+ try{
+  const r=await api("",{action:"selection_keys",id,filter_label:job.value.filter_label||"",confirmed});
+  if(job.value?.id===id)chosen.value=new Set(r.job.keys);
+ }catch(e:any){error.value=e.message}finally{busy.value=false}
+}
+async function exportSelected(confirm:boolean){
+ if(!chosen.value.size||busy.value)return;
+ const id=job.value.id,keys=Array.from(chosen.value);
+ if(confirm&&!window.confirm("将所选 "+keys.length+" 张原图标记为确认交付并下载 ZIP？不会写入训练标签。"))return;
+ busy.value=true;error.value="";
+ try{
+  const r=await api("",{action:"export_selection",id,keys,confirm,filter_label:job.value.filter_label||""});
+  if(job.value?.id!==id)return;
+  downloadLink.value=base+"?id="+id+"&selection="+r.job.token;
+  const link=document.createElement("a");
+  link.href=downloadLink.value;link.download="frames-"+r.job.token+".zip";
+  document.body.appendChild(link);link.click();link.remove();
+  if(confirm)await open(id,page.value);
+ }catch(e:any){error.value=e.message}finally{busy.value=false}
+}
+function reviewed(row:any){
+ return Object.entries(row.learning||{}).filter(([,v]:any)=>v.answer).map(([label,v]:any)=>label+(v.answer==="yes"?" ✓":" ×")).join(" · ");
+}
+async function reviewFrame(label:string,answer:string){
+ const row=selected.value;
+ if(!canLearn.value||!row||busy.value||!images.has(url(row)))return;
+ const previous=row.learning?.[label],id=job.value.id;
+ busy.value=true;error.value="";
+ try{
+  const r=await api("",{id,action:"review_frame",sha256:row.sha256,label,
+   decision:previous?.answer===answer?"":answer,revision:previous?.revision||0});
+  if(job.value?.id!==id)return;
+  statsSeq++;
+  reviewStats.value=r.job;
+  row.learning=r.job.learning;
+ }catch(e:any){error.value=e.message}finally{busy.value=false}
+}
 function batchExport(){
  if(window.confirm("导出此任务所有类别、所有页面已确认的 "+job.value.confirmed+" 张原图和清单？校验通过后将锁定复核结果。"))void action("export")
 }
@@ -383,6 +457,7 @@ async function action(name:string,data:any={}){
  const r=await api("",body);
  if(n!==seq)return;
  update(r.job);
+ if(name==="review"&&data.decision==="no")chosen.value.delete(data.sha256);
  if(["resume","continue_remaining"].includes(name)){page.value=1;idx.value=-1}
 
  if(name==="review"&&idx.value>=0&&data.decision)await move(1);
@@ -620,14 +695,12 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button v-if="job.state==='paused'" class="btn secondary" :disabled="busy" @click="action('stop')">结束并复核</button>
   <small v-if="job.config.previous_job" class="muted">原任务已扫 {{job.config.previous_scanned}} 帧，本任务单独统计续扫结果。</small>
   <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">在仓库查看已确认帧</router-link>
+  <details v-if="job.fps||job.reused||job.rejected_repeat"><summary>检测详情</summary>
   <small v-if="job.fps" class="mono">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router || ''}}</small>
   <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
-
-
+  </details>
   <small v-if="job.config.paint_trial">试验候选 · 打开图片逐目标复核，不可交付</small>
-  <button v-else-if="!locked" class="btn secondary right" :disabled="busy||!!targetPage||!pending.length" @click="action('approve_page',{pending})">本页确认交付 · {{pending.length}}</button>
-  <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载原图与清单 · {{job.delivered}} 帧</a>
-  <button v-else-if="!locked&&!job.config.paint_trial" class="btn" :disabled="!job.confirmed||busy" @click="batchExport">批量导出已确认 · {{job.confirmed}}</button>
+  <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载已确认包 · {{job.delivered}} 帧</a>
  </div>
  <details v-if="paths(job.config).length" class="muted task-sources">
   <summary>任务来源 · {{paths(job.config).length}} 个目录 · {{job.config.group_name||'历史任务'}}</summary>
@@ -638,14 +711,14 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <summary>已跳过 {{skippedVideos.count}} 个不可读文件，扫描范围不完整（每个目录最多展示 5 个）</summary>
   <div v-for="item in skippedVideos.examples" :key="item.path" class="path">{{item.path}} · {{item.reason}}</div>
  </details>
- <span v-if="job.rows?.length">分数从高到低</span>
+
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts">
   <b v-if="job.finish_reason">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
   <span v-for="(n,k) in job.candidate_counts" :key="k">{{k}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张</span>
  </div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
- <p v-if="job.state==='running'" class="muted">{{job.candidate_counts?"候选约每分钟更新，结束后开放复核。":"旧版任务完成后显示图片，中途停止不会保存候选。"}}</p>
+ <p v-if="job.state==='running'&&!job.rows?.length" class="muted">扫描中，首批候选发布后即可复核和导出。</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
  <p v-if="job.state==='empty'&&job.finish_reason!=='unchanged'" class="muted">没有符合条件的图片</p>
  <div class="line" v-if="job.rows&&!imageMode&&Object.keys(job.label_counts||{}).length>1">
@@ -653,13 +726,39 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button v-for="(num,label) in job.label_counts" :key="label" class="btn sm" :class="{secondary:job.filter_label!==label}" :disabled="busy||!num" @click="open(job.id,1,-1,String(label))">{{label}} {{num}}</button>
 
  </div>
+ <div class="review-tools" v-if="canSelect">
+  <div class="line">
+   <button class="btn" :disabled="busy||!!targetPage" @click="idx=Math.max(0,job.rows.findIndex((r:any)=>canLearn?!reviewed(r):!r.decision&&!chosen.has(r.sha256)))">人工复核</button>
+   <button class="btn secondary" :disabled="busy||!!targetPage||!selectable.length" @click="selectPage">{{pageChecked?'取消本页':'选本页'}}</button>
+   <button class="btn secondary" :disabled="busy||!!targetPage" @click="selectAll()">全选{{job.filter_label?'当前类别':''}}</button>
+   <button class="btn secondary" v-if="chosen.size" :disabled="busy" @click="chosen.clear()">取消选择</button>
+   <span aria-live="polite">已选 {{chosen.size}} / {{count}} 张</span>
+   <button class="btn secondary right" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(false)">导出所选</button>
+   <button v-if="['running','paused','review','failed','stopped'].includes(job.state)" class="btn" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(true)">确认交付并导出</button>
+   <details class="review-more">
+    <summary>更多</summary>
+    <div>
+     <button :disabled="busy||!job.confirmed" @click="selectAll(true)">选中已确认</button>
+     <button v-if="!locked" :disabled="busy||!!targetPage||!pending.length" @click="action('approve_page',{pending})">仅确认本页待定项</button>
+     <button v-if="!locked" :disabled="busy||!job.confirmed" @click="batchExport">锁定并打包已确认</button>
+     <a v-if="downloadLink" :href="downloadLink">重新下载本次选择</a>
+    </div>
+   </details>
+  </div>
+  <div v-if="canLearn" class="review-note" aria-live="polite">
+   <template v-if="reviewStats">已复核 {{reviewStats.reviewed}} 张 · {{reviewStats.labels}} 条整帧标注 · 影子训练已收录 {{reviewStats.included??'待查询'}} 条 · {{reviewStats.online?'每分钟检查更新':'学习服务状态待核对'}}</template>
+   <template v-else>按类别复核整帧后进入学习流程</template>。交付选择不参与训练。
+  </div>
+ </div>
  <div class="grid" v-if="job.rows">
-  <article v-for="(r,i) in job.rows" :key="r.sha256" :class="r.decision">
+  <article v-for="(r,i) in job.rows" :key="r.sha256" :class="[r.decision,{picked:chosen.has(r.sha256)}]">
+   <label class="select-frame" v-if="canSelect"><input type="checkbox" v-model="chosen" :value="r.sha256" :disabled="busy||!!targetPage||r.decision==='no'" :aria-label="'选择第 '+((page-1)*15+i+1)+' 张'"/></label>
    <button class="photo" :disabled="!!targetPage" @click="failed.has(url(r,true))?retry(url(r,true)):idx=i">
     <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
     <span v-else class="muted">{{failed.has(url(r,true))?'加载失败，点击重试':'加载中…'}}</span>
    </button>
    <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':hitNames(r)}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
@@ -671,7 +770,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <span aria-live="polite">{{shownPage}} / {{pages}}{{targetPage?' …':''}}</span>
   <button class="btn secondary" :disabled="shownPage>=pages||busy" @click="open(job.id,shownPage+1)">下一页</button>
  </div>
- <div class="viewer" v-if="selected" @click.self="closeViewer()">
+ <div class="viewer" v-if="selected" :class="{reviewing:canLearn}" @click.self="closeViewer()">
   <div class="line">
    <b>第 {{(page-1)*15+idx+1}} / {{count}} 张</b>
    <label class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
@@ -696,7 +795,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </div>
   <div class="viewport" ref="viewport" :class="{magnified:scale>1}" :style="editingBoxes?{cursor:'crosshair'}:{}" @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @dblclick="scale>1?resetZoom():zoom(2,$event)" @pointerdown="grab" @pointermove="slide" @pointerup="finishBox" @lostpointercapture="drag=undefined;anchor=undefined;drawing=null">
    <div v-if="images.has(url(selected))||images.has(url(selected,true))" class="pic" ref="canvas" :key="selected.sha256"
-    :style="{width:'min(100%, '+(62*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
+    :style="{width:'min(100%, '+((canLearn?54:62)*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
     <img draggable="false" :src="images.get(url(selected))||images.get(url(selected,true))"/>
     <template v-if="editingBoxes">
      <i v-for="(r,i) in (drawing?[...draftBoxes,drawing]:draftBoxes)" :key="i"
@@ -708,20 +807,19 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </div>
    <span v-else>加载中…</span>
   </div>
+  <div v-if="canLearn" class="review-votes line">
+   <b>整帧复核</b>
+   <div class="line" v-for="category in job.config.labels" :key="category">
+    {{category}}
+    <button v-for="v in ['yes','no']" :key="v" class="btn sm"
+     :class="{secondary:selected.learning?.[category]?.answer!==v}"
+     :aria-pressed="selected.learning?.[category]?.answer===v"
+     :disabled="busy||!!targetPage||!images.has(url(selected))"
+     @click="reviewFrame(category,v)">{{v==='yes'?'有':'无'}}{{selected.learning?.[category]?.answer===v?' ✓':''}}</button>
+   </div>
+   <span class="muted">不确定可留空，再点撤销</span>
+  </div>
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
-   <details v-if="!job.config.validation_only&&!job.config.paint_trial">
-    <summary>整帧学习标注 · 不改变交付决定</summary>
-    <div class="muted">请检查整张图。驳回一个误检框不代表整张图没有目标。再次点击可撤销。</div>
-    <div v-for="category in job.config.labels" :key="category" class="line">
-     <b>{{category}}</b>
-     <button v-for="v in ['yes','no']" :key="v" class="btn sm"
-       :class="{secondary:selected.learning?.[category]?.answer!==v}"
-       :disabled="busy||!!targetPage||!images.has(url(selected))"
-       @click="action('learn_frame',{sha256:selected.sha256,label:category,decision:selected.learning?.[category]?.answer===v?'':v,revision:selected.learning?.[category]?.revision||0})">
-       {{v==='yes'?'画面有目标':'整帧无目标'}}
-     </button>
-    </div>
-   </details>
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
     <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
@@ -740,7 +838,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag()">＋ 帧标签</button>
   </div>
   <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
-  <div class="line pager"><button class="btn secondary" :disabled="busy||!!targetPage||(page===1&&idx===0)" @click="move(-1)">← 上一张</button>
+  <div class="line pager"><label v-if="canSelect"><input type="checkbox" v-model="chosen" :value="selected.sha256" :disabled="busy||selected.decision==='no'"/> 选中此图</label><button class="btn secondary" :disabled="busy||!!targetPage||(page===1&&idx===0)" @click="move(-1)">← 上一张</button>
    <button class="btn secondary" aria-label="缩小" :disabled="scale<=1" @click="zoom(0.8)">−</button>
    <button class="btn secondary" title="点击复位 · 滚轮缩放，放大后拖动" @click="resetZoom">{{Math.round(scale*100)}}%</button>
    <button class="btn secondary" aria-label="放大" :disabled="scale>=8" @click="zoom(1.25)">＋</button>
@@ -753,6 +851,26 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </section>
 </template>
 <style scoped>
+.review-tools{display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.review-tools .btn{font-size:14px;height:32px}
+.review-note{font-size:13px;line-height:1.6;color:#9fb9cf}
+.review-more{position:relative}
+.review-more summary{cursor:pointer}
+.review-more>div{position:absolute;z-index:15;right:0;top:calc(100% + 8px);background:#192434;padding:6px;border:1px solid var(--border);border-radius:8px;display:grid;width:190px}
+.review-more button,.review-more a{padding:9px;background:transparent;border:none;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.review-more button:disabled{opacity:.45}
+.review-more button:hover{background:#ffffff12}
+.grid article{position:relative}
+.grid article.picked{outline:2px solid #50aaff}
+.select-frame{position:absolute;z-index:3;left:6px;top:6px;display:grid;place-items:center;padding:4px;background:#111d2ad9;cursor:pointer;border-radius:5px}
+.select-frame input{margin:0;cursor:pointer}
+.viewer.reviewing{justify-content:safe center;gap:8px}
+.viewer.reviewing .viewport{height:54vh}
+.viewer.reviewing .viewport img{max-height:54vh}
+.viewer.reviewing .viewport .pic{max-width:100%;max-height:54vh}
+.review-votes{background:#162539;padding:8px;border-radius:8px}
+.review-votes>div{gap:5px}
+
 .object-controls .source-project{flex:1 1 205px;min-width:0;max-width:100%}
 .object-controls select,.object-controls input{height:36px}
 .object-controls .amount{width:112px}

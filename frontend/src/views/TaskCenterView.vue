@@ -790,7 +790,7 @@ onUnmounted(() => {
             <td>{{taskOutput(t)}}</td>
             <td class="allow-overflow" @click.stop>
               <div v-if="t.sceneTask||t.screen" class="row-actions">
-                <button class="btn secondary" @click="t.sceneTask?.indexing?showOverview(t):openTaskDetail(t)">{{t.sceneTask?.indexing?'明细':'查看'}}</button>
+                <button class="btn secondary" @click="t.sceneTask?.indexing?showOverview(t):openTaskDetail(t)">{{t.sceneTask?.indexing?'明细':t.screen&&t.n>0&&!t.screen.phase?.includes('下载')?'复核':'查看'}}</button>
                 <template v-if="t.sceneTask">
                   <button v-if="['running','queued'].includes(t.state)" class="btn secondary" :disabled="t.sceneTask.stopping" @click="controlScene(t,'pause')">{{t.sceneTask.stopping?'暂停中':'暂停'}}</button>
                   <button v-else-if="['paused','failed'].includes(t.state)" class="btn secondary" @click="controlScene(t,'resume')">继续</button>
