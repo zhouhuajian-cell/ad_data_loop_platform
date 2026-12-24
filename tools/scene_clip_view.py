@@ -1,0 +1,105 @@
+"""Project immutable scene hits onto the existing Clip browser. Never relabel detections."""
+from contextlib import closing
+from pathlib import Path
+import json
+import sqlite3
+
+if __package__:
+    from . import scene_jobs,scene_mining as mining
+else:
+    import scene_jobs
+    import scene_mining as mining
+
+VERSION="clip-scene-view-1"
+FILTERS={"q","tag_filters","scope","quality","dim","status","job","page"}
+
+
+def truck_focus(clip):
+    """Prefer a visible truck in the forward image corridor, keeping all proposals."""
+    tagged=bool({"大车","货车","卡车","重型货车"} & set(clip["tags"].get("objects") or []))
+    options=[]
+    for track in clip["tracks"]:
+        direct=[]
+        for d in track:
+            if (d.get("raw_label",d["label"])!="truck" or
+                    not clip["frames"][d["frame"]].get("readable")):
+                continue
+            l,t,r,b=d["box"]
+            score=d.get("score",0)
+            cx=abs((l+r)/2-.5)
+            if not (0<=l<r<=1 and 0<=t<b<=1):
+                continue
+            if "x_m" in d and "y_m" in d:
+                ahead=0<d["x_m"]<=120 and abs(d["y_m"])<=2
+                method="标定位置"
+            else:
+                ahead=cx<=.14 and l<=.56 and r>=.44
+                method="画面中心估计"
+            strength=score*.35+min(.35,b-t)+min(.25,r-l)-cx
+            if ahead and b>=.38 and b-t>=.14 and r-l>=.055 and score>=.6:
+                direct.append(dict(d,rank=strength,method=method))
+            options.append((0,strength,d,[d["frame"],d["frame"]],"仅有检测框"))
+        for run in mining._runs(direct):
+            if len(run)<3:
+                continue
+            best=max(run,key=lambda x:x["rank"])
+            options.append((1,best["rank"]+min(20,len(run))*.01,best,
+                            [run[0]["frame"],run[-1]["frame"]],best["method"]))
+    if not options:
+        return dict(tagged=tagged,priority=False,reason="未找到货车轨迹",rank=-10)
+    sustained,rank,d,span,method=max(options,key=lambda x:x[:2])
+    return dict(tagged=tagged,priority=bool(tagged and sustained),reason=method,rank=rank+sustained,
+                frame=d["frame"],box=d["box"],score=d["score"],span=span)
+
+
+def load_scope(root,job,body):
+    if __package__:
+        from . import clip_flow
+    else:
+        import clip_flow
+    q=body.get("params",{})
+    tier=body.get("tier","priority")
+    if not isinstance(q,dict) or set(q)-FILTERS or tier not in ("priority","tagged","all"):
+        raise ValueError("无效的任务筛选")
+    with closing(sqlite3.connect((Path(root)/"scene-jobs.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        db.execute("BEGIN")
+        row=scene_jobs.lookup(db,job)
+        task=scene_jobs.summary(row)
+        meta=json.loads(row["details"])
+        hits=[json.loads(r[0]) for r in db.execute("SELECT item FROM hits WHERE job=? ORDER BY seq",(job,))]
+    truck=any(b.get("preset")=="back_truck" for b in meta.get("plan",{}).get("branches",[]))
+    scope=dict(task=task,meta=meta,truck=truck,hits=hits,tier=tier if truck else "all")
+    return clip_flow._browse_uncached(dict(q,project=task["project"]),scope)
+
+
+def bind(c,scope):
+    """Temporary membership table, private to the current Clip browser connection."""
+    c.execute("CREATE TEMP TABLE scene_members(uid TEXT PRIMARY KEY,position INTEGER)")
+    counts=dict(priority=0,tagged=0,all=0,stale=0)
+    lookup={}
+    ordered=[]
+    for i,e in enumerate(scope.pop("hits")):
+        focus=e.get("truck_focus")
+        if scope["truck"] and e["code"]=="back_truck" and focus is None:
+            row=c.execute("""SELECT c.id,c.src_hash,c.project,c.video,e.evidence,e.context,e.policy,e.confirmed,d.payload
+                FROM clips c JOIN evidence_records e USING(id) JOIN detail d USING(id)
+                WHERE c.id=? AND c.active=1 AND c.project=? AND c.src_hash=e.source_hash""",
+                (e["uid"],scope["task"]["project"])).fetchone()
+            if not row or mining._revision(row)!=e["evidence_revision"]:
+                counts["stale"]+=1
+                continue
+            focus=truck_focus(mining._record(row))
+        focus=focus or {}
+        priority=bool(focus.get("priority"))
+        tagged=bool(focus.get("tagged"))
+        counts["priority"]+=priority
+        counts["tagged"]+=tagged
+        counts["all"]+=1
+        if scope["tier"]=="priority" and not priority or scope["tier"]=="tagged" and not tagged:
+            continue
+        lookup[e["uid"]]=dict(e,focus=focus,display_frame=focus.get("frame",e["keyframe"]))
+        ordered.append((not priority,not tagged,-focus.get("rank",0),i,e["uid"]))
+    c.executemany("INSERT INTO scene_members VALUES(?,?)",((r[-1],n) for n,r in enumerate(sorted(ordered))))
+    scope["counts"]=counts
+    return lookup

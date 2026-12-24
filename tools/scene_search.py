@@ -194,8 +194,8 @@ def _page(root,body,ground,judge):
             continue
         best=mining.select_events(events,1)[0]
         if mode=="vote":
-            if plan["branches"][best["branch"]]["tags"]:
-                best.pop("review_question",None)
+            # Environment is already filtered. Keep the precise truck question,
+            # including the exclusions for passenger cars and adjacent traffic.
             if __package__:
                 from .scene_review import review_event
             else:

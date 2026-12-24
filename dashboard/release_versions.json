@@ -3,7 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.15.0-rc2",
+    "platform": "2.15.0-rc3",
+    "scene_clip_view": "1.0.0",
     "scene_jobs": "1.0.0",
     "frame_screen": "1.4.0",
     "bump_router": "1.1-rc3",
@@ -28,6 +29,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "scene_clip_view",
+      "version": "1.0.0",
+      "summary": "场景任务复用原 Clip 筛选、列表和连续播放，货车优先显示大车标签与连续前向检测框一致的片段"
+    },
     {
       "date": "2026-12-24",
       "component": "scene_jobs",

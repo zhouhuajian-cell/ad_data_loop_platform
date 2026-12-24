@@ -901,7 +901,7 @@ def browse(q):
     return result
 
 
-def _browse_uncached(q):
+def _browse_uncached(q,scene=None):
     scope=q.get("scope") or "accepted"
     with db() as c:
         if scope not in ("accepted","verified","review"):scope="accepted"
@@ -993,6 +993,13 @@ def _browse_uncached(q):
                         statuses=statuses, dimensions=dimensions, coverage=coverage, scope=scope, evidence_status=evidence_status(project))
         args = [project]
         where = " WHERE active=1 AND project=?"
+        if scene is not None:
+            if __package__:
+                from .scene_clip_view import bind
+            else:
+                from scene_clip_view import bind
+            members=bind(c,scene)
+            where+=" AND id IN (SELECT uid FROM scene_members)"
         dim = q.get("dim") or "time"
         dim_members = DIM_GROUPS.get(dim, [dim])
         dim_ph = ",".join("?" for _ in dim_members)
@@ -1033,7 +1040,7 @@ def _browse_uncached(q):
         if cursor and (len(cursor) != 64 or any(ch not in "0123456789abcdef" for ch in cursor)):
             raise ValueError("无效分页游标")
         indexed=None
-        if search and not id_prefix and not q.get("quality") and q.get("job") not in ("queued","running","failed","done") and not tag_groups:
+        if scene is None and search and not id_prefix and not q.get("quality") and q.get("job") not in ("queued","running","failed","done") and not tag_groups:
             try:
                 import clip_pg_business_read
                 indexed=clip_pg_business_read.search_page(c,project,table,dim_members,q.get("val") or "",
@@ -1055,10 +1062,13 @@ def _browse_uncached(q):
         for r in c.execute(
             "SELECT id,name,video,start,end,n,status,tags FROM clips"
             + page_where
-            + " ORDER BY id LIMIT ? OFFSET ?",
+            + (" ORDER BY (SELECT position FROM scene_members WHERE uid=clips.id)" if scene is not None else " ORDER BY id")
+            + " LIMIT ? OFFSET ?",
             page_args + [CLIP_PAGE_SIZE,offset],
         ):
             item = dict(r)
+            if scene is not None:
+                item["scene_hit"]=members[item["id"]]
             item["tags"] = json.loads(r["tags"])
             detail_row=c.execute("SELECT payload FROM detail WHERE id=?",(r["id"],)).fetchone()
             try:
@@ -1120,6 +1130,7 @@ def _browse_uncached(q):
         return dict(
             ok=True,
             syncing=bool(_sync and _sync.poll() is None),
+            **({"task":scene["task"],"scene_scope":scene} if scene is not None else {}),
             sync_error=bool(_sync and _sync.poll() not in (None, 0)),
             projects=projects,
             project=project,
@@ -1196,6 +1207,12 @@ def act(body):
     action = body.get("action")
     if action=="mine_scene":
         if "job_action" in body:
+            if body["job_action"]=="clips":
+                if __package__:
+                    from .scene_clip_view import load_scope
+                else:
+                    from scene_clip_view import load_scope
+                return load_scope(ROOT,body.get("job"),body)
             if __package__:
                 from . import scene_jobs
             else:
