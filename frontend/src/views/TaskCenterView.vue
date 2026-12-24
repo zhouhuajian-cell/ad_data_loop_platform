@@ -1174,41 +1174,41 @@ onUnmounted(() => {
 .task-center :is(.btn,.tabs button,.filter-right,.filter-right input,.filter-right select,.pager,.queue-bar,.data-table th,.data-table td,.task-link),
 .task-menu :is(button,a),.task-info,.copy-id{font-family:inherit;font-size:14px;font-weight:400;line-height:1.5}
 .task-center :is(.btn,.filter-right select,.search-box,.tabs button){height:36px;box-sizing:border-box;border-radius:7px}
-.task-center .filters{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.task-center .filters{display:flex;align-items:center;gap:8px;margin:0 0 10px}
 .task-center .filter-right,.queue-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .task-center .filter-right label{white-space:nowrap}
 .task-center .tabs button span{font-size:inherit;margin-left:4px;font-variant-numeric:tabular-nums}
 .task-center .table-wrap{overflow-x:auto}
 .task-center .data-table{min-width:990px}
-.task-center .data-table :is(td,th){padding:8px 10px!important;height:52px!important;box-sizing:border-box}
-.task-center .data-table th{height:44px!important;color:var(--text-muted,#9ab0c4)}
+.task-center .data-table :is(td,th){padding:3px 10px!important;height:38px!important;box-sizing:border-box}
+.task-center .data-table th{height:34px!important;color:var(--text-muted,#9ab0c4)}
 .task-center .data-table td{font-variant-numeric:tabular-nums}
 .task-center .data-table :is(td,th):last-child{text-align:right;padding-right:16px!important}
 .task-center .row-actions{gap:7px;flex-wrap:nowrap;justify-content:flex-end}
-.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:32px;min-width:54px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
+.task-center .row-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:54px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;border:1px solid var(--border,#354455);color:var(--text)}
 .task-center .row-actions .btn:hover{color:#a7d2ff;border-color:#548ec9;background:#3c8ad91a}
 .task-link,.copy-id{background:none;border:none;padding:0;text-align:left;color:#8fc7ff;cursor:pointer}
 .task-link{width:100%;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .task-link:hover,.copy-id:hover{text-decoration:underline}
 .task-link.full-name,.full-name{white-space:normal;overflow-wrap:anywhere;font-size:16px;font-weight:600;line-height:1.6}
-.task-progress{display:grid;gap:4px;text-overflow:ellipsis;white-space:nowrap}
-.task-progress progress,.mining-slot progress{width:100%;height:6px;accent-color:#52adfb}
+.task-progress{display:grid;gap:2px;text-overflow:ellipsis;white-space:nowrap}
+.task-progress progress,.mining-slot progress{width:100%;height:5px;accent-color:#52adfb}
 .state-text{display:flex;align-items:center;gap:7px}
 .state-text.running{color:#80c1ff}.state-text.failed{color:#ff9393}.state-text.warn{color:#f3c26b}.state-text.done{color:#65d3a3}
-.queue-bar{margin-bottom:12px}
+.queue-bar{margin-bottom:8px}
 .queue-bar details{padding:6px 12px;border:1px solid var(--border);border-radius:7px;background:var(--panel)}
 .queue-bar details[open]{flex:1 0 100%;min-width:0;box-sizing:border-box}
 .queue-bar summary,.task-info summary{cursor:pointer}
 .mining-slots{max-height:230px;overflow:auto;margin-top:8px}
-.mining-slot{display:grid;grid-template-columns:100px minmax(120px,1fr) 18% minmax(150px,auto);align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border-subtle)}
+.mining-slot{display:grid;grid-template-columns:100px minmax(120px,1fr) 18% minmax(150px,auto);align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--border-subtle)}
 .gpu-alert{background:#fff2c7;color:#704700;border-left:3px solid #d99000;padding:8px 12px;margin-bottom:10px;border-radius:4px}
 .task-info{padding:18px;overflow-wrap:anywhere}
-.task-info dl{display:grid;grid-template-columns:92px minmax(0,1fr);gap:14px 10px;margin:20px 0}
+.task-info dl{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px 10px;margin:14px 0}
 .task-info dt,.task-info-line{color:var(--text-muted,#9ab0c4)}
 .task-info dd{margin:0}
 .task-info-line{margin:12px 0}
 .task-info ol{padding-left:24px;max-height:350px;overflow:auto}
-.task-info li{padding:8px 0;border-bottom:1px solid var(--border-subtle)}
+.task-info li{padding:4px 0;border-bottom:1px solid var(--border-subtle)}
 .task-menu{max-height:min(330px,85vh);overflow:auto}
 @media(max-width:740px){.mining-slot{grid-template-columns:90px 1fr}.filter-right .search-box{width:100%}}
 </style>
