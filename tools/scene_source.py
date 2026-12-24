@@ -1,10 +1,9 @@
 """Path-based Clip registration for natural-language jobs. Source media stays in place."""
-import hashlib
 import os
 from pathlib import Path
 import re
 
-VERSION="scene-source-1"
+VERSION="scene-source-2"
 ROOTS=("/mnt","/data")
 DRIVES={"V":"done_data_new","W":"Data_Platform","Z":"Data_Platform"}
 
@@ -59,78 +58,101 @@ def manifest(path,progress):
                     progress(len(files),0)
     if not files:
         raise ValueError("未发现支持的视频或图片序列")
-    h=hashlib.sha256(VERSION.encode())
-    for name,stamp in files:
-        h.update(os.fsencode(name)+b"\0"+stamp.encode()+b"\0")
-    return files,h.hexdigest()
+    return files
 
 
 def prepare(value,progress):
-    from raw_intake import VIDEO_EXTS,decode_video,image_clip_records,revision
+    from raw_intake import VIDEO_EXTS,image_clip_records,revision
     import clip_flow
-    source=normalize(value)
-    files,signature=manifest(source,progress)
-    project="场景·"+source.name[:42]+"·"+signature[:16]
-    stamp=VERSION+":"+signature
-    with clip_flow.db() as db:
-        existing=db.execute("SELECT stamp FROM snapshots WHERE project=?",(project,)).fetchone()
-        if existing:
-            if existing[0]!=stamp:
-                raise ValueError("路径项目冲突")
-            total=db.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
-            if total:
-                return project,total,len(files),0
+    import scene_assets as assets
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    path=normalize(value)
+    files=manifest(path,progress)
+    catalog=assets.Catalog(clip_flow.ROOT)
+    skipped=0
+    seen=set()
+    checked={}
     progress(0,len(files))
+
+    def images(pictures):
+        nonlocal skipped
+        items=image_clip_records(pictures[0].parent,pictures)
+        skipped+=len(pictures)-sum(len(r["frame_paths"]) for r in items)
+        for item in items:
+            refs=[[name,checked[name][0]] for name in item["frame_paths"]]
+            # Timestamps are part of the identity: equal pixels in another order
+            # are not evidence for the same temporal event.
+            media=assets.digest(["sequence",[sha for name,sha in refs],item["frame_timestamps"]])
+            yield dict(item,asset_id=media,asset_refs=refs,source_revision=media,
+                       asset_clip=assets.digest([VERSION,media]))
+
     def records():
         pictures=[]
         for n,(name,version) in enumerate(files,1):
-            path=Path(name)
-            if path.is_symlink() or path.resolve()!=path or revision(path)!=version:
-                raise ValueError("源文件已变化，请重新创建任务")
-            if pictures and pictures[-1].parent!=path.parent:
+            p=Path(name)
+            if pictures and pictures[-1].parent!=p.parent:
                 yield from images(pictures)
                 pictures=[]
-            if path.suffix.lower() in VIDEO_EXTS:
-                yield from decode_video(path)
+            if revision(p)!=version:
+                raise ValueError("目录清单已变化，请重新提交")
+            sha,rev=catalog.identify(p,lambda:progress(n-1,len(files)))
+            checked[name]=(sha,rev)
+            if p.suffix.lower() in VIDEO_EXTS:
+                if sha not in seen:
+                    yield from catalog.video(p,sha)
+                    seen.add(sha)
             else:
-                pictures.append(path)
+                pictures.append(p)
             progress(n,len(files))
         if pictures:
             yield from images(pictures)
-    skipped=0
-    def images(pictures):
-        nonlocal skipped
-        result=image_clip_records(pictures[0].parent,pictures)
-        skipped+=len(pictures)-sum(len(x["frame_paths"]) for x in result)
-        return result
-    # Stage on disk, so an invalid path or pause cannot publish a partial project.
-    import sqlite3
-    from contextlib import closing
+
     with closing(sqlite3.connect("")) as stage:
-        stage.execute("CREATE TABLE input(uid TEXT PRIMARY KEY, name TEXT, video TEXT, a REAL, b REAL, n INT, src TEXT, payload BLOB)")
+        stage.execute("CREATE TABLE input(src TEXT PRIMARY KEY,name TEXT,video TEXT,a REAL,b REAL,n INT,payload BLOB)")
         for item in records():
-            payload=clip_flow.pack(item)
-            src=hashlib.sha256(payload).hexdigest()
-            uid=hashlib.sha256((project+"\0"+src).encode()).hexdigest()
-            stage.execute("INSERT INTO input VALUES(?,?,?,?,?,?,?,?)",
-                (uid,item["clip_id"],item["video_id"],item["start_timestamp"],item["end_timestamp"],
-                 len(item["frame_paths"]),src,payload))
+            catalog.segment(item)
+            stage.execute("INSERT OR IGNORE INTO input VALUES(?,?,?,?,?,?,?)",
+                (item["asset_clip"],item["clip_id"],item["video_id"],item["start_timestamp"],item["end_timestamp"],
+                 len(item["frame_paths"]),clip_flow.pack(item)))
         total=stage.execute("SELECT count(*) FROM input").fetchone()[0]
         if not total:
             raise ValueError("无可用 Clip。请提供视频或文件名为时间戳的连续图片（每组至少 30 帧）")
+        signature=assets.digest([VERSION,[r[0] for r in stage.execute("SELECT src FROM input ORDER BY src")]])
+        key=VERSION+":"+signature
+        project="场景·"+path.name[:42]+"·"+signature[:16]
+        for name,(_,rev) in checked.items():
+            if assets.stamp(Path(name).stat())!=rev or Path(name).resolve()!=Path(name):
+                raise ValueError("发布前源文件发生变化")
         progress(len(files),len(files))
-        import time
         with clip_flow.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS scene_memberships(asset_clip TEXT,uid TEXT PRIMARY KEY)")
+            db.execute("CREATE INDEX IF NOT EXISTS scene_asset_lookup ON scene_memberships(asset_clip)")
+            old=db.execute("SELECT project FROM snapshots WHERE stamp=?",(key,)).fetchone()
+            if old:
+                project=old[0]
             if db.execute("SELECT 1 FROM deleted_projects WHERE project=?",(project,)).fetchone():
                 raise ValueError("此路径项目已删除，需重新登记来源")
-            db.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?)",(project,stamp,time.time()))
-            if db.execute("SELECT stamp FROM snapshots WHERE project=?",(project,)).fetchone()[0]!=stamp:
+            db.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?)",(project,key,time.time()))
+            if db.execute("SELECT stamp FROM snapshots WHERE project=?",(project,)).fetchone()[0]!=key:
                 raise ValueError("路径项目冲突")
-            for uid,name,video,a,b,n,src,payload in stage.execute("SELECT * FROM input"):
+            for src,name,video,a,b,n,payload in stage.execute("SELECT * FROM input"):
+                uid=assets.digest([signature,src])
                 db.execute("INSERT OR IGNORE INTO clips(id,project,name,video,start,end,n,status,judged,tags,active,src_hash) VALUES(?,?,?,?,?,?,?,'PENDING',0,'{}',1,?)",
                            (uid,project,name,video,a,b,n,src))
                 db.execute("INSERT OR IGNORE INTO detail(id,payload) VALUES(?,?)",(uid,payload))
+                db.execute("INSERT OR IGNORE INTO scene_memberships VALUES(?,?)",(src,uid))
+                # Other immutable collections may contain the same clip. Preserve
+                # their IDs and tags, replacing only verified media references.
+                for prev in db.execute("""SELECT c.id,d.payload FROM scene_memberships m JOIN clips c
+                    ON c.id=m.uid AND c.src_hash=m.asset_clip JOIN detail d ON d.id=c.id
+                    WHERE m.asset_clip=? AND c.active=1""",(src,)).fetchall():
+                    if prev[1]!=payload:
+                        db.execute("UPDATE detail SET payload=? WHERE id=?",(payload,prev[0]))
+                        db.execute("UPDATE clips SET name=?,video=? WHERE id=?",(name,video,prev[0]))
             if db.execute("SELECT count(*) FROM clips WHERE active=1 AND project=?",(project,)).fetchone()[0]!=total:
                 raise ValueError("已有路径项目不完整")
         return project,total,len(files),skipped

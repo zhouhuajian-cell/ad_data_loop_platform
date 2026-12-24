@@ -52,7 +52,7 @@ def infer_environment(images,needed,model):
     return tags,gaps
 
 
-def build(row,plan,model,held,counts):
+def build(row,plan,model,held,counts,base_objects=False):
     """Decode before inference to exclude reserved frames even on renamed inputs."""
     import cv2
     cv2.setNumThreads(1)
@@ -82,7 +82,7 @@ def build(row,plan,model,held,counts):
         frames.append(dict(index=i,path=path,source_sha256=sha,source_version=version,readable=True,
                            sharpness=float(detail.var()),
                            height=h,width=w,objects=[],signs=[],luma=float(gray.mean()),sky=float(gray[:10].mean())))
-    needed=fields(plan)
+    needed=set() if base_objects else fields(plan)
     sample=sorted({0,len(frames)//2,len(frames)-1})
     tags,gaps={},{}
     if needed:
@@ -90,10 +90,10 @@ def build(row,plan,model,held,counts):
         tags,gaps=infer_environment(images,needed,model)
         counts["environment_frames"]+=len(images)
     targets={t for b in plan["branches"] for t in b["targets"]+b["exclude"]}
-    if "speed_bump" in targets:
+    if not base_objects and "speed_bump" in targets:
         model.attach_bumps(frames)
         counts["specialist_frames"]+=len(frames)
-    if any(b["preset"] for b in plan["branches"]) or targets & lang.TRACKED:
+    if base_objects or any(b["preset"] for b in plan["branches"]) or targets & lang.TRACKED:
         for i in range(0,len(frames),8):
             group=frames[i:i+8]
             images=[pixels(f["index"]) for f in group]

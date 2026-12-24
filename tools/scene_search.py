@@ -84,6 +84,14 @@ def _read(db,project,cursor,size):
     return db.execute(sql,(project,cursor,size+1))
 
 
+def _indexed_project(root,project):
+    if not isinstance(project,str) or not project.startswith("场景·"):
+        return False
+    with closing(sqlite3.connect((Path(root)/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        row=db.execute("SELECT stamp FROM snapshots WHERE project=?",(project,)).fetchone()
+        return bool(row and row[0].startswith("scene-source-2:"))
+
+
 def _needs_inference(root,project,plan):
     """Pin mixed projects to the same execution mode for the entire job."""
     if not isinstance(project,str) or not project:
@@ -114,7 +122,11 @@ def search_page(root,body,*,ground=None,judge=None):
         if auto:
             plan=language.plan_scene(body.get("query"))
             mode=plan["recommended"]
-            if _needs_inference(root,body.get("project"),plan) and (ground is None or hasattr(ground,"objects")):
+            if _indexed_project(root,body.get("project")):
+                mode="indexed"
+                if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
+                    raise RuntimeError("共享索引需要绑定统一感知服务")
+            elif _needs_inference(root,body.get("project"),plan) and (ground is None or hasattr(ground,"objects")):
                 mode="hybrid"
                 if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
                     raise RuntimeError("项目缺少证据，原始帧挖掘需要绑定统一感知服务")
@@ -122,20 +134,20 @@ def search_page(root,body,*,ground=None,judge=None):
                 deferred="未绑定感知模型服务，本轮只查询已有证据"
                 mode="evidence"
             body=dict(body,mode=mode)
-        if mode in ("ground","vote","hybrid","raw") and ground is None and judge is None:
+        if mode in ("ground","vote","hybrid","raw","indexed") and ground is None and judge is None:
             if __package__:
                 from .scene_adapter import bound_models,GpuBusy
             else:
                 from scene_adapter import bound_models,GpuBusy
             try:
                 request=language.plan_scene(body.get("query"))
-                bump=mode in ("raw","hybrid","ground") and any(
+                bump=mode in ("raw","hybrid","ground","indexed") and any(
                     "speed_bump" in b["targets"]+b["exclude"] for b in request["branches"])
                 with bound_models(mode,bump=bump) as adapter:
                     return _page(Path(root),body,adapter if mode!="vote" else None,
                                  adapter if mode=="vote" else None)
             except GpuBusy as exc:
-                if mode=="hybrid" or not auto or body.get("cursor"):
+                if mode in ("hybrid","indexed") or not auto or body.get("cursor"):
                     raise
                 deferred=str(exc)+"，本轮只查询已有证据"
                 body=dict(body,mode="evidence")
@@ -156,7 +168,7 @@ def _page(root,body,ground,judge):
     cursor=body.get("cursor","")
     if not isinstance(project,str) or not project.strip() or len(project)>160:
         raise ValueError("请选择项目")
-    if mode not in ("evidence","ground","vote","raw","hybrid"):
+    if mode not in ("evidence","ground","vote","raw","hybrid","indexed"):
         raise ValueError("未知挖掘模式")
     size=body.get("size",100 if mode=="evidence" else 2)
     if type(size)!=int or not 1<=size<=(200 if mode=="evidence" else 4):
@@ -165,14 +177,14 @@ def _page(root,body,ground,judge):
     identity=digest([plan["plan_id"],project,mode,model,quality.VERSION,scene_raw.VERSION])
     if not isinstance(cursor,str) or len(cursor)>160 or (cursor and body.get("plan_id")!=identity):
         raise ValueError("条件已变更，请重新开始")
-    if (mode in ("ground","raw","hybrid") and ground is None) or (mode=="vote" and judge is None):
+    if (mode in ("ground","raw","hybrid","indexed") and ground is None) or (mode=="vote" and judge is None):
         raise RuntimeError("当前环境未绑定对应的统一感知服务")
     uids,videos,held=reserved(root)
     counts=Counter()
     result=[]
     warnings=set()
     labels={t:t for b in plan["branches"] for t in b["targets"] if t not in ("vehicle","rider")}
-    if mode in ("raw","hybrid"):
+    if mode in ("raw","hybrid","indexed"):
         labels={t:t for b in plan["branches"] for t in b["targets"]+b["exclude"] if t not in language.TRACKED}
         labels.pop("speed_bump",None)
         warnings.add("原帧按需推理，环境标签为视觉估计。缺少标定时不推算米制条件")
@@ -188,7 +200,7 @@ def _page(root,body,ground,judge):
         warnings.add("当前只查已记录目标和标签，缺少对应检测时请使用开放词汇补检")
     if mode=="vote" and plan["recommended"]=="ground":
         warnings.add("缺少现成目标轨迹时仅抽帧询问模型，未定位的片段不能当作命中")
-    if mode=="ground" or (mode in ("hybrid","raw") and labels):
+    if mode=="ground" or (mode in ("hybrid","raw","indexed") and labels):
         warnings.add("开放词汇按约 0.5 秒抽帧，无时间戳每 5 帧抽一帧，不代表全帧覆盖")
     next_id=""
     source=(root/"clips.db").resolve()
@@ -214,8 +226,17 @@ def _page(root,body,ground,judge):
         if not row["payload"]:
             counts["missing_source"]+=1
             continue
-        raw=mode=="raw" or (mode in ("hybrid","ground") and (not row["evidence"] or not row["confirmed"]))
-        if raw:
+        indexed=mode=="indexed" or (mode in ("raw","hybrid") and mining._unpack(row["payload"]).get("asset_clip"))
+        raw=bool(indexed) or mode=="raw" or (mode in ("hybrid","ground") and (not row["evidence"] or not row["confirmed"]))
+        if indexed:
+            if __package__:
+                from . import scene_indexed
+            else:
+                import scene_indexed
+            clip=scene_indexed.build(root,row,plan,ground,held,counts,refresh=mode=="raw")
+            if clip is None:
+                continue
+        elif raw:
             clip=scene_raw.build(row,plan,ground,held,counts)
             if clip is None:
                 continue
@@ -242,14 +263,17 @@ def _page(root,body,ground,judge):
                 scene_raw.supplement(clip,plan,ground,counts)
         counts["examined"]+=1
         counts["frames"]+=len(clip["frames"])
-        if mode in ("ground","hybrid","raw") and labels and any(language._common(clip,b,stats) for b in plan["branches"]):
+        if mode in ("ground","hybrid","raw","indexed") and labels and any(language._common(clip,b,stats) for b in plan["branches"]):
             if len(clip["frames"])>512:
                 raise ValueError("请先将超长视频切分为 Clip")
-            augment(clip,labels,ground,counts)
+            if indexed:
+                scene_indexed.augment(root,clip,labels,ground,counts,mode=="raw",augment)
+            else:
+                augment(clip,labels,ground,counts)
         events=language.language_events(clip,plan,stats)
         # Sparse detections support several observed instants, not unobserved frames.
         # Keep existing proposals. Extra grouping is for choosing a review view only.
-        if events and labels and mode in ("ground","hybrid","raw"):
+        if events and labels and mode in ("ground","hybrid","raw","indexed"):
             for event in events:
                 b=plan["branches"][event["branch"]]
                 if b["rule"] or b["preset"] or b["front"] or len(event["tracks"])!=1:
@@ -300,6 +324,9 @@ def _page(root,body,ground,judge):
                     counts["stale"]+=1
                     continue
                 best["raw_ref"]=dict(source=clip["source_hash"],frames=[f["source_sha256"] for f in clip["frames"]])
+                if indexed:
+                    best["raw_ref"]["asset_clip"]=clip["asset_clip"]
+                    best["raw_ref"]["detector_version"]=clip["detector_version"]
             elif not fresh or mining._revision(fresh)!=clip["revision"]:
                 counts["stale"]+=1
                 continue
@@ -309,7 +336,7 @@ def _page(root,body,ground,judge):
                 from .model_feedback import latest
             else:
                 from model_feedback import latest
-            records=latest(root,clip["uid"],"raw_event" if raw else "event")
+            records=latest(root,clip.get("asset_clip",clip["uid"]),"raw_event" if raw else "event")
             quality.apply_feedback(best,records,label_for(plan))
         counts["quality_"+best["focus"]["grade"]]+=1
         # A single sighting can still open a three-frame human annotation window.

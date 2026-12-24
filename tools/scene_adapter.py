@@ -35,7 +35,20 @@ def _client(fd,role,pin):
             if (hub["config"]!=pin or hub["policy"]!=role or hub["quarantined"]
                     or meta["perception_release"]["build"]!=os.environ["PERCEPTION_BUILD"]):
                 raise RuntimeError("感知组件版本不匹配")
-            rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],
+            capabilities={}
+            if role=="production":
+                import perception_pipeline as core
+                manifest=meta["manifest"]
+                for name,weights,modules in (
+                    ("objects",[core.OBJECT_MODEL],["clip_evidence","clip_visual_corrections"]),
+                    ("vectors",[core.SIGLIP],["perception_objects"]),
+                    ("ground",[core.GROUND,core.POSE],["perception_visual","perception_pose"])):
+                    assets=[manifest["artifacts"].get(k) for k in weights]
+                    code=[manifest["code"].get(k) for k in modules+["perception_server","perception_rpc"]]
+                    if all(assets) and all(code):
+                        capabilities[name]=hashlib.sha256(json.dumps([assets,code,manifest["protocol"]],
+                                                                    sort_keys=True).encode()).hexdigest()
+            rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],capabilities=capabilities,
                                cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
             encoder=None
             detector=None
@@ -65,17 +78,24 @@ def _client(fd,role,pin):
                             d.pop("appearance",None)
                     rpc.send(pipe,dict(objects=hits))
                     continue
-                if role=="production" and op=="contrast":
+                if role=="production" and op in ("contrast","vectors","texts"):
                     import torch
                     from PIL import Image
                     from perception_objects import ObjectEncoder
                     if encoder is None:
                         encoder=ObjectEncoder({})
                     with torch.inference_mode():
+                        norm=torch.nn.functional.normalize
+                        if op=="vectors":
+                            vision=encoder.features([Image.fromarray(a) for a in arrays]).float().cpu()
+                            rpc.send(pipe,dict(features=norm(vision).tolist()))
+                            continue
                         raw=encoder.proc(text=msg["params"]["phrases"],padding="max_length",return_tensors="pt")
                         text=encoder.model.get_text_features(**raw).float().cpu()
+                        if op=="texts":
+                            rpc.send(pipe,dict(features=norm(text).tolist()))
+                            continue
                         vision=encoder.features([Image.fromarray(a) for a in arrays]).float().cpu()
-                        norm=torch.nn.functional.normalize
                         rpc.send(pipe,dict(scores=(norm(vision)@norm(text).T).tolist()))
                     continue
                 if op not in {"production":("ground","translate"),"experiment":("scene_vote",),"review":()}[role]:
@@ -94,6 +114,8 @@ class Adapter:
         if handshake["cooling"]:
             raise GpuBusy("7B 冷却中，请稍后复核")
         self.identity=handshake["identity"]
+        self.capabilities=handshake.get("capabilities",{})
+        self.acquire=None
         self.phrases={}
 
     def receive(self):
@@ -103,6 +125,8 @@ class Adapter:
         return reply
 
     def call(self,op,images=(),**params):
+        if self.acquire:
+            self.acquire()
         self.rpc.send(self.pipe,dict(op=op,params=params),[np.asarray(im) for im in images])
         return self.receive()
 
@@ -132,13 +156,19 @@ class Adapter:
     def contrast(self,images,phrases):
         return self.call("contrast",images,phrases=phrases)["scores"]
 
+    def vectors(self,images):
+        return self.call("vectors",images)["features"]
+
+    def texts(self,phrases):
+        return self.call("texts",phrases=phrases)["features"]
+
     def vote(self,images,description,swap=False,semantic=True):
         return self.call("scene_vote",images,description=description,swap=swap,semantic=semantic)["votes"]
 
 
 @contextmanager
 def bound_models(mode,bump=False):
-    role={"ground":"production","vote":"experiment","raw":"production","hybrid":"production"}[mode]
+    role={"ground":"production","vote":"experiment","raw":"production","hybrid":"production","indexed":"production"}[mode]
     if not os.getenv("SCENE_HUB_REGISTRY"):
         raise RuntimeError("未绑定模型服务，请先使用已有证据查询")
     import fcntl
@@ -149,14 +179,19 @@ def bound_models(mode,bump=False):
         raise RuntimeError("感知注册表摘要不匹配")
     profiles=json.loads(raw)["profiles"]
     with open("/data/render_hybrid/.objtask.lock","r+") as lock:
-        try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise GpuBusy("扫描或生产任务正在使用 GPU，请先使用已有证据查询")
+        def acquire():
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise GpuBusy("扫描或生产任务正在使用 GPU，请先使用已有证据查询")
+        if mode!="indexed":
+            acquire()
         with ExitStack() as stack:
             adapter=stack.enter_context(_client_process(profiles[role],role,pin))
+            adapter.acquire=acquire
             if bump:
                 adapter.specialist=stack.enter_context(_client_process(profiles["review"],"review",pin))
+                adapter.specialist.acquire=acquire
                 adapter.identity+="+"+adapter.specialist.identity
             yield adapter
 

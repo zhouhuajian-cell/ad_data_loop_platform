@@ -77,10 +77,10 @@ def create(db,root,body):
         source=normalize(path)
         path=str(source)
         project="路径索引·"+source.name[:52]
-        mode="raw"
+        mode="raw" if body.get("refresh") is True else "indexed"
     continuous=body.get("continuous",False)
     if (not isinstance(project,str) or not project.strip() or len(project)>160 or
-            mode not in ("auto","vote","ground","evidence","raw") or type(continuous)!=bool):
+            mode not in ("auto","vote","ground","evidence","raw","indexed") or type(continuous)!=bool):
         raise ValueError("无效的项目或挖掘模式")
     total=0
     if not path:
@@ -223,7 +223,8 @@ def raw_vote(root,body):
         if scene_search.ce.Detector.read_versioned(path)[2]!=sha:
             raise ValueError("原始图像已变化，请重新挖掘")
         frames.append(dict(readable=True,index=i,source_sha256=sha))
-    revision=model_feedback.event(root,uid,clip,hit["evidence_revision"],frames,
+    owner=raw.get("asset_clip") or uid
+    revision=model_feedback.event(root,owner,clip,hit["evidence_revision"],frames,
                                  dict(body,scene_query=summary(row)["query"]),raw=True)
     return dict(ok=True,task=summary(row),revision=revision)
 

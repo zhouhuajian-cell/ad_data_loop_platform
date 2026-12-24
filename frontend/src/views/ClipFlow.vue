@@ -710,11 +710,15 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
   </div>
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div v-if="sceneId" class="bar" style="margin:10px 0">
-    <strong>当前任务 · {{data?.scene_scope?.task.query}}</strong>
     <template v-if="data?.scene_scope">
-     <button v-for="entry in tiers" :key="entry.id" class="btn" :class="{secondary:data.scene_scope.tier!==entry.id}"
-       @click="tier(entry.id)">{{entry.label}} {{data.scene_scope.counts[entry.id]}}</button>
-     <small class="muted">分级只用于复核排序。无标签也可命中，画面位置估计不能确认同车道。</small>
+     <label>复核范围
+      <select aria-label="复核范围" :value="data.scene_scope.tier" @change="tier(($event.target as HTMLSelectElement).value)">
+       <option v-for="entry in tiers" :key="entry.id" :value="entry.id">{{entry.label}} {{data.scene_scope.counts[entry.id]}}</option>
+      </select>
+     </label>
+     <details class="muted"><summary style="cursor:pointer">分级说明</summary>
+       分级只用于复核排序，无标签也可命中。画面位置估计不能确认同车道。
+     </details>
      <small v-if="data.scene_scope.counts.stale">已跳过 {{data.scene_scope.counts.stale}} 段过期证据</small>
     </template>
     <button class="btn secondary" @click="changeScene('')">返回项目全部 Clip</button>

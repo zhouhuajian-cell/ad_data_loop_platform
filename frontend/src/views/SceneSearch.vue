@@ -8,9 +8,10 @@ const router=useRouter(), route=useRoute();
 const query=ref(""),mode=ref("auto"),busy=ref(false),message=ref("");
 const sourcePath=ref(""),direct=ref(route.query.source==="path"||!props.project);
 const page=ref<any>(null), totals=ref<Record<string,number>>({});
-const continuous=ref(true);
+const continuous=ref(true),advanced=ref(false),expanded=ref(false),refresh=ref(false);
+const modes:Record<string,string>={raw:"原始帧",hybrid:"已有证据＋按需检测",ground:"开放词汇",vote:"多帧复核",evidence:"已有证据",indexed:"共享感知索引"};
 const samples=["夜间摩托车","前方货车","雨天路口有行人","叉车","水马或路桩","夜间雨天前方有摩托车，后面跟着大货车"];
-const names:Record<string,string>={reserved:"冻结集隔离",missing_evidence:"缺少证据",invalid_evidence:"证据异常",
+const names:Record<string,string>={reused_object_clips:'复用目标检测',reused_vectors:'复用视觉特征',reused_environment:'复用环境判断',reused_ground:'复用开放词汇',reused_bumps:'复用减速带',reserved:"冻结集隔离",missing_evidence:"缺少证据",invalid_evidence:"证据异常",
  vote_support:"模型支持",vote_reject:"模型反对",vote_unclear:"模型不确定",
  raw_clips:"原始片段",detected_frames:"目标检测帧",environment_frames:"环境判断帧",unreadable_clips:"不可读片段",specialist_frames:"减速带专项帧",
  quality_priority:"优先复核",quality_standard:"普通",quality_uncertain:"证据不足",missing_source:"缺原始数据",
@@ -38,7 +39,7 @@ async function request(action:string,n=1){
   const response=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({action:"mine_scene",job_action:action,job,page:n,
      ...(starting?{query:query.value.trim(),project:props.project,mode:direct.value?"raw":mode.value,
-                   ...(direct.value?{path:sourcePath.value.trim()}:{})}:{}),
+                   ...(direct.value?{path:sourcePath.value.trim(),refresh:refresh.value}:{})}:{}),
      ...(["start","resume"].includes(action)?{continuous:continuous.value}:{})})});
   const data=await response.json();
   if(disposed)return;
@@ -50,7 +51,7 @@ async function request(action:string,n=1){
   if(data.task.project!==props.project)throw Error("任务与当前项目不一致，请从任务中心重新打开");
   if(!page.value||starting){
    query.value=data.task.query;
-   mode.value=data.task.requested;
+   mode.value=data.task.requested==="indexed"?"auto":data.task.requested;
    continuous.value=data.task.continuous;
   }
   const changed=starting||!!page.value&&(data.task.found!==page.value.task.found||data.task.state!==page.value.task.state);
@@ -69,57 +70,77 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
 </script>
 <template>
  <section class="scene-query" aria-label="自然语言场景挖掘">
-  <div class="bar" style="margin-bottom:10px">
-   <button class="btn" :class="{secondary:direct}" :disabled="!project||busy" @click="direct=false">当前项目</button>
-   <button class="btn" :class="{secondary:!direct}" :disabled="busy" @click="direct=true">直接用路径挖掘</button>
-   <input v-if="direct" v-model="sourcePath" style="flex:1;min-width:230px" aria-label="数据路径"
-      placeholder="输入服务器挂载目录、网盘 UNC 路径或视频文件"/>
-  </div>
-  <small v-if="direct" class="muted">自动登记 Clip 后从原帧挖掘，不复制视频。支持 MP4、AVI、MKV、MOV、VIN，或时间戳命名的连续图片目录（每组至少 30 帧）。</small>
-  <form class="bar" @submit.prevent="request('start')">
+  <form class="controls" @submit.prevent="request('start')">
    <strong>场景挖掘</strong>
-   <input v-model="query" maxlength="160" placeholder="描述目标、环境或时序条件，例如夜间雨天前方有摩托车" aria-label="场景描述" />
-   <select v-if="!direct" v-model="mode" aria-label="挖掘模式">
-    <option value="auto">智能选择</option>
-    <option value="raw">从原始帧挖掘（无需标签）</option>
-    <option value="evidence">查已有证据</option><option value="ground">开放词汇补检</option>
-    <option value="vote">已有候选 + 7B 复核</option>
+   <select v-model="direct" aria-label="数据来源" :disabled="busy">
+    <option :value="false" :disabled="!project">当前项目</option>
+    <option :value="true">数据路径</option>
    </select>
-   <button type="submit" class="btn" :disabled="busy||!query.trim()||(direct?!sourcePath.trim():!project)">{{running?'新建另一任务':'开始挖掘'}}</button>
-   <router-link class="btn secondary" to="/tasks?module=SCENE">任务中心</router-link>
+   <input v-if="direct" class="path" v-model="sourcePath" aria-label="数据路径" placeholder="网盘路径或视频文件"/>
+   <input class="query" v-model="query" maxlength="160" aria-label="场景描述" placeholder="想找什么场景？例如：雨夜前方有摩托车"/>
+   <button class="btn" type="submit" :disabled="busy||!query.trim()||(direct?!sourcePath.trim():!project)">{{running?'新建另一任务':'开始挖掘'}}</button>
+   <button class="plain" type="button" :aria-expanded="advanced" @click="advanced=!advanced">{{advanced?'收起':'更多选项'}}{{!advanced&&((direct?refresh:mode!=='auto')||!continuous)?' · 已调整':''}} {{advanced?'▴':'▾'}}</button>
+   <router-link to="/tasks?module=SCENE">任务中心</router-link>
   </form>
-  <div class="examples"><button v-for="s in samples" :key="s" type="button" @click="query=s">{{s}}</button></div>
-  <div class="bar"><label><input type="checkbox" v-model="continuous"/> 后台连续挖掘，满 100 条候选暂停</label>
-   <small class="muted">仅生成待复核候选。证据查询每批 100 段，开放词汇及多帧复核每批 2 段，仅使用空闲 GPU。</small>
+  <div v-if="advanced" class="options">
+   <div class="controls">
+    <label v-if="!direct">模式
+     <select v-model="mode" aria-label="挖掘模式">
+      <option value="auto">智能选择</option>
+      <option value="raw">从原始帧挖掘（无需标签）</option>
+      <option value="evidence">查已有证据</option>
+      <option value="ground">开放词汇补检</option>
+      <option value="vote">已有候选 + 7B 复核</option>
+     </select>
+    </label>
+    <label v-else><input type="checkbox" v-model="refresh"/> 重新推理，跳过已有感知结果</label>
+    <label><input type="checkbox" v-model="continuous"/> 连续挖掘，满 100 条候选暂停</label>
+   </div>
+   <div class="examples"><span>试一试</span><button v-for="s in samples" :key="s" type="button" @click="query=s">{{s}}</button></div>
+   <small v-if="direct" class="muted">自动登记 Clip，不复制视频。支持挂载目录、网盘 UNC、MP4、AVI、MKV、MOV、VIN 和时间戳图片序列（每组至少 30 帧）。首次读取会校验内容。</small>
+   <small class="muted">仅生成待复核候选。查已有证据每批 100 段，模型推理每批 2 段，仅使用空闲 GPU。文件搬迁后提交新路径即可核对并关联。</small>
   </div>
   <p v-if="message" role="alert">{{message}}</p>
-  <div v-if="page" aria-live="polite">
-   <div class="scene-progress">
+  <div v-if="page" class="status" aria-live="polite">
+   <div class="controls">
+    <strong>{{states[page.task.state]}}</strong>
     <progress :value="Number(progress)" max="100" aria-label="场景挖掘进度"></progress>
-    <strong>{{progress}}%</strong>
-   </div>
-   <div class="bar">
-    <strong>{{page.task.query}} · {{states[page.task.state]}} · 候选 {{page.task.found}} 段</strong>
-    <span>已查 {{page.task.visited}} / {{page.task.total}} 段 · 有效证据 {{totals.examined||0}} 段</span>
-    <span v-if="page.mode">{{page.mode==='raw'?'原始帧':page.mode==='hybrid'?'已有证据＋按需检测':page.mode==='ground'?'开放词汇':page.mode==='vote'?'多帧复核':'已有证据'}}</span>
+    <span>{{progress}}% · 已查 {{page.task.visited}} / {{page.task.total}} 段</span>
+    <strong>候选 {{page.task.found}} 段</strong>
+    <span v-if="totals.reused_object_clips" class="muted">复用检测 {{totals.reused_object_clips}} 段</span>
     <button v-if="running" class="btn secondary" :disabled="busy||page.task.stopping" @click="request('pause',page.page)">{{page.task.stopping?'保存中…':'暂停'}}</button>
     <button v-else-if="page.task.state!=='done'" class="btn secondary" :disabled="busy" @click="request('resume',page.page)">继续挖掘</button>
+    <button class="plain" :aria-expanded="expanded" @click="expanded=!expanded">任务详情{{page.warnings?.length?' ('+page.warnings.length+')':''}} {{expanded?'▴':'▾'}}</button>
    </div>
    <p v-if="page.task.error" role="alert">{{page.task.error}}</p>
-   <small v-if="stats">{{stats}}</small>
-   <div v-for="note in page.warnings" :key="note" class="muted">{{note}}</div>
-   <details v-if="page.plan"><summary>执行条件 · {{page.plan.version}}</summary><pre>{{JSON.stringify(page.plan.branches,null,2)}}{{page.model}}</pre></details>
+   <small v-if="page.warnings?.some((s:string)=>s.includes('本轮只查询'))" role="alert">本轮仅查已有证据，原因见任务详情。</small>
+   <div class="options" v-if="expanded">
+    <span>{{page.task.query}} · 有效证据 {{totals.examined||0}} 段 · {{modes[page.mode]||'准备中'}}</span>
+    <small v-if="page.task.path">{{page.task.path}}</small>
+    <small v-if="stats">{{stats}}</small>
+    <small v-for="note in page.warnings" :key="note" class="muted">{{note}}</small>
+    <details v-if="page.plan"><summary>执行条件 · {{page.plan.version}}</summary><pre>{{JSON.stringify(page.plan.branches,null,2)}}{{page.model}}</pre></details>
+   </div>
   </div>
  </section>
 </template>
 <style scoped>
-.scene-query{margin:12px 0;padding:12px;border:1px solid #59799855;border-radius:8px}
-.scene-progress{display:flex;align-items:center;gap:12px;margin:12px 0 6px;font-variant-numeric:tabular-nums}
-.scene-progress progress{width:100%;height:12px;accent-color:#249bdc}
-.scene-query form input{flex:1;min-width:210px}
-.examples{display:flex;gap:8px;flex-wrap:wrap;margin:9px 0}
-.examples button{color:inherit;border:1px solid #769bb550;background:transparent;border-radius:15px;cursor:pointer;padding:4px 9px}
+.scene-query{margin:12px 0;padding:12px 0 0;border-top:1px solid var(--border,#2a3545);min-width:0}
+.controls,.examples,.controls label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.controls input.query,.controls input.path{flex:1 1 235px;min-width:0;height:36px}
+.controls input.query{flex-grow:1.3}
+.controls select{height:36px}
+.controls a,.plain{font-size:13px;white-space:nowrap;text-decoration:none;color:var(--text-muted,#9bb0c4)}
+.plain{background:transparent;border:0;cursor:pointer;padding:6px}
+.options{display:grid;gap:10px;border-radius:8px;background:#7995b010;padding:12px;overflow-wrap:anywhere;min-width:0}
+.status,.options{margin-top:12px}
+.status .controls{font-size:13px;font-variant-numeric:tabular-nums}
+.status progress{flex:1 1 120px;height:12px;accent-color:#249bdc}
+.examples{gap:6px;font-size:13px}
+.examples button{font-size:inherit;color:inherit;border:1px solid #769bb550;background:transparent;border-radius:15px;cursor:pointer;padding:4px 9px}
+.examples button:hover,.plain:hover,.controls a:hover{color:var(--text);background:#419bec23}
 .scene-query pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.scene-query summary{cursor:pointer;margin-top:7px}
+.scene-query summary{cursor:pointer}
 .scene-query [role=alert]{color:var(--warning,#eb9943)}
+@media(max-width:720px){.controls input.query,.controls input.path{flex-basis:100%}.controls{gap:8px}}
 </style>

@@ -180,7 +180,8 @@ def apply_feedback(event,records,label):
         item=record.get("payload") or {}
         if (record["label"]!=label or record["item"]!=event["source_hash"]
                 or item.get("evidence_revision")!=event["evidence_revision"]
-                or item.get("uid")!=event["uid"] or not item["start"]<=key<=item["end"]):
+                or item.get("uid")!=event.get("raw_ref",{}).get("asset_clip",event["uid"])
+                or not item["start"]<=key<=item["end"]):
             continue
         f["review_revision"]=record["revision"]
         f["human"]=bool(item["answer"])

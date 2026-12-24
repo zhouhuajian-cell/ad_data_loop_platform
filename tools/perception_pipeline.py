@@ -31,7 +31,7 @@ TRAINING_COMPONENTS = ("incremental_models", "incremental_training", "assess_inc
 COMPONENTS = (
     "scene_language", "scene_search", "scene_adapter",
     "scene_quality", "scene_raw", "scene_clip_view", "scene_jobs",
-    "scene_source",
+    "scene_source","scene_assets","scene_indexed",
     "model_feedback",
     "perception_engine_release",
     "perception_acceptance", "perception_validation", "perception_feedback", "perception_learning",

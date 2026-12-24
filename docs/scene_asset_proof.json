@@ -1,0 +1,55 @@
+{
+  "first": {
+    "visited": 1,
+    "detected_frames": 19,
+    "raw_clips": 1,
+    "environment_frames": 3,
+    "examined": 1,
+    "frames": 19,
+    "quality_standard": 1
+  },
+  "motorcycle": {
+    "visited": 1,
+    "reused_object_clips": 1,
+    "reused_object_frames": 19,
+    "reused_vectors": 3,
+    "reused_environment": 2,
+    "examined": 1,
+    "frames": 19
+  },
+  "rain": {
+    "visited": 1,
+    "reused_object_clips": 1,
+    "reused_object_frames": 19,
+    "reused_vectors": 3,
+    "reused_environment": 2,
+    "examined": 1,
+    "frames": 19
+  },
+  "increment": {
+    "visited": 2,
+    "detected_frames": 15,
+    "raw_clips": 1,
+    "environment_frames": 3,
+    "examined": 2,
+    "frames": 34,
+    "quality_priority": 1,
+    "reused_object_clips": 1,
+    "reused_object_frames": 19,
+    "reused_vectors": 3,
+    "reused_environment": 2,
+    "quality_standard": 1
+  },
+  "after_delete": {
+    "visited": 2,
+    "reused_object_clips": 2,
+    "reused_object_frames": 34,
+    "reused_vectors": 6,
+    "reused_environment": 4,
+    "examined": 2,
+    "frames": 34,
+    "quality_priority": 1,
+    "quality_standard": 1
+  },
+  "preview_same": true
+}
