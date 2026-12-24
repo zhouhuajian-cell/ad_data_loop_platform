@@ -464,7 +464,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  <template v-if="!creating">
   <MiningControls class="object-controls" :title="imageMode?'以图搜图':'物体挖掘'" :start-label="extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始挖掘'"
    :disabled="busy||!samplingValid||!goalsValid||!goalKeys.length||(imageMode&&(!picture||similarity<.5||similarity>1))||(pathMode?!sourcePaths.length:!current||group==='legacy')"
-   :advanced="advanced" :adjusted="incremental||!reuseTags||!expand||!!taskName||!!extraGroups.length||separateGoals||(imageMode?similarity!==.72:!!(custom&&(condition||exclude)))"
+   :advanced="advanced" :adjusted="incremental||!!taskName||!!extraGroups.length||separateGoals||(imageMode?expand||similarity!==.72:!reuseTags||!expand||confidence!==.35||!!(custom&&(condition||exclude)))"
    :tasks="taskCenter" :task-label="imageMode?'搜图任务':'物体清洗任务'" @toggle="advanced=!advanced" @start="closePicker();action('search')">
    <select aria-label="数据来源" :disabled="busy" :value="pathMode?'path':'project'"
      @change="($event.target as HTMLSelectElement).value==='path'?beginPath():returnToProjects()">
