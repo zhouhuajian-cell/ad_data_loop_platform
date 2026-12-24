@@ -952,7 +952,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <SlideDrawer :open="!!overview" title="任务明细" width="560px" @close="overviewId=''">
+    <SlideDrawer :open="!!overview" title="任务明细" width="min(900px, 90vw)" center @close="overviewId=''">
       <section class="panel task-info" v-if="overview">
         <button class="task-link full-name" v-if="!overview.sceneTask?.indexing" @click="openBusiness(overview)">{{taskName(overview)}} ↗</button>
         <strong v-else>{{taskName(overview)}}</strong>
@@ -960,6 +960,7 @@ onUnmounted(() => {
           <dt>任务 ID</dt><dd>{{overview.job}} <button class="copy-id" @click="ui.copyText(overview.job,'任务 ID')">复制</button></dd>
           <dt>模块</dt><dd>{{taskModule(overview)}}</dd>
           <dt>创建时间</dt><dd>{{formatTime(overview.created)}}</dd>
+          <dt>耗时</dt><dd>{{durationText(overview)}}</dd>
           <dt>状态</dt><dd>{{activeSlot?.reason||rowBadgeText(overview)}}</dd>
           <dt>进度</dt><dd>{{progressText(overview)}} · {{taskOutput(overview)}}</dd>
           <template v-if="overview.screen">
@@ -1011,7 +1012,8 @@ onUnmounted(() => {
       :open="Boolean(selectedJob)"
       :title="selectedTaskRow?.displayName || selectedJob"
       :subtitle="selectedJob"
-      width="560px"
+      width="min(900px, 90vw)"
+      center
       @close="selectedJob = ''"
     >
 

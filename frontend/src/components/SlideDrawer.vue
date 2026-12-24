@@ -7,6 +7,7 @@ const props = defineProps<{
   title: string;
   subtitle?: string;
   width?: string;
+  center?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -26,7 +27,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 <template>
   <Teleport to="body">
     <Transition name="drawer-fade">
-      <div v-if="open" class="drawer-backdrop" @click.self="emit('close')">
+      <div v-if="open" class="drawer-backdrop" :class="{ 'is-center': center }" @click.self="emit('close')">
         <aside class="drawer-panel" :style="{ width: width || '540px' }">
           <header class="drawer-header">
             <div class="drawer-title-wrap">
