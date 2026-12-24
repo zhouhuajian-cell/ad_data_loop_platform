@@ -3,7 +3,7 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc5",
+    "platform": "2.18.0-rc6",
     "mining_queue": "1.1.0",
     "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
@@ -37,6 +37,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "platform",
+      "version": "2.18.0-rc6",
+      "date": "2026-12-24",
+      "summary": "以图搜图与指定物体共享项目及路径表单、抽帧、目标张数和任务中心入口"
+    },
     {
       "component": "mining_queue",
       "version": "1.1.0",

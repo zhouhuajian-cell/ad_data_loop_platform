@@ -195,7 +195,7 @@ function inModule(t:any){
 watch(activeModule,()=>{pickedDelete.value={};activeTab.value="ALL";});
 const createRoute=computed(()=>{
   if(activeModule.value==="SCENE")return "/cleaning?tab=clips&source=path";
-  if(activeModule.value==="IMAGE_FRAME")return "/cleaning?tab=objects";
+  if(activeModule.value==="IMAGE_FRAME")return "/cleaning?tab=objects&source=path";
   if(["CLEAN","OBJECT_FRAME"].includes(activeModule.value))return "/cleaning?tab=objects&mode=object&source=path";
   if(activeModule.value==="CLIP")return "/cleaning?tab=clips";
   return "/workbench";
