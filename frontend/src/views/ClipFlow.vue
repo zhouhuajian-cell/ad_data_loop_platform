@@ -5,7 +5,9 @@ const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",AP
 const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",static_obstacles:"静态障碍物",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
-const truckBatch=route.query.review_batch==="truck50";
+const batchKey=String(route.query.review_batch||"");
+const truckBatch=batchKey==="truck50"||batchKey==="truck100";
+const batchSize=batchKey==="truck100"?100:50;
 const reviewer=ref(localStorage.getItem("clipCalibrationReviewer")||"");
 const decisionNames:Record<string,string>={yes:"有前方货车",no:"无前方货车",skip:"暂跳过"};
 const reviewed=(r:any)=>r.decision==="yes"||r.decision==="no";
@@ -117,8 +119,8 @@ async function load(n=1) {
     if(busy.value)return;
     loading.value=true;
     try{
-      const x=await (await fetch("/api/clip-flow?review_batch=truck50",{cache:"no-store"})).json();
-      if(!x.ok||x.batch!=="truck50"||x.items.length!==50)throw Error(x.error||"批次不完整");
+      const x=await (await fetch("/api/clip-flow?review_batch="+batchKey,{cache:"no-store"})).json();
+      if(!x.ok||x.batch!==batchKey||x.items.length!==batchSize)throw Error(x.error||"批次不完整");
       data.value=x;
       error.value="";
     }catch(e:any){error.value=e.message}finally{loading.value=false}
@@ -451,9 +453,9 @@ async function saveTruck(decision:string){
   try{
     localStorage.setItem("clipCalibrationReviewer",reviewer.value.trim());
     const answer=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({action:"calibration_vote",review_batch:"truck50",uid:item.id,source_hash:item.source_hash,
+      body:JSON.stringify({action:"calibration_vote",review_batch:batchKey,uid:item.id,source_hash:item.source_hash,
         decision,reviewer:reviewer.value.trim(),revision:item.revision,start:segStart.value-1,end:segEnd.value-1})})).json();
-    if(!answer.ok||answer.batch!=="truck50")throw Error(answer.error||"保存失败");
+    if(!answer.ok||answer.batch!==batchKey)throw Error(answer.error||"保存失败");
     data.value=answer;
     if(detail.value?.id!==item.id)return;
     const pos=answer.items.findIndex((r:any)=>r.id===item.id);
@@ -565,16 +567,16 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
 <template>
 <div class="flow" @click="closeFilter">
   <div v-if="truckBatch" class="panel">
-    <div class="bar"><strong>前方货车 · 50 段校准复核</strong>
-      <span>已标 {{data?.done||0}} / 50 · 暂跳过 {{data?.skipped||0}}</span>
-      <progress :value="data?.done||0" max="50"/>
-      <button class="btn" :disabled="!data||data.done===50||loading" @click="firstPending">继续未标片段</button>
+    <div class="bar"><strong>前方货车 · {{batchSize}} 段{{batchKey==="truck100"?"独立测试":"校准复核"}}</strong>
+      <span>已标 {{data?.done||0}} / {{batchSize}} · 暂跳过 {{data?.skipped||0}}</span>
+      <progress :value="data?.done||0"  :max="batchSize"/>
+      <button class="btn" :disabled="!data||data.done===batchSize||loading" @click="firstPending">继续未标片段</button>
       <button class="btn secondary" @click="load()">刷新</button>
       <a href="/v2/cleaning?tab=clips">全部 Clip</a>
     </div>
     <p>请看完整段。同向行驶路径前方出现货车即为有，不要求持续跟车。只在邻道或路边的货车不算。存疑请暂跳过。</p>
     <label>复核人 <input v-model="reviewer" maxlength="64" placeholder="姓名或工号，只需填写一次"/></label>
-    <span v-if="data?.done===50"> · 已全部保存，可进入校准</span>
+    <span v-if="data?.done===batchSize"> · 已全部保存，可进入{{batchKey==="truck100"?"独立验收":"校准"}}</span>
   </div>
   <div v-else class="panel clip-search-panel">
     <div class="bar clip-search-top">
@@ -635,6 +637,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
   </div>
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div v-if="!truckBatch" class="bar">
+    <a href="/v2/cleaning?tab=clips&review_batch=truck100">前方货车 · 独立测试 100 条</a>
     <a href="/v2/cleaning?tab=clips&review_batch=truck50">前方货车 · 校准 50 条</a>
     <strong>{{loading?'加载中…':(data?.total||0).toLocaleString()+' 段'}}</strong>
     <span v-if="productionModule" class="muted">{{productionModule}} 生产选段 · {{sensorSelection?'选择一段已判定且具备所需标定的数据':'勾选已判定片段后建立清洗池'}}</span>
@@ -740,7 +743,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <p v-if="detail.error||error" role="alert">{{error||detail.error}}</p>
       <div class="panel" v-if="truckBatch">
         <div class="bar"><strong>同向行驶路径前方是否出现货车？</strong>
-          <span>{{decisionNames[detail.decision]||'待复核'}} · 已标 {{data.done}} / 50</span>
+          <span>{{decisionNames[detail.decision]||'待复核'}} · 已标 {{data.done}} / {{batchSize}}</span>
           <input v-model="reviewer" maxlength="64" aria-label="复核人" placeholder="姓名或工号"/>
         </div>
         <div class="bar">出现区间

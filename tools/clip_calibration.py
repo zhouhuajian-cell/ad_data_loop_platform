@@ -20,13 +20,25 @@ def digest(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
 
-def install(manifest, root):
+TEST_MEMBERS="eef8c026a7b36e0ba5558c590d85dc5cb6b9b3bb59a744f726d2b57a2b9c82d7"
+
+
+def cohort(batch):
+    if batch==BATCH:
+        return "calibration",50,MEMBERS
+    if batch=="truck100":
+        return "test",100,TEST_MEMBERS
+    raise ValueError("未知复核批次")
+
+
+def install(manifest, root, batch=BATCH):
+    split,n,members=cohort(batch)
     if digest(manifest)!=FROZEN:
         raise ValueError("冻结清单不匹配")
-    rows=[r for r in manifest["rows"] if r["scene"]=="back_truck" and r["split"]=="calibration"]
-    if len(rows)!=50 or len({r["uid"] for r in rows})!=50:
+    rows=[r for r in manifest["rows"] if r["scene"]=="back_truck" and r["split"]==split]
+    if len(rows)!=n or len({r["uid"] for r in rows})!=n or digest(rows)!=members:
         raise ValueError("前方货车样本不完整")
-    folder=Path(root)/"calibration"/BATCH
+    folder=Path(root)/"calibration"/batch
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     data=json.dumps(dict(frozen=FROZEN,rows=rows),sort_keys=True).encode()
     path=folder/"batch.json"
@@ -65,25 +77,24 @@ def validate(body,n):
     return decision,reviewer.strip(),a,b
 
 
-def export_csv(folder,items):
+def export_csv(folder,items,batch):
     with tempfile.NamedTemporaryFile(mode="w",dir=folder,encoding="utf-8-sig",newline="",delete=False) as f:
         writer=csv.writer(f)
         writer.writerow(COLUMNS)
         for r in items:
             writer.writerow([r["id"],"back_truck",r["project"],r["duration"],
-                             "http://10.2.248.34:8010/v2/cleaning?tab=clips&review_batch=truck50&id="+r["id"],
+                             "http://10.2.248.34:8010/v2/cleaning?tab=clips&review_batch="+batch+"&id="+r["id"],
                              {"yes":1,"no":0}.get(r["decision"],""),r["reviewer"],r["start_frame"],r["end_frame"]])
     os.replace(f.name,folder/"reviews.csv")
 
 
 def handle(root,batch,body=None):
-    if batch!=BATCH:
-        raise ValueError("未知复核批次")
+    _,_,members=cohort(batch)
     root=Path(root)
-    folder=root/"calibration"/BATCH
+    folder=root/"calibration"/batch
     record=json.loads((folder/"batch.json").read_bytes())
     rows=record["rows"]
-    if record["frozen"]!=FROZEN or digest(rows)!=MEMBERS:
+    if record["frozen"]!=FROZEN or digest(rows)!=members:
         raise ValueError("冻结批次已变化")
     with closing(sqlite3.connect((root/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as source, \
          closing(sqlite3.connect(folder/"votes.sqlite3",timeout=10)) as db, db:
@@ -116,7 +127,7 @@ def handle(root,batch,body=None):
                 start_frame=v.get("start_frame"),end_frame=v.get("end_frame"),tags={}))
         done=sum(r["decision"] in ("yes","no") for r in items)
         if body is not None:
-            export_csv(folder,items)
-        return dict(ok=True,batch=BATCH,items=items,total=len(items),page_size=len(items),page=1,
+            export_csv(folder,items,batch)
+        return dict(ok=True,batch=batch,items=items,total=len(items),page_size=len(items),page=1,
                     done=done,skipped=sum(r["decision"]=="skip" for r in items))
 

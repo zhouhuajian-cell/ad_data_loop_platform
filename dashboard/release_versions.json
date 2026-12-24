@@ -9,9 +9,10 @@
     "tsr": "1.14.0",
     "obj": "1.15.1",
     "gnd": "1.3.0",
-    "perception": "v5.5-rc3",
-    "scene_index": "1.0-rc2",
-    "scene_review": "1.0-rc3",
+    "perception": "v5.5-rc4",
+    "scene_index": "1.0-rc4",
+    "scene_review": "1.0-rc4",
+    "truck_front": "1.0-rc1",
     "incremental_training": "adaptive-models-1",
     "perception_learning": "review-heads-1",
     "perception_evaluation": "paired-evaluation-1",
@@ -24,6 +25,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "perception",
+      "version": "v5.5-rc4",
+      "summary": "前方货车多路候选与 7B 多帧语义复核，独立测试隔离"
+    },
     {
       "date": "2026-12-24",
       "component": "perception",

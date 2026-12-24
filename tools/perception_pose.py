@@ -31,7 +31,7 @@ class MultiFrameJudge:
         # The A/B/C decision only needs three rows of the output projection.
         from safetensors import safe_open
         import json
-        ids=[self.processor.tokenizer.encode(c,add_special_tokens=False) for c in "ABC"]
+        ids=[self.processor.tokenizer.encode(c,add_special_tokens=False) for c in ("A","B","C","Yes","No")]
         if any(len(v)!=1 for v in ids):
             raise ValueError("invalid vote vocabulary")
         files=json.loads((root/"model.safetensors.index.json").read_bytes())["weight_map"]
@@ -46,11 +46,11 @@ class MultiFrameJudge:
         with safe_open(str(root/files["lm_head.weight"]),framework="pt",device="cpu") as f:
             weights=f.get_slice("lm_head.weight")
             choices=torch.cat([weights[i:i+1] for i, in ids]).to("cuda",dtype=dtype)
-        self.model.lm_head=torch.nn.Linear(choices.shape[1],3,bias=False)
+        self.model.lm_head=torch.nn.Linear(choices.shape[1],len(ids),bias=False)
         self.model.lm_head.weight=torch.nn.Parameter(choices,requires_grad=False)
         self.identity += (":nf4" if quantize else "")+":"+precision+(":visual_native" if keep_visual else "")
 
-    def vote(self,images,description,swap=False):
+    def vote(self,images,description,swap=False,semantic=False):
         import torch
         validate_visual(self.model.visual,self.model.visual.patch_embed.proj.weight.dtype)
         options="A = no, B = yes" if swap else "A = yes, B = no"
@@ -60,12 +60,17 @@ class MultiFrameJudge:
                 "is sufficient for presence. For motion or interaction, require temporal evidence. "
                 "Partial occlusion alone does not mean no. "+options+", C = uncertain. "
                 "Respond with one letter only.")
+        if semantic:
+            prompt=("Chronological dashcam images. Boxes are proposals only. Check the road and lane context. "
+                    +description+" Respond with one word only: "+("No or Yes." if swap else "Yes or No."))
         messages=[dict(role="user",content=[dict(type="image") for _ in images]+[dict(type="text",text=prompt)])]
         text=self.processor.apply_chat_template(messages,tokenize=False,add_generation_prompt=True)
         batch=self.processor(text=[text],images=images,return_tensors="pt").to("cuda")
         with torch.inference_mode():
             logits=self.model(**batch,use_cache=False).logits[0,-1].float()
-            return logits.softmax(0).cpu().tolist()
+            if semantic:
+                return logits[[4,3] if swap else [3,4]].softmax(0).cpu().tolist()+[0.]
+            return logits[:3].softmax(0).cpu().tolist()
 
 
 def validate_visual(tower,expected):

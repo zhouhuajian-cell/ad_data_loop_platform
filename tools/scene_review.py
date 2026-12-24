@@ -2,7 +2,7 @@
 import math
 from PIL import Image, ImageDraw
 
-VERSION = "scene-review-1.0-rc3"
+VERSION = "scene-review-1.0-rc4"
 
 
 def keyframes(event):
@@ -74,8 +74,12 @@ def review_event(index,event,judge,description):
         raise ValueError("insufficient distinct evidence")
     views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
                         i==event["keyframe"]) for i in ids]
-    first=judge.vote(views,description)
-    swapped=judge.vote(views,description,swap=True)
+    opts={}
+    if event.get("code")=="back_truck" and event.get("review_question"):
+        description=event["review_question"]
+        opts["semantic"]=True
+    first=judge.vote(views,description,**opts)
+    swapped=judge.vote(views,description,swap=True,**opts)
     for raw in (first,swapped):
         if len(raw)!=3 or not all(0<=v<=1 for v in raw) or not math.isclose(sum(raw),1,abs_tol=1e-5):
             raise ValueError("invalid visual votes")

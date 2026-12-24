@@ -14,7 +14,7 @@ if __package__:
 else:
     import perception_scenarios as scenarios
 
-VERSION = "scene-index-1.0-rc2"
+VERSION = "scene-index-1.0-rc4"
 
 
 def _unit(vector):
@@ -115,6 +115,14 @@ def mine_events(clip, rule):
     for field in ("time","weather","scene"):
         if field in rule and rule.pop(field) not in (clip["tags"].get(field) or []):
             return []
+    if code=="back_truck":
+        if rule:
+            raise ValueError("unexpected preset keys")
+        if __package__:
+            from .scene_truck import truck_event
+        else:
+            from scene_truck import truck_event
+        return truck_event(clip,pre,post)
     if code in scenarios.TITLES:
         if rule:
             raise ValueError("unexpected preset keys")
@@ -273,7 +281,12 @@ def _record(row):
     clock=(tags.get("time") or [None])[0]
     presets=scenarios.candidates(tracks,clock)+scenarios.contextual(tracks,ctx,clock,tags)
     keep=("index","path","source_version","source_sha256","readable","height","width","luma")
+    weak=[dict(frame=f["index"],label=d["label"],score=d["score"],box=d["box"])
+          for f in frames if f.get("readable") for d in f.get("objects",[])
+          if d.get("label") in ("car","truck","bus") and .15<=d.get("score",0)<.45
+          and ce.valid_detection(d)]
     return dict(uid=row["id"],group=row["video"],source_hash=row["src_hash"],project=row["project"],
+                vehicle_proposals=weak,
                 revision=_revision(row),policy=row["policy"],frames=[{k:f[k] for k in keep if k in f} for f in frames],
                 times=times,tags=tags,tracks=tracks,context=ctx,presets=presets)
 
@@ -292,7 +305,7 @@ class SceneIndex:
         """)
         self.version=VERSION+":"+scenarios.VERSION+":"+hashlib.sha256(
             b"".join((Path(__file__).parent/name).read_bytes() for name in
-                     ("scene_mining.py","clip_evidence.py","perception_scenarios.py"))).hexdigest()
+                     ("scene_mining.py","clip_evidence.py","perception_scenarios.py","scene_truck.py"))).hexdigest()
 
     def close(self):
         self.db.close()
@@ -322,6 +335,8 @@ class SceneIndex:
                 record=_record(row)
                 terms={"class:"+d.get("raw_label",d["label"]) for t in record["tracks"] for d in t}
                 terms.update("event:"+h["code"] for h in record["presets"])
+                if record["vehicle_proposals"] or terms.intersection({"class:car","class:bus","class:truck"}):
+                    terms.add("event:back_truck")
                 terms.update(k+":"+val for k,v in record["tags"].items() if isinstance(v,list)
                              for val in v if isinstance(val,str))
                 self.db.execute("DELETE FROM facets WHERE uid=?",(uid,))

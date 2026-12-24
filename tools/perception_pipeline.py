@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.5-rc3"
+RELEASE = "perception-v5.5-rc4"
 PROTOCOL = "perception-ipc-v3"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
@@ -42,7 +42,7 @@ COMPONENTS = (
     "task_obj_runner", "tsr_queued_runner", "slots_prep_vlm", "perception_replay",
     "clip_lidar_evidence", "clip_traffic_rules", "clip_ru_event_audit", "lidar_depth_core",
     "clip_ten_rules", "clip_ru_geometry_supplement", "clip_ru_road_audit",
-    "perception_objects", "perception_scenarios", "scene_mining", "scene_review", "scene_query",
+    "perception_objects", "perception_scenarios", "scene_mining", "scene_review", "scene_query", "scene_truck",
     "perception_bump", "bump_region", "bump_router",
     "bump_context", "bump_stream", "modular_bump", "bump_classifier", "source_frames",
     "perception_pipeline", "perception_rpc", "perception_server", "perception_visual",

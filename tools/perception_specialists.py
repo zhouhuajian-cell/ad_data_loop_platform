@@ -33,7 +33,8 @@ def run(engine, op, params, arrays):
     if op=="scene_vote":
         text=params.get("description")
         swap=params.get("swap",False)
-        if (set(params)-{"description","swap"} or type(swap)!=bool or not isinstance(text,str) or not 1<=len(text)<=512
+        semantic=params.get("semantic",False)
+        if (set(params)-{"description","swap","semantic"} or type(semantic)!=bool or type(swap)!=bool or not isinstance(text,str) or not 1<=len(text)<=512
                 or not 3<=len(arrays)<=5):
             raise ValueError("invalid multi-frame request")
         views=[_pixels([a]) for a in arrays]
@@ -42,7 +43,7 @@ def run(engine, op, params, arrays):
         from perception_pose import MultiFrameJudge
         path=core.scene_weights()
         model=engine.load(("scene_vote",path),lambda:MultiFrameJudge(path))
-        return dict(votes=model.vote(views,text,swap)),[]
+        return dict(votes=model.vote(views,text,swap,semantic)),[]
     if set(params) - ({"labels"} if op == "paint_hits" else set()):
         raise ValueError("unexpected specialist options")
     if op == "bump_scores":

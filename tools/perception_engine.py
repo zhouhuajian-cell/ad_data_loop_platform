@@ -73,9 +73,9 @@ def scene_judge(model_path=None):
     if model_path is not None and Path(model_path).resolve()!=root:
         raise ValueError("wrong registered scene model")
     if core.service_endpoint():
-        def vote(images,description,swap=False):
+        def vote(images,description,swap=False,semantic=False):
             import numpy as np
-            result,_=rpc.call("scene_vote",[np.asarray(im) for im in images],description=description,swap=swap)
+            result,_=rpc.call("scene_vote",[np.asarray(im) for im in images],description=description,swap=swap,semantic=semantic)
             return result["votes"]
     else:
         if __package__:
@@ -209,6 +209,7 @@ def __getattr__(name):
     # Avoid importing Clip queues, databases or large models at engine startup.
     import importlib
     modules = {
+        "scene_truck": ("truck_event",),
         "scene_mining": ("SceneIndex", "mine_events", "select_events"),
         "scene_review": ("review_event", "review_queue", "MultiFrameJudge", "feedback_request"),
         "production_perception": ("frame_evidence_lookup", "frame_reference", "protected_regions",

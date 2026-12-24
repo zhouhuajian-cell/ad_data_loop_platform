@@ -53,3 +53,16 @@ class Calibration(unittest.TestCase):
                 tc.handle(self.root,tc.BATCH,dict(self.body,**bad))
         self.assertEqual(tc.handle(self.root,tc.BATCH)["done"],0)
 
+    def test_independent_batch_isolated(self):
+        rows=[dict(uid="t"+str(i),project="TH",duration=4.9,source_hash="different",
+                   frames=["a","b","c"],scene="back_truck",split="test") for i in range(100)]
+        m=dict(rows=rows)
+        with patch.object(tc,"TEST_MEMBERS",tc.digest(rows)),patch.object(tc,"FROZEN",tc.digest(m)):
+            tc.install(m,self.root,"truck100")
+            self.assertEqual(tc.handle(self.root,"truck100")["total"],100)
+            with self.assertRaises(ValueError):
+                tc.handle(self.root,"truck100",self.body)
+        self.assertEqual(tc.handle(self.root,tc.BATCH)["total"],50)
+        with self.assertRaises(ValueError):
+            tc.handle(self.root,"../truck100")
+
