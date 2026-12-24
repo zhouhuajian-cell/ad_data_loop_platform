@@ -210,6 +210,7 @@ def __getattr__(name):
     import importlib
     modules = {
         "scene_language": ("plan_scene", "language_events"),
+        "scene_quality": ("choose", "apply_vote"),
         "scene_search": ("search_page",),
         "scene_truck": ("truck_event",),
         "scene_mining": ("SceneIndex", "mine_events", "select_events"),

@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.6-rc1"
+RELEASE = "perception-v5.7-rc1"
 PROTOCOL = "perception-ipc-v3"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
@@ -30,6 +30,7 @@ MASKS = (ROAD_MODEL, ROAD_PUBLIC)
 TRAINING_COMPONENTS = ("incremental_models", "incremental_training", "assess_incremental")
 COMPONENTS = (
     "scene_language", "scene_search", "scene_adapter",
+    "scene_quality", "scene_raw", "scene_clip_view", "scene_jobs",
     "model_feedback",
     "perception_engine_release",
     "perception_acceptance", "perception_validation", "perception_feedback", "perception_learning",

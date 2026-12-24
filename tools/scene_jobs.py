@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 
-VERSION="scene-jobs-1"
+VERSION="scene-jobs-2"
 PAGE=24
 
 
@@ -71,7 +71,7 @@ def create(db,root,body):
     mode=body.get("mode","auto")
     continuous=body.get("continuous",False)
     if (not isinstance(project,str) or not project.strip() or len(project)>160 or
-            mode not in ("auto","vote","ground","evidence") or type(continuous)!=bool):
+            mode not in ("auto","vote","ground","evidence","raw") or type(continuous)!=bool):
         raise ValueError("无效的项目或挖掘模式")
     with closing(sqlite3.connect((Path(root)/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as source:
         total=source.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
@@ -150,8 +150,49 @@ def run(root,job,token):
         time.sleep(.3)
 
 
+def raw_vote(root,body):
+    """Only explicit human votes. Reopen the exact raw frames before saving."""
+    import model_feedback
+    import scene_search
+    import clip_flow
+    uid=clip_flow.ids_checked(body.get("ids"))[0]
+    with transaction(root) as db:
+        row=lookup(db,body.get("job"))
+        item=db.execute("SELECT item FROM hits WHERE job=? AND uid=?",(row["id"],uid)).fetchone()
+        if not item:
+            raise ValueError("候选不存在")
+        hit=json.loads(item[0])
+        meta=json.loads(row["details"])
+    raw=hit.get("raw_ref")
+    if not raw or body.get("label")!=meta["label"] or body.get("evidence_revision")!=hit["evidence_revision"]:
+        raise ValueError("任务或版本不一致")
+    with closing(sqlite3.connect((Path(root)/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as source:
+        source.row_factory=sqlite3.Row
+        clip=source.execute("""SELECT c.src_hash,c.video,d.payload FROM clips c JOIN detail d USING(id)
+            WHERE c.active=1 AND c.id=? AND c.src_hash=? AND c.project=?""",
+            (uid,raw["source"],summary(row)["project"])).fetchone()
+        if not clip:
+            raise ValueError("原片段已变化")
+        paths=scene_search.mining._unpack(clip["payload"])["frame_paths"]
+    ids,videos,held=scene_search.reserved(Path(root))
+    if uid in ids or scene_search.digest(clip["video"]) in videos or held.intersection(raw["frames"]):
+        raise ValueError("冻结数据禁止回流")
+    if len(raw["frames"])!=len(paths):
+        raise ValueError("原始帧数已变化")
+    frames=[]
+    for i,(path,sha) in enumerate(zip(paths,raw["frames"])):
+        if scene_search.ce.Detector.read_versioned(path)[2]!=sha:
+            raise ValueError("原始图像已变化，请重新挖掘")
+        frames.append(dict(readable=True,index=i,source_sha256=sha))
+    revision=model_feedback.event(root,uid,clip,hit["evidence_revision"],frames,
+                                 dict(body,scene_query=summary(row)["query"]),raw=True)
+    return dict(ok=True,task=summary(row),revision=revision)
+
+
 def handle(root,body):
     action=body.get("job_action")
+    if action=="raw_vote":
+        return raw_vote(root,body)
     job=body.get("job")
     with transaction(root) as db:
         db.execute("""UPDATE jobs SET state='failed',error='工作进程超时，请从已保存进度继续',pause=0

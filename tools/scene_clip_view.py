@@ -10,7 +10,7 @@ else:
     import scene_jobs
     import scene_mining as mining
 
-VERSION="clip-scene-view-1"
+VERSION="clip-scene-view-2"
 FILTERS={"q","tag_filters","scope","quality","dim","status","job","page"}
 
 
@@ -58,8 +58,8 @@ def load_scope(root,job,body):
     else:
         import clip_flow
     q=body.get("params",{})
-    tier=body.get("tier","priority")
-    if not isinstance(q,dict) or set(q)-FILTERS or tier not in ("priority","tagged","all"):
+    tier=body.get("tier","auto")
+    if not isinstance(q,dict) or set(q)-FILTERS or tier not in ("auto","priority","standard","uncertain","tagged","all"):
         raise ValueError("无效的任务筛选")
     with closing(sqlite3.connect((Path(root)/"scene-jobs.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
@@ -69,19 +69,35 @@ def load_scope(root,job,body):
         meta=json.loads(row["details"])
         hits=[json.loads(r[0]) for r in db.execute("SELECT item FROM hits WHERE job=? ORDER BY seq",(job,))]
     truck=any(b.get("preset")=="back_truck" for b in meta.get("plan",{}).get("branches",[]))
-    scope=dict(task=task,meta=meta,truck=truck,hits=hits,tier=tier if truck else "all")
+    if tier=="auto":
+        tier="priority" if truck and task["version"]=="scene-jobs-1" else "all"
+    scope=dict(task=task,meta=meta,truck=truck,hits=hits,tier=tier)
     return clip_flow._browse_uncached(dict(q,project=task["project"]),scope)
 
 
 def bind(c,scope):
     """Temporary membership table, private to the current Clip browser connection."""
     c.execute("CREATE TEMP TABLE scene_members(uid TEXT PRIMARY KEY,position INTEGER)")
-    counts=dict(priority=0,tagged=0,all=0,stale=0)
+    counts=dict(priority=0,standard=0,uncertain=0,tagged=0,all=0,stale=0)
     lookup={}
     ordered=[]
     for i,e in enumerate(scope.pop("hits")):
-        focus=e.get("truck_focus")
-        if scope["truck"] and e["code"]=="back_truck" and focus is None:
+        focus=e.get("focus") or e.get("truck_focus")
+        raw=e.get("raw_ref")
+        if raw:
+            active=c.execute("SELECT src_hash FROM clips WHERE active=1 AND id=? AND project=?",
+                             (e["uid"],scope["task"]["project"])).fetchone()
+            if not active or active[0]!=raw["source"]:
+                counts["stale"]+=1
+                continue
+        elif focus and "evidence_revision" in e:
+            rev=c.execute("""SELECT e.evidence,e.context,e.confirmed FROM clips c JOIN evidence_records e USING(id)
+                WHERE c.active=1 AND c.id=? AND c.project=? AND e.source_hash=c.src_hash""",
+                (e["uid"],scope["task"]["project"])).fetchone()
+            if not rev or mining._revision(rev)!=e["evidence_revision"]:
+                counts["stale"]+=1
+                continue
+        elif focus is None:
             row=c.execute("""SELECT c.id,c.src_hash,c.project,c.video,e.evidence,e.context,e.policy,e.confirmed,d.payload
                 FROM clips c JOIN evidence_records e USING(id) JOIN detail d USING(id)
                 WHERE c.id=? AND c.active=1 AND c.project=? AND c.src_hash=e.source_hash""",
@@ -89,17 +105,28 @@ def bind(c,scope):
             if not row or mining._revision(row)!=e["evidence_revision"]:
                 counts["stale"]+=1
                 continue
-            focus=truck_focus(mining._record(row))
+            if __package__:
+                from . import scene_quality,scene_language
+            else:
+                import scene_quality,scene_language
+            clip=mining._record(row)
+            plan=scope["meta"]["plan"]
+            candidates=scene_language.language_events(clip,plan)
+            if candidates:
+                review=scene_quality.choose(clip,candidates,plan)
+                review["vote"]=e.get("vote")
+                focus=scene_quality.apply_vote(review)["focus"]
         focus=focus or {}
         priority=bool(focus.get("priority"))
         tagged=bool(focus.get("tagged"))
-        counts["priority"]+=priority
+        grade=focus.get("grade","priority" if priority else "standard" if tagged else "uncertain")
+        counts[grade]+=1
         counts["tagged"]+=tagged
         counts["all"]+=1
-        if scope["tier"]=="priority" and not priority or scope["tier"]=="tagged" and not tagged:
+        if scope["tier"] not in ("all",grade) and not (scope["tier"]=="tagged" and tagged):
             continue
-        lookup[e["uid"]]=dict(e,focus=focus,display_frame=focus.get("frame",e["keyframe"]))
-        ordered.append((not priority,not tagged,-focus.get("rank",0),i,e["uid"]))
+        lookup[e["uid"]]=dict(e,focus=focus,grade=grade,display_frame=focus.get("frame",e["keyframe"]))
+        ordered.append((not priority,grade=="uncertain",-focus.get("rank",0),i,e["uid"]))
     c.executemany("INSERT INTO scene_members VALUES(?,?)",((r[-1],n) for n,r in enumerate(sorted(ordered))))
     scope["counts"]=counts
     return lookup

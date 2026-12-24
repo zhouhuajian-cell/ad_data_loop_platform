@@ -1,0 +1,181 @@
+{
+  "dev": {
+    "projects": [
+      "Oversea_东南亚",
+      "Oversea_南美",
+      "RU_compensate_2026"
+    ],
+    "total": 180,
+    "examined": 180,
+    "excluded": 0,
+    "cohort": "28c4b519c920f1b3fe1817164f264ddc72827ac771e892dcc3d089ae1c06787e",
+    "queries": {
+      "前方多行人": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "前方多骑行者": {
+        "matches": 2,
+        "events": 2,
+        "sha256": "c4b56064a097274a4860adede1291b20e282b496c37666c1e3bb9a4b3166a915"
+      },
+      "车间行人横移": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "夜间摩托车与前车": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "前方货车": {
+        "matches": 172,
+        "events": 172,
+        "sha256": "0093de0204acab1fafc68fd6cecf8ef3a458f14b48e261a811bf8c0deb2248de"
+      },
+      "持续跟随前方货车": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "夜间远处摩托车前有车辆": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "城市道路急弯": {
+        "matches": 1,
+        "events": 1,
+        "sha256": "ade3f22d98092aeb77fe3f19835010325bd00fbb641a7a6528553ae4ca9a3aee"
+      },
+      "前方近距离目标": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "雪天骑行者": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "减速带": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "c060855c38885bf3fe3c29dbeab81b01c6ea35146eead78c1225b2072d37cc2e"
+      },
+      "摩托车": {
+        "matches": 38,
+        "events": 87,
+        "sha256": "81a8489f361cf0b8e669f619b9a4ab85cbbbbb407e0fb36993956c85812d7965"
+      },
+      "自行车": {
+        "matches": 9,
+        "events": 10,
+        "sha256": "54f92456f16a2b216b023f026f246a6db25d496439bb72129f62786e32e35022"
+      },
+      "行人": {
+        "matches": 65,
+        "events": 236,
+        "sha256": "e0c92f55871bf023de069350cc3825ede0948899883f32587f3f6571ebdcc372"
+      },
+      "夜间摩托车": {
+        "matches": 2,
+        "events": 9,
+        "sha256": "341a9244068775be9df2bd2cf7758cdda9c8035a1bedec09aebd1dce386f9d48"
+      }
+    }
+  },
+  "independent": {
+    "projects": [
+      "Oversea_欧洲",
+      "TH_2M"
+    ],
+    "total": 200,
+    "examined": 200,
+    "excluded": 0,
+    "cohort": "429ca81ebf116d4e3bf51b050ca0580526d973e6aa734f76382b7de50bf60726",
+    "queries": {
+      "前方多行人": {
+        "matches": 3,
+        "events": 3,
+        "sha256": "a22ad1fa5af474f0ae14f00ab08723bc593a9d9eff97818244742b512a5ccd78"
+      },
+      "前方多骑行者": {
+        "matches": 5,
+        "events": 6,
+        "sha256": "23ca5275bab17604adb0162d87ee1125afc97304bcc8d3f239b9a0d6acba477c"
+      },
+      "车间行人横移": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "夜间摩托车与前车": {
+        "matches": 1,
+        "events": 1,
+        "sha256": "ab2f905fadfff7fb7626398f519d758f8ace9a38581355c2403a41f3e5dca8ff"
+      },
+      "前方货车": {
+        "matches": 195,
+        "events": 195,
+        "sha256": "68793e31564154f6fdecc3a72192a061a37f67c998b2196cb938bb083c5a7160"
+      },
+      "持续跟随前方货车": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "夜间远处摩托车前有车辆": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "城市道路急弯": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "前方近距离目标": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "雪天骑行者": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "减速带": {
+        "matches": 0,
+        "events": 0,
+        "sha256": "138dd5c627f7e90755c96073e3b7f1aa5bee3dcf5be5249571b47f115b1dc760"
+      },
+      "摩托车": {
+        "matches": 52,
+        "events": 173,
+        "sha256": "9f61e4254cca6a5874ffb2b297eb895e13e6d1cb7d18535975f32bf9b159a94c"
+      },
+      "自行车": {
+        "matches": 8,
+        "events": 11,
+        "sha256": "9967ab6f221806e4fe40865df701456458c38360d1d0d51db188c5de40a07e6f"
+      },
+      "行人": {
+        "matches": 69,
+        "events": 264,
+        "sha256": "78bd71ead071f45d1918565f85e16b9269b295178d444d21b377e96a3d2146c5"
+      },
+      "夜间摩托车": {
+        "matches": 22,
+        "events": 66,
+        "sha256": "3862edc8d1b416b46737b6f73833ce698d18e2afde0f3e53b3a71e8d6e08e4f5"
+      }
+    }
+  },
+  "parity": true,
+  "release_eligible": false,
+  "truth": "none",
+  "release": "perception-v5.7-rc1"
+}

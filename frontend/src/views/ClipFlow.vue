@@ -7,21 +7,26 @@ const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场�
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
 const sceneId=ref(String(route.query.sceneTask||""));
-const sceneTier=ref("priority");
+const sceneTier=ref("auto");
+const tiers=[{id:"all",label:"全部候选"},{id:"priority",label:"优先复核"},{id:"standard",label:"普通候选"},
+             {id:"uncertain",label:"证据不足"},{id:"tagged",label:"有标签支持"}];
 const voteTitle:Record<string,string>={support:"模型支持",reject:"模型反对",unclear:"模型不确定"};
 function sceneCaption(x:any){
  const f=x.scene_hit?.focus;
  if(!x.scene_hit)return "";
  const parts=["第 "+(x.scene_hit.display_frame+1)+" 帧"];
- if(f?.reason)parts.push(f.tagged?"有大车标签":"无大车标签",f.reason);
- if(f?.priority)parts.push("连续 "+(f.span[1]-f.span[0]+1)+" 帧");
+ if(f?.reason)parts.push(tiers.find(t=>t.id===x.scene_hit.grade)?.label||"待复核",
+    f.tagged?"标签支持":f.weak_tag?"弱标签支持":x.scene_hit.raw_ref?"原帧检测":"无匹配标签",f.reason);
+ if(f?.stable&&f.span)parts.push(f.sampled?"连续命中 "+f.verified_samples+" 个采样点":"连续 "+(f.span[1]-f.span[0]+1)+" 帧");
+ if(f?.inferred)parts.push(...Object.values(f.inferred).map(v=>"推断 "+String(v)));
+ if(typeof f?.human==="boolean")parts.push(f.human?"挖掘时人工已确认":"挖掘时人工已排除");
  if(x.scene_hit.vote)parts.push(voteTitle[x.scene_hit.vote]);
  return parts.join(" · ");
 }
 async function changeScene(id:string){
  const changed=sceneId.value!==id;
  if(changed){
-  sceneId.value=id; sceneTier.value="priority";selected.value={};q.value="";
+  sceneId.value=id; sceneTier.value="auto";selected.value={};q.value="";
   status.value="";quality.value="";job.value="";tagFilters.value=[];
    if(!id)await router.replace({path:route.path,query:{tab:"clips",project:project.value}});
    else data.value=null;
@@ -297,7 +302,14 @@ async function inspect(x:any,initial=x.scene_hit?.display_frame??0){
       detail.value={...x,...d};
       if(b?.ok && b.frames){clipBoxes.value=b.frames;}
       if(x.scene_hit){
-        const scene=data.value?.scene_scope,ev=d.evidence;
+        const scene=data.value?.scene_scope;
+        if(x.scene_hit.raw_ref){
+          detail.value.evidence={revision:x.scene_hit.evidence_revision,
+            event_types:{[scene.meta.label]:scene.task.query},event_feedback:x.scene_hit.feedback||{},
+            confirmed:{},pending:{},frames:[],motion_candidates:[]};
+          clipBoxes.value={};
+        }
+        const ev=detail.value.evidence;
         if(!ev?.revision||ev.revision!==x.scene_hit.evidence_revision){
           error.value="挖掘证据已变化，请重新核对。";return;
         }
@@ -309,8 +321,10 @@ async function inspect(x:any,initial=x.scene_hit?.display_frame??0){
           eventLabel.value=label;
           await nextTick();
           if(!current.signal.aborted&&!eventVote.value){
-            segStart.value=x.scene_hit.start+1;
-            segEnd.value=x.scene_hit.end+1;
+            const window=x.scene_hit.focus?.review_window;
+            const useWindow=window&&window[1]-window[0]>=2;
+            segStart.value=(useWindow?window[0]:x.scene_hit.start)+1;
+            segEnd.value=(useWindow?window[1]:x.scene_hit.end)+1;
           }
         }
       }
@@ -530,14 +544,15 @@ async function labelEvent(decision:string){
  const item=detail.value;if(!item?.evidence||busy.value)return;
  busy.value=true;error.value="";
  try{
-  const data=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({action:"learn_event",ids:[item.id],label:eventLabel.value,decision,
+  const response=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({...(item.scene_hit?.raw_ref?{action:"mine_scene",job_action:"raw_vote",job:sceneId.value}:{action:"learn_event"}),
+    ids:[item.id],label:eventLabel.value,decision,
     scene_query:eventLabel.value.startsWith("nl:")?String(data.value?.scene_scope?.task.query||route.query.sceneQuery||""):undefined,
     start:segStart.value-1,end:segEnd.value-1,evidence_revision:item.evidence.revision,
     revision:eventVote.value?.revision||0})})).json();
-  if(!data.ok)throw Error(data.error);
+  if(!response.ok)throw Error(response.error);
   if(detail.value?.id===item.id){
-   item.evidence.event_feedback[eventLabel.value]={revision:data.revision,...(decision==="withdraw"?{}:
+   item.evidence.event_feedback[eventLabel.value]={revision:response.revision,...(decision==="withdraw"?{}:
     {start:segStart.value-1,end:segEnd.value-1,answer:decision==="yes"?1:0})};
   }
  }catch(e:any){error.value=e.message}finally{busy.value=false}
@@ -696,10 +711,10 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div v-if="sceneId" class="bar" style="margin:10px 0">
     <strong>当前任务 · {{data?.scene_scope?.task.query}}</strong>
-    <template v-if="data?.scene_scope?.truck">
-     <button v-for="entry in [{id:'priority',label:'大车标签＋前方连续货车框'},{id:'tagged',label:'有大车标签'},{id:'all',label:'全部候选'}]"
-      :key="entry.id" class="btn" :class="{secondary:sceneTier!==entry.id}" @click="tier(entry.id)">{{entry.label}} {{data.scene_scope.counts[entry.id]}}</button>
-     <small class="muted">前方位置可能由画面估计，仍需核实是否同车道。投票为原片段结论。</small>
+    <template v-if="data?.scene_scope">
+     <button v-for="entry in tiers" :key="entry.id" class="btn" :class="{secondary:data.scene_scope.tier!==entry.id}"
+       @click="tier(entry.id)">{{entry.label}} {{data.scene_scope.counts[entry.id]}}</button>
+     <small class="muted">分级只用于复核排序。无标签也可命中，画面位置估计不能确认同车道。</small>
      <small v-if="data.scene_scope.counts.stale">已跳过 {{data.scene_scope.counts.stale}} 段过期证据</small>
     </template>
     <button class="btn secondary" @click="changeScene('')">返回项目全部 Clip</button>
@@ -756,6 +771,12 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       </div>
       <div class="player-stage" :style="{width: `min(100%, calc((100vh - 270px) * ${previewAspect}))`}">
         <canvas ref="playerCanvas" class="player-canvas" width="720" height="405" aria-label="当前 Clip 源帧" />
+        <svg v-if="showBoxes && detail.scene_hit?.focus?.box && displayedFrame===detail.scene_hit.display_frame"
+          class="box-overlay" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label="推荐帧目标框">
+          <rect v-for="(b,i) in detail.scene_hit.focus.boxes||[detail.scene_hit.focus.box]" :key="i"
+            :x="b[0]" :y="b[1]" :width="b[2]-b[0]" :height="b[3]-b[1]" fill="none"
+            stroke="#ffd15b" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        </svg>
         <div v-if="displayedFrame < 0 || previewError" class="preview-status">{{previewError || "正在读取源帧…"}}</div>
         <svg
           v-if="showBoxes && currentFrameMeta.width && currentFrameMeta.height && currentFrameBoxes.length"
@@ -834,11 +855,11 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
         <small>有货车时请核对出现区间。保存后自动进入下一条，暂跳过不计入完成数。</small>
       </div>
       <template v-else>
-      <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
+      <div v-if="!detail.scene_hit?.raw_ref" class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
         <details v-if="detail.evidence.event_types" :open="!!detail.scene_hit||Boolean(route.query.event && route.query.id===detail.id)">
-          <summary>时序训练标注 · 独立于正式标签</summary>
+          <summary>{{detail.scene_hit?.raw_ref?'原帧复核 · 单独保存，不写入正式标签':'时序训练标注 · 独立于正式标签'}}</summary>
           <div class="bar">
             <select v-model="eventLabel" :disabled="busy" aria-label="时序场景"><option v-for="(title,code) in detail.evidence.event_types" :key="code" :value="code">{{title}}</option></select>
             <button class="btn secondary" :disabled="busy||displayedFrame<0" @click="segStart=displayedFrame+1">设为起点</button>
@@ -860,6 +881,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
           <button v-for="(hit,i) in detail.evidence.speed_bump_candidates" :key="'bump'+i"
             class="btn secondary" @click="stopPlay();frame=hit.frame">减速带 · 第 {{hit.frame+1}} 帧</button>
         </div>
+        <template v-if="!detail.scene_hit?.raw_ref">
         <strong>十维证据核验</strong>
         <div v-for="(label,k) in dims" :key="k" class="bar" style="padding:6px 0">
           <strong>{{label}} · {{qualityNames[detail.evidence.quality?.[k]?.state]||"未知"}}</strong><span :title="dimensionValue(k)==='无' ? '未发现可用标签' : undefined">{{dimensionValue(k)}}</span>
@@ -873,6 +895,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
         </div>
         <div class="bar"><strong>{{dims[verifyDim]}}</strong><input v-model="verifyValues" placeholder="标签（用顿号分隔）"/><input v-model="verifyFrames" placeholder="证据帧号（逗号分隔）"/><button class="btn secondary"  :disabled="displayedFrame<0" @click="verifyFrames=[...new Set([...verifyFrames.split(/[,，]/).filter(Boolean),String(displayedFrame+1)])].join(',')">引用当前帧</button><input v-model="verifyNote" placeholder="复核理由" /><button class="btn" :disabled="busy||!verifyNote.trim()||!verifyFrames" @click="verifyDimension">保存复核</button></div>
         <details><summary>逐帧检测、轨迹及复核证据</summary><pre>{{JSON.stringify({policy:detail.evidence.policy,object_policy:detail.evidence.object_policy,models:detail.evidence.models,source_hash:detail.evidence.source_hash,source_lineage:detail.evidence.source_lineage,source_mapping:detail.source_mapping,proof:detail.evidence.proof,manual:detail.evidence.manual,context:detail.evidence.context},null,2)}}</pre></details>
+        </template>
       </div>
       <div v-else class="facets"><span>待逐帧核验</span></div>
       <p v-for="h in detail.history" :key="h.at">{{new Date(h.at*1000).toLocaleString()}} · {{labels[h.action]}} · {{h.note}}</p>

@@ -7,11 +7,14 @@ const emit=defineEmits<{change:[id:string]}>();
 const router=useRouter(), route=useRoute();
 const query=ref(""),mode=ref("auto"),busy=ref(false),message=ref("");
 const page=ref<any>(null), totals=ref<Record<string,number>>({});
-const continuous=ref(false);
+const continuous=ref(true);
 const samples=["夜间摩托车","前方货车","雨天路口有行人","叉车","水马或路桩","夜间雨天前方有摩托车，后面跟着大货车"];
 const names:Record<string,string>={reserved:"冻结集隔离",missing_evidence:"缺少证据",invalid_evidence:"证据异常",
  vote_support:"模型支持",vote_reject:"模型反对",vote_unclear:"模型不确定",
+ raw_clips:"原始片段",detected_frames:"目标检测帧",environment_frames:"环境判断帧",unreadable_clips:"不可读片段",specialist_frames:"减速带专项帧",
+ quality_priority:"优先复核",quality_standard:"普通",quality_uncertain:"证据不足",missing_source:"缺原始数据",
  missing_time:"缺时间信息",missing_metric:"缺测距或速度",stale:"证据变化",insufficient_vote_frames:"复核帧不足",
+ missing_calibration:"缺少原始标定测距",invalid_calibration:"标定不可用",calibrated_matches:"校准匹配数",
  combination_limit:"组合截断",candidate_limit:"候选截断",grounded_frames:"补检帧数",missing_weather:"缺天气标签",
  missing_scene:"缺场景标签",missing_junction:"缺路口标签",missing_events:"缺事件标签"};
 const stats=computed(()=>Object.entries(totals.value).filter(([k])=>!["visited","examined","frames"].includes(k))
@@ -65,6 +68,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
    <input v-model="query" maxlength="160" placeholder="描述目标、环境或时序条件，例如夜间雨天前方有摩托车" aria-label="场景描述" />
    <select v-model="mode" aria-label="挖掘模式">
     <option value="auto">智能选择</option>
+    <option value="raw">从原始帧挖掘（无需标签）</option>
     <option value="evidence">查已有证据</option><option value="ground">开放词汇补检</option>
     <option value="vote">已有候选 + 7B 复核</option>
    </select>
@@ -84,7 +88,7 @@ onUnmounted(()=>{disposed=true;window.clearTimeout(timer)});
    <div class="bar">
     <strong>{{page.task.query}} · {{states[page.task.state]}} · 候选 {{page.task.found}} 段</strong>
     <span>已查 {{page.task.visited}} / {{page.task.total}} 段 · 有效证据 {{totals.examined||0}} 段</span>
-    <span v-if="page.mode">{{page.mode==='ground'?'开放词汇':page.mode==='vote'?'多帧复核':'已有证据'}}</span>
+    <span v-if="page.mode">{{page.mode==='raw'?'原始帧':page.mode==='hybrid'?'已有证据＋按需检测':page.mode==='ground'?'开放词汇':page.mode==='vote'?'多帧复核':'已有证据'}}</span>
     <button v-if="running" class="btn secondary" :disabled="busy||page.task.stopping" @click="request('pause',page.page)">{{page.task.stopping?'保存中…':'暂停'}}</button>
     <button v-else-if="page.task.state!=='done'" class="btn secondary" :disabled="busy" @click="request('resume',page.page)">继续挖掘</button>
    </div>

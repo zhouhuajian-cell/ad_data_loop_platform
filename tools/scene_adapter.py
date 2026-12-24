@@ -6,7 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager,ExitStack
 
 import numpy as np
 
@@ -37,12 +37,48 @@ def _client(fd,role,pin):
                 raise RuntimeError("感知组件版本不匹配")
             rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],
                                cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
+            encoder=None
+            detector=None
             while True:
                 msg,arrays=rpc.receive(pipe)
                 op=msg["op"]
                 if op=="close":
                     return
-                if op not in (("ground","translate") if role=="production" else ("scene_vote",)):
+                if role=="review" and op=="bump":
+                    import perception_engine
+                    frames=msg["params"]["frames"]
+                    if not 1<=len(frames)<=6:
+                        raise ValueError("无效减速带批次")
+                    perception_engine.attach_bumps(frames)
+                    rpc.send(pipe,dict(regions=[f["speed_bumps"] for f in frames]))
+                    continue
+                if role=="production" and op=="objects":
+                    from clip_evidence import Detector
+                    from clip_visual_corrections import inspect
+                    if detector is None:
+                        detector=Detector(batch=24)
+                    hits=detector._detect(detector.obj,arrays,[0,1,2,3,5,6,7,9,11,14,15,16,17,18,19])
+                    for im,objects in zip(arrays,hits):
+                        h,w=im.shape[:2]
+                        inspect(dict(height=h,width=w,objects=objects),im)
+                        for d in objects:
+                            d.pop("appearance",None)
+                    rpc.send(pipe,dict(objects=hits))
+                    continue
+                if role=="production" and op=="contrast":
+                    import torch
+                    from PIL import Image
+                    from perception_objects import ObjectEncoder
+                    if encoder is None:
+                        encoder=ObjectEncoder({})
+                    with torch.inference_mode():
+                        raw=encoder.proc(text=msg["params"]["phrases"],padding="max_length",return_tensors="pt")
+                        text=encoder.model.get_text_features(**raw).float().cpu()
+                        vision=encoder.features([Image.fromarray(a) for a in arrays]).float().cpu()
+                        norm=torch.nn.functional.normalize
+                        rpc.send(pipe,dict(scores=(norm(vision)@norm(text).T).tolist()))
+                    continue
+                if op not in {"production":("ground","translate"),"experiment":("scene_vote",),"review":()}[role]:
                     raise ValueError("请求未授权")
                 reply=rpc.call(op,arrays,**msg["params"])[0]
                 rpc.send(pipe,{k:reply[k] for k in ("value","hits","votes") if k in reply})
@@ -71,18 +107,38 @@ class Adapter:
         return self.receive()
 
     def __call__(self,image,labels):
-        for name in labels:
+        for name,phrase in labels.items():
             if name not in self.phrases:
-                self.phrases[name]=name if name.isascii() else self.call("translate",text=name)["value"]
+                self.phrases[name]=phrase if phrase.isascii() else self.call("translate",text=phrase)["value"]
         return self.call("ground",[image],labels={k:self.phrases[k] for k in labels},threshold=.25)["hits"]
+
+    def objects(self,bgr):
+        return self.call("objects",bgr)["objects"]
+
+    def attach_bumps(self,frames):
+        if not hasattr(self,"specialist"):
+            raise RuntimeError("缺少减速带专项复核策略")
+        for i in range(0,len(frames),6):
+            group=frames[i:i+6]
+            fields=("path","source_version","source_sha256","readable","index")
+            regions=self.specialist.call("bump",frames=[{k:f[k] for k in fields} for f in group])["regions"]
+            if len(regions)!=len(group):
+                raise RuntimeError("减速带证据不完整")
+            for f,region in zip(group,regions):
+                if "review@"+region["build"]!=self.specialist.identity:
+                    raise RuntimeError("减速带版本变化")
+                f["speed_bumps"]=region
+
+    def contrast(self,images,phrases):
+        return self.call("contrast",images,phrases=phrases)["scores"]
 
     def vote(self,images,description,swap=False,semantic=True):
         return self.call("scene_vote",images,description=description,swap=swap,semantic=semantic)["votes"]
 
 
 @contextmanager
-def bound_models(mode):
-    role={"ground":"production","vote":"experiment"}[mode]
+def bound_models(mode,bump=False):
+    role={"ground":"production","vote":"experiment","raw":"production","hybrid":"production"}[mode]
     if not os.getenv("SCENE_HUB_REGISTRY"):
         raise RuntimeError("未绑定模型服务，请先使用已有证据查询")
     import fcntl
@@ -91,42 +147,52 @@ def bound_models(mode):
     pin=hashlib.sha256(raw).hexdigest()
     if pin!=os.environ.get("SCENE_HUB_SHA256"):
         raise RuntimeError("感知注册表摘要不匹配")
-    spec=json.loads(raw)["profiles"][role]
+    profiles=json.loads(raw)["profiles"]
     with open("/data/render_hybrid/.objtask.lock","r+") as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             raise GpuBusy("扫描或生产任务正在使用 GPU，请先使用已有证据查询")
-        env={k:v for k,v in os.environ.items() if not k.startswith(
-            ("PERCEPTION_","UE5_","FRAME_","PYTHONPATH","SCENE_"))}
-        if role=="production":
-            for config in (Path("/etc/ue5-perception.env"),Path(spec["tools"]).parent/"engine.env"):
-                env.update(line.split("=",1) for line in config.read_text().splitlines()
-                           if line and not line.startswith("#"))
-        else:
-            env.update(spec["env"])
-        if env["PERCEPTION_BUILD"]!=spec["build"]:
-            raise RuntimeError("客户端构建不匹配")
-        env.update(PERCEPTION_REQUIRE_SERVICE="1",PERCEPTION_SOCKET=spec["socket"],
-                   OPENBLAS_NUM_THREADS="1",HF_HUB_OFFLINE="1")
-        a,b=socket.socketpair()
-        with a,b:
-            a.settimeout(130)
-            proc=subprocess.Popen([sys.executable,"-B",str(Path(__file__).resolve()),str(b.fileno()),
-                                   role,pin,spec["tools"]],pass_fds=(b.fileno(),),cwd=spec["tools"],env=env)
-            b.close()
+        with ExitStack() as stack:
+            adapter=stack.enter_context(_client_process(profiles[role],role,pin))
+            if bump:
+                adapter.specialist=stack.enter_context(_client_process(profiles["review"],"review",pin))
+                adapter.identity+="+"+adapter.specialist.identity
+            yield adapter
+
+
+@contextmanager
+def _client_process(spec,role,pin):
+    env={k:v for k,v in os.environ.items() if not k.startswith(
+        ("PERCEPTION_","UE5_","FRAME_","PYTHONPATH","SCENE_"))}
+    if role=="production":
+        for config in (Path("/etc/ue5-perception.env"),Path(spec["tools"]).parent/"engine.env"):
+            env.update(line.split("=",1) for line in config.read_text().splitlines()
+                       if line and not line.startswith("#"))
+    else:
+        env.update(spec["env"])
+    if env["PERCEPTION_BUILD"]!=spec["build"]:
+        raise RuntimeError("客户端构建不匹配")
+    env.update(PERCEPTION_REQUIRE_SERVICE="1",PERCEPTION_SOCKET=spec["socket"],
+               OPENBLAS_NUM_THREADS="1",HF_HUB_OFFLINE="1")
+    a,b=socket.socketpair()
+    with a,b:
+        a.settimeout(130)
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(__file__).resolve()),str(b.fileno()),
+                               role,pin,spec["tools"]],pass_fds=(b.fileno(),),cwd=spec["tools"],env=env)
+        b.close()
+        try:
+            yield Adapter(a)
+        finally:
             try:
-                yield Adapter(a)
-            finally:
-                try:
-                    _rpc().send(a,dict(op="close"))
-                except OSError:
-                    pass
-                try:
-                    proc.wait(3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(5)
+                _rpc().send(a,dict(op="close"))
+            except OSError:
+                pass
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(5)
 
 
 if __name__=="__main__":

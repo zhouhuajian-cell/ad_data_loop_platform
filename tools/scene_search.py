@@ -9,9 +9,11 @@ from contextlib import closing
 from pathlib import Path
 
 if __package__:
+    from . import scene_quality as quality, scene_raw
     from . import scene_language as language, scene_mining as mining, clip_evidence as ce
     from .clip_calibration import FROZEN, digest, cohort
 else:
+    import scene_quality as quality, scene_raw
     import scene_language as language, scene_mining as mining, clip_evidence as ce
     from clip_calibration import FROZEN, digest, cohort
 
@@ -62,7 +64,16 @@ def augment(clip,labels,ground,counts):
                 raise ValueError("开放词汇模型返回无效结果")
             hits[i].append(dict(d,box=[l/w,t/h,r/w,b/h],raw_label=d["label"]))
         counts["grounded_frames"]+=1
-    clip["tracks"].extend(ce.tracks(frames,lambda f:hits.get(f["index"],[])))
+    # Associate on the actual sampled timeline, but keep original frame indices
+    # for duration/continuity checks. Never interpolate missing detections.
+    idx=sorted(hits)
+    sampled=[dict(frames[i],index=j) for j,i in enumerate(idx)]
+    tracks=ce.tracks(sampled,lambda f:hits[idx[f["index"]]])
+    for track in tracks:
+        for det in track:
+            det["sample_index"]=det["frame"]
+            det["frame"]=idx[det["frame"]]
+        clip["tracks"].append(track)
 
 
 def _read(db,project,cursor,size):
@@ -71,6 +82,25 @@ def _read(db,project,cursor,size):
       LEFT JOIN detail d ON c.id=d.id
       WHERE c.active=1 AND c.project=? AND c.id>? ORDER BY c.id LIMIT ?"""
     return db.execute(sql,(project,cursor,size+1))
+
+
+def _needs_inference(root,project,plan):
+    """Pin mixed projects to the same execution mode for the entire job."""
+    if not isinstance(project,str) or not project:
+        raise ValueError("请选择项目")
+    with closing(sqlite3.connect((Path(root)/"clips.db").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        # Inspect flags and tag presence only. Never consult review answers.
+        query="""SELECT e.id IS NULL OR e.evidence IS NULL,e.confirmed
+          FROM clips c LEFT JOIN evidence_records e ON c.id=e.id AND c.src_hash=e.source_hash
+          WHERE c.active=1 AND c.project=?"""
+        needed=scene_raw.fields(plan)
+        for missing,raw in db.execute(query,(project,)):
+            if missing or not raw or not raw.strip():
+                return True
+            tags=json.loads(raw)
+            if not any(tags.values()) or any(not tags.get(field) for field in needed):
+                return True
+    return False
 
 
 def search_page(root,body,*,ground=None,judge=None):
@@ -84,21 +114,28 @@ def search_page(root,body,*,ground=None,judge=None):
         if auto:
             plan=language.plan_scene(body.get("query"))
             mode=plan["recommended"]
+            if _needs_inference(root,body.get("project"),plan) and (ground is None or hasattr(ground,"objects")):
+                mode="hybrid"
+                if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
+                    raise RuntimeError("项目缺少证据，原始帧挖掘需要绑定统一感知服务")
             if mode!="evidence" and not (ground or judge or os.getenv("SCENE_HUB_REGISTRY")):
                 deferred="未绑定感知模型服务，本轮只查询已有证据"
                 mode="evidence"
             body=dict(body,mode=mode)
-        if mode in ("ground","vote") and ground is None and judge is None:
+        if mode in ("ground","vote","hybrid","raw") and ground is None and judge is None:
             if __package__:
                 from .scene_adapter import bound_models,GpuBusy
             else:
                 from scene_adapter import bound_models,GpuBusy
             try:
-                with bound_models(mode) as adapter:
-                    return _page(Path(root),body,adapter if mode=="ground" else None,
+                request=language.plan_scene(body.get("query"))
+                bump=mode in ("raw","hybrid","ground") and any(
+                    "speed_bump" in b["targets"]+b["exclude"] for b in request["branches"])
+                with bound_models(mode,bump=bump) as adapter:
+                    return _page(Path(root),body,adapter if mode!="vote" else None,
                                  adapter if mode=="vote" else None)
             except GpuBusy as exc:
-                if not auto or body.get("cursor"):
+                if mode=="hybrid" or not auto or body.get("cursor"):
                     raise
                 deferred=str(exc)+"，本轮只查询已有证据"
                 body=dict(body,mode="evidence")
@@ -119,22 +156,28 @@ def _page(root,body,ground,judge):
     cursor=body.get("cursor","")
     if not isinstance(project,str) or not project.strip() or len(project)>160:
         raise ValueError("请选择项目")
-    if mode not in ("evidence","ground","vote"):
+    if mode not in ("evidence","ground","vote","raw","hybrid"):
         raise ValueError("未知挖掘模式")
     size=body.get("size",100 if mode=="evidence" else 2)
     if type(size)!=int or not 1<=size<=(200 if mode=="evidence" else 4):
         raise ValueError("批量超出限制")
     model=getattr(ground or judge,"identity",None)
-    identity=digest([plan["plan_id"],project,mode,model])
+    identity=digest([plan["plan_id"],project,mode,model,quality.VERSION,scene_raw.VERSION])
     if not isinstance(cursor,str) or len(cursor)>160 or (cursor and body.get("plan_id")!=identity):
         raise ValueError("条件已变更，请重新开始")
-    if (mode=="ground" and ground is None) or (mode=="vote" and judge is None):
+    if (mode in ("ground","raw","hybrid") and ground is None) or (mode=="vote" and judge is None):
         raise RuntimeError("当前环境未绑定对应的统一感知服务")
     uids,videos,held=reserved(root)
     counts=Counter()
     result=[]
     warnings=set()
     labels={t:t for b in plan["branches"] for t in b["targets"] if t not in ("vehicle","rider")}
+    if mode in ("raw","hybrid"):
+        labels={t:t for b in plan["branches"] for t in b["targets"]+b["exclude"] if t not in language.TRACKED}
+        labels.pop("speed_bump",None)
+        warnings.add("原帧按需推理，环境标签为视觉估计。缺少标定时不推算米制条件")
+        if scene_raw.fields(plan)-scene_raw.ENV.keys():
+            warnings.add("部分行为需要时序标注或专项证据，不能仅由图像推断")
     if mode=="ground" and not labels:
         raise ValueError("此查询请使用已有证据或多帧复核")
     if any(b["exclude"] for b in plan["branches"]):
@@ -145,7 +188,7 @@ def _page(root,body,ground,judge):
         warnings.add("当前只查已记录目标和标签，缺少对应检测时请使用开放词汇补检")
     if mode=="vote" and plan["recommended"]=="ground":
         warnings.add("缺少现成目标轨迹时仅抽帧询问模型，未定位的片段不能当作命中")
-    if mode=="ground":
+    if mode=="ground" or (mode in ("hybrid","raw") and labels):
         warnings.add("开放词汇按约 0.5 秒抽帧，无时间戳每 5 帧抽一帧，不代表全帧覆盖")
     next_id=""
     source=(root/"clips.db").resolve()
@@ -153,6 +196,13 @@ def _page(root,body,ground,judge):
         db.row_factory=sqlite3.Row
         # Bound the DB snapshot lifetime; never wait on GPU inside a read transaction.
         rows=list(_read(db,project,cursor,size))
+        weak={}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='weak_facet'").fetchone():
+            for r in rows[:size]:
+                facets={}
+                for k,v in db.execute("SELECT dim,val FROM weak_facet WHERE id=? AND src=?",(r["id"],r["src_hash"])):
+                    facets.setdefault(k,[]).append(v)
+                weak[r["id"]]=facets
     if len(rows)>size:
         rows.pop()
         next_id=rows[-1]["id"]
@@ -161,25 +211,52 @@ def _page(root,body,ground,judge):
         if row["id"] in uids or digest(row["video"]) in videos:
             counts["reserved"]+=1
             continue
-        if not row["payload"] or not row["evidence"] or not row["confirmed"]:
+        if not row["payload"]:
+            counts["missing_source"]+=1
+            continue
+        raw=mode=="raw" or (mode in ("hybrid","ground") and (not row["evidence"] or not row["confirmed"]))
+        if raw:
+            clip=scene_raw.build(row,plan,ground,held,counts)
+            if clip is None:
+                continue
+        elif not row["evidence"] or not row["confirmed"]:
             counts["missing_evidence"]+=1
             continue
-        try:
-            clip=mining._record(row)
-        except (ValueError,KeyError,IndexError,TypeError,zlib.error):
-            counts["invalid_evidence"]+=1
-            continue
+        else:
+            try:
+                clip=mining._record(row)
+            except (ValueError,KeyError,IndexError,TypeError,zlib.error):
+                counts["invalid_evidence"]+=1
+                continue
         if any(f.get("source_sha256") in held for f in clip["frames"]):
             counts["reserved"]+=1
             continue
+        stats=set()
+        if mode=="hybrid" and not raw:
+            if not any(clip["tags"].values()) and not clip["tracks"]:
+                clip=scene_raw.build(row,plan,ground,held,counts)
+                if clip is None:
+                    continue
+                raw=True
+            else:
+                scene_raw.supplement(clip,plan,ground,counts)
         counts["examined"]+=1
         counts["frames"]+=len(clip["frames"])
-        stats=set()
-        if mode=="ground" and any(language._common(clip,b,stats) for b in plan["branches"]):
+        if mode in ("ground","hybrid","raw") and labels and any(language._common(clip,b,stats) for b in plan["branches"]):
             if len(clip["frames"])>512:
                 raise ValueError("请先将超长视频切分为 Clip")
             augment(clip,labels,ground,counts)
         events=language.language_events(clip,plan,stats)
+        # Sparse detections support several observed instants, not unobserved frames.
+        # Keep existing proposals. Extra grouping is for choosing a review view only.
+        if events and labels and mode in ("ground","hybrid","raw"):
+            for event in events:
+                b=plan["branches"][event["branch"]]
+                if b["rule"] or b["preset"] or b["front"] or len(event["tracks"])!=1:
+                    continue
+                track=clip["tracks"][event["tracks"][0]]
+                if track and "sample_index" in track[0]:
+                    event["sampled_review"]=[d["frame"] for d in track if language._is(d,b["targets"][0])]
         counts.update(stats)
         if mode=="vote" and not events and plan["recommended"]=="ground":
             # Fallback is explicitly marked as a proposal, never as a detection.
@@ -192,7 +269,7 @@ def _page(root,body,ground,judge):
                     break
         if not events:
             continue
-        best=mining.select_events(events,1)[0]
+        best=quality.choose(clip,events,plan,None if raw else weak.get(row["id"]))
         if mode=="vote":
             # Environment is already filtered. Keep the precise truck question,
             # including the exclusions for passenger cars and adjacent traffic.
@@ -215,15 +292,32 @@ def _page(root,body,ground,judge):
             fresh=db.execute("""SELECT e.evidence,e.confirmed,e.context FROM evidence_records e JOIN clips c USING(id)
                 WHERE c.active=1 AND c.project=? AND c.id=? AND e.source_hash=c.src_hash AND c.src_hash=?""",
                 (project,clip["uid"],clip["source_hash"])).fetchone()
-            if not fresh or mining._revision(fresh)!=clip["revision"]:
+            if raw:
+                check=db.execute("""SELECT d.payload FROM detail d JOIN clips c USING(id)
+                     WHERE c.id=? AND c.src_hash=? AND c.project=? AND c.active=1""",
+                     (clip["uid"],clip["source_hash"],project)).fetchone()
+                if not check or check["payload"]!=row["payload"]:
+                    counts["stale"]+=1
+                    continue
+                best["raw_ref"]=dict(source=clip["source_hash"],frames=[f["source_sha256"] for f in clip["frames"]])
+            elif not fresh or mining._revision(fresh)!=clip["revision"]:
                 counts["stale"]+=1
                 continue
+        quality.apply_vote(best)
+        if (root/"model-feedback.sqlite3").is_file():
+            if __package__:
+                from .model_feedback import latest
+            else:
+                from model_feedback import latest
+            records=latest(root,clip["uid"],"raw_event" if raw else "event")
+            quality.apply_feedback(best,records,label_for(plan))
+        counts["quality_"+best["focus"]["grade"]]+=1
         # A single sighting can still open a three-frame human annotation window.
         # Do not extend the trigger or supply interpolated evidence to the judge.
         if best["end"]-best["start"]<2 and len(clip["frames"])>=3:
             start=min(max(0,best["keyframe"]-1),len(clip["frames"])-3)
             best=dict(best,start=start,end=start+2)
-        fields=("uid","trigger","keyframe","start","end","difficulty","complete","needs","routes",
+        fields=("uid","trigger","keyframe","start","end","difficulty","complete","needs","routes","focus","raw_ref",
                 "evidence_revision","vote","order_agreement","branch","code","training_eligible")
         result.append({k:best[k] for k in fields if k in best})
     return dict(ok=True,model=model,plan=plan,plan_id=identity,label=label_for(plan),coverage=dict(counts),

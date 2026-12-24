@@ -1,0 +1,215 @@
+{
+  "cohort_sha256": "3a13be3667d2cf8796a5fddd8c195bfb8075f35a55a2ad0fe4af9d07c5aa725f",
+  "clips": 120,
+  "reference": "projected LiDAR centers; not human image labels",
+  "release_eligible": false,
+  "scenes": {
+    "行人": {
+      "baseline": {
+        "tp": 32,
+        "fp": 18,
+        "fn": 22,
+        "p": 0.64,
+        "r": 0.592593
+      },
+      "current": {
+        "tp": 32,
+        "fp": 18,
+        "fn": 22,
+        "p": 0.64,
+        "r": 0.592593
+      },
+      "priority_only": {
+        "tp": 14,
+        "fp": 8,
+        "fn": 40,
+        "p": 0.636364,
+        "r": 0.259259
+      },
+      "changed": 0,
+      "original_keyframe_matches": 18,
+      "new_keyframe_matches": 17,
+      "raw": {
+        "tp": 30,
+        "fp": 18,
+        "fn": 24,
+        "p": 0.625,
+        "r": 0.555556
+      },
+      "raw_priority_only": {
+        "tp": 13,
+        "fp": 8,
+        "fn": 41,
+        "p": 0.619048,
+        "r": 0.240741
+      },
+      "raw_keyframe_matches": 16
+    },
+    "货车": {
+      "baseline": {
+        "tp": 46,
+        "fp": 65,
+        "fn": 0,
+        "p": 0.414414,
+        "r": 1.0
+      },
+      "current": {
+        "tp": 46,
+        "fp": 65,
+        "fn": 0,
+        "p": 0.414414,
+        "r": 1.0
+      },
+      "priority_only": {
+        "tp": 45,
+        "fp": 61,
+        "fn": 1,
+        "p": 0.424528,
+        "r": 0.978261
+      },
+      "changed": 0,
+      "original_keyframe_matches": 33,
+      "new_keyframe_matches": 34,
+      "raw": {
+        "tp": 46,
+        "fp": 65,
+        "fn": 0,
+        "p": 0.414414,
+        "r": 1.0
+      },
+      "raw_priority_only": {
+        "tp": 45,
+        "fp": 60,
+        "fn": 1,
+        "p": 0.428571,
+        "r": 0.978261
+      },
+      "raw_keyframe_matches": 34
+    },
+    "小车": {
+      "baseline": {
+        "tp": 97,
+        "fp": 11,
+        "fn": 3,
+        "p": 0.898148,
+        "r": 0.97
+      },
+      "current": {
+        "tp": 97,
+        "fp": 11,
+        "fn": 3,
+        "p": 0.898148,
+        "r": 0.97
+      },
+      "priority_only": {
+        "tp": 89,
+        "fp": 5,
+        "fn": 11,
+        "p": 0.946809,
+        "r": 0.89
+      },
+      "changed": 0,
+      "original_keyframe_matches": 89,
+      "new_keyframe_matches": 92,
+      "raw": {
+        "tp": 97,
+        "fp": 11,
+        "fn": 3,
+        "p": 0.898148,
+        "r": 0.97
+      },
+      "raw_priority_only": {
+        "tp": 89,
+        "fp": 4,
+        "fn": 11,
+        "p": 0.956989,
+        "r": 0.89
+      },
+      "raw_keyframe_matches": 92
+    },
+    "公交车": {
+      "baseline": {
+        "tp": 12,
+        "fp": 9,
+        "fn": 6,
+        "p": 0.571429,
+        "r": 0.666667
+      },
+      "current": {
+        "tp": 12,
+        "fp": 9,
+        "fn": 6,
+        "p": 0.571429,
+        "r": 0.666667
+      },
+      "priority_only": {
+        "tp": 10,
+        "fp": 8,
+        "fn": 8,
+        "p": 0.555556,
+        "r": 0.555556
+      },
+      "changed": 0,
+      "original_keyframe_matches": 4,
+      "new_keyframe_matches": 5,
+      "raw": {
+        "tp": 12,
+        "fp": 9,
+        "fn": 6,
+        "p": 0.571429,
+        "r": 0.666667
+      },
+      "raw_priority_only": {
+        "tp": 10,
+        "fp": 8,
+        "fn": 8,
+        "p": 0.555556,
+        "r": 0.555556
+      },
+      "raw_keyframe_matches": 5
+    },
+    "骑行者": {
+      "baseline": {
+        "tp": 42,
+        "fp": 12,
+        "fn": 19,
+        "p": 0.777778,
+        "r": 0.688525
+      },
+      "current": {
+        "tp": 42,
+        "fp": 12,
+        "fn": 19,
+        "p": 0.777778,
+        "r": 0.688525
+      },
+      "priority_only": {
+        "tp": 34,
+        "fp": 5,
+        "fn": 27,
+        "p": 0.871795,
+        "r": 0.557377
+      },
+      "changed": 0,
+      "original_keyframe_matches": 35,
+      "new_keyframe_matches": 35,
+      "raw": {
+        "tp": 42,
+        "fp": 12,
+        "fn": 19,
+        "p": 0.777778,
+        "r": 0.688525
+      },
+      "raw_priority_only": {
+        "tp": 33,
+        "fp": 5,
+        "fn": 28,
+        "p": 0.868421,
+        "r": 0.540984
+      },
+      "raw_keyframe_matches": 35
+    }
+  },
+  "raw_model": "production@0bc98a544064f6ab0ce2477f70d714a93c936a69559a61ee6b8f23965c9a1979",
+  "raw_frames": 6000
+}

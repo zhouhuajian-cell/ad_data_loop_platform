@@ -1069,6 +1069,10 @@ def _browse_uncached(q,scene=None):
             item = dict(r)
             if scene is not None:
                 item["scene_hit"]=members[item["id"]]
+                if item["scene_hit"].get("raw_ref"):
+                    from model_feedback import visible
+                    key=item["scene_hit"]["raw_ref"]["source"]
+                    item["scene_hit"]["feedback"]=visible(ROOT,item["id"],"raw_event").get(key,{})
             item["tags"] = json.loads(r["tags"])
             detail_row=c.execute("SELECT payload FROM detail WHERE id=?",(r["id"],)).fetchone()
             try:

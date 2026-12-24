@@ -71,7 +71,7 @@ def boxes(root,job,row,body):
     return write(root,job,row["sha256"],"box",body["label"],data,body.get("revision"))
 
 
-def event(root,uid,clip,revision,frames,body):
+def event(root,uid,clip,revision,frames,body,*,raw=False):
     from perception_scenarios import TITLES
     plan=None
     if body.get("label") not in TITLES:
@@ -100,7 +100,7 @@ def event(root,uid,clip,revision,frames,body):
                   sha256=digest([f["source_sha256"] for f in window]))
         if plan:
             data.update(scene_query=plan["query"],scene_version=plan["version"],plan_id=plan["plan_id"])
-    return write(root,uid,clip["src_hash"],"event",body["label"],data,body.get("revision"))
+    return write(root,uid,clip["src_hash"],"raw_event" if raw else "event",body["label"],data,body.get("revision"))
 
 
 def visible(root,source,kind):
