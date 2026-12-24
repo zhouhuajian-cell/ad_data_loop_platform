@@ -61,7 +61,7 @@ def manifest(path,progress):
     return files
 
 
-def prepare(value,progress,dense=False):
+def prepare(value,progress,dense=False,sampling=None):
     from raw_intake import VIDEO_EXTS,image_clip_records,revision
     import clip_flow
     import scene_assets as assets
@@ -70,6 +70,8 @@ def prepare(value,progress,dense=False):
     from contextlib import closing
 
     path=normalize(value)
+    if sampling is not None:
+        sampling=assets.sampling_spec(sampling)
     files=manifest(path,progress)
     catalog=assets.Catalog(clip_flow.ROOT)
     skipped=0
@@ -81,13 +83,15 @@ def prepare(value,progress,dense=False):
         nonlocal skipped
         items=image_clip_records(pictures[0].parent,pictures)
         skipped+=len(pictures)-sum(len(r["frame_paths"]) for r in items)
+        if sampling is not None:
+            items=sample_images(items,sampling,assets.selected_frames)
         for item in items:
             refs=[[name,checked[name][0]] for name in item["frame_paths"]]
             # Timestamps are part of the identity: equal pixels in another order
             # are not evidence for the same temporal event.
             media=assets.digest(["sequence",[sha for name,sha in refs],item["frame_timestamps"]])
             yield dict(item,asset_id=media,asset_refs=refs,source_revision=media,
-                       asset_clip=assets.digest([VERSION,media]))
+                       asset_clip=assets.digest([VERSION,media]+([sampling] if sampling else [])))
 
     def records():
         pictures=[]
@@ -102,7 +106,7 @@ def prepare(value,progress,dense=False):
             checked[name]=(sha,rev)
             if p.suffix.lower() in VIDEO_EXTS:
                 if sha not in seen:
-                    yield from catalog.video(p,sha,dense=dense)
+                    yield from catalog.video(p,sha,dense=dense,sampling=sampling)
                     seen.add(sha)
             else:
                 pictures.append(p)
@@ -156,3 +160,25 @@ def prepare(value,progress,dense=False):
             if db.execute("SELECT count(*) FROM clips WHERE active=1 AND project=?",(project,)).fetchone()[0]!=total:
                 raise ValueError("已有路径项目不完整")
         return project,total,len(files),skipped
+
+
+def sample_images(items,sampling,select):
+    """Keep the cadence across the original chunk boundaries within each sequence."""
+    segments=[]
+    for item in items:
+        if not segments or item["start_timestamp"]-segments[-1][-1]["end_timestamp"]>2:
+            segments.append([])
+        segments[-1].append(item)
+    fields=("frame_timestamps","frame_paths","source_frame_indices")
+    for segment in segments:
+        seq={k:[v for item in segment for v in item[k]] for k in fields}
+        indices=select(seq["frame_timestamps"],sampling)
+        parts=(len(indices)+49)//50
+        for i in range(parts):
+            ids=indices[i*len(indices)//parts:(i+1)*len(indices)//parts]
+            result=dict(segment[0],source_sampling=sampling)
+            for k in fields:
+                result[k]=[seq[k][j] for j in ids]
+            result.update(start_timestamp=result["frame_timestamps"][0],end_timestamp=result["frame_timestamps"][-1],
+                          clip_id=segment[0]["clip_id"]+"-"+str(i))
+            yield result

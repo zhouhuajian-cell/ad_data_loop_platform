@@ -54,6 +54,7 @@ def summary(row):
                 waiting_gpu=bool(row["state"]=="running" and details.get("waiting_gpu")),
                 remaining=max(0,goal-counted),reason=details.get("reason",""),
                 goal_met=bool(goal and counted>=goal),dense=spec.get("dense",False),
+                sampling=spec.get("sampling"),
                 path=spec.get("path",""),indexing=bool(spec.get("path") and not row["total"]),
                 files=spec.get("files",0),indexed=spec.get("indexed",0),skipped_images=spec.get("skipped_images",0),
                 continuous=spec["continuous"],created=row["created"],updated=row["updated"],
@@ -98,8 +99,11 @@ def create(db,root,body):
     project=body.get("project")
     mode=body.get("mode","auto")
     path=body.get("path","")
+    sampling=None
     if path:
         from scene_source import normalize
+        from scene_assets import sampling_spec
+        sampling=sampling_spec(body.get("sampling"))
         source=normalize(path)
         path=str(source)
         project="路径索引·"+source.name[:52]
@@ -114,9 +118,9 @@ def create(db,root,body):
             total=source.execute("SELECT count(*) FROM clips WHERE project=? AND active=1",(project,)).fetchone()[0]
     if not total and not path:
         raise ValueError("所选项目没有可查询的 Clip")
-    dense=bool(path and goal and any("speed_bump" in b["targets"] for b in plan["branches"]))
+    dense=sampling==dict(unit="frames",value=1)
     spec=dict(version=VERSION,project=project,path=path,query=query,mode=mode,continuous=continuous,
-              goal=goal,basis=basis,dense=dense,
+              goal=goal,basis=basis,dense=dense,sampling=sampling,
               plan_id=plan["plan_id"],pin=os.environ.get("SCENE_HUB_SHA256",""))
     job=uuid.uuid4().hex
     now=time.time()
@@ -204,7 +208,8 @@ def run(root,job,token):
                 spec.update(indexed=n,files=total)
                 db.execute("UPDATE jobs SET spec=?,updated=? WHERE id=?",(json.dumps(spec),time.time(),job))
         try:
-            project,total,files,skipped=prepare(spec["path"],progress,dense=spec.get("dense",False))
+            project,total,files,skipped=prepare(spec["path"],progress,dense=spec.get("dense",False),
+                                                sampling=spec.get("sampling"))
         except Interrupted:
             with transaction(root) as db:
                 db.execute("UPDATE jobs SET state='paused',pause=0 WHERE id=? AND token=? AND state='running'",(job,token))

@@ -51,7 +51,7 @@ def augment(clip,labels,ground,counts):
     from PIL import Image
     frames=clip["frames"]
     hits={}
-    for i in mining.sampling_indices(clip,5,.5):
+    for i in (range(len(frames)) if clip.get("source_sampling") else mining.sampling_indices(clip,5,.5)):
         frame=frames[i]
         if not frame.get("readable") or not frame.get("source_sha256"):
             continue
@@ -202,7 +202,7 @@ def _page(root,body,ground,judge):
     if mode=="vote" and plan["recommended"]=="ground":
         warnings.add("缺少现成目标轨迹时仅抽帧询问模型，未定位的片段不能当作命中")
     if mode=="ground" or (mode in ("hybrid","raw","indexed") and labels):
-        warnings.add("开放词汇按约 0.5 秒抽帧，无时间戳每 5 帧抽一帧，不代表全帧覆盖")
+        warnings.add("已指定路径抽帧策略时按选中帧补检；旧项目默认约 0.5 秒抽一帧，无时间戳时每 5 帧一次")
     next_id=""
     source=(root/"clips.db").resolve()
     with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:

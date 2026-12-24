@@ -845,6 +845,7 @@ onUnmounted(() => {
             </td>
             <td v-else-if="t.sceneTask" :title="t.source" style="overflow-wrap:anywhere">{{t.source}}<small class="muted" style="display:block">{{t.sceneTask.error||"自然语言 · 仅供复核"}}</small>
               <small v-if="t.sceneTask.skipped_images">未成段图片 {{t.sceneTask.skipped_images}} 张</small>
+              <small v-if="t.sceneTask.sampling" style="display:block">{{t.sceneTask.sampling.unit==='seconds'?'每 '+t.sceneTask.sampling.value+' 秒 1 帧':t.sceneTask.sampling.value===1?'逐帧':'每 '+t.sceneTask.sampling.value+' 帧取 1 帧'}}</small>
             </td>
             <td v-else :title="moduleFeatureSummary(t)">
               <span class="muted" style="color: var(--text)">{{ moduleFeatureSummary(t) }}</span>

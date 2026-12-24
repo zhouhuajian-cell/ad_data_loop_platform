@@ -88,7 +88,8 @@ def build(root,row,plan,model,held,counts,refresh=False):
     # Store light/weather in advance. Additional semantics use the same image features.
     fields=raw.fields(plan)|{"weather","time"}
     tags,margins=environment(catalog,key,clip,model,fields,counts,refresh)
-    clip.update(tags=tags,inferred_tags=tags,environment_margins=margins,asset_clip=key)
+    clip.update(tags=tags,inferred_tags=tags,environment_margins=margins,asset_clip=key,
+                source_sampling=item.get("source_sampling"))
     if any("speed_bump" in b["targets"]+b["exclude"] for b in plan["branches"]):
         bump_version=assets.evidence_key("bump",model,"review-1")
         regions=None if refresh else catalog.get(key,"bump",bump_version)

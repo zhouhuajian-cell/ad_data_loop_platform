@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MiningControls from "./MiningControls.vue";
 import {useRoute,useRouter} from "vue-router";
 import { ref,computed,onMounted,onUnmounted,watch } from "vue";
 import {useFrameImages} from "./frameImages";
@@ -25,9 +26,31 @@ const forkOnly=computed(()=>!imageMode.value&&!custom.value&&labels.value.length
 const expand=ref(props.mode==='object');
 const advanced=ref(false);
 const useGoals=ref(false),quantities=ref<Record<string,number>>({});
+const typedTarget=computed({
+ get:()=>custom.value?target.value:labels.value.join("、"),
+ set:(value:string)=>{
+  const words=[...new Set(value.split(/[、,，]/).map(v=>v.trim()).filter(Boolean))];
+  if(!value||words.length&&words.every(v=>options.includes(v))&&!/[、,，]$/.test(value)){
+   labels.value=words;custom.value=false;target.value="";condition.value="";exclude.value="";
+  }else{
+   custom.value=true;target.value=value;labels.value=[];
+  }
+ }
+});
+function switchTarget(){
+ if(!custom.value){target.value=labels.value.length===1?labels.value[0]:"";advanced.value=true}
+ custom.value=!custom.value;closePicker();
+}
 const goalKeys=computed(()=>props.mode==="image"?["以图搜图"]:custom.value?(target.value.trim()?[target.value.trim()]:[]):labels.value);
-const goals=computed(()=>useGoals.value?Object.fromEntries(goalKeys.value.map(k=>[k,quantities.value[k]])):{});
-const goalsValid=computed(()=>!useGoals.value||(goalKeys.value.length>0&&Object.values(goals.value).every(v=>Number.isInteger(v)&&v>0&&v<=10000000)));
+const amount=ref<number|"">("");
+const separateGoals=computed(()=>useGoals.value&&goalKeys.value.length>1);
+const goals=computed(()=>{
+ if(!imageMode.value&&!separateGoals.value){
+  return amount.value===""?{}:Object.fromEntries(goalKeys.value.map(k=>[k,amount.value]));
+ }
+ return useGoals.value?Object.fromEntries(goalKeys.value.map(k=>[k,quantities.value[k]])):{};
+});
+const goalsValid=computed(()=>!Object.keys(goals.value).length||(goalKeys.value.length>0&&Object.values(goals.value).every(v=>Number.isInteger(v)&&v>0&&v<=10000000)));
 const reasons:Record<string,string>={goal:"各类目标已达成",exhausted:"数据已遍历完",stopped:"已停止，候选已保留",limit:"已到旧版送检上限"};
 const sampling=ref<"second"|"all"|"interval">("second"),stride=ref(10),similarity=ref(.72),confidence=ref(.35);
 const directories=computed(()=>[...new Set(directory.value.split(/[\r\n]+/).map(v=>v.trim()).filter(Boolean))]);
@@ -333,11 +356,7 @@ async function action(name:string,data:any={}){
    groups.value=[g,...groups.value.filter(x=>x.id!==g.id)];
    jobs.value=[];update(result.job);page.value=1;idx.value=-1;
    pathMode.value=false;composing.value=false;submitted.value="已提交 · "+g.name;
-   void router.replace({path:route.path,query:{tab:"objects",mode:"object",group:g.id,screenJob:result.job.id}});
-   try{
-    const history=await api("?group="+encodeURIComponent(g.id)+"&mode=object");
-    if(n===seq)jobs.value=[result.job,...history.jobs.filter((x:any)=>x.id!==result.job.id&&x.config.mode==="object")];
-   }catch{notice.value="任务已提交，刷新后可查看项目历史"}
+   await router.push("/tasks?module=OBJECT_FRAME");
    return;
   }
   const ids=[group.value,...extraGroups.value.filter(x=>x!==group.value)];
@@ -446,17 +465,98 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 <template>
 <section class="screen">
 <div class="panel form">
- <div v-if="pathMode" class="line">
-  <strong>指定物体清洗</strong>
-  <span class="muted">数据路径</span>
-  <button class="btn secondary right" :disabled="busy" @click="returnToProjects">切换到清洗项目</button>
-  <router-link class="btn secondary" to="/tasks?module=OBJECT_FRAME">物体清洗任务</router-link>
- </div>
- <template v-if="pathMode">
-  <textarea class="source-path" rows="2" v-model="pathInput" :disabled="busy" aria-label="筛帧数据路径"
-    placeholder="粘贴网盘或服务器目录，每行一个，例如 /mnt/logs_new/项目/视频"></textarea>
-  <small v-if="!sourcePaths.length" class="muted">支持图片、VIN 和视频目录。每行一个目录，不复制源文件。</small>
-  <small v-else class="muted">{{sourcePaths.length}} 个目录 · {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'提交后自动创建清洗项目'}} · 本次候选单独保存，等待人工复核</small>
+ <template v-if="!imageMode&&!creating">
+  <MiningControls class="object-controls" title="物体挖掘" :start-label="extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':'开始挖掘'"
+   :disabled="busy||!samplingValid||!goalsValid||!goalKeys.length||(pathMode?!sourcePaths.length:!current||group==='legacy')"
+   :advanced="advanced" :adjusted="incremental||!reuseTags||!expand||!!taskName||!!extraGroups.length||separateGoals||!!(custom&&(condition||exclude))"
+   tasks="/tasks?module=OBJECT_FRAME" task-label="物体清洗任务" @toggle="advanced=!advanced" @start="closePicker();action('search')">
+   <select aria-label="数据来源" :disabled="busy" :value="pathMode?'path':'project'"
+     @change="($event.target as HTMLSelectElement).value==='path'?beginPath():returnToProjects()">
+    <option value="project">当前项目</option><option value="path">数据路径</option>
+   </select>
+   <textarea v-if="pathMode" aria-label="数据路径" rows="1" v-model="pathInput" :disabled="busy"
+     class="inline-path" placeholder="网盘或服务器目录，每行一个" :style="{height:Math.min(120,36+22*Math.max(0,sourcePaths.length-1))+'px'}"></textarea>
+   <select v-else class="source-project" aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
+    <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
+   </select>
+   <select aria-label="路径抽帧策略" v-model="sampling">
+    <option value="second">每秒 1 帧</option><option value="all">逐帧</option><option value="interval">自定义帧间隔</option>
+   </select>
+   <label v-if="sampling==='interval'">每 <input class="step" aria-label="抽帧间隔" type="number" v-model.number="stride" min="1" max="1000" required/> 帧取 1 帧</label>
+   <div class="object-entry">
+    <input class="target-field" v-model="typedTarget" maxlength="100" aria-label="目标物体" placeholder="想找什么物体？例如：减速带"/>
+   <details ref="picker" class="object-picker" @keydown.esc="closePicker();picker?.querySelector('summary')?.focus()" @focusout="e=>{if(e.relatedTarget&&!picker?.contains(e.relatedTarget as Node))closePicker()}">
+    <summary aria-label="选择常用物体">多选</summary>
+    <div class="picker-panel">
+     <div class="line"><b>指定物体</b><small class="muted">多选，匹配任一项</small>
+      <button type="button" class="right picker-link" @click="labels=[];custom=false">清空</button></div>
+     <div class="picker-options">
+      <label v-for="k in options" :key="k"><input :disabled="trialChosen" type="checkbox" v-model="labels" :value="k" @change="custom=false"/>{{k}}</label>
+     </div>
+     <details v-if="trials.length"><summary>道路标线 · 试验复核</summary>
+      <div class="picker-options"><label v-for="r in trials" :key="r.key" :title="r.rule"><input type="checkbox" v-model="labels" :value="r.name" :disabled="!!labels.length&&!trialChosen" @change="custom=false"/>{{r.name}}</label></div>
+     </details>
+     <div class="line">
+      <button type="button" class="picker-link" @click="switchTarget()">{{custom?'返回常用物体':'自定义条件'}}</button>
+      <button type="button" class="btn sm right" @click="closePicker">完成</button>
+     </div>
+    </div>
+   </details>
+
+   </div>
+   <input v-if="!separateGoals" type="number" class="amount" v-model.number="amount" min="1" max="10000000"
+    placeholder="目标张数" aria-label="目标张数" title="留空遍历全部，选多个物体时每类分别计数"/>
+  </MiningControls>
+  <small v-if="pathMode&&sourcePaths.length" class="muted">{{sourcePaths.length}} 个目录 · {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'自动创建清洗项目'}} · 候选单独保存，等待人工复核</small>
+  <small v-if="amount!==''||separateGoals" class="muted">按去重图片计数，每类达到目标或遍历完即停。</small>
+  <small v-if="custom&&(condition||exclude)" class="muted">自定义条件 {{condition}} {{exclude?'· 排除 '+exclude:''}}</small>
+  <div v-if="advanced" class="object-options">
+   <div class="line">
+    <input maxlength="80" v-model="taskName" placeholder="任务名称（可选）" aria-label="任务名称"/>
+    <label><input type="checkbox" role="switch" aria-label="增量遍历" v-model="incremental" :disabled="busy"/>增量遍历</label>
+    <label v-if="!custom"><input type="checkbox" v-model="reuseTags"/>复用已确认标签</label>
+    <label v-if="!forkOnly&&!trialChosen"><input type="checkbox" v-model="expand"/>扩展召回</label>
+    <label>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
+    <button v-if="!trialChosen" class="picker-link" @click="switchTarget">{{custom?'返回常用物体':'添加自定义条件'}}</button>
+   </div>
+   <div v-if="custom" class="line">
+    <input v-model.trim="condition" class="grow" maxlength="100" aria-label="目标状态或场景" placeholder="状态或场景，例如夜晚、雪天"/>
+    <input v-model.trim="exclude" class="grow" maxlength="100" aria-label="排除条件" placeholder="排除条件（可选）"/>
+   </div>
+   <div v-if="goalKeys.length>1" class="line">
+    <label><input v-model="useGoals" type="checkbox"/>各类分别设置张数</label>
+    <template v-if="separateGoals">
+     <label v-for="k in goalKeys" :key="k">{{k}} <input type="number" min="1" max="10000000" v-model.number="quantities[k]" :aria-label="k+'目标张数'"/> 张</label>
+    </template>
+   </div>
+   <small class="muted">{{samplingHint}}。{{incremental?'同一条件下仅扫描新增或变化的帧。':''}}支持图片、VIN 和视频目录，不复制源文件。</small>
+   <div class="line">
+    <button class="btn secondary" :disabled="busy" @click="pathMode=false;editGroup()">新建项目</button>
+    <template v-if="!pathMode&&current&&group!=='legacy'">
+     <button class="btn secondary" :disabled="busy" @click="editGroup(true)">编辑项目</button>
+     <button class="remove-project" :disabled="busy" @click="deleting=!deleting">删除项目</button>
+     <details v-if="groups.filter(g=>g.id!=='legacy').length>1">
+      <summary>同时提交其他项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
+      <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
+       <input type="checkbox" v-model="extraGroups" :disabled="busy" :value="g.id"/> {{g.name}}
+      </label></div>
+     </details>
+    </template>
+   </div>
+   <div v-if="deleting" class="line delete-confirm" role="alert">
+    删除「{{current?.name}}」？源文件和已有任务保留。
+    <button class="btn secondary" @click="deleting=false">取消</button>
+    <button class="btn confirm-remove" :disabled="busy" @click="deleteGroup">确认删除</button>
+   </div>
+   <div v-if="!pathMode" class="path muted">{{currentPaths.join(" · ")||current?.project}}</div>
+  </div>
+  <div v-if="!pathMode&&jobs.length" class="line task-history">
+   <label>项目任务 · {{jobs.length}}
+    <select aria-label="项目任务" :value="job?.id" :disabled="busy" @change="open(($event.target as HTMLSelectElement).value)">
+     <option v-for="j in jobs" :key="j.id" :value="j.id">{{j.config.task_name||j.config.labels.join(' / ')}} · {{statuses[j.state]}} · {{new Date(j.created*1000).toLocaleString()}}</option>
+    </select>
+   </label>
+  </div>
  </template>
  <template v-else-if="creating">
   <div class="line"><strong>{{editing?'编辑清洗项目':'新建清洗项目'}}</strong></div>
@@ -476,14 +576,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="line">
    <span class="muted">{{editing?'更改仅用于后续任务，历史任务保留原来源。':'源数据只读，项目仅保存来源配置。'}}</span>
    <div class="line right">
-    <button v-if="groups.length" class="btn secondary" :disabled="busy" @click="creating=false;error=''">取消</button>
+    <button v-if="groups.length||!imageMode" class="btn secondary" :disabled="busy" @click="creating=false;error='';if(!groups.length)beginPath()">取消</button>
     <button class="btn primary" :disabled="busy||!groupName.trim()||!(source==='directory'?directories.length:project)" @click="createGroup">{{editing?'保存修改':'创建项目'}}</button>
    </div>
   </div>
  </template>
- <template v-else>
+ <template v-else-if="imageMode">
   <div class="project-bar line">
-   <button v-if="!imageMode" class="btn primary" :disabled="busy" @click="beginPath">直接用路径挖掘</button>
    <label class="project-select" v-if="groups.length&&!creating">清洗项目
     <select aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
      <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
@@ -514,7 +613,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div v-else-if="current?.project" class="path muted">数据仓库 · {{current.project}}</div>
   <div v-else-if="group==='legacy'" class="muted">这里保留未分组和已删除项目的历史任务。</div>
  </template>
- <div v-if="!pathMode&&!creating&&jobs.length" class="line task-history">
+ <div v-if="imageMode&&!creating&&jobs.length" class="line task-history">
   <label>项目任务 · {{jobs.length}}
    <select aria-label="项目任务" :value="job?.id" :disabled="busy" @change="open(($event.target as HTMLSelectElement).value)">
     <option v-for="j in jobs" :key="j.id" :value="j.id">{{group==='legacy'&&j.config.group_name?j.config.group_name+' · ':''}}{{j.config.task_name||(imageMode?'以图搜图':j.config.labels.join(' / '))}} · {{statuses[j.state]}} · {{new Date(j.created*1000).toLocaleString()}}</option>
@@ -522,7 +621,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </label>
   <button v-if="composing&&group!=='legacy'" class="btn secondary right" @click="composing=false">收起新建任务</button>
  </div>
- <template v-if="!creating && composing && (pathMode||(current && group!=='legacy'))">
+ <template v-if="imageMode && !creating && composing && current && group!=='legacy'">
   <div class="line task-line">
    <strong>新建任务</strong>
    <input maxlength="80" v-model="taskName" placeholder="任务名称（可选）" aria-label="任务名称"/>
@@ -544,32 +643,6 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <span class="muted">{{picture?'在图上拖动框选目标，或直接用整图搜索':'可拖入图片或 Ctrl + V 粘贴，支持 JPG、PNG、WebP'}}</span>
  </div>
  <div class="line">
-  <template v-if="!imageMode">
-   <details ref="picker" class="object-picker" @keydown.esc="closePicker();picker?.querySelector('summary')?.focus()" @focusout="e=>{if(e.relatedTarget&&!picker?.contains(e.relatedTarget as Node))closePicker()}">
-    <summary :title="labels.join('、')">
-     {{custom?'自定义条件':labels.length?labels.slice(0,2).join('、')+(labels.length>2?' 等 '+labels.length+' 类':''):'指定物体'}}
-    </summary>
-    <div class="picker-panel">
-     <div class="line"><b>指定物体</b><small class="muted">多选，匹配任一项</small>
-      <button class="right picker-link" @click="labels=[];custom=false">清空</button></div>
-     <div class="picker-options">
-      <label v-for="k in options" :key="k"><input :disabled="trialChosen" type="checkbox" v-model="labels" :value="k" @change="custom=false"/>{{k}}</label>
-     </div>
-     <details v-if="trials.length"><summary>道路标线 · 试验复核</summary>
-      <div class="picker-options"><label v-for="r in trials" :key="r.key" :title="r.rule"><input type="checkbox" v-model="labels" :value="r.name" :disabled="!!labels.length&&!trialChosen" @change="custom=false"/>{{r.name}}</label></div>
-     </details>
-     <div class="line">
-      <button class="picker-link" @click="custom=!custom;closePicker()">{{custom?'返回常用物体':'自定义条件'}}</button>
-      <button class="btn sm right" @click="closePicker">完成</button>
-     </div>
-    </div>
-   </details>
-   <template v-if="custom">
-    <input v-model.trim="target" maxlength="100" placeholder="目标，如自行车" aria-label="目标物体"/>
-    <input v-model.trim="condition" maxlength="100" placeholder="状态或场景，如倒地、夜晚、雪天" aria-label="目标状态或场景"/>
-    <input v-model.trim="exclude" maxlength="100" placeholder="排除，如骑行" aria-label="排除条件"/>
-   </template>
-  </template>
   <label>抽帧策略 <select v-model="sampling"><option value="second">每秒 1 帧</option><option value="all">逐帧检测（已抽帧）</option><option value="interval">自定义间隔</option></select></label>
   <label v-if="sampling==='interval'">每 <input type="number" min="1" max="1000" v-model.number="stride"/> 张取 1 张</label>
   <label>结束条件 <select v-model="useGoals"><option :value="false">遍历全部数据</option><option :value="true">按目标张数</option></select></label>
@@ -737,6 +810,18 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </section>
 </template>
 <style scoped>
+.object-controls .inline-path,.object-controls .source-project{flex:1 1 205px;min-width:0;max-width:100%}
+.object-controls .inline-path{min-height:36px;resize:vertical;box-sizing:border-box;background:#0d141e;color:inherit;border:1px solid var(--border);border-radius:7px;padding:7px 10px;line-height:20px;font:inherit}
+.object-controls select,.object-controls input{height:36px}
+.object-controls .amount{width:112px}
+.object-controls .step{width:66px}
+.object-entry{display:flex;align-items:center;min-width:0;flex:1.35 1 230px}
+.object-entry .target-field{flex:1;min-width:0;border-radius:7px 0 0 7px}
+.object-entry .object-picker>summary{min-width:0;height:36px;box-sizing:border-box;gap:6px;border-radius:0 7px 7px 0}
+.object-entry .picker-panel{left:auto;right:0}
+.object-options{background:#7995b010;border-radius:8px;padding:12px;display:grid;gap:10px}
+@media(max-width:720px){.object-controls .inline-path,.object-entry,.object-controls .source-project{flex-basis:100%}}
+
 .project-select,.increment-switch{display:inline-flex;align-items:center;gap:10px;font-weight:600;min-width:0}
 .project-select select{width:clamp(160px,19vw,310px);min-width:0}
 .project-bar{row-gap:12px}

@@ -120,17 +120,19 @@ class Catalog:
                 if not actual or actual!=(sha,stamp(path.stat())) or path.resolve()!=path:
                     raise ValueError("源文件已改变或移动，请重新提交当前路径校验")
 
-    def video(self,path,sha,dense=False):
+    def video(self,path,sha,dense=False,sampling=None):
         from raw_intake import decode_video
         import source_frames
         # VIN and ordinary videos use distinct timestamp policies.
         reader=source_frames.reader()
         policy="vin" if reader.is_vin(str(path)) else "video"
         version=digest([VERSION,policy,"native-frames",120]) if dense else digest([VERSION,policy,"0.5s",20])
+        if sampling is not None:
+            version=digest([VERSION,policy,"sampled-1",sampling])
         timeline=self.get(sha,"timeline",version)
         if timeline is None:
-            if dense:
-                timeline=native_windows(path,reader,policy)
+            if sampling is not None or dense:
+                timeline=native_windows(path,reader,policy,sampling)
             else:
                 timeline=[{k:v for k,v in r.items() if k not in ("video_id","clip_id","frame_paths","source_revision")}
                           for r in decode_video(path)]
@@ -139,12 +141,45 @@ class Catalog:
         for i,r in enumerate(timeline):
             frames=[reader.video_ref(str(path),tag,n,f"{sha[:16]}_{n:010d}.jpg") for n in r["source_frame_indices"]]
             yield dict(r,clip_id=f"{path.stem}-{i:06d}",video_id=str(path),source_revision=sha,
+                       **({"source_sampling":sampling} if sampling else {}),
                        frame_paths=frames,asset_refs=[[str(path),sha]],asset_id=sha,
                        asset_clip=digest([sha,version,r["source_frame_indices"],r["frame_timestamps"]]))
 
 
-def native_windows(path,reader,policy):
-    """Full-rate, non-overlapping windows for short speed-bump events."""
+def sampling_spec(value):
+    if value is None:
+        return {"unit":"seconds","value":1.0}
+    if not isinstance(value,dict) or set(value)!={"unit","value"}:
+        raise ValueError("抽帧策略格式无效")
+    unit,n=value["unit"],value["value"]
+    if unit=="frames" and type(n)==int and 1<=n<=1000:
+        return dict(unit=unit,value=n)
+    if unit=="seconds" and type(n) in (int,float) and .01<=n<=60:
+        return dict(unit=unit,value=float(n))
+    raise ValueError("每 0.01 至 60 秒或每 1 至 1000 帧抽一帧")
+
+
+def selected_frames(times,sampling):
+    """First native frame at or after each tick. No duplicate or synthetic frames."""
+    import math
+    spec=sampling_spec(sampling)
+    if not times or not all(map(math.isfinite,times)) or any(b<=a for a,b in zip(times,times[1:])):
+        raise ValueError("时间轴为空、非递增或无效")
+    if spec["unit"]=="frames":
+        return list(range(0,len(times),spec["value"]))
+    interval=spec["value"]
+    selected=[]
+    tick=0
+    for i,t in enumerate(times):
+        elapsed=t-times[0]
+        if elapsed+1e-6>=tick*interval:
+            selected.append(i)
+            tick=math.floor((elapsed+1e-6)/interval)+1
+    return selected
+
+
+def native_windows(path,reader,policy,sampling=None):
+    """Sample once on the original timeline, before cutting non-overlapping clips."""
     import math
     import cv2
     source=str(path)
@@ -166,13 +201,16 @@ def native_windows(path,reader,policy):
         count=len(times)
     else:
         times=[i/fps for i in range(count)]
-    size=min(120,max(3,round(fps*5)))
+    indices=selected_frames(times,sampling) if sampling else list(range(count))
+    size=min(120,max(3,round(fps*5))) if not sampling or sampling==dict(unit="frames",value=1) else 20
+    count=len(indices)
     windows=math.ceil(count/size)
     result=[]
     for i in range(windows):
         a,b=i*count//windows,(i+1)*count//windows
-        result.append(dict(fps=fps,start_timestamp=times[a],end_timestamp=times[b-1],
-            frame_timestamps=times[a:b],source_frame_indices=list(range(a,b)),
+        ids=indices[a:b]
+        result.append(dict(fps=fps,start_timestamp=times[ids[0]],end_timestamp=times[ids[-1]],
+            frame_timestamps=[times[k] for k in ids],source_frame_indices=ids,
             timestamp_basis="vin_timestamp_relative" if policy=="vin" else "frame_index/fps"))
     return result
 

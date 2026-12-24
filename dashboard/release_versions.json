@@ -3,7 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc1",
+    "platform": "2.18.0-rc2",
+    "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
     "scene_goals": "1.0.0",
     "scene_source": "2.0.0",
@@ -12,7 +13,7 @@
     "scene_jobs": "2.0.0-rc1",
     "scene_quality": "1.0-rc1",
     "scene_raw": "1.1-rc1",
-    "frame_screen": "1.5.0",
+    "frame_screen": "1.6.0",
     "bump_router": "1.1-rc3",
     "tsr": "1.14.0",
     "obj": "1.15.1",
@@ -35,6 +36,18 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "frame_screen",
+      "version": "1.6.0",
+      "summary": "物体清洗与 Clip 使用统一挖掘栏，支持直接输入目标、常用多选和按类目标张数"
+    },
+    {
+      "date": "2026-12-24",
+      "component": "scene_sampling",
+      "version": "1.0.0",
+      "summary": "新路径任务默认每秒 1 帧，支持自定义秒数、帧间隔及逐帧，目标数量不覆盖抽帧设置"
+    },
     {
       "date": "2026-12-24",
       "component": "perception_hub",
