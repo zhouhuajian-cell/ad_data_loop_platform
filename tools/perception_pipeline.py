@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-RELEASE = "perception-v5.4-rc1"
+RELEASE = "perception-v5.5-rc1"
 PROTOCOL = "perception-ipc-v3"
 RESULT_SCHEMA = "xyxy-pixels-confidence-class-v1"
 WORLD = "/opt/ad_mining/yolov8l-worldv2.pt"
@@ -42,7 +42,8 @@ COMPONENTS = (
     "task_obj_runner", "tsr_queued_runner", "slots_prep_vlm", "perception_replay",
     "clip_lidar_evidence", "clip_traffic_rules", "clip_ru_event_audit", "lidar_depth_core",
     "clip_ten_rules", "clip_ru_geometry_supplement", "clip_ru_road_audit",
-    "perception_objects", "perception_scenarios", "perception_bump", "bump_region", "bump_router",
+    "perception_objects", "perception_scenarios", "scene_mining", "scene_review", "scene_query",
+    "perception_bump", "bump_region", "bump_router",
     "bump_context", "bump_stream", "modular_bump", "bump_classifier", "source_frames",
     "perception_pipeline", "perception_rpc", "perception_server", "perception_visual",
     "perception_schedule", "perception_features", "perception_prompt", "perception_trt",
@@ -63,6 +64,7 @@ COMPONENTS = (
 # Client and server resolve the same immutable profile before accepting a job.
 SPECIALISTS = ("UE5_LANE_FORK_WEIGHTS", "UE5_GND_HEADS", "UE5_GND_PALETTE", "UE5_GND_STYLE")
 CAPABILITIES = {
+    "scene_review": ("scene_vote",),
     "objects": ("detect", "names"), "embedding": ("image", "text"),
     "segmentation": ("mask_logits",), "visual": ("describe", "ground"),
     "pose": ("translate", "verify", "score"), "prompt": ("visual_prompt", "segment_prompt"),
@@ -153,6 +155,15 @@ def artifacts_for(name):
             and p.suffix in (".safetensors",".bin",".pt",".json",".model",".txt")]
 
 
+def scene_weights():
+    if os.getenv("PERCEPTION_CHANNEL")=="production" or not os.getenv("UE5_SCENE_VLM"):
+        raise RuntimeError("multi-frame review requires an isolated model profile")
+    path=Path(os.environ["UE5_SCENE_VLM"]).resolve(strict=True)
+    if not path.is_dir() or artifacts_for(path)!=manifest()["artifacts"].get("scene_vlm"):
+        raise ValueError("scene model profile changed")
+    return path
+
+
 @lru_cache(maxsize=1)
 def manifest():
     """Snapshot once at worker startup. A release is immutable for its lifetime."""
@@ -164,6 +175,10 @@ def manifest():
     code["gnd_cn_taxonomy.csv"] = hashlib.sha256(taxonomy.read_bytes().replace(b"\r\n",b"\n")).hexdigest() if taxonomy.is_file() else None
     models = sorted(DETECTORS | set(ENCODERS + MASKS + (POSE, GROUND, DINO)))
     artifacts = {name:artifacts_for(name) for name in models}
+    if os.getenv("UE5_SCENE_VLM"):
+        if os.getenv("PERCEPTION_CHANNEL")=="production":
+            raise ValueError("candidate scene model cannot enter production")
+        artifacts["scene_vlm"]=artifacts_for(Path(os.environ["UE5_SCENE_VLM"]).resolve(strict=True))
     weights = Path(__file__).with_name("weights")
     router = os.getenv("UE5_BUMP_ROUTER", str(weights / "bump-router-1.1-rc3.pt"))
     artifacts["bump_router"] = [model_identity(p) for p in (router, weights / "yolo26n.pt") if p]

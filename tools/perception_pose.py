@@ -1,4 +1,63 @@
 """Vision-language verification and shared query names."""
+import os
+from pathlib import Path
+
+class MultiFrameJudge:
+    """Offline local Qwen2-VL worker. Load once per isolated evaluation."""
+    def __init__(self,model_path,quantize=True):
+        import torch
+        from transformers import AutoProcessor,Qwen2VLForConditionalGeneration,BitsAndBytesConfig
+        if os.getenv("PERCEPTION_CHANNEL")=="production":
+            raise RuntimeError("review-only model")
+        root=Path(model_path).resolve(strict=True)
+        self.identity = str(root)
+        self.processor=AutoProcessor.from_pretrained(str(root),local_files_only=True,
+                                                   min_pixels=56*56,max_pixels=448*280)
+        layout={"":0}
+        if quantize and torch.cuda.mem_get_info()[0]<8*1024**3:
+            layout={"model.embed_tokens":"cpu","lm_head":"cpu","model.layers":0,
+                    "model.norm":0,"model.rotary_emb":0,"visual":0}
+        kwargs=dict(torch_dtype=torch.float16,device_map=layout,local_files_only=True,
+                    attn_implementation="sdpa")
+        if quantize:
+            kwargs["quantization_config"]=BitsAndBytesConfig(load_in_4bit=True,
+                bnb_4bit_compute_dtype=torch.float16,bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,llm_int8_enable_fp32_cpu_offload=True)
+        self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(root),**kwargs).eval()
+        # The A/B/C decision only needs three rows of the output projection.
+        from safetensors import safe_open
+        import json
+        ids=[self.processor.tokenizer.encode(c,add_special_tokens=False) for c in "ABC"]
+        if any(len(v)!=1 for v in ids):
+            raise ValueError("invalid vote vocabulary")
+        files=json.loads((root/"model.safetensors.index.json").read_bytes())["weight_map"]
+        if layout.get("model.embed_tokens")=="cpu":
+            # Accelerate normally stages the entire vocabulary on GPU for
+            # each forward pass. Transfer only the requested token vectors.
+            class HostEmbedding(torch.nn.Embedding):
+                def forward(self, ids):
+                    return super().forward(ids.cpu()).to(ids.device,dtype=torch.float16)
+            with safe_open(str(root/files["model.embed_tokens.weight"]),framework="pt",device="cpu") as f:
+                self.model.model.embed_tokens=HostEmbedding.from_pretrained(f.get_tensor("model.embed_tokens.weight"))
+        with safe_open(str(root/files["lm_head.weight"]),framework="pt",device="cpu") as f:
+            weights=f.get_slice("lm_head.weight")
+            choices=torch.cat([weights[i:i+1] for i, in ids]).to("cuda",dtype=torch.float16)
+        self.model.lm_head=torch.nn.Linear(choices.shape[1],3,bias=False)
+        self.model.lm_head.weight=torch.nn.Parameter(choices,requires_grad=False)
+        self.identity += ":nf4" if quantize else ":fp16"
+
+    def vote(self,images,description):
+        import torch
+        prompt=("Chronological dashcam images. Numbers identify tracked objects. "
+                "Is this event visibly supported across time: "+description+
+                "? Answer A for yes, B for no, C for unclear. Do not infer hidden actions.")
+        messages=[dict(role="user",content=[dict(type="image") for _ in images]+[dict(type="text",text=prompt)])]
+        text=self.processor.apply_chat_template(messages,tokenize=False,add_generation_prompt=True)
+        batch=self.processor(text=[text],images=images,return_tensors="pt").to("cuda")
+        with torch.inference_mode():
+            logits=self.model(**batch,use_cache=False).logits[0,-1].float()
+            return logits.softmax(0).cpu().tolist()
+
 NAMES={"撑伞":"holding an umbrella","打伞":"holding an umbrella","停放":"parked without a rider","正在骑行":"a person riding a bicycle","骑行":"being ridden","倒地":"lying on its side on the ground","自行车":"bicycle","单车":"bicycle","摩托车":"motorcycle","电动车":"electric scooter",
        "叉车":"forklift","水马":"plastic water filled traffic barrier","路桩":"traffic bollard",
        "行人":"person","货车":"truck","小车":"car","汽车":"car","狗":"dog","猫":"cat",

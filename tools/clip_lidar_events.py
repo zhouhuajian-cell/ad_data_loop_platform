@@ -10,7 +10,7 @@ import numpy as np
 from collections import Counter
 from lidar_depth_core import load_points
 
-POLICY='lidar-vision-event-fusion-v7'
+POLICY='lidar-vision-event-fusion-v8'
 
 def metadata_support(dim,label,result,context,verified):
     if len(result.get('metadata_sources') or [])<5:return None
@@ -77,7 +77,10 @@ def analyze(source,detection,summary=None):
             points = read_cloud(sensor['lidar'])
             camera_points = points @ body_to_camera[:3,:3].T + tvec
             valid = np.isfinite(camera_points).all(axis=1) & (camera_points[:,2] > .5)
-            projected = cv2.projectPoints(points[valid], rvec, tvec, K, D)[0].reshape(-1,2)
+            visible = points[valid]
+            if not len(visible):
+                continue
+            projected = cv2.projectPoints(visible, rvec, tvec, K, D)[0].reshape(-1,2)
             with Image.open(sensor['image']) as image:
                 width, height = image.size
             projected /= [width, height]
@@ -96,8 +99,13 @@ def analyze(source,detection,summary=None):
                 spread = float(np.percentile(samples,75)-np.percentile(samples,25))
                 if spread > max(2., .18*distance):
                     continue
+                # Coordinate convention of read_cloud: body X forward, Y left.
+                # Use the same depth cluster as the range observation.
+                cluster = visible[inside][np.abs(samples-distance)<=max(.25,spread)]
+                xy = (dict(body_xy_m=np.median(cluster[:,:2],axis=0).round(3).tolist())
+                      if len(cluster)>=5 else {})
                 observations.append(dict(frame=frame['index'],timestamp=sensor['timestamp'],label=det['label'],box=det['box'],
-                                         range_m=round(distance,3),depth_iqr_m=round(spread,3),points=len(samples)))
+                                         range_m=round(distance,3),depth_iqr_m=round(spread,3),points=len(samples),**xy))
             stat=os.stat(sensor['lidar'])
             if (stat.st_size,stat.st_mtime_ns)!=(sensor['size'],sensor['mtime_ns']):
                 raise ValueError('raw LiDAR source changed during analysis')

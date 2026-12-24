@@ -1,0 +1,110 @@
+{
+  "version": "1.0",
+  "queries": {
+    "pedestrians": {
+      "code": "pr_ahead_car"
+    },
+    "pedestrian_gap": {
+      "code": "pr_between_nearby_car"
+    },
+    "cyclists": {
+      "code": "rd_ahead_car"
+    },
+    "truck_front": {
+      "code": "back_truck"
+    },
+    "truck_follow": {
+      "code": "following_truck"
+    },
+    "night_motorcycle": {
+      "code": "motorcycle_depth"
+    },
+    "night_motorcycle_visual": {
+      "code": "motorcycle_back_veh"
+    },
+    "snow_rider": {
+      "code": "snow_rider"
+    },
+    "urban_turn": {
+      "code": "urban_turn"
+    },
+    "near_1_6m": {
+      "code": "near_obstacle"
+    },
+    "speed_bump": {
+      "code": "speed_bump"
+    },
+    "construction_cones": {
+      "classes": [
+        "traffic cone"
+      ],
+      "frames": 2
+    },
+    "front_corridor": {
+      "classes": [
+        "car",
+        "truck",
+        "bus"
+      ],
+      "frames": 3,
+      "max_m": 80,
+      "ego_half_width_m": 3,
+      "pre_s": 1,
+      "post_s": 1
+    },
+    "approach": {
+      "classes": [
+        "truck",
+        "car",
+        "bus",
+        "motorcycle"
+      ],
+      "frames": 3,
+      "ego_half_width_m": 1.8,
+      "ttc_s": 3
+    },
+    "lateral_pedestrian": {
+      "classes": [
+        "person"
+      ],
+      "lateral_speed_mps": 0.5,
+      "frames": 3,
+      "max_m": 40
+    },
+    "truck_stable_window": {
+      "classes": [
+        "truck"
+      ],
+      "frames": 3,
+      "min_seconds": 1.5
+    },
+    "two_wheels": {
+      "classes": [
+        "bicycle",
+        "motorcycle"
+      ],
+      "frames": 3,
+      "rider": true
+    }
+  },
+  "visual_prompts": {
+    "forklift": [
+      "a forklift lifting pallets on the road",
+      "a forklift beside a loading dock"
+    ],
+    "barrier": [
+      "orange plastic water filled road barriers",
+      "road construction traffic cones and barricades"
+    ],
+    "bollard": [
+      "short roadside bollards"
+    ],
+    "debris": [
+      "debris scattered on the road ahead"
+    ],
+    "speed_hump": [
+      "a raised asphalt speed hump spanning the driving lane",
+      "black yellow rubber speed bump at a driveway"
+    ]
+  }
+}

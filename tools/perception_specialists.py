@@ -10,7 +10,7 @@ else:
     import perception_pipeline as core
     import perception_rpc as rpc
 
-OPS = frozenset(op for key in ("speed_bump", "lane_fork", "road_paint")
+OPS = frozenset(op for key in ("speed_bump", "lane_fork", "road_paint", "scene_review")
                 for op in core.CAPABILITIES[key])
 
 
@@ -30,6 +30,18 @@ def _hits(row):
 
 def run(engine, op, params, arrays):
     """Resolve weights from the service profile, never from request parameters."""
+    if op=="scene_vote":
+        text=params.get("description")
+        if (set(params)!={"description"} or not isinstance(text,str) or not 1<=len(text)<=512
+                or not 3<=len(arrays)<=5):
+            raise ValueError("invalid multi-frame request")
+        views=[_pixels([a]) for a in arrays]
+        if any(max(im.size)>560 for im in views):
+            raise ValueError("oversized review image")
+        from perception_pose import MultiFrameJudge
+        path=core.scene_weights()
+        model=engine.load(("scene_vote",path),lambda:MultiFrameJudge(path))
+        return dict(votes=model.vote(views,text)),[]
     if set(params) - ({"labels"} if op == "paint_hits" else set()):
         raise ValueError("unexpected specialist options")
     if op == "bump_scores":

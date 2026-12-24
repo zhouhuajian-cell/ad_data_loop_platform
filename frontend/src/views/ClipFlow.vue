@@ -491,6 +491,23 @@ onMounted(async()=>{
     const uid=String(route.query.id);
     const index=Math.max(0,Number(route.query.frame)||0);
     await inspect({id:uid,n:index+1,name:"来源片段",tags:{}},index);
+    await nextTick();
+    const item=detail.value;
+    const label=String(route.query.event||"");
+    if(item?.id===uid && label){
+      const a=Number(route.query.fromFrame), b=Number(route.query.toFrame);
+      if(!item.evidence?.revision || item.evidence.revision!==route.query.evidence){
+        error.value="挖掘时的检测证据已变化，未预填事件区间。请重新核对。";
+      }else if(Object.prototype.hasOwnProperty.call(item.evidence.event_types||{},label)
+               && Number.isInteger(a) && Number.isInteger(b) && a>=0 && b<item.n && b-a>=2 && b-a<512){
+        eventLabel.value=label;
+        await nextTick();
+        if(detail.value===item && !eventVote.value){
+          segStart.value=a+1;
+          segEnd.value=b+1;
+        }
+      }
+    }
   }
 });
 onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document.removeEventListener("visibilitychange",onVisibilityChange);window.removeEventListener("keydown",keydown);controller?.abort();record?.abort();window.clearTimeout(timer);window.clearTimeout(debounce);});

@@ -9,7 +9,9 @@
     "tsr": "1.14.0",
     "obj": "1.15.1",
     "gnd": "1.3.0",
-    "perception": "v5.4-rc1",
+    "perception": "v5.5-rc1",
+    "scene_index": "1.0-rc1",
+    "scene_review": "1.0-rc1",
     "incremental_training": "adaptive-models-1",
     "perception_learning": "review-heads-1",
     "perception_evaluation": "paired-evaluation-1",
@@ -22,6 +24,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "date": "2026-12-24",
+      "component": "perception",
+      "version": "v5.5-rc1",
+      "summary": "候选版新增独立场景索引、标定坐标查询、多帧复核和事件级去重，原检测策略保留"
+    },
     {
       "date": "2026-12-24",
       "component": "bump_stream",

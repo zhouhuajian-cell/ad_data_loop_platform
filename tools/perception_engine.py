@@ -68,6 +68,24 @@ def encoder(name, device, dtype):
     return cls.from_pretrained(name, local_files_only=True, torch_dtype=dtype).to(device).eval()
 
 
+def scene_judge(model_path=None):
+    root=core.scene_weights()
+    if model_path is not None and Path(model_path).resolve()!=root:
+        raise ValueError("wrong registered scene model")
+    if core.service_endpoint():
+        def vote(images,description):
+            import numpy as np
+            result,_=rpc.call("scene_vote",[np.asarray(im) for im in images],description=description)
+            return result["votes"]
+    else:
+        if __package__:
+            from .perception_pose import MultiFrameJudge
+        else:
+            from perception_pose import MultiFrameJudge
+        vote=MultiFrameJudge(root).vote
+    return str(root)+":nf4@"+core.release_id(),vote
+
+
 def verifier():
     if core.service_endpoint():
         return rpc.RemotePose()
@@ -191,6 +209,8 @@ def __getattr__(name):
     # Avoid importing Clip queues, databases or large models at engine startup.
     import importlib
     modules = {
+        "scene_mining": ("SceneIndex", "mine_events", "select_events"),
+        "scene_review": ("review_event", "review_queue", "MultiFrameJudge", "feedback_request"),
         "production_perception": ("frame_evidence_lookup", "frame_reference", "protected_regions",
                                   "prepare_task", "sign_candidates", "verify_task_evidence"),
         "clip_evidence": ("Detector", "RoadVerifier", "ContextVerifier", "summarize",
