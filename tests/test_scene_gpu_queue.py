@@ -10,6 +10,37 @@ import mining_queue as queue
 
 
 class MiningQueue(unittest.TestCase):
+    def test_partial_status_and_stale_note_do_not_break_snapshot(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp)/"clip_flow"
+            root.mkdir()
+            frame=root.parent/"frame_screen"/"pending"
+            frame.mkdir(parents=True)
+            for raw in [b"{",b"null",b'{"state":"queued","config":{"mode":"object"}}',b'\xff']:
+                (frame/"status.json").write_bytes(raw)
+                self.assertEqual(queue.snapshot(root),[])
+            (root/".mining-wait").write_bytes(b"{")
+            self.assertEqual(queue.wait_note(root,"a",0),{})
+
+    def test_monitor_backoff_alert_reset(self):
+        with TemporaryDirectory() as temp, patch.object(queue,"snapshot",return_value=[{"job":"a"}]), patch.object(
+                queue,"memory_wait",return_value=queue.MONITOR_DOWN) as check, patch.object(queue.time,"time") as now:
+            root=Path(temp)
+            for tick in (0,1,2,6,14,24,29,30):
+                now.return_value=100+tick
+                with queue.permit(root,"a") as lease:
+                    self.assertIsNone(lease)
+                note=queue.wait_note(root,"a",100+tick)
+                self.assertEqual(note["monitor_alert"],tick>=30)
+            self.assertEqual(check.call_count,6)
+            self.assertEqual(note["monitor_seconds"],30)
+            self.assertEqual(queue.wait_note(root,"b",130),{})
+            now.return_value=140
+            check.return_value=""
+            with queue.permit(root,"a") as lease:
+                self.assertIsNotNone(lease)
+            self.assertFalse((root/".mining-wait").exists())
+
     def test_memory_fail_closed_and_reserve(self):
         with patch.object(queue.subprocess,"check_output",side_effect=OSError()):
             self.assertIn("监测不可用",queue.memory_wait(False))

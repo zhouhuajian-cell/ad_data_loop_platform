@@ -10,8 +10,25 @@ import sys
 import time
 from contextlib import closing, contextmanager
 
-VERSION = "mining-queue-1"
+VERSION = "mining-queue-1.1"
+MONITOR_DOWN = "显存监测不可用，暂缓启动"
+ALERT_SECONDS = 30
 PYTHON = "/opt/ad_mining/venv/bin/python"
+
+
+def wait_note(root, key, now):
+    try:
+        data=json.loads((root/".mining-wait").read_bytes())
+        if (data["job"]==key and isinstance(data["reason"],str)
+                and 0<=now-data["time"]<20):
+            if data["reason"]==MONITOR_DOWN:
+                if not (0<=data["since"]<=data["time"]<=data["retry_at"]<=data["time"]+10
+                        and type(data["failures"]) is int and data["failures"]>=1):
+                    return {}
+            return data
+    except (FileNotFoundError,ValueError,KeyError,TypeError):
+        pass
+    return {}
 
 
 def snapshot(root, db=None):
@@ -39,13 +56,18 @@ def snapshot(root, db=None):
                 continue
             if path.parent.name.encode() not in Path("/proc/%d/cmdline"%s["pid"]).read_bytes():
                 continue
-        except (FileNotFoundError,ProcessLookupError):
+            cfg=s["config"]
+            at=float(s.get("queued_at",s["created"]))
+            if not 0<=at<1e12:
+                continue
+            rows.append(dict(job=path.parent.name,kind="指定物体",state=s["state"],
+                             name=cfg.get("task_name") or cfg.get("target") or "、".join(cfg["labels"]),
+                             at=at,unit="帧",done=int(s["scanned"]),
+                             total=int(s.get("planned") or 0),reason=""))
+        except (FileNotFoundError,ProcessLookupError,ValueError,KeyError,TypeError,OverflowError):
+            # A partial status record must not invalidate other rows. The active
+            # worker's kernel lease stays authoritative even when it is omitted.
             continue
-        cfg = s["config"]
-        rows.append(dict(job=path.parent.name,kind="指定物体",state=s["state"],
-                         name=cfg.get("task_name") or cfg.get("target") or "、".join(cfg["labels"]),
-                         at=s.get("queued_at",s["created"]),unit="帧",done=s["scanned"],
-                         total=s.get("planned") or 0,reason=""))
     rows.sort(key=lambda r:(r["state"]!="running",r["at"]))
     waiting = 0
     for item in rows:
@@ -53,12 +75,13 @@ def snapshot(root, db=None):
             waiting += 1
             item["position"] = waiting
     if rows and rows[0]["state"]=="queued":
-        try:
-            note=json.loads((root/".mining-wait").read_bytes())
-            if note["job"]==rows[0]["job"] and time.time()-note["time"]<10:
-                rows[0]["reason"]=note["reason"]
-        except FileNotFoundError:
-            pass
+        now=time.time()
+        note=wait_note(root,rows[0]["job"],now)
+        if note:
+            rows[0]["reason"]=note["reason"]
+            if note["reason"]==MONITOR_DOWN:
+                elapsed=int(now-note["since"])
+                rows[0].update(monitor_seconds=elapsed,monitor_alert=elapsed>=ALERT_SECONDS)
     return rows
 
 
@@ -82,7 +105,7 @@ def memory_wait(vote):
         required=max(2048,int(total*(.78 if vote else .54))+1536-used)
         return "" if free>=required else "等待显存 · 可用 %d / 需 %d MiB"%(free,required)
     except (OSError,ValueError,subprocess.SubprocessError):
-        return "显存监测不可用，暂缓启动"
+        return MONITOR_DOWN
 
 
 @contextmanager
@@ -99,11 +122,28 @@ def permit(root,key):
         if not rows or rows[0]["job"]!=key:
             yield None
             return
+        previous=wait_note(root,key,time.time())
+        if previous.get("reason")==MONITOR_DOWN and time.time()<previous["retry_at"]:
+            yield None
+            return
         reason=memory_wait(rows[0].get("vote",False))
         note=root/".mining-wait"
         if reason:
             temp=note.with_suffix(".tmp")
-            temp.write_text(json.dumps(dict(job=key,time=time.time(),reason=reason)))
+            now=time.time()
+            data=dict(job=key,time=now,reason=reason)
+            if reason==MONITOR_DOWN:
+                if previous.get("reason")!=MONITOR_DOWN:
+                    previous={}
+                since=previous.get("since",now)
+                failures=previous.get("failures",0)+1
+                delay=min(10,2**min(failures,4))
+                elapsed=int(now-since)
+                if elapsed<ALERT_SECONDS:
+                    delay=min(delay,ALERT_SECONDS-elapsed)
+                data.update(since=since,failures=failures,retry_at=now+delay,
+                            monitor_seconds=elapsed,monitor_alert=elapsed>=ALERT_SECONDS)
+            temp.write_text(json.dumps(data))
             os.replace(temp,note)
             yield None
             return

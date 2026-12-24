@@ -615,7 +615,7 @@ onUnmounted(() => {
       <div class="mining-slots">
         <div v-for="r in queueRows" :key="r.job" class="mining-slot">
           <b>{{r.position?'排队第 '+r.position+' 位':'执行中'}}</b>
-          <span>{{r.kind}} · {{r.name}} <small v-if="r.reason">{{r.reason}}</small></span>
+          <span>{{r.kind}} · {{r.name}} <small v-if="r.monitor_alert" class="gpu-alert" role="alert">显存监测已连续失败 {{r.monitor_seconds}} 秒，任务暂缓。请检查 GPU 驱动和 nvidia-smi，恢复后自动继续。</small><small v-else-if="r.reason">{{r.reason}}</small></span>
           <progress v-if="r.total" :max="r.total" :value="r.done" :aria-label="r.name+'进度'"/>
           <span v-else class="muted">{{r.position?'等待启动':'统计中'}}</span>
           <span>{{r.done.toLocaleString()}} / {{r.total?r.total.toLocaleString():'…'}} {{r.unit}}</span>
@@ -1297,5 +1297,6 @@ onUnmounted(() => {
 .mining-slot{display:grid;grid-template-columns:88px minmax(120px,1fr) 18% minmax(150px,auto);align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .mining-slot progress{width:100%;accent-color:#249bdc}
 .mining-slot small{display:block;color:var(--text-muted)}
+.mining-slot .gpu-alert{background:#fff2c7;color:#704700;border-left:3px solid #d99000;padding:6px 9px;margin-top:4px;border-radius:3px}
 @media(max-width:740px){.mining-slot{grid-template-columns:90px 1fr}}
 </style>

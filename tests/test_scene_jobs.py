@@ -74,6 +74,22 @@ class Jobs(TestCase):
         with self.assertRaises(ValueError):
             self.call("detail",page=-1)
 
+    def test_pause_while_indexing_and_resume(self):
+        with jobs.transaction(self.root) as db:
+            db.execute("UPDATE jobs SET total=0,spec=json_set(spec,'$.path','/mnt/test')")
+        def indexing(path,progress,**options):
+            self.call("pause")
+            progress(1,1)
+        with patch("scene_source.prepare",side_effect=indexing):
+            self.run_worker(self.data(0,1,"")).assert_not_called()
+        self.assertEqual(self.call("detail")["task"]["state"],"paused")
+        with patch.object(jobs.subprocess,"Popen"):
+            self.call("resume")
+        with patch("scene_source.prepare",return_value=("p",1,1,0)) as rebuild:
+            self.run_worker(self.data(0,1,""))
+        rebuild.assert_called_once()
+        self.assertEqual(self.call("detail")["task"]["visited"],1)
+
     def test_queue_order_cancel_resume_and_failure_isolation(self):
         with patch.object(jobs.subprocess,"Popen"):
             second,third,fourth=[self.call("start",**self.spec)["task"]["id"] for _ in range(3)]
