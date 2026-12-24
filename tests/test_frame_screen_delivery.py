@@ -113,6 +113,43 @@ class SceneSourceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"broken.webm"):
                 list(screen.directory_frames(self.root,{}))
 
+    def test_damaged_vin_does_not_hide_later_sources(self):
+        from unittest.mock import patch,Mock
+        import cv2
+        self.add("a/001.vin")
+        self.add("b/002.vin")
+        good=self.add("b/003.vin")
+        cap=Mock()
+        cap.get.side_effect=lambda prop:20 if prop==cv2.CAP_PROP_FRAME_COUNT else 10
+        with patch("frame_screen.directory_roots",return_value=[self.root/"a",self.root/"b"]),patch("source_frames.reader") as reader:
+            ref=reader.return_value
+            ref.capture.side_effect=[OSError("VIN 记录长度异常 @756300"),OSError("VIN 帧尾、时间戳或通道异常 @336162611"),cap]
+            ref.video_ref.side_effect=lambda path,stamp,i,name:(path,i)
+            cfg={"per_second":True}
+            self.assertEqual(list(screen.inputs(cfg)),[(good,0),(good,10)])
+            self.assertEqual(cfg["unreadable_videos"],2)
+            self.assertEqual([s["unreadable_videos"] for s in cfg["sources"]],[1,1])
+            self.assertEqual(cfg["source_files"],3)
+            cap.release.assert_called_once()
+
+    def test_vin_system_failure_or_mutation_cannot_be_skipped(self):
+        from unittest.mock import patch
+        self.add("001.vin")
+        for msg in ("VIN 解码需要安装 FFmpeg","VIN 记录长度异常 @756300","网络故障"):
+            with patch("source_frames.reader") as reader:
+                reader.return_value.version.side_effect=["v1","v2"]
+                reader.return_value.capture.side_effect=OSError(msg)
+                with self.assertRaisesRegex(OSError,msg):
+                    list(screen.directory_frames(self.root,{}))
+
+    def test_only_broken_vins_fail_explicitly(self):
+        from unittest.mock import patch
+        self.add("001.vin")
+        with patch("source_frames.reader") as reader:
+            reader.return_value.capture.side_effect=OSError("VIN 记录截断")
+            with self.assertRaisesRegex(screen.UnreadableSource,"001.vin"):
+                list(screen.directory_frames(self.root,{}))
+
 
 class DeliveryTest(unittest.TestCase):
     def setUp(self):

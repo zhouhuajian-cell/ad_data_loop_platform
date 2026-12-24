@@ -88,25 +88,34 @@ def inputs(cfg):
             return
         sources=cfg["sources"]=[]
         formats=[]
+        produced=False
+        cfg["unreadable_videos"]=0
         import itertools
         step=1 if cfg.get("per_second") else cfg.get("stride",1)
         for root in roots:
-            part=dict(per_second=cfg.get("per_second",False))
+            part=dict(path=str(root),per_second=cfg.get("per_second",False))
+            sources.append(part)
             try:
                 stream=itertools.islice(directory_frames(root,part),0,None,step)
                 first=next(stream,None)
             except EmptySource:
-                sources.append(dict(path=str(root),source_files=0))
+                part["source_files"]=0
                 continue
-            sources.append(dict(path=str(root),**part))
+            except UnreadableSource:
+                first=None
+                cfg["unreadable_videos"]+=part["unreadable_videos"]
             if part["source_format"] not in formats:formats.append(part["source_format"])
             cfg.update(source_format=" / ".join(formats),source_files=sum(s["source_files"] for s in sources),
                        selected_2m=all(s.get("selected_2m") for s in sources if s["source_files"]))
-            if first is not None:yield first
-            yield from stream
-            sources[-1].update(part)
-            cfg["unreadable_videos"]=sum(s.get("unreadable_videos",0) for s in sources)
+            if first is not None:
+                produced=True
+                try:
+                    yield first
+                    yield from stream
+                finally:
+                    cfg["unreadable_videos"]=sum(s.get("unreadable_videos",0) for s in sources)
         if not formats:raise EmptySource("所有目录都没有支持的图片、VIN 或视频")
+        if not produced:raise UnreadableSource("所有目录的视频均不可读，请检查源文件")
 
 
 class IndexedPath(str):
@@ -141,6 +150,18 @@ _TWO_M = re.compile(r"(?<![a-z0-9])2m(?:p)?(?![a-z0-9])", re.I)
 
 class EmptySource(ValueError):
     pass
+
+
+class UnreadableSource(ValueError):
+    pass
+
+
+def unreadable_video(cfg,path,reason):
+    cfg["unreadable_videos"]+=1
+    cfg.setdefault("first_unreadable_video",path)
+    if cfg["unreadable_videos"]<=5:
+        cfg.setdefault("video_errors",[]).append(dict(path=str(path),reason=reason))
+    print("跳过不可读视频",path,reason,file=sys.stderr,flush=True)
 
 
 def scene_files(root):
@@ -195,10 +216,22 @@ def directory_frames(root, cfg):
     reader = source_frames.reader()
     cfg["unreadable_videos"] = 0
     cfg.pop("first_unreadable_video",None)
+    cfg.pop("video_errors",None)
     produced = False
     for path in files:
         stamp = reader.version(path)
-        cap = reader.capture(path)
+        try:
+            cap = reader.capture(path)
+        except OSError as exc:
+            # Only isolate known container errors. Storage, version drift and
+            # missing decoder errors must still stop the scan.
+            if (kind!=1 or exc.errno is not None or not str(exc).startswith((
+                    "VIN 记录长度异常 @","VIN 图像长度异常 @","VIN 帧尾、时间戳或通道异常 @",
+                    "VIN 记录截断","不支持的 VIN 版本或仅含参数的 split 文件","VIN 缺少 VIN/F_H264 前视图像"))
+                    or reader.version(path)!=stamp):
+                raise
+            unreadable_video(cfg,path,str(exc))
+            continue
         key = reader.source_id(path)
         try:
             opened = cap.isOpened()
@@ -221,8 +254,7 @@ def directory_frames(root, cfg):
                         raise ValueError(f"视频读取期间源文件已变化 {path}")
                     continue
             if count < 1:
-                cfg["unreadable_videos"] += 1
-                cfg.setdefault("first_unreadable_video",path)
+                unreadable_video(cfg,path,"无可解码帧")
                 continue
             if reader.version(path) != stamp:
                 raise ValueError(f"视频不可读或已变化，未切换其他来源 {path}")
@@ -234,7 +266,7 @@ def directory_frames(root, cfg):
             if index>=count:break
             yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
     if not produced:
-        raise ValueError("视频无法解码，请检查文件和编码格式，例如 " + cfg["first_unreadable_video"])
+        raise UnreadableSource("视频无法解码，请检查文件和编码格式，例如 " + str(cfg["first_unreadable_video"]))
 
 
 def sha(data):
@@ -1466,6 +1498,7 @@ def task_rows():
                 training_eligible=False if state=="review" else None,
                 screen=dict(mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
+                    unreadable_videos=sum(part.get("unreadable_videos",0) for part in c.get("sources") or [c]),
                     resumable=s.get("resumable",False) and state in ("paused","review","stopped"),
                     legacy_resume=can_continue_legacy(s),
                     stopping=s.get("stopping",False),

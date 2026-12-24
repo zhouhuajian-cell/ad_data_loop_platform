@@ -69,6 +69,14 @@ let origin:number[]|null=null;
 const imageMode=computed(()=>props.mode==="image");
 const job=ref<any>(),jobs=ref<any[]>([]),page=ref(1),idx=ref(-1),busy=ref(false),error=ref(""),notice=ref("");
 const selected=computed(()=>job.value?.rows?.[idx.value]);
+const skippedVideos=computed(()=>{
+ const cfg=job.value?.config;
+ const parts=cfg?.sources?.length?cfg.sources:[cfg];
+ return {
+  count:parts.reduce((n:number,s:any)=>n+(s?.unreadable_videos||0),0),
+  examples:parts.flatMap((s:any)=>s?.video_errors||[])
+ };
+});
 type Rect=[number,number,number,number];
 const editingBoxes=ref(false), boxLabel=ref(""), draftBoxes=ref<Rect[]>([]);
 const boxClasses=computed(()=>Array.from(new Set<string>([job.value?.config?.target,
@@ -625,6 +633,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="path" v-for="p in paths(job.config)" :key="p">{{p}}</div>
  </details>
  <div v-else class="path muted">来源 · {{job.config.project}}</div>
+ <details v-if="skippedVideos.count" class="task-sources">
+  <summary>已跳过 {{skippedVideos.count}} 个不可读文件，扫描范围不完整（每个目录最多展示 5 个）</summary>
+  <div v-for="item in skippedVideos.examples" :key="item.path" class="path">{{item.path}} · {{item.reason}}</div>
+ </details>
  <span v-if="job.rows?.length">分数从高到低</span>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts">

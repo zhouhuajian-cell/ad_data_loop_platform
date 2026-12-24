@@ -896,6 +896,7 @@ onUnmounted(() => {
                     <small v-if="t.screen.reason">{{({goal:"目标达成",exhausted:"遍历完成",stopped:"手动停止",limit:"达到上限"} as Record<string,string>)[t.screen.reason]}}</small>
                     <small v-else-if="t.screen.goals && Object.keys(t.screen.goals).length">{{Object.entries(t.screen.goals).map(([k,n])=>k+' '+(t.screen?.counts?.[k]||0)+'/'+n).join(' · ')}}</small>
                     <small v-if="t.screen.unreadable">不可读 {{t.screen.unreadable}}</small>
+                    <small v-if="t.screen.unreadable_videos">已跳过 {{t.screen.unreadable_videos}} 个不可读文件</small>
                     <small v-if="t.screen.fps" style="flex-basis:100%;white-space:normal" :title="t.screen.router || t.screen.policy">{{timingText(t.state==='running' && liveTiming[t.job]?.elapsed_seconds!=null ? liveTiming[t.job] : t.screen,t.done,t.state==='running')}}</small>
                   </div>
                   <div v-else-if="t.sceneTask" class="progress-tags">{{t.sceneTask.indexing?'索引':'已查'}} {{t.done}} / {{t.frames||'…'}} {{t.sceneTask.indexing?'个文件':'段'}}</div>
