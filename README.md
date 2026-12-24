@@ -10,7 +10,7 @@
 ## 仓库目录结构
 
 ```text
-ad_data_sim/（建议 GitHub 重命名为 ad_data_loop）
+ad_data_loop_platform/
 ├── frontend/               # 平台前端源码（Vue 3 + TypeScript + Pinia + Vite）
 │   ├── src/
 │   │   ├── views/          # 工作台、任务中心、清洗/复核、Clip 挖掘、质量报告、交付、素材工坊
