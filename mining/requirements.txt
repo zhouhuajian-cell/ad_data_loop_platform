@@ -1,0 +1,14 @@
+# Maxieye 高配版 Scene Mining 依赖（对应 app.py：SigLIP-SO400M + Grounding DINO-Base + YOLOv8x，端口 8009）
+fastapi
+uvicorn
+python-multipart
+torch
+torchvision
+transformers
+pillow
+numpy
+faiss-cpu
+ultralytics
+# 数据库
+psycopg2-binary
+clickhouse-driver
