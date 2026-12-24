@@ -883,6 +883,9 @@ def project_candidates(project, filters, stride):
 
 
 def browse(q):
+    if q.get("review_batch"):
+        from clip_calibration import handle
+        return handle(ROOT,q["review_batch"])
     if q.get("id"):
         return _browse_uncached(q)
     key = (str(ROOT),tuple(sorted(q.items())))
@@ -1191,6 +1194,9 @@ def verify_dimension(body):
 
 def act(body):
     action = body.get("action")
+    if action=="calibration_vote":
+        from clip_calibration import handle
+        return handle(ROOT,body.get("review_batch"),body)
     if action=="learn_event":
         from model_feedback import event
         uid=ids_checked(body.get("ids"))[0]

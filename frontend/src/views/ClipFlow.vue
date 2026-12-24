@@ -5,6 +5,10 @@ const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",AP
 const dims: Record<string,string> = {time:"时段",weather:"天气",scene:"场景",objects:"交通参与者",static_obstacles:"静态障碍物",events:"事件",traffic_sign:"交通标志",road_shape:"道路形态",road_surface:"路面",junction:"路口"};
 import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
+const truckBatch=route.query.review_batch==="truck50";
+const reviewer=ref(localStorage.getItem("clipCalibrationReviewer")||"");
+const decisionNames:Record<string,string>={yes:"有前方货车",no:"无前方货车",skip:"暂跳过"};
+const reviewed=(r:any)=>r.decision==="yes"||r.decision==="no";
 const quality=ref(String(route.query.quality||""));
 const qualityNames:Record<string,string>={verified:"已验证",weak:"弱证据",none:"无",confident:"校准高置信",pending:"待确认",conflict:"互斥冲突",unknown:"未知"};
 const router=useRouter();
@@ -59,7 +63,7 @@ function dimensionCandidates(k:string) {
   return (q?.pending||[]).join(" · ");
 }
 const playing=ref(false), playSpeed=ref(6), buffering=ref(false), bufferDone=ref(0);
-const showBoxes=ref(true), showProjections=ref(false), clipBoxes=ref<Record<string,any>>({});
+const showBoxes=ref(!truckBatch), showProjections=ref(false), clipBoxes=ref<Record<string,any>>({});
 const displayedFrame=ref(-1), previewError=ref(""), previewAspect=ref(16/9);
 const playerCanvas=ref<HTMLCanvasElement|null>(null);
 const currentFrameMeta=computed(()=>clipBoxes.value[String(displayedFrame.value)]||{width:0,height:0,boxes:[]});
@@ -109,6 +113,17 @@ const pageCursors: Record<number,string> = {};
 let cursorFilters="";
 function image(id:string,i=-1,play=false) { return "/api/clip-flow/frame?"+new URLSearchParams({id,frame:String(i),...(play?{play:"1"}:{})}); }
 async function load(n=1) {
+  if(truckBatch){
+    if(busy.value)return;
+    loading.value=true;
+    try{
+      const x=await (await fetch("/api/clip-flow?review_batch=truck50",{cache:"no-store"})).json();
+      if(!x.ok||x.batch!=="truck50"||x.items.length!==50)throw Error(x.error||"批次不完整");
+      data.value=x;
+      error.value="";
+    }catch(e:any){error.value=e.message}finally{loading.value=false}
+    return;
+  }
   controller?.abort();
   const current=controller=new AbortController();
   void loadIntake();
@@ -232,6 +247,11 @@ async function inspect(x:any,initial=0){
   clipBoxes.value={};
   await nextTick();
   void showFrame(initial);
+  if(truckBatch){
+    segStart.value=(x.start_frame??0)+1;
+    segEnd.value=(x.end_frame??(x.n-1))+1;
+    return;
+  }
   try{
     const [d, b] = await Promise.all([
       fetch("/api/clip-flow?id="+x.id,{signal:current.signal}).then(r=>r.json()),
@@ -418,6 +438,31 @@ function togglePlay(){
   playTimer=window.setTimeout(tick,Math.round(1000/playSpeed.value));
 }
 const eventLabel=ref(""),segStart=ref(1),segEnd=ref(3);
+function firstPending(){
+  const rows=data.value?.items||[];
+  const next=rows.find((r:any)=>!reviewed(r)&&r.decision!=="skip")||rows.find((r:any)=>!reviewed(r));
+  if(next)void inspect(next);
+}
+async function saveTruck(decision:string){
+  const item=detail.value;
+  if(!item||busy.value||loading.value||!truckBatch)return;
+  if(!reviewer.value.trim()){error.value="请填写复核人姓名或工号";return}
+  stopPlay(); busy.value=true; error.value="";
+  try{
+    localStorage.setItem("clipCalibrationReviewer",reviewer.value.trim());
+    const answer=await (await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"calibration_vote",review_batch:"truck50",uid:item.id,source_hash:item.source_hash,
+        decision,reviewer:reviewer.value.trim(),revision:item.revision,start:segStart.value-1,end:segEnd.value-1})})).json();
+    if(!answer.ok||answer.batch!=="truck50")throw Error(answer.error||"保存失败");
+    data.value=answer;
+    if(detail.value?.id!==item.id)return;
+    const pos=answer.items.findIndex((r:any)=>r.id===item.id);
+    if(decision==="withdraw"){detail.value=answer.items[pos];return}
+    const rest=[...answer.items.slice(pos+1),...answer.items.slice(0,pos)];
+    const next=rest.find((r:any)=>!reviewed(r)&&r.decision!=="skip");
+    if(next)await inspect(next);else close();
+  }catch(e:any){error.value=e.message}finally{busy.value=false}
+}
 const eventVote=computed(()=>detail.value?.evidence?.event_feedback?.[eventLabel.value]);
 function loadEventRange(){
  segStart.value=(eventVote.value?.start??0)+1;
@@ -487,6 +532,11 @@ onMounted(async()=>{
   window.addEventListener("keydown",keydown);
   document.addEventListener("visibilitychange",onVisibilityChange);
   await load();
+  if(truckBatch){
+    const target=data.value?.items.find((r:any)=>r.id===route.query.id);
+    if(target)await inspect(target);else if(route.query.resume==="1")firstPending();
+    return;
+  }
   if(route.query.id){
     const uid=String(route.query.id);
     const index=Math.max(0,Number(route.query.frame)||0);
@@ -514,7 +564,19 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
 </script>
 <template>
 <div class="flow" @click="closeFilter">
-  <div class="panel clip-search-panel">
+  <div v-if="truckBatch" class="panel">
+    <div class="bar"><strong>前方货车 · 50 段校准复核</strong>
+      <span>已标 {{data?.done||0}} / 50 · 暂跳过 {{data?.skipped||0}}</span>
+      <progress :value="data?.done||0" max="50"/>
+      <button class="btn" :disabled="!data||data.done===50||loading" @click="firstPending">继续未标片段</button>
+      <button class="btn secondary" @click="load()">刷新</button>
+      <a href="/v2/cleaning?tab=clips">全部 Clip</a>
+    </div>
+    <p>请看完整段。同向行驶路径前方出现货车即为有，不要求持续跟车。只在邻道或路边的货车不算。存疑请暂跳过。</p>
+    <label>复核人 <input v-model="reviewer" maxlength="64" placeholder="姓名或工号，只需填写一次"/></label>
+    <span v-if="data?.done===50"> · 已全部保存，可进入校准</span>
+  </div>
+  <div v-else class="panel clip-search-panel">
     <div class="bar clip-search-top">
       <select v-model="project" aria-label="项目" @change="reset"><option v-for="p in data?.projects" :key="p.project" :value="p.project">{{p.project}}</option></select>
       <input v-model="q" class="clip-search-input" @focus="closeFilter" placeholder="搜索 Clip ID、包名或视频路径" @input="search" />
@@ -572,7 +634,8 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
     </section>
   </div>
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
-  <div class="bar">
+  <div v-if="!truckBatch" class="bar">
+    <a href="/v2/cleaning?tab=clips&review_batch=truck50">前方货车 · 校准 50 条</a>
     <strong>{{loading?'加载中…':(data?.total||0).toLocaleString()+' 段'}}</strong>
     <span v-if="productionModule" class="muted">{{productionModule}} 生产选段 · {{sensorSelection?'选择一段已判定且具备所需标定的数据':'勾选已判定片段后建立清洗池'}}</span>
     <button v-if="!sensorSelection" class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
@@ -589,13 +652,14 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
   <div v-if="data && !data.total && !loading" class="panel">当前条件没有匹配片段 <button class="btn secondary" @click="reset">清除筛选</button></div>
   <div class="cards">
     <article v-for="x in data?.items" :key="x.id" class="panel" :class="{chosen:selected[x.id]}" style="cursor:pointer" @click="inspect(x)">
-      <div class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @click.stop @change="pick(x)" />
+      <div v-if="truckBatch" class="bar"><strong :style="{color:reviewed(x)?'#31bf91':'inherit'}">{{decisionNames[x.decision]||'待复核'}}</strong> · {{x.n}} 帧</div>
+      <div v-else class="bar"><input type="checkbox" :aria-label="x.name" :checked="!!selected[x.id]" @click.stop @change="pick(x)" />
         <span>{{labels[x.state]||labels[x.status]||x.status}}<template v-if="quality"> · {{dims[dim]}} {{qualityNames[x.quality]||"未知"}}</template></span><small class="muted">{{x.n}} 帧</small>
         <span v-if="x.data_kind" :title="sourceBadge(x.data_kind).title" :style="'font-size:11px;line-height:16px;padding:1px 7px;border-radius:4px;'+sourceBadge(x.data_kind).style">{{sourceBadge(x.data_kind).label}}</span>
       </div>
       <img loading="lazy" decoding="async" :src="image(x.id)" alt="预览不可用" />
       <div :title="x.video">{{x.name}}</div>
-      <small class="muted">{{cardTags(x)||'无标签'}}</small>
+      <small v-if="!truckBatch" class="muted">{{cardTags(x)||'无标签'}}</small>
       <small v-if="x.weak_tags?.[dim]?.length" style="color:var(--warning,#e9ac55)">弱证据 · {{x.weak_tags[dim].join('、')}}</small>
       <small v-if="x.pending_tags?.[dim]?.length" style="color:var(--warning,#e9ac55)">待确认 · {{x.pending_tags[dim].join('、')}}</small>
       <router-link v-if="x.sim?.length" class="btn secondary" :to="{path:'/results/'+x.sim[0].job}" @click.stop>仿真结果 · {{labels[x.sim[0].status]||x.sim[0].status}}</router-link>
@@ -659,7 +723,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
         <select v-model.number="playSpeed" aria-label="播放帧率">
           <option :value="2">2 fps</option><option :value="6">6 fps</option><option :value="10">10 fps</option>
         </select>
-        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+        <label v-if="!truckBatch" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" v-model="showBoxes" /> 检测框 ({{currentFrameBoxes.length}})
         </label>
         <label v-if="detail.has_annotations" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
@@ -674,6 +738,24 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
         <span v-if="!currentFrameSummary.length" class="muted">{{ currentFrameMeta.boxes?.length && !frameGeometryMatches ? "当前帧坐标尺寸不一致，已隐藏检测框" : "当前帧无图像检测框" }}</span>
       </div>
       <p v-if="detail.error||error" role="alert">{{error||detail.error}}</p>
+      <div class="panel" v-if="truckBatch">
+        <div class="bar"><strong>同向行驶路径前方是否出现货车？</strong>
+          <span>{{decisionNames[detail.decision]||'待复核'}} · 已标 {{data.done}} / 50</span>
+          <input v-model="reviewer" maxlength="64" aria-label="复核人" placeholder="姓名或工号"/>
+        </div>
+        <div class="bar">出现区间
+          <button class="btn secondary" :disabled="displayedFrame<0" @click="segStart=displayedFrame+1">设起点</button>
+          <input type="number" v-model.number="segStart" min="1" :max="detail.n" aria-label="起始帧" style="width:70px"/>
+          <button class="btn secondary" :disabled="displayedFrame<0" @click="segEnd=displayedFrame+1">设终点</button>
+          <input type="number" v-model.number="segEnd" min="1" :max="detail.n" aria-label="结束帧" style="width:70px"/>
+          <button class="btn" :disabled="busy||displayedFrame<0||segStart>segEnd" @click="saveTruck('yes')">有前方货车</button>
+          <button class="btn secondary" :disabled="busy||displayedFrame<0" @click="saveTruck('no')">无前方货车</button>
+          <button class="btn secondary" :disabled="busy" @click="saveTruck('skip')">暂跳过</button>
+          <button v-if="detail.decision && detail.decision!=='withdraw'" class="btn secondary" :disabled="busy" @click="saveTruck('withdraw')">撤销</button>
+        </div>
+        <small>有货车时请核对出现区间。保存后自动进入下一条，暂跳过不计入完成数。</small>
+      </div>
+      <template v-else>
       <div class="bar"><input v-model="note" placeholder="复核意见（可选）" maxlength="500" />
         <button v-for="a in ['APPROVED','REJECTED','REVIEW','judge']" :key="a" :disabled="busy" class="btn secondary" @click="act(a,[detail.id])">{{labels[a]||'逐帧核验'}}</button></div>
       <div v-if="detail.evidence" class="panel">
@@ -716,6 +798,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       </div>
       <div v-else class="facets"><span>待逐帧核验</span></div>
       <p v-for="h in detail.history" :key="h.at">{{new Date(h.at*1000).toLocaleString()}} · {{labels[h.action]}} · {{h.note}}</p>
+      </template>
 
     </section>
   </div>
