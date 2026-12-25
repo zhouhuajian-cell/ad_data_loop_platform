@@ -74,11 +74,14 @@ def score(rows,votes):
     result=[]
     for label in CLASSES:
         for unit in ("frame","box"):
+            if unit=="box" and any(votes[r["sha256"]][label]["boxes"] is None for r in rows):
+                continue
             row=dict(label=label,unit=unit)
             for side in ("baseline","candidate"):
                 tp=fp=fn=tn=0
                 for item in rows:
-                    truth=votes[item["sha256"]][label]["boxes"]
+                    vote=votes[item["sha256"]][label]
+                    truth=vote["boxes"] if unit=="box" else vote["present"]
                     pred=item[side][label]
                     hits=match(truth,pred) if unit=="box" else int(bool(truth and pred))
                     tp+=hits
@@ -112,6 +115,12 @@ def validate(boxes,row):
         seen.add(tuple(b))
 
 
+def decode_vote(revision,payload):
+    if isinstance(payload,dict):
+        return dict(revision=revision,boxes=None,present=payload["present"])
+    return dict(revision=revision,boxes=payload,present=None if payload is None else bool(payload))
+
+
 def review(split,page,body=None,category=""):
     manifests=batches()
     items=[r for batch in manifests.values() for r in batch]
@@ -135,7 +144,7 @@ def review(split,page,body=None,category=""):
         for batch_id in manifests:
             for rev,key,label,payload in db.execute(
                     "SELECT revision,sha,label,boxes FROM votes WHERE seal=? ORDER BY revision",(batch_id,)):
-                votes[key][label]=dict(revision=rev,boxes=json.loads(payload))
+                votes[key][label]=decode_vote(rev,json.loads(payload))
         if body:
             key=body.get("sha256")
             row=next((r for r in rows[start:start+SIZE] if r["sha256"]==key),None)
@@ -147,40 +156,42 @@ def review(split,page,body=None,category=""):
             label=body.get("label")
             boxes=body.get("boxes")
             validate(boxes,row)
-            if body.get("complete") is not True or decision not in ("save","absent","withdraw","all_absent","accept_predictions"):
+            if body.get("complete") is not True or decision not in ("save","absent","withdraw","all_absent","accept_predictions","accept_frame","with_target","without_target"):
                 raise ValueError("请确认完整标注")
             if bool(boxes)!=(decision=="save") or body.get("absent") is not (decision in ("absent","all_absent")):
                 raise ValueError("请明确确认目标存在或不存在")
-            if decision=="accept_predictions":
+            if decision in ("accept_predictions","accept_frame"):
                 if not results:
                     raise ValueError("仅检测结果可确认预标")
-                labels=[k for k in CLASSES if votes[key].get(k,{}).get("boxes") is None]
+                labels=[k for k in CLASSES if votes[key].get(k,{}).get("present") is None]
                 if not labels:
                     raise ValueError("本帧已复核")
                 for name in labels:
                     validate(row["candidate"][name],row)
             elif decision=="all_absent":
-                if any(v["boxes"] is not None for v in votes[key].values()):
+                if any(v["present"] is not None for v in votes[key].values()):
                     raise ValueError("此帧已有标注，请逐类处理")
                 labels=CLASSES
             elif label in CLASSES:labels=[label]
             else:raise ValueError("类别错误")
             for name in labels:
-                rev=(body.get("revisions") or {}).get(name,0) if decision in ("all_absent","accept_predictions") else body.get("revision")
+                rev=(body.get("revisions") or {}).get(name,0) if decision in ("all_absent","accept_predictions","accept_frame") else body.get("revision")
                 if type(rev)!=int or rev!=votes[key].get(name,{}).get("revision",0):
                     raise ValueError("标注已更新，请刷新后再操作")
                 payload=None if decision=="withdraw" else boxes
                 if decision=="accept_predictions":
                     payload=row["candidate"][name]
+                if decision in ("accept_frame","with_target","without_target"):
+                    payload=dict(present=bool(row["candidate"][name]) if decision=="accept_frame" else decision=="with_target")
                 cur=db.execute("INSERT INTO votes(seal,sha,label,boxes,created) VALUES(?,?,?,?,?)",
                                (owner[key],key,name,json.dumps(payload),time.time()))
                 revision=cur.lastrowid
                 if results:
                     db.execute("INSERT INTO assisted VALUES(?)",(revision,))
-                votes[key][name]=dict(revision=revision,boxes=payload)
+                votes[key][name]=decode_vote(revision,payload)
         assisted={r[0] for r in db.execute("SELECT revision FROM assisted")}
     def count(r):
-        return sum(v["boxes"] is not None for v in votes[r["sha256"]].values())
+        return sum(v["present"] is not None for v in votes[r["sha256"]].values())
     progress={s:dict(total=sum(r["split"]==s for r in items),
                      done=sum(r["split"]==s and count(r)==3 for r in items)) for s in SPLITS}
     progress["results"]=dict(total=len(detected),done=sum(count(r)==3 for r in detected))

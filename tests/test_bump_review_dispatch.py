@@ -8,6 +8,21 @@ import bump_review_dispatch as dispatch
 
 
 class ReviewDispatch(unittest.TestCase):
+    def test_road_route_does_not_migrate_existing_tasks(self):
+        import tempfile,json
+        with tempfile.TemporaryDirectory() as root:
+            pin=Path(root)/"road_review_pin.json"
+            pin.write_text(json.dumps(dict(build="rc3")))
+            pin.with_name("release_versions.json").write_text(json.dumps(dict(road_mining_runtime=dict(build="rc3"))))
+            with patch.object(dispatch,"ROAD",pin):
+                for labels in [["锥桶"],["路桩"],["减速带"],["锥桶","减速带","路桩"]]:
+                    cfg=dict(mode="object",action="search",labels=labels,expand=True)
+                    self.assertEqual(dispatch.road_profile(cfg,self.screen)["build"],"rc3")
+                    for build in ("old","rc3"):
+                        self.screen.load.return_value=dict(cfg,perception_release=dict(build=build))
+                        self.assertEqual(bool(dispatch.road_profile(dict(action="resume",id="id"),self.screen)),build=="rc3")
+                self.assertIsNone(dispatch.road_profile(dict(cfg,mode="image"),self.screen))
+                self.assertIsNone(dispatch.road_profile(dict(cfg,labels=["水马"]),self.screen))
     def setUp(self):
         self.screen = Mock(spec=["job","load","command"])
         self.screen.job.return_value = Path("/review")

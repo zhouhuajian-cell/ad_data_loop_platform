@@ -19,7 +19,7 @@ import threading
 import time
 import math
 
-VERSION = "hub-1.1.0"
+VERSION = "hub-1.2.0"
 COOLDOWN = 60
 ROLES = ("production", "review", "experiment")
 SHARED = {"image", "text", "detect", "names", "bump_scores", "verify", "translate", "score"}
@@ -84,7 +84,7 @@ def authorize(profile,info):
             raise ValueError("unregistered model")
     # Policy is part of the batch key. No merging across policy boundaries.
     return dict(info,params=dict(params,_policy=profile["role"],_refresh=info.get("refresh",False)),
-                priority=ROLES.index(profile["role"]))
+                priority=ROLES.index("review" if profile["role"]=="road" else profile["role"]))
 
 
 def inspect_profile():
@@ -99,10 +99,11 @@ def register(cfg):
     if os.environ.get("PERCEPTION_CHANNEL")!="production":
         raise ValueError("production binding required")
     prod=inspect_profile()
-    if set(cfg["profiles"])!=set(ROLES):
+    roles=ROLES+(("road",) if "road" in cfg["profiles"] else ())
+    if set(cfg["profiles"])!=set(roles):
         raise ValueError("incomplete policy registry")
     profiles={}
-    for role in ROLES:
+    for role in roles:
         try:
             profiles[role]=register_role(cfg,role,prod)
         except Exception as exc:
@@ -124,15 +125,18 @@ def register_role(cfg,role,prod):
                                     env=env,cwd=spec["tools"],timeout=90)
         snapshot=json.loads(raw)
         ops=set(spec["ops"])
-        allowed=SHARED if role=="review" else {"scene_vote","image","text"}
+        allowed=SHARED if role in ("review","road") else {"scene_vote","image","text"}
         if not ops or not ops<=allowed:
             raise ValueError("unsupported policy scope")
         validate_shared(prod["manifest"],snapshot["manifest"],ops)
-        if role=="review":
+        if role in ("review","road"):
             sys.path.insert(0,cfg["dashboard"])
             try:
                 import bump_guard
-                pin=read(Path(cfg["dashboard"])/"bump_review_pin.json")
+                pin=read(Path(cfg["dashboard"])/("road_review_pin.json" if role=="road" else "bump_review_pin.json"))
+                if role=="road" and (not spec.get("feedback_sha256") or
+                        snapshot["manifest"]["specialists"]["road_feedback"]["sha256"]!=spec["feedback_sha256"]):
+                    raise ValueError("unapproved road classifier")
                 _,state=bump_guard.gate(pin)
                 if (state["phase"] not in ("pending","checking","accepted") or pin["build"]!=spec["build"] or
                         sha(Path(pin["root"])/"review.env")!=pin["env_sha256"] or
@@ -389,7 +393,7 @@ def serve(cfg):
             service.RequestHandlerClass=Client
             service.profile=profile
             service.hub=dict(version=VERSION,pid=os.getpid(),policy=role,config=cfg["digest"],
-                             quarantined=sorted(set(ROLES)-profiles.keys()),
+                             quarantined=sorted(set(cfg["profiles"])-profiles.keys()),
                              builds={k:v["build"] for k,v in profiles.items()})
             threading.Thread(target=service.serve_forever,daemon=True).start()
             stack.callback(service.shutdown)

@@ -16,6 +16,8 @@ def validate_states(states, digest, runtime=None):
         if state["config"]!=digest or state["quarantined"]:
             raise ValueError("unhealthy or unpinned registry")
         if runtime is not None:
+            if "road" in state["builds"] and runtime["road_mining_runtime"]["build"]!=state["builds"]["road"]:
+                raise ValueError("road review build mismatch")
             hub=runtime["perception_runtime"]["hub"]
             if (hub["registry_sha256"]!=digest or hub["version"]!=state["version"]
                 or runtime["versions"]["perception_hub"]!=state["version"]
@@ -74,9 +76,9 @@ def check(registry,smoke=False,platform=None):
         if any(not np.array_equal(vectors[0],v) or not np.isfinite(v).all() for v in vectors):
             raise ValueError("encoder policy mismatch")
         arr=np.zeros((2,160,224,3),np.uint8)
-        results=[request(role,"bump_scores",arrays=[arr]) for role in ("production","review")]
-        if (results[0][0]["digest"]!=results[1][0]["digest"]
-                or not np.array_equal(results[0][1][0],results[1][1][0])):
+        results=[request(role,"bump_scores",arrays=[arr]) for role in ("production","review","road") if role in profiles]
+        if any(results[0][0]["digest"]!=r[0]["digest"]
+               or not np.array_equal(results[0][1][0],r[1][0]) for r in results[1:]):
             raise ValueError("router policy mismatch")
     return health("production")
 

@@ -12,6 +12,33 @@ import sys
 
 BUMP = "减速带"
 PROFILE = Path(__file__).with_name("bump_review_pin.json")
+ROAD = PROFILE.with_name("road_review_pin.json")
+ROAD_LABELS = {"锥桶","路桩",BUMP}
+
+
+def road_profile(body,screen):
+    """New object searches opt in by label. Resumes always follow the stored build."""
+    action=body.get("action")
+    if action not in ("search","resume","continue_remaining"):
+        return None
+    cfg=body if action=="search" else screen.load(screen.job(body["id"])/"config.json")
+    if (cfg.get("mode")!="object" or cfg.get("target") or cfg.get("paint_trial")
+            or not ROAD_LABELS.intersection(cfg.get("labels") or [])):
+        return None
+    meta=ROAD.with_name("release_versions.json")
+    runtime=json.loads(meta.read_bytes()).get("road_mining_runtime") if meta.is_file() else None
+    if not runtime and not ROAD.exists():
+        return None
+    if not runtime or not ROAD.is_file():
+        raise RuntimeError("道路目标版本登记不完整，禁止降级")
+    profile=json.loads(ROAD.read_bytes())
+    if runtime["build"]!=profile["build"]:
+        raise RuntimeError("道路目标版本不一致")
+    if action!="search" and (cfg.get("perception_release") or {}).get("build")!=profile["build"]:
+        return None
+    if BUMP not in cfg["labels"] and not cfg.get("expand",True):
+        return None
+    return profile
 
 
 def applies(body, screen):
@@ -124,7 +151,10 @@ def endpoint(handler, screen):
         if int(handler.headers.get("Content-Length") or 0) > 7500000:
             raise ValueError("请求过大")
         body = handler._body()
-        if applies(body,screen):
+        road=road_profile(body,screen)
+        if road:
+            state=launch(body,road)
+        elif applies(body,screen):
             if PROFILE.is_file():
                 state = launch(body,json.loads(PROFILE.read_bytes()))
             else:
@@ -154,28 +184,34 @@ def preflight(profile):
 def dispatch(body, profile):
     import bump_guard as guard
     import frame_screen as screen
-    if not applies(body,screen):
+    road=road_profile(body,screen)
+    file=ROAD if road else PROFILE
+    if road and road!=profile:
+        raise ValueError("道路目标复核策略不匹配")
+    bump=applies(body,screen)
+    if not road and not bump:
         raise ValueError("非减速带复核请求")
     if body["action"] != "search":
         cfg = screen.load(screen.job(body["id"])/"config.json")
-        if not cfg.get("bump_lock") or cfg.get("perception_release",{}).get("build") != profile["build"]:
+        if (bump and not cfg.get("bump_lock")) or cfg.get("perception_release",{}).get("build") != profile["build"]:
             raise ValueError("旧任务没有相同版本的减速带断点，请保留复核记录并新建全量扫描")
-        guard.verify_config(cfg,profile)
+        if bump:
+            guard.verify_config(cfg,profile)
     else:
         if body.get("target"):
             from perception_engine import SCENES
             if body.get("exclude") or (body.get("condition") and body["condition"] not in SCENES):
                 raise ValueError("该条件不支持专用减速带复核，请使用减速带类别和已支持的场景")
         body = dict(body,expand=True)
-    with guard.exclusive(PROFILE.with_suffix(".lock")):
-        if guard.read(PROFILE)!=profile:
+    with guard.exclusive(file.with_suffix(".lock")):
+        if guard.read(file)!=profile:
             raise ValueError("发布版本已切换，请重新加载任务")
         folder,state = guard.gate(profile)
-        runtime = guard.read(PROFILE.with_name("release_versions.json"))["bump_review_runtime"]
+        runtime = guard.read(file.with_name("release_versions.json"))["road_mining_runtime" if road else "bump_review_runtime"]
         if any(runtime.get(k)!=profile[k] for k in guard.FIELDS[2:]):
             raise ValueError("平台登记版本与扫描组件不一致")
         import time
-        heartbeat = guard.read(PROFILE.parent/"static"/"bump-quality.json")
+        heartbeat = guard.read(file.parent/"static"/("road-quality.json" if road else "bump-quality.json"))
         if (heartbeat.get("build")!=profile["build"] or heartbeat.get("phase")=="blocked"
                 or not 0<=time.time()-heartbeat["updated"]<120):
             raise ValueError("减速带监控未就绪或版本不一致，禁止扫描")
@@ -190,8 +226,14 @@ def dispatch(body, profile):
                     or body.get("incremental") or body.get("limit") or body.get("goals")):
                 raise ValueError("首次业务验收需开启复用，选择减速带单类目录视频逐帧全量扫描")
         preflight(profile)
+        if road:
+            import perception_pipeline as core
+            import road_feedback
+            if (not road_feedback.configured() or runtime["version"]!=road_feedback.VERSION or
+                    runtime["feedback_sha256"]!=core.manifest()["specialists"]["road_feedback"]["sha256"]):
+                raise RuntimeError("道路目标分类器版本或权重不一致")
         os.environ["UE5_BUMP_EXPECTED"] = json.dumps(profile)
-        os.environ["UE5_BUMP_PIN"] = str(PROFILE)
+        os.environ["UE5_BUMP_PIN"] = str(file)
         job = scheduled_command(screen,body)
         if state["phase"]=="pending":
             state.update(phase="checking",job=job["id"],started=job["created"])

@@ -17,11 +17,11 @@ def api(query):
     return out
 
 
-def inspect_release(profile, folder, state, now):
+def inspect_release(profile, folder, state, now, runtime_key="bump_review_runtime"):
     if state["phase"]!="checking":
         return
     try:
-        runtime = api("platform/versions")["bump_review_runtime"]
+        runtime = api("platform/versions")[runtime_key]
         if any(runtime.get(k)!=profile[k] for k in guard.FIELDS[2:]):
             raise ValueError("版本页与发布清单不一致")
         job = api("frame-screen?id="+state["job"])["job"]
@@ -48,7 +48,7 @@ def inspect_release(profile, folder, state, now):
     guard.save(folder/"state.json",state)
 
 
-def observe(profile, folder, state, history, now):
+def observe(profile, folder, state, history, now, road_build=None, road=False):
     alerts = []
     jobs = {}
     if state["phase"]=="blocked":
@@ -61,7 +61,10 @@ def observe(profile, folder, state, history, now):
             continue
         key = path.parent.name
         cfg = job.get("config",{})
-        if cfg.get("mode")!="object" or "减速带" not in cfg.get("labels",[]):
+        build=(cfg.get("perception_release") or {}).get("build")
+        if road_build and (build==road_build)!=road:
+            continue
+        if cfg.get("mode")!="object" or ("减速带" not in cfg.get("labels",[]) and not road):
             continue
         if job["state"] not in ("queued","running","failed","review","ready","empty","stopped"):
             continue
@@ -81,7 +84,10 @@ def observe(profile, folder, state, history, now):
         stats=job.get("schedule_stats",{})
         if job["state"]=="running" and job["scanned"] and not job.get("resuming"):
             try:
-                guard.verify_config(cfg,profile)
+                if "减速带" in cfg.get("labels",[]):
+                    guard.verify_config(cfg,profile)
+                elif build!=profile["build"]:
+                    raise ValueError("道路复核版本不一致")
                 if guard.standalone(cfg) and cfg.get("source_format")=="MP4":
                     frames=stats.get("frames",0)
                     fresh=job["scanned"]-job["unreadable"]-job.get("inference_skipped",0)
@@ -107,12 +113,25 @@ def tick():
     history=guard.read(CACHE) if CACHE.exists() else {}
     try:
         profile=guard.read(guard.PIN)
-        runtime=guard.read(guard.PANEL/"release_versions.json")["bump_review_runtime"]
+        versions=guard.read(guard.PANEL/"release_versions.json")
+        runtime=versions["bump_review_runtime"]
         if any(runtime.get(k)!=profile[k] for k in guard.FIELDS[2:]):
             raise ValueError("平台登记与实际版本不一致")
         folder,state=guard.gate(profile,monitor=True)
         inspect_release(profile,folder,state,now)
-        result=observe(profile,folder,state,history,now)
+        road=versions.get("road_mining_runtime")
+        result=observe(profile,folder,state,history,now,road and road["build"])
+        if road:
+            other=guard.read(guard.PANEL/"road_review_pin.json")
+            if any(road.get(k)!=other[k] for k in guard.FIELDS[2:]):
+                raise ValueError("道路复核配置不一致")
+            directory,stage=guard.gate(other,monitor=True)
+            inspect_release(other,directory,stage,now,"road_mining_runtime")
+            status=observe(other,directory,stage,history,now,other["build"],True)
+            guard.save(STATUS.with_name("road-quality.json"),status,public=True)
+            result["alerts"].extend(status["alerts"])
+            result["jobs"].update(status["jobs"])
+            result["road_phase"]=status["phase"]
     except Exception as exc:
         result=dict(updated=now,phase="blocked",jobs={},alerts=[
             dict(job=None,message="复核监控异常："+type(exc).__name__)])

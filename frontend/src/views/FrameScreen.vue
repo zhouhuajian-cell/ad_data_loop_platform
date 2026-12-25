@@ -111,8 +111,8 @@ function loadBoxes(){
 }
 watch(boxLabel,loadBoxes);
 watch(()=>selected.value?.sha256,()=>{
- editingBoxes.value=!!props.reviewBatch&&!prefilled.value;
- boxLabel.value=(prefilled.value&&(category.value||boxClasses.value.find(k=>selected.value?.predictions?.[k]?.length)))||(props.reviewBatch&&boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null))||boxClasses.value[0]||"";
+ editingBoxes.value=false;
+ boxLabel.value=(prefilled.value&&(category.value||boxClasses.value.find(k=>selected.value?.predictions?.[k]?.length)))||(props.reviewBatch&&boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.present==null))||boxClasses.value[0]||"";
  loadBoxes();
 });
 function pointOnFrame(e:PointerEvent){
@@ -132,19 +132,19 @@ function dirtyDraft(){
 function canLeave(){
  return !busy.value&&(!dirtyDraft()||window.confirm("当前类别的画框尚未保存，放弃修改？"));
 }
-async function saveBoxes(decision:"save"|"absent"|"withdraw"|"all_absent"|"accept_predictions"){
- const row=selected.value,label=boxLabel.value;
+async function saveBoxes(decision:"save"|"absent"|"withdraw"|"all_absent"|"accept_frame"|"with_target"|"without_target",label=boxLabel.value){
+ const row=selected.value;
  if(!row||!label)return;
- if(decision==="accept_predictions"&&(!prefilled.value||dirtyDraft()))return;
+ if(decision==="accept_frame"&&(!prefilled.value||dirtyDraft()))return;
  if(decision==="all_absent"&&!window.confirm("确认当前整帧没有锥桶、路桩和减速带？"))return;
  if(decision==="absent"&&!window.confirm("确认整张图没有"+label+"？"))return;
  await action("learn_boxes",{sha256:row.sha256,label,decision,complete:true,absent:decision==="absent"||decision==="all_absent",
   ...(props.reviewBatch?{seal:row.seal||job.value.seal,split:split.value,category:category.value,revisions:Object.fromEntries(boxClasses.value.map(k=>[k,row.box_feedback?.[k]?.revision||0]))}:{}),
   boxes:decision==="save"?draftBoxes.value:[],revision:row.box_feedback?.[label]?.revision||0});
  if(!error.value){
-  editingBoxes.value=!!props.reviewBatch&&(!prefilled.value||decision!=="accept_predictions");
+  editingBoxes.value=!!props.reviewBatch&&editingBoxes.value;
   if(props.reviewBatch&&decision!=="withdraw"){
-   const next=boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null);
+   const next=boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.present==null);
    if(next)boxLabel.value=next;
    else if(job.value.next_pending!=null){loadBoxes();nextPending();return}
   }
@@ -598,9 +598,9 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button v-for="(n,k) in job.categories" :key="k" class="btn secondary" :style="{color:colors[String(k)]}" :class="{activeSplit:category===k}" :disabled="!n" @click="changeSplit('results',String(k))">{{k}} {{n}} 张</button>
   <span>点击图片看新版框，可直接确认或修正。减速带虚线框为检索区域。</span>
  </div>
- <span v-if="!prefilled">逐类框出所有目标，未出现的类别请选择「全图无此类」。只标可见实体减速带，不标平面标线和路缘石。柔性导向柱归入路桩。</span>
+ <span v-if="!prefilled">只需判断整帧有无目标，无需画框。只标可见实体减速带，不标平面标线和路缘石。柔性导向柱归入路桩。</span>
  <div v-if="!prefilled&&job?.assisted" class="muted">本组含预标辅助复核，指标仅供参考，不作为独立盲测通过凭据。</div>
- <div v-if="!prefilled" class="muted">每类提交即保存，整组完成后显示框级和帧级对比。独立盲测单独验收，跨区加测用于检查长尾场景，训练补标不计入验收。</div>
+ <div v-if="!prefilled" class="muted">每类提交即保存，整组完成后显示帧级对比。独立盲测单独验收，跨区加测用于检查长尾场景，训练补标不计入验收。</div>
  <div v-if="job?.metrics" class="table-wrap">
   <table class="data-table"><thead><tr><th>类别</th><th>粒度</th><th>原 P</th><th>新 P</th><th>原 R</th><th>新 R</th><th>结果</th></tr></thead>
   <tbody><tr v-for="m in job.metrics" :key="m.label+m.unit"><td>{{m.label}}</td><td>{{m.unit==="box"?"框级":"帧级"}}</td>
@@ -838,16 +838,16 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <span aria-live="polite">{{shownPage}} / {{pages}}{{targetPage?' …':''}}</span>
   <button class="btn secondary" :disabled="shownPage>=pages||busy" @click="open(job.id,shownPage+1)">下一页</button>
  </div>
- <div class="viewer" v-if="selected" :class="{reviewing:canLearn}" @click.self="closeViewer()">
+ <div class="viewer" v-if="selected" :class="{reviewing:canLearn||reviewBatch}" @click.self="closeViewer()">
   <div class="line">
    <b>第 {{(page-1)*15+idx+1}} / {{count}} 张</b>
    <label v-if="!reviewBatch" class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
    <template v-if="prefilled">
     <span v-for="c in boxClasses" :key="c" :style="{color:colors[c]}">{{c}} {{selected.predictions[c].length}} 框</span>
     <span>{{splitNames[selected.batch]}}</span>
-    <button class="btn" v-if="selected.marked<3&&!editingBoxes" :disabled="busy||!!targetPage||!images.has(url(selected))||dirtyDraft()" @click="saveBoxes('accept_predictions')">{{selected.marked?'确认其余类别':'确认整图正确'}}</button>
-    <button class="btn secondary" :disabled="busy" @click="if(canLeave()){editingBoxes=!editingBoxes;loadBoxes()}">{{editingBoxes?'返回检测结果':'修正框'}}</button>
+    <button class="btn" v-if="selected.marked<3&&!editingBoxes" :disabled="busy||!!targetPage||!images.has(url(selected))||dirtyDraft()" @click="saveBoxes('accept_frame')">{{selected.marked?'确认其余类别':'确认整图正确'}}</button>
    </template>
+   <button v-if="reviewBatch" class="btn secondary" :disabled="busy" @click="if(canLeave()){editingBoxes=!editingBoxes;loadBoxes()}">{{editingBoxes?'返回帧复核':'调整框（可选）'}}</button>
    <div class="box-legend" v-if="showBoxes&&!reviewBatch">
     <span v-for="(h,i) in selected.hits" :key="i"><b :class="{region:h.region}">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
    </div>
@@ -856,12 +856,22 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="!reviewBatch" class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
-  <div v-if="prefilled&&!editingBoxes" class="muted">仅查看不会保存标注。确认即认可未复核类别的所有框及空结果，保留已有人工结论。</div>
-  <div v-if="reviewBatch&&(!prefilled||editingBoxes)" class="line">
+  <div v-if="reviewBatch&&!editingBoxes" class="review-votes line">
+   <div class="line" v-for="c in boxClasses" :key="c">
+    <b>{{c}}</b>
+    <button v-for="yes in [true,false]" :key="String(yes)" class="btn sm" :class="{secondary:selected.box_feedback[c]?.present!==yes}"
+      :disabled="busy||!!targetPage||!images.has(url(selected))"
+      @click="saveBoxes(selected.box_feedback[c]?.present===yes?'withdraw':yes?'with_target':'without_target',c)">
+      {{yes?'有':'无'}}{{selected.box_feedback[c]?.present===yes?' ✓':''}}
+    </button>
+   </div>
+   <button v-if="!selected.marked&&!prefilled" class="btn secondary" :disabled="busy||!images.has(url(selected))" @click="saveBoxes('all_absent')">三类均无</button>
+   <span class="muted">按整帧判断，框仅辅助定位。再点可撤销。</span>
+  </div>
+  <div v-if="reviewBatch&&editingBoxes" class="line">
    <button v-for="c in boxClasses" :key="c" class="btn sm" :class="{secondary:c!==boxLabel}" :disabled="busy" @click="canLeave()&&(boxLabel=c)">
     {{c}} {{selected.box_feedback[c]?.boxes==null?(prefilled?'预标 '+selected.predictions[c].length:'待标'):selected.box_feedback[c].boxes.length+' 框 ✓'}}
    </button>
-   <button v-if="!prefilled" class="btn sm secondary" @click="editingBoxes=!editingBoxes">{{editingBoxes?'移动画面':'返回画框'}}</button>
    <button class="btn sm secondary" :disabled="!draftBoxes.length||busy" @click="draftBoxes.pop()">撤回一框</button>
    <button v-if="prefilled&&draftBoxes.length" class="btn sm secondary" :disabled="busy" @click="draftBoxes=[]">清空本类</button>
    <button class="btn sm" :disabled="!draftBoxes.length||busy||!images.has(url(selected))" @click="saveBoxes('save')">确认已标全 · {{draftBoxes.length}}</button>
@@ -884,7 +894,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </div>
   <div class="viewport" ref="viewport" :class="{magnified:scale>1}" :style="editingBoxes?{cursor:'crosshair'}:{}" @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @dblclick="scale>1?resetZoom():zoom(2,$event)" @pointerdown="grab" @pointermove="slide" @pointerup="finishBox" @lostpointercapture="drag=undefined;anchor=undefined;drawing=null">
    <div v-if="images.has(url(selected))||images.has(url(selected,true))" class="pic" ref="canvas" :key="selected.sha256"
-    :style="{width:'min(100%, '+((canLearn?54:62)*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
+    :style="{width:'min(100%, '+(((canLearn||reviewBatch)?54:62)*selected.width/selected.height)+'vh)',aspectRatio:selected.width+'/'+selected.height,transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')'}">
     <img draggable="false" :src="images.get(url(selected))||images.get(url(selected,true))"/>
     <template v-if="editingBoxes">
      <i v-for="(r,i) in (drawing?[...draftBoxes,drawing]:draftBoxes)" :key="i"
@@ -893,7 +903,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <template v-else-if="prefilled">
      <i v-for="(h,i) in selected.hits" :key="i" :style="{...box(selected,h),borderColor:colors[h.label],borderWidth:2/scale+'px',borderStyle:h.label==='减速带'?'dashed':'solid'}"/>
     </template>
-    <template v-else-if="showBoxes">
+    <template v-else-if="showBoxes&&!reviewBatch">
      <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
     </template>
    </div>

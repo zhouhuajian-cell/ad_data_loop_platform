@@ -69,6 +69,20 @@ class FrozenBoxes(unittest.TestCase):
         self.assertIsNone(result["metrics"])
         with self.assertRaises(ValueError):review.review("results",1,accept)
 
+    def test_frame_only_review_does_not_invent_boxes(self):
+        body=dict(self.body,decision="accept_frame",boxes=[])
+        review.review("results",1,body)
+        view=review.review("independent",1)
+        self.assertEqual(len(view["metrics"]),3)
+        self.assertTrue(all(m["unit"]=="frame" for m in view["metrics"]))
+        self.assertEqual(view["metrics"][0]["candidate"]["tp"],1)
+        vote=view["rows"][0]["box_feedback"]["锥桶"]
+        self.assertTrue(vote["present"])
+        self.assertIsNone(vote["boxes"])
+        view=self.submit(decision="without_target",boxes=[],revision=vote["revision"])
+        self.assertEqual(view["metrics"][0]["candidate"]["fp"],1)
+        self.assertTrue(view["assisted"])
+
     def test_reject_invalid_and_cross_batch(self):
         for kw in [dict(label="小车"),dict(complete=False),dict(seal="wrong"),dict(boxes=[]),
                    dict(boxes=[self.box]*2),dict(sha256="bad"),dict(boxes=[[0,0,1.2,1]])]:
