@@ -2269,6 +2269,9 @@ class H(BaseHTTPRequestHandler):
                 return road_review.endpoint(self,q,self.command=="POST")
             if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
             import frame_screen
+            if "sort" in q and "id" in q and not ({"image","selection","download"} & q.keys()):
+                import frame_results
+                return frame_results.endpoint(self,frame_screen,q)
             if "selection" in q:
                 import frame_delivery
                 return frame_delivery.download(self,frame_screen,q)

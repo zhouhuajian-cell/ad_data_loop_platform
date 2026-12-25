@@ -131,6 +131,9 @@ def frame_learning(screen, body):
 
 
 def scheduled_command(screen,body):
+    if "sort" in body and body.get("action") in ("approve_page","review","learn_frame","learn_boxes","tag_frame","tag_hit"):
+        import frame_results
+        return frame_results.command(screen,body)
     if body.get("action") in ("selection_keys","export_selection"):
         import frame_delivery
         return frame_delivery.handle(screen,body)

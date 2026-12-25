@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {ref, computed, onMounted, onUnmounted, watch, nextTick} from "vue";
+import MiningSort from "./MiningSort.vue";
 import SceneSearch from "./SceneSearch.vue";
 const emit = defineEmits(["pool","project"]);
 const labels: Record<string,string> = {PENDING:"待判定",REVIEW:"待复核",APPROVED:"人工通过",AUTO_PASS:"自动通过",REJECTED:"已驳回",failed:"判定失败",running:"判定中",queued:"排队中",qc_passed:"质检通过",rendered:"已渲染",no_output:"未产出",unverified:"待核验",done:"已完成",verify_dimension:"维度复核"};
@@ -8,6 +9,11 @@ import {useRoute,useRouter} from "vue-router";
 const route=useRoute();
 const sceneId=ref(String(route.query.sceneTask||""));
 const sceneTier=ref("auto");
+const sceneOrder=ref("priority");
+function sortScenes(value:string){
+ sceneOrder.value=value;
+ void load(1);
+}
 const tiers=[{id:"all",label:"全部候选"},{id:"priority",label:"优先复核"},{id:"standard",label:"普通候选"},
              {id:"uncertain",label:"证据不足"},{id:"tagged",label:"有标签支持"}];
 const voteTitle:Record<string,string>={support:"模型支持",reject:"模型反对",unclear:"模型不确定"};
@@ -15,6 +21,8 @@ function sceneCaption(x:any){
  const f=x.scene_hit?.focus;
  if(!x.scene_hit)return "";
  const parts=["第 "+(x.scene_hit.display_frame+1)+" 帧"];
+ if(x.scene_hit.capture_time)parts.push(x.scene_hit.capture_time);
+ if(sceneOrder.value.startsWith("score")&&x.scene_hit.display_score!=null)parts.push("综合分 "+x.scene_hit.display_score.toFixed(3));
  if(f?.reason)parts.push(tiers.find(t=>t.id===x.scene_hit.grade)?.label||"待复核",
     f.tagged?"标签支持":f.weak_tag?"弱标签支持":x.scene_hit.raw_ref?"原帧检测":"无匹配标签",f.reason);
  if(f?.stable&&f.span)parts.push(f.sampled?"连续命中 "+f.verified_samples+" 个采样点":"连续 "+(f.span[1]-f.span[0]+1)+" 帧");
@@ -173,7 +181,7 @@ async function load(n=1) {
       query.forEach((val,key)=>{if(key!=="project"&&key!=="after")params[key]=val});
       r=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
          signal:current.signal,body:JSON.stringify({action:"mine_scene",job_action:"clips",job:sceneId.value,
-         tier:sceneTier.value,params})});
+         tier:sceneTier.value,sort:sceneOrder.value,params})});
     }else r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
     const x=await r.json();
     if(current.signal.aborted)return;
@@ -711,6 +719,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
   <div v-if="error||data?.sync_error" role="alert">{{error || '索引更新失败，仍使用上次快照'}} <button class="btn secondary" @click="load(page)">刷新</button></div>
   <div v-if="sceneId" class="bar" style="margin:10px 0">
     <template v-if="data?.scene_scope">
+     <MiningSort :model-value="sceneOrder" clip :disabled="loading" @update:model-value="sortScenes"/>
      <label>复核范围
       <select aria-label="复核范围" :value="data.scene_scope.tier" @change="tier(($event.target as HTMLSelectElement).value)">
        <option v-for="entry in tiers" :key="entry.id" :value="entry.id">{{entry.label}} {{data.scene_scope.counts[entry.id]}}</option>

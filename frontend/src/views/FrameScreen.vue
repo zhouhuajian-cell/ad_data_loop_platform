@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MiningSort from "./MiningSort.vue";
 import MiningPaths from "./MiningPaths.vue";
 import MiningControls from "./MiningControls.vue";
 import {useRoute,useRouter} from "vue-router";
@@ -89,6 +90,13 @@ const region=ref<number[]|null>(null);
 let origin:number[]|null=null;
 const imageMode=computed(()=>props.mode==="image");
 const job=ref<any>(),jobs=ref<any[]>([]),page=ref(1),idx=ref(-1),busy=ref(false),error=ref(""),notice=ref("");
+const resultOrder=ref("score_desc");
+async function sortResults(value:string){
+ const previous=resultOrder.value;
+ resultOrder.value=value;
+ await open(job.value.id,1);
+ if(error.value)resultOrder.value=previous;
+}
 const selected=computed(()=>job.value?.rows?.[idx.value]);
 const skippedVideos=computed(()=>{
  const cfg=job.value?.config;
@@ -198,7 +206,7 @@ async function selectAll(confirmed=false){
  busy.value=true;error.value="";
  const id=job.value.id;
  try{
-  const r=await api("",{action:"selection_keys",id,filter_label:job.value.filter_label||"",confirmed});
+  const r=await api("",{action:"selection_keys",id,sort:resultOrder.value,filter_label:job.value.filter_label||"",confirmed});
   if(job.value?.id===id)chosen.value=new Set(r.job.keys);
  }catch(e:any){error.value=e.message}finally{busy.value=false}
 }
@@ -208,7 +216,7 @@ async function exportSelected(confirm:boolean){
  if(confirm&&!window.confirm("将所选 "+keys.length+" 张原图标记为确认交付并下载 ZIP？不会写入训练标签。"))return;
  busy.value=true;error.value="";
  try{
-  const r=await api("",{action:"export_selection",id,keys,confirm,filter_label:job.value.filter_label||""});
+  const r=await api("",{action:"export_selection",id,sort:resultOrder.value,keys,confirm,filter_label:job.value.filter_label||""});
   if(job.value?.id!==id)return;
   downloadLink.value=base+"?id="+id+"&selection="+r.job.token;
   const link=document.createElement("a");
@@ -294,7 +302,7 @@ async function open(id:string,p=1,pos=-1,label=job.value?.id===id?job.value.filt
  if(!poll)targetPage.value=p;
  const n=++seq;
  try{
- const result=await api("?id="+id+"&page="+p+"&filter_label="+encodeURIComponent(label),undefined,ctl.signal);
+ const result=await api("?id="+id+"&page="+p+"&filter_label="+encodeURIComponent(label)+(props.reviewBatch?"":"&sort="+resultOrder.value),undefined,ctl.signal);
  if(n!==seq||ctl.signal.aborted||(poll&&idx.value>=0))return;
  update(result.job);page.value=p;idx.value=pos;error.value="";
  }catch(e:any){if(seq===n&&!ctl.signal.aborted)error.value=e.message}
@@ -496,6 +504,7 @@ async function action(name:string,data:any={}){
   if(completed.length)submitted.value="已提交 "+completed.length+" 个项目 · "+completed.join("、");
   error.value=failed.join("；");return;
  }
+ if(!props.reviewBatch&&["review","approve_page","learn_boxes","learn_frame","tag_frame","tag_hit"].includes(name))body.sort=resultOrder.value;
  const r=await api("",body);
  if(n!==seq)return;
  update(r.job);
@@ -785,10 +794,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  <p v-if="job.state==='running'&&!job.rows?.length" class="muted">扫描中，首批候选发布后即可复核和导出。</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
  <p v-if="job.state==='empty'&&job.finish_reason!=='unchanged'" class="muted">没有符合条件的图片</p>
- <div class="line" v-if="job.rows&&!imageMode&&Object.keys(job.label_counts||{}).length>1">
+ <div class="line" v-if="job.rows?.length||job.filter_label">
+  <MiningSort :model-value="resultOrder" :disabled="busy||!!targetPage" @update:model-value="sortResults"/>
+  <span v-if="job.pending_clocks" class="muted">{{job.pending_clocks}} 个录像暂按分段和帧号排序</span>
+  <template v-if="!imageMode&&Object.keys(job.label_counts||{}).length>1">
   <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 {{job.published??job.matched}}</button>
   <button v-for="(num,label) in job.label_counts" :key="label" class="btn sm" :class="{secondary:job.filter_label!==label}" :disabled="busy||!num" @click="open(job.id,1,-1,String(label))">{{label}} {{num}}</button>
-
+  </template>
  </div>
  <div class="review-tools" v-if="canSelect">
   <div class="line">
@@ -824,10 +836,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </button>
    <div v-if="reviewBatch" class="line">{{prefilled?predictionTitle(r):r.path}} · {{r.marked===3?"已复核":r.marked?r.marked+" / 3 类":"待复核"}}</div>
    <template v-else>
-   <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':hitNames(r)}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
+   <div class="line">
+    <b>{{imageMode?'相似度':job.filter_label||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
+    <span v-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
+    <span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span>
+   </div>
    <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
-   <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
-   <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
+   <div v-if="r.capture_time" class="review-note" style="overflow-wrap:anywhere">{{r.capture_time}}</div>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
    <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
    </template>
@@ -841,6 +856,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  <div class="viewer" v-if="selected" :class="{reviewing:canLearn||reviewBatch}" @click.self="closeViewer()">
   <div class="line">
    <b>第 {{(page-1)*15+idx+1}} / {{count}} 张</b>
+   <span v-if="selected.capture_time" class="muted">{{selected.capture_time}}</span>
    <label v-if="!reviewBatch" class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
    <template v-if="prefilled">
     <span v-for="c in boxClasses" :key="c" :style="{color:colors[c]}">{{c}} {{selected.predictions[c].length}} 框</span>

@@ -23,6 +23,10 @@ def handle(screen,body):
         fcntl.flock(lock,fcntl.LOCK_EX)
         cfg=screen.load(folder/"config.json")
         data=candidates(screen,folder,cfg,body.get("filter_label",""))
+        if "sort" in body:
+            import mining_order
+            ordered=mining_order.frames(list(data.values()),body["sort"],body.get("filter_label",""))
+            data={r["sha256"]:r for r in ordered}
         approved=set(screen.load(folder/"approved.json"))
         if body["action"]=="selection_keys":
             return dict(keys=[k for k in data if not body.get("confirmed") or k in approved])
@@ -31,6 +35,9 @@ def handle(screen,body):
                 or len(set(keys))!=len(keys)):
             raise ValueError("部分候选已变化或已排除，请重新选择")
         confirm=body.get("confirm") is True
+        if "sort" in body:
+            selected=set(keys)
+            keys=[k for k in data if k in selected]
         if confirm and screen.status(folder)["state"] not in ("running","paused","review","failed","stopped"):
             raise ValueError("当前任务已锁定，不能新增确认")
         token=uuid.uuid4().hex

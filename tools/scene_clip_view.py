@@ -6,7 +6,9 @@ import sqlite3
 
 if __package__:
     from . import scene_jobs,scene_mining as mining
+    from . import mining_order as ordering
 else:
+    import mining_order as ordering
     import scene_jobs
     import scene_mining as mining
 
@@ -71,7 +73,8 @@ def load_scope(root,job,body):
     truck=any(b.get("preset")=="back_truck" for b in meta.get("plan",{}).get("branches",[]))
     if tier=="auto":
         tier="priority" if truck and task["version"]=="scene-jobs-1" else "all"
-    scope=dict(task=task,meta=meta,truck=truck,hits=hits,tier=tier)
+    scope=dict(task=task,meta=meta,truck=truck,hits=hits,tier=tier,
+               sort=ordering.validate(body.get("sort","priority")))
     return clip_flow._browse_uncached(dict(q,project=task["project"]),scope)
 
 
@@ -81,6 +84,7 @@ def bind(c,scope):
     counts=dict(priority=0,standard=0,uncertain=0,tagged=0,all=0,stale=0)
     lookup={}
     ordered=[]
+    order=scope.get("sort","priority")
     for i,e in enumerate(scope.pop("hits")):
         focus=e.get("focus") or e.get("truck_focus")
         raw=e.get("raw_ref")
@@ -126,7 +130,29 @@ def bind(c,scope):
         if scope["tier"] not in ("all",grade) and not (scope["tier"]=="tagged" and tagged):
             continue
         lookup[e["uid"]]=dict(e,focus=focus,grade=grade,display_frame=focus.get("frame",e["keyframe"]))
-        ordered.append((not priority,grade=="uncertain",-focus.get("rank",0),i,e["uid"]))
-    c.executemany("INSERT INTO scene_members VALUES(?,?)",((r[-1],n) for n,r in enumerate(sorted(ordered))))
+        uid=e["uid"]
+        rank=ordering.number(focus.get("rank"))
+        lookup[uid]["display_score"]=rank if rank is not None else ordering.number(focus.get("score"))
+        if order=="priority":
+            ordered.append(((not priority,grade=="uncertain",-(rank or 0),i),uid))
+        elif order.startswith("score"):
+            ordered.append((ordering.score_key(lookup[uid]["display_score"],order,0,uid),uid))
+    if order.startswith("time"):
+        clock=ordering.Timeline()
+        entries=[]
+        for uid in lookup:
+            video,start=c.execute("SELECT video,start FROM clips WHERE id=?",(uid,)).fetchone()
+            ref=ordering.source_ref(video)
+            if str(video).lower().endswith(".vin"):
+                detail=c.execute("SELECT payload FROM detail WHERE id=?",(uid,)).fetchone()
+                paths=mining._unpack(detail[0]).get("frame_paths") if detail else None
+                if paths:ref=ordering.source_ref(paths[0])
+            entries.append((uid,ref,start))
+        clock.preload(ref for _,ref,_ in entries)
+        for uid,ref,start in entries:
+            key,lookup[uid]["capture_time"]=clock.key(ref,uid,start=start)
+            ordered.append((key,uid))
+    ordered.sort(reverse=order=="time_desc")
+    c.executemany("INSERT INTO scene_members VALUES(?,?)",((uid,n) for n,(_,uid) in enumerate(ordered)))
     scope["counts"]=counts
     return lookup

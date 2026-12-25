@@ -3,7 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc14",
+    "platform": "2.18.0-rc15",
+    "mining_order": "1.0.0",
     "road_mining": "1.0.0-rc3",
     "road_review": "1.1.0",
     "frame_review": "1.0.0",
@@ -41,6 +42,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "mining_order",
+      "version": "1.0.0",
+      "date": "2026-12-25",
+      "summary": "三类挖掘结果按复核优先级、分数或采集时间跨页排序"
+    },
     {
       "component": "road_mining",
       "version": "1.0.0-rc3",
