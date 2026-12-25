@@ -45,7 +45,10 @@ def detail(screen,d,page,label,order):
     rows=screen.load(d/"rows.json")
     counts=Counter(dict.fromkeys(state["config"].get("labels") or [],0))
     for r in rows:
-        counts.update({h["label"] for h in r["hits"]})
+        hit_labels={h["label"] for h in r["hits"]}
+        if len(hit_labels)>1 and "OTHER" in hit_labels:
+            hit_labels.discard("OTHER")
+        counts.update(hit_labels)
     if label and label not in counts:
         raise ValueError("无效的目标类别")
     clock=ordering.Timeline()

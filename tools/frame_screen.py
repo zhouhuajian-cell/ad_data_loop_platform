@@ -1395,6 +1395,8 @@ def detail(d,page,label=""):
         filtered=[]
         for row in items:
             labels={hit["label"] for hit in row["hits"]}
+            if len(labels)>1 and "OTHER" in labels:
+                labels.discard("OTHER")
             for name in labels:
                 counts[name]=counts.get(name,0)+1
             if not label or label in labels:filtered.append(row)
@@ -1516,6 +1518,59 @@ def command(body):
             verified_source(row)
             frame_tags.review(ROOT,d.name,s["config"],row,body)
             return detail(d,page,label)
+        if action=="reclassify_hit":
+            rows=load(d/"rows.json")
+            key=body.get("sha256","")
+            hit_idx=int(body.get("hit_index",-1))
+            new_label=str(body.get("new_label") or "").strip()
+            allowed_labels=set(s["config"].get("labels") or [])
+            if not new_label or (allowed_labels and new_label not in allowed_labels):
+                raise ValueError("无效的目标类别")
+            row=next((r for r in rows if r["sha256"]==key),None)
+            if not row or hit_idx<0 or hit_idx>=len(row.get("hits") or []):
+                raise ValueError("无效检测框")
+            h=row["hits"][hit_idx]
+            h["label"]=new_label
+            h["tsr_class"]=new_label
+            h["manual_reclassified"]=True
+            h["score"]=max(float(h.get("score") or 0),0.95)
+            row["hits"].sort(key=lambda x:(0 if x["label"]!="OTHER" else 1,-float(x.get("score") or 0)))
+            row["score"]=row["hits"][0]["score"]
+            dump(d/"rows.json",rows)
+            counts=dict.fromkeys(s["config"].get("labels") or [],0)
+            for r in rows:
+                hl={x["label"] for x in r["hits"]}
+                if len(hl)>1 and "OTHER" in hl:hl.discard("OTHER")
+                for nm in hl:counts[nm]=counts.get(nm,0)+1
+            s["candidate_counts"]=counts
+            s["label_counts"]={k:v for k,v in counts.items() if v>0}
+            dump(d/"status.json",s)
+            return detail(d,page,label)
+        if action=="export_sim_pool":
+            rows=load(d/"rows.json")
+            selected_keys=set(body.get("selected") or [])
+            pure_other=[]
+            for r in rows:
+                if selected_keys and r["sha256"] not in selected_keys:continue
+                hl={x["label"] for x in (r.get("hits") or [])}
+                if hl=={"OTHER"}:
+                    pure_other.append(r)
+            if not pure_other:raise ValueError("没有可转入仿真池的纯 OTHER 图片")
+            pool_dir=Path("/data/avsynth/state/clean_pools")
+            pool_dir.mkdir(parents=True,exist_ok=True)
+            pool_id=f"SK_OTHER_SIM_{d.name[:8]}"
+            pool_path=pool_dir/f"{pool_id}.json"
+            payload=dict(
+                pool_id=pool_id,
+                source_job=d.name,
+                created=time.time(),
+                count=len(pure_other),
+                items=[dict(path=r["path"],sha256=r["sha256"],width=r.get("width",1920),height=r.get("height",1080),
+                            boxes=[dict(box=h["box"],det=h.get("detection",0.5),score=h.get("score",0.5)) for h in r["hits"]])
+                       for r in pure_other]
+            )
+            dump(pool_path,payload)
+            return dict(detail(d,page,label),sim_pool=dict(pool_id=pool_id,path=str(pool_path),count=len(pure_other)))
         if action=="approve_page":
             current=detail(d,page,label)
             keys=[r["sha256"] for r in current["rows"] if not r["decision"]]

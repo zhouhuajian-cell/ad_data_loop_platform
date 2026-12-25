@@ -167,8 +167,16 @@ const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
 const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
 function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
+function hitColorClass(h:any){
+ if(h?.region)return "region";
+ if(h?.label==="OTHER")return "other-box";
+ const fl=job.value?.filter_label;
+ if(fl && fl!=="OTHER" && h?.label && h.label!==fl)return "peer-box";
+ return "";
+}
 const paintPresets: Record<string,string> = {[forkLabel]:"fork",分岔点:"fork",汇入点:"merge",虚实变化点:"transition",三色线:"tricolor",双黄线:"double_yellow",纵向减速标线:"longitudinal",斑马线:"zebra",黄实线:"solid",停止线:"stop"};
 const chosen=ref(new Set<string>());
+const simPoolResult=ref<{pool_id:string;path:string;count:number}|null>(null);
 const reviewStats=ref<any>();
 const downloadLink=ref("");
 const canSelect=computed(()=>!!job.value?.rows?.length&&!job.value.config.validation_only&&!job.value.config.paint_trial);
@@ -524,6 +532,7 @@ async function action(name:string,data:any={}){
  const r=await api("",body);
  if(n!==seq)return;
  update(r.job);
+ if(name==="export_sim_pool"&&r.job?.sim_pool)simPoolResult.value=r.job.sim_pool;
  if(name==="review"&&data.decision==="no")chosen.value.delete(data.sha256);
  if(["resume","continue_remaining"].includes(name)){page.value=1;idx.value=-1}
 
@@ -532,6 +541,14 @@ async function action(name:string,data:any={}){
  finally{busy.value=false}
 }
 function decide(row:any,d:string){return action("review",{sha256:row.sha256,decision:row.decision===d?"":d})}
+function reclassifyHit(hitIndex:number,newLabel:string){
+ if(!selected.value||!newLabel)return;
+ return action("reclassify_hit",{sha256:selected.value.sha256,hit_index:hitIndex,new_label:newLabel});
+}
+function exportSimPool(){
+ simPoolResult.value=null;
+ return action("export_sim_pool",{selected:chosen.value.size?[...chosen.value]:[]});
+}
 async function move(step:number){
  if(targetPage.value||!canLeave())return;
  const j=idx.value+step;
@@ -826,6 +843,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" v-if="chosen.size" :disabled="busy" @click="chosen.clear()">取消选择</button>
    <span aria-live="polite">已选 {{chosen.size}} / {{count}} 张</span>
    <button class="btn secondary right" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(false)">导出所选</button>
+   <button v-if="job.label_counts?.OTHER" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="将纯 OTHER 图片导出为 TSR 仿真底图池">纯 OTHER 转仿真池 ({{chosen.size?('已选中的纯OTHER'):(job.label_counts.OTHER+' 张')}})</button>
    <button class="btn secondary" :disabled="busy||!chosen.size||!!targetPage" @click="shareExportOpen=!shareExportOpen">导出到网盘</button>
    <button v-if="['running','paused','review','failed','stopped'].includes(job.state)" class="btn" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(true)">确认交付并导出</button>
    <details class="review-more">
@@ -846,6 +864,9 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="shareExportConfirm"/>同时确认交付</label>
    <button class="btn sm" :disabled="busy||!chosen.size||!shareExportDir.trim()" @click="exportToShare">{{busy?'导出中…':'开始导出 ('+chosen.size+' 张)'}}</button>
   </div>
+  <div v-if="simPoolResult" class="review-note" style="margin-top:6px">
+   已转入仿真底图池 <b>{{simPoolResult.pool_id}}</b>（共 <b>{{simPoolResult.count}}</b> 张纯 OTHER 底图）：<span class="mono">{{simPoolResult.path}}</span>
+  </div>
   <div v-if="shareExportResult" class="review-note" style="margin-top:6px">
    已导出 <b>{{shareExportResult.count}}</b> 张到网盘：<span class="mono">{{shareExportResult.unc_path}}</span>
    <button class="btn sm secondary" style="margin-left:8px" @click="copy(shareExportResult.unc_path)">复制路径</button>
@@ -860,7 +881,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="[r.decision,{picked:chosen.has(r.sha256)}]">
    <label class="select-frame" v-if="canSelect"><input type="checkbox" v-model="chosen" :value="r.sha256" :disabled="busy||!!targetPage||r.decision==='no'" :aria-label="'选择第 '+((page-1)*15+i+1)+' 张'"/></label>
    <button class="photo" :disabled="!!targetPage" @click="failed.has(url(r,true))?retry(url(r,true)):idx=i">
-    <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="prefilled?{...box(r,h),borderColor:colors[h.label],borderStyle:h.label==='减速带'?'dashed':'solid'}:box(r,h)"/></span>
+    <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="hitColorClass(h)" :style="prefilled?{...box(r,h),borderColor:colors[h.label],borderStyle:h.label==='减速带'?'dashed':'solid'}:box(r,h)"/></span>
     <span v-else class="muted">{{failed.has(url(r,true))?'加载失败，点击重试':'加载中…'}}</span>
    </button>
    <div v-if="reviewBatch" class="line">{{prefilled?predictionTitle(r):r.path}} · {{r.marked===3?"已复核":r.marked?r.marked+" / 3 类":"待复核"}}</div>
@@ -894,7 +915,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </template>
    <button v-if="reviewBatch" class="btn secondary" :disabled="busy" @click="if(canLeave()){editingBoxes=!editingBoxes;loadBoxes()}">{{editingBoxes?'返回帧复核':'调整框（可选）'}}</button>
    <div class="box-legend" v-if="showBoxes&&!reviewBatch">
-    <span v-for="(h,i) in selected.hits" :key="i"><b :class="{region:h.region}">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
+    <span v-for="(h,i) in selected.hits" :key="i"><b :class="hitColorClass(h)">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
    </div>
    <button class="btn secondary right" @click="closeViewer()">关闭</button>
   </div>
@@ -949,7 +970,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
      <i v-for="(h,i) in selected.hits" :key="i" :style="{...box(selected,h),borderColor:colors[h.label],borderWidth:2/scale+'px',borderStyle:h.label==='减速带'?'dashed':'solid'}"/>
     </template>
     <template v-else-if="showBoxes&&!reviewBatch">
-     <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
+     <i v-for="(h,i) in selected.hits" :key="i" :class="hitColorClass(h)" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
     </template>
    </div>
    <span v-else>加载中…</span>
@@ -969,6 +990,9 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
+    <select v-if="(job.config.labels||[]).length>1" :value="h.label" aria-label="改类" :disabled="busy||!!targetPage" @change="reclassifyHit(Number(i),($event.target as HTMLSelectElement).value)" style="height:28px;font-size:12px">
+     <option v-for="lbl in job.config.labels" :key="lbl" :value="lbl">改类 → {{lbl}}</option>
+    </select>
     <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
@@ -1066,8 +1090,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 .box-toggle input{accent-color:#3481ff}
 .box-toggle kbd{font:12px monospace;border:1px solid var(--border);border-radius:4px;padding:1px 5px}
 .box-legend{display:flex;gap:14px;flex:1 1 140px;overflow-x:auto;white-space:nowrap;align-items:center;min-width:0;padding:5px 0}
-.box-legend b{color:#32e5b4}.box-legend b.region{color:#ffd072}
+.box-legend b{color:#32e5b4}.box-legend b.region{color:#ffd072}.box-legend b.peer-box{color:#fbbf24}.box-legend b.other-box{color:#94a3b8}
 .viewport .pic i.region b{background:#49320c;color:#ffe0a0}
+.viewport .pic i.peer-box b{background:#4a3006;color:#fde68a}
+.viewport .pic i.other-box b{background:#334155;color:#e2e8f0}
 .box-help{font-size:12px}
 .object-picker{position:relative}
 .object-picker summary{display:flex;align-items:center;gap:15px;justify-content:space-between;cursor:pointer;background:#0d141e;border:1px solid var(--border);border-radius:7px;padding:0 12px;min-width:155px;height:34px}
@@ -1080,5 +1106,5 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 .picker-link{border:0;background:none;color:#8bbdff;cursor:pointer;padding:4px}
 
 .screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:62vh}.viewer{overflow:auto}.viewer i b{background:#072c2b;color:white;font:12px/18px monospace;padding:2px 5px}.hit-actions{display:flex;flex-wrap:wrap;gap:12px;max-height:14vh;overflow:auto;flex:none}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.screen input[type=checkbox]{width:16px;height:16px}.pic i.region{border:2px dashed #ffd072}
+.screen input[type=checkbox]{width:16px;height:16px}.pic i.region{border:2px dashed #ffd072}.pic i.peer-box{border:2px solid #fbbf24}.pic i.other-box{border:2px dashed #94a3b8}
 </style>
