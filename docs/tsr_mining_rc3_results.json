@@ -1,0 +1,142 @@
+{
+  "contract": {
+    "policy": "tsr-mining-1.0-rc3",
+    "sha256": "4fe725a134cbfd4812912fc4a788a4b803527b4b8c245c0d1ef728e5b25258cd",
+    "code": "b15f0a93c4fdfeddc5342e880fa187e509d41ef2c046cbe6d3ea00f94a12d2a0"
+  },
+  "freeze": "2c5a1990dbf0d3e99ef57c004867dcc0bad78f204d641e8ca07c72d9ff4b4d40",
+  "baseline": "0bc98a544064",
+  "excluded": [
+    "neg_\u4e1c\u5357\u4e9a_13057",
+    "neg_\u4e1c\u5357\u4e9a_13459"
+  ],
+  "training_sources": 97500,
+  "parity": true,
+  "development_frame": {
+    "before": {
+      "tp": 20,
+      "fp": 1,
+      "fn": 5,
+      "tn": 6,
+      "precision": 0.9523809523809523,
+      "recall": 0.8
+    },
+    "after": {
+      "tp": 25,
+      "fp": 1,
+      "fn": 0,
+      "tn": 6,
+      "precision": 0.9615384615384616,
+      "recall": 1.0
+    },
+    "passed": true,
+    "added_false_positives": [],
+    "lost_positives": []
+  },
+  "development_clip": {
+    "before": {
+      "tp": 50,
+      "fp": 14,
+      "fn": 0,
+      "tn": 0,
+      "precision": 0.78125,
+      "recall": 1.0
+    },
+    "after": {
+      "tp": 50,
+      "fp": 4,
+      "fn": 0,
+      "tn": 10,
+      "precision": 0.9259259259259259,
+      "recall": 1.0
+    },
+    "passed": true,
+    "added_false_positives": [],
+    "lost_positives": []
+  },
+  "prior_frame": {
+    "before": {
+      "tp": 13,
+      "fp": 3,
+      "fn": 3,
+      "tn": 5,
+      "precision": 0.8125,
+      "recall": 0.8125
+    },
+    "after": {
+      "tp": 16,
+      "fp": 3,
+      "fn": 0,
+      "tn": 5,
+      "precision": 0.8421052631578947,
+      "recall": 1.0
+    },
+    "passed": true,
+    "added_false_positives": [],
+    "lost_positives": []
+  },
+  "prior_clip": {
+    "before": {
+      "tp": 16,
+      "fp": 8,
+      "fn": 0,
+      "tn": 0,
+      "precision": 0.6666666666666666,
+      "recall": 1.0
+    },
+    "after": {
+      "tp": 16,
+      "fp": 3,
+      "fn": 0,
+      "tn": 5,
+      "precision": 0.8421052631578947,
+      "recall": 1.0
+    },
+    "passed": true,
+    "added_false_positives": [],
+    "lost_positives": []
+  },
+  "independent_frame": {
+    "before": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 2,
+      "tn": 10,
+      "precision": 1.0,
+      "recall": 0.8333333333333334
+    },
+    "after": {
+      "tp": 12,
+      "fp": 0,
+      "fn": 0,
+      "tn": 10,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "passed": true,
+    "added_false_positives": [],
+    "lost_positives": []
+  },
+  "independent_clip": {
+    "before": {
+      "tp": 12,
+      "fp": 0,
+      "fn": 0,
+      "tn": 10,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "after": {
+      "tp": 12,
+      "fp": 0,
+      "fn": 0,
+      "tn": 10,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "passed": true,
+    "added_false_positives": [],
+    "lost_positives": []
+  },
+  "passed": true
+}
