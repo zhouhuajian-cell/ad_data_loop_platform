@@ -21,6 +21,15 @@ def fixture():
 
 
 class RoadReview(unittest.TestCase):
+    def test_negative_head_is_scoped(self):
+        rows=[dict(label=rf.BUMP,scale=s) for s in ("local-rubber","wide","road-context")]
+        rows.append(dict(label=rf.BUMP,scale="local-rubber",reused_from="a"))
+        rows.append(dict(label=rf.CONE,scale="wide"))
+        model={"region":dict(weights=[1.,0.],bias=0.,threshold=0.)}
+        rf.apply_regions(model,rows,[[-1.,0.],[.1,0.]])
+        self.assertEqual([r["scale"] for r in rows],["wide","road-context","local-rubber","wide"])
+        self.assertEqual(rows[0]["road_feedback"],rf.VERSION)
+
     def test_signature_and_version(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"head.json"
@@ -84,7 +93,8 @@ class RoadReview(unittest.TestCase):
             out=Path(folder)/"test"
             report=train(reference,extra,lambda batch:x[[int(r["sha256"]) for r in batch]],out)
             model=rf.load(out/"road.json",report["model_sha256"])
-            self.assertEqual(model["heads"][rf.POST]["count"],[4,5])
+            self.assertEqual(model["heads"][rf.POST]["count"],[4,4])
+            self.assertIn(rf.POST,model["frozen"])
             self.assertEqual(model["heads"][rf.BUMP]["count"],[4,4])
             self.assertFalse(report["eligible"])
             self.assertEqual(report["training_increment"],1)

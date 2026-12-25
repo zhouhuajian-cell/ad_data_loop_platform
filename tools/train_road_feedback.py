@@ -22,7 +22,47 @@ def measure(rows, old, new, split):
                 blocked=report["blocked"],n=report["samples"])
 
 
-def train(reference, cases, vectors, out):
+def fit_regions(history, cases, cache):
+    """Confirmed absence makes every proposed bump region a valid hard negative."""
+    from train_bump_classifier import fit as ridge, metrics
+    from bump_classifier import predict as region_scores
+    prior=json.loads((history/"train.json").read_bytes())
+    with np.load(history/"train.npz",allow_pickle=False) as data:
+        keys=list(data["keys"])
+        x=data["x"]
+    if keys!=[r["key"] for r in prior] or len(keys)!=len(set(keys)) or set(keys)&{r["sha256"] for r in cases}:
+        raise ValueError("overlap or misaligned region training inventory")
+    y=[r["truth"] for r in prior]
+    extra={}
+    builds=set()
+    for r in cases:
+        if r["split"]!="train" or r["truth"].get("减速带")!=0:
+            continue
+        key=r["sha256"]
+        if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
+            raise ValueError("invalid sample digest")
+        data=json.loads((cache/(key+".json")).read_bytes())
+        if data["key"]!=key:
+            raise ValueError("unmatched region feature")
+        builds.add(data["build"])
+        for hit in data["baseline"]:
+            if hit["label"]=="减速带":
+                box=",".join(map(str,hit["box"]))
+                extra[key,box]=data["roi"][box]
+    if not extra or len(builds)!=1:
+        raise ValueError("no hard negatives or mixed encoders")
+    x=np.vstack([x,list(extra.values())])
+    if x.shape[1]!=2304:
+        raise ValueError("expected paired SigLIP contexts")
+    y=np.array(y+[0]*len(extra))
+    region=ridge(x,y)
+    region.update(hard_negatives=len(extra),samples=len(y),encoder=builds.pop(),
+                  inputs=digest([keys,list(extra),hashlib.sha256(x.tobytes()).hexdigest()]),
+                  fit_metrics=metrics(y,region_scores(region,x)))
+    return region
+
+
+def train(reference, cases, vectors, out, region=None):
     extra=[]
     for r in cases:
         if r["split"] not in ("train","holdout") or not set(r["truth"])<=set(LABELS):
@@ -38,10 +78,19 @@ def train(reference, cases, vectors, out):
     model=fit([r for r in rows if r["split"] in ("train","dev")],vectors,base)
     if model["update"]!="incremental" or not model["new_samples"]:
         raise ValueError("no incremental update")
+    # Do not move a class boundary using only positive feedback.
+    frozen=[]
+    for label in LABELS:
+        if {r["truth"][label] for r in extra if r["split"]=="train" and label in r["truth"]} != {0,1}:
+            frozen.append(label)
+            model["heads"][label]=base["heads"][label]
     artifact=dict(version=VERSION,features=FEATURES,reference=digest(base),
                   training=digest([r for r in rows if r["split"]=="train"]),
                   calibration=digest([r for r in rows if r["split"]=="dev"]),
                   heads={k:{f:model["heads"][k][f] for f in ("cut","weights","count")} for k in LABELS})
+    artifact["frozen"]=frozen
+    if region is not None:
+        artifact["region"]=region
     out.mkdir(exist_ok=False,parents=True)
     raw=json.dumps(artifact,sort_keys=True,allow_nan=False,ensure_ascii=False).encode()
     (out/"road.json").write_bytes(raw)
@@ -62,6 +111,8 @@ def main():
     p.add_argument("cases",type=Path)
     p.add_argument("index",type=Path)
     p.add_argument("out",type=Path)
+    p.add_argument("--bump-history",type=Path)
+    p.add_argument("--region-cache",type=Path)
     args=p.parse_args()
     reference=[json.loads(line) for line in args.manifest.read_text(encoding="utf8").splitlines()]
     cases=json.loads(args.cases.read_bytes())
@@ -80,7 +131,10 @@ def main():
                         raise ValueError("invalid sample key")
                     cache[k]=np.load(args.cases.parent/(k+".npy"),allow_pickle=False)
         return np.stack([cache[r["sha256"]] for r in rows])
-    print(json.dumps(train(reference,cases,vectors,args.out),ensure_ascii=False))
+    if not args.bump_history or not args.region_cache:
+        p.error("supply --bump-history and --region-cache for the road specialist")
+    head=fit_regions(args.bump_history,cases,args.region_cache)
+    print(json.dumps(train(reference,cases,vectors,args.out,head),ensure_ascii=False))
 
 
 if __name__=="__main__":

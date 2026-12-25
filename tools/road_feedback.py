@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = "road-feedback-1.0-rc2"
+VERSION = "road-feedback-1.0-rc3"
 CONE, POST, BUMP = LABELS = ("锥桶", "路桩", "减速带")
 FEATURES = "siglip-so400m-384-full-frame-l2"
 DELINEATOR = "thin flexible lane delineator post"
@@ -39,7 +39,13 @@ def configured():
     if os.getenv("PERCEPTION_CHANNEL")!="candidate":
         raise ValueError("road feedback RC is restricted to isolated candidates")
     path = core.checked_path("road_feedback")
-    return load(path,core.manifest()["specialists"]["road_feedback"]["sha256"])
+    model=load(path,core.manifest()["specialists"]["road_feedback"]["sha256"])
+    import bump_classifier as bc
+    head=model.get("region",{})
+    if (head.get("features")!=bc.FEATURES or head.get("version")!=bc.VERSION or
+            len(head.get("weights",[]))!=2304 or not np.isfinite(head["threshold"])):
+        raise ValueError("missing hard-negative classifier or incompatible features")
+    return model
 
 
 def positive(model, vector, label):
@@ -191,6 +197,29 @@ def retain_bump(hit, repeated, supports):
     return True
 
 
+def region_targets(hits):
+    return [h for h in hits if h["label"]==BUMP and h.get("scale") in ("local-rubber","wide")
+            and not h.get("reused_from") and not h.get("manual")]
+
+
+def apply_regions(model, hits, features):
+    import bump_classifier as bc
+    targets=region_targets(hits)
+    if len(features)!=len(targets):
+        raise ValueError("region count mismatch")
+    if not targets:
+        return
+    head=model["region"]
+    margins=bc.predict(head,features)-head["threshold"]
+    removed=set()
+    for hit,value in zip(targets,margins):
+        if value<0:
+            removed.add(id(hit))
+        else:
+            hit.update(road_feedback=VERSION,region_margin=float(value))
+    hits[:]=[h for h in hits if id(h) not in removed]
+
+
 def refine(matcher, images, metadata, rows):
     if not enabled() or not images:
         return
@@ -212,6 +241,10 @@ def refine(matcher, images, metadata, rows):
             raise ValueError("invalid frame embedding")
         if small:
             row.extend(supplement(matcher,image,row,model,vector))
+        targets=region_targets(row)
+        if targets:
+            from bump_classifier import features
+            apply_regions(model,row,features(matcher,[(image,h["box"]) for h in targets]))
         keep=[]
         for hit in row:
             if hit["label"]==BUMP and hit.get("scale")=="local-rubber":
