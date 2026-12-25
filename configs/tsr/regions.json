@@ -1,0 +1,15 @@
+{
+  "version": "tsr-regions-1.0.0",
+  "regions": [
+    {"code": "CIS",  "name_zh": "独联体", "sign_standard": "GOST_VIENNA", "sample_countries": ["RU", "BY", "AM", "AZ"]},
+    {"code": "EU",   "name_zh": "欧洲",   "sign_standard": "EU_VIENNA",   "sample_countries": ["SK", "DE", "FR", "PL", "FI", "AT", "CZ", "ES", "IT", "NL", "GB"]},
+    {"code": "SEA",  "name_zh": "东南亚", "sign_standard": "ASEAN_MIX",   "sample_countries": ["TH", "MY", "ID", "VN", "SG", "PH"]},
+    {"code": "SA",   "name_zh": "南美",   "sign_standard": "MERCOSUR_MUTCD", "sample_countries": ["BR", "CL", "CO", "AR", "PE"]},
+    {"code": "AF",   "name_zh": "非洲",   "sign_standard": "SADC_VIENNA", "sample_countries": ["ZA", "EG", "MA", "KE", "NG"]},
+    {"code": "CA",   "name_zh": "中亚",   "sign_standard": "GOST_VIENNA", "sample_countries": ["KZ", "UZ", "KG", "TJ", "TM"]},
+    {"code": "ME",   "name_zh": "中东",   "sign_standard": "GCC_VIENNA",  "sample_countries": ["AE", "SA", "QA", "KW", "OM", "IL"]},
+    {"code": "ANZ",  "name_zh": "澳新",   "sign_standard": "AS_MUTCD",    "sample_countries": ["AU", "NZ"]},
+    {"code": "NA",   "name_zh": "北美",   "sign_standard": "NA_MUTCD",    "sample_countries": ["US", "CA", "MX"]},
+    {"code": "ASIA", "name_zh": "亚洲",   "sign_standard": "ASIA_MIX",    "sample_countries": ["CN", "JP", "KR", "IN"]}
+  ]
+}
