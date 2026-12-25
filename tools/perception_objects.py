@@ -28,6 +28,8 @@ class ObjectEncoder:
         self.names=list(LABELS)
         prompts=list(LABELS.values())
         negatives=["flat asphalt road","painted lane markings","zebra crossing","vehicle","road sign","shadow on road","guardrail","roadside building","pedestrian","red and white striped construction warning panel","painted road lines","thin flexible lane delineator post","fire hydrant","street lamp","trash can","traffic sign","flag pole"]
+        from road_feedback import DELINEATOR
+        self.delineator_index=len(prompts)+negatives.index(DELINEATOR)
         encoded=self.proc(text=["a photograph of a "+n for n in prompts+negatives],padding="max_length",return_tensors="pt")
         with torch.inference_mode():
             self.text=torch.nn.functional.normalize(self.model.get_text_features(**{k:v.to(self.device) for k,v in encoded.items()}).float(),dim=-1)

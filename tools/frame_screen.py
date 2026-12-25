@@ -909,6 +909,9 @@ def _screen(folder,cfg,status,db,worker_lock=None):
             if cfg.get("road_evidence"):
                 from perception_engine import verify_road as verify
                 verify(matcher,images,[item[1] for item in pending],matches)
+            elif matcher is not None:
+                from road_feedback import refine
+                refine(matcher,images,[item[1] for item in pending],matches)
             if lane:
                 fork_hits=[lane.match(im,meta["path"]) for im,meta in pending]
                 if len(fork_hits)!=len(images):raise ValueError("分叉结果数量不一致")

@@ -22,6 +22,8 @@ def verify(matcher, images, metadata, rows):
             filter_hits(matcher, images, bumps)
             for row, hits in zip(rows, bumps):
                 row[:] = [h for h in row if h["label"] != BUMP] + hits
+    from road_feedback import refine
+    refine(matcher, images, metadata, rows)
 
 
 @lru_cache(maxsize=1)

@@ -29,6 +29,7 @@ ENCODERS = (SIGLIP, CLIP)
 MASKS = (ROAD_MODEL, ROAD_PUBLIC)
 TRAINING_COMPONENTS = ("incremental_models", "incremental_training", "assess_incremental")
 COMPONENTS = (
+    "road_feedback",
     "scene_language", "scene_search", "scene_adapter",
     "scene_quality", "scene_raw", "scene_clip_view", "scene_jobs",
     "scene_source","scene_assets","scene_indexed",
@@ -83,6 +84,7 @@ def specialist_paths():
     paths["router"] = os.getenv("UE5_BUMP_ROUTER", str(root / "bump-router-1.1-rc3.pt"))
     paths["backbone"] = str(root / "yolo26n.pt")
     paths["bump_head"] = os.getenv("UE5_BUMP_HEAD")
+    paths["road_feedback"] = os.getenv("UE5_ROAD_FEEDBACK")
     paths["world_text"] = str(root / "clip" / "ViT-B-32.pt")
     paths["unet"] = os.getenv("UE5_GND_UNET", "/data/train/gnd_runs/unet/best.pth")
     if os.getenv("PERCEPTION_LAB_MODELS"):
@@ -99,7 +101,7 @@ def specialist_snapshot():
     for name, path in specialist_paths().items():
         identity = model_identity(path)
         digest = None
-        if identity[1] and name in (*SPECIALISTS, "router", "backbone", "unet", "bump_head"):
+        if identity[1] and name in (*SPECIALISTS, "router", "backbone", "unet", "bump_head", "road_feedback"):
             digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
         result[name] = dict(identity=identity, sha256=digest)
     return result
@@ -131,6 +133,9 @@ def service_endpoint():
 def validate_profile():
     """Check optional model sets together; never advertise partial paint heads."""
     profile = manifest()["specialists"]
+    if "road_feedback" in profile:
+        from road_feedback import configured
+        configured()
     if "bump_head" in profile:
         from bump_classifier import configured
         configured()
