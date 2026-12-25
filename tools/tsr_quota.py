@@ -131,7 +131,18 @@ def render(img, objs, classes, assets, remaining, model, refine=False):
         else:
             return "geometry_" + str(fam)
         x, y, patch, mask, box, iou, projected_points = plan
-        if not composite(out,plan,[bb for j,bb in enumerate(boxes) if j!=idx],occupied):
+        used_v2 = False
+        import os as _os
+        if _os.environ.get("TSR_ENGINE_LEGACY", "") != "1":
+            try:
+                import tsr_sim_v2
+                v2_res, _ = tsr_sim_v2.clean_2d_render(out, o["bbox"], fam, assets[name])
+                if v2_res is not None:
+                    out[:], box, _m2, _g2, iou = v2_res
+                    used_v2 = True
+            except Exception:
+                used_v2 = False
+        if not used_v2 and not composite(out,plan,[bb for j,bb in enumerate(boxes) if j!=idx],occupied):
             return "neighbor"
         remaining[name] -= 1
         added.append(
@@ -146,7 +157,7 @@ def render(img, objs, classes, assets, remaining, model, refine=False):
                 shape=next(c["shape"] for c in classes if c["class"] == name),
                 source="synthetic_tsr",
                 **{"class": name},
-                renderer="TSR "+VERSION,
+                renderer=("TSR tsr-sim-2.0.0" if used_v2 else "TSR "+VERSION),
                 mask_iou=iou,
                 projected_points=projected_points,
             )
@@ -204,9 +215,9 @@ def align_slots(paths):
 
 def main():
     if __package__:
-        from .perception_engine import detector as YOLO
+        from .perception_rpc import detector as YOLO
     else:
-        from perception_engine import detector as YOLO
+        from perception_rpc import detector as YOLO
 
     p = argparse.ArgumentParser()
     p.add_argument("manifest", type=Path)

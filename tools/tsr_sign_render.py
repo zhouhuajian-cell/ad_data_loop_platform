@@ -35,6 +35,19 @@ def render_sign(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
             return image.copy(), dict(ok=False,reason='asset_shape_mismatch')
         if dst_shape in FAMILY and (dst_shape!='triangle' or target_direction=='up'):
             original=recover_panel(image,dict(shape=dst_shape,bbox=original,**{'class':''}))["bbox"]
+            import os
+            if os.environ.get("TSR_ENGINE_LEGACY", "") != "1":
+                try:
+                    import tsr_sim_v2
+                    v2_res, _ = tsr_sim_v2.clean_2d_render(image, list(map(round, original)), FAMILY[dst_shape], asset_rgba)
+                    if v2_res is not None:
+                        out_v2, box_v2, _mask_v2, _giou, miou = v2_res
+                        if not footprint_guard(original, box_v2, dst_shape):
+                            return out_v2, dict(ok=True, bbox=box_v2, blend_bbox=box_v2,
+                                fit_mode="tsr_sim_v2", mask_iou=miou,
+                                renderer="TSR " + tsr_sim_v2.VERSION)
+                except Exception:
+                    pass
             norm=normalize_asset(asset_rgba)
             for refine in (False,True):
                 plan=fit(image,list(map(round,original)),FAMILY[dst_shape],norm,refine)
