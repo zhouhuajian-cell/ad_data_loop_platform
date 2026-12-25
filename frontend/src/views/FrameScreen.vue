@@ -176,6 +176,40 @@ function hitColorClass(h:any){
 }
 const paintPresets: Record<string,string> = {[forkLabel]:"fork",分岔点:"fork",汇入点:"merge",虚实变化点:"transition",三色线:"tricolor",双黄线:"double_yellow",纵向减速标线:"longitudinal",斑马线:"zebra",黄实线:"solid",停止线:"stop"};
 const chosen=ref(new Set<string>());
+const labelFilterQuery=ref("");
+const labelsExpanded=ref(false);
+const labelOnlyNonZero=ref(false);
+const allLabelEntries=computed<[string,number][]>(()=>{
+ const lc=job.value?.label_counts||{};
+ return Object.entries(lc).map(([k,v])=>[k,Number(v||0)] as [string,number]);
+});
+const filteredLabelEntries=computed<[string,number][]>(()=>{
+ const q=labelFilterQuery.value.trim().toLowerCase();
+ let list=allLabelEntries.value;
+ if(labelOnlyNonZero.value)list=list.filter(([,n])=>n>0);
+ if(q)list=list.filter(([k])=>k.toLowerCase().includes(q));
+ return list;
+});
+const visibleLabelEntries=computed<[string,number][]>(()=>{
+ const list=filteredLabelEntries.value;
+ if(labelsExpanded.value||labelFilterQuery.value.trim()||list.length<=10)return list;
+ const top=list.slice(0,10);
+ const cur=job.value?.filter_label;
+ if(cur&&!top.some(([k])=>k===cur)){
+  const found=list.find(([k])=>k===cur);
+  if(found)return [...top.slice(0,9),found];
+ }
+ return top;
+});
+const quotaSummary=computed(()=>{
+ const goals=job.value?.config?.goals;
+ const counts=job.value?.candidate_counts;
+ if(!goals||!counts)return "";
+ const keys=Object.keys(goals).filter(k=>Number(goals[k])>0);
+ if(!keys.length)return "";
+ const met=keys.filter(k=>Number(counts[k]||0)>=Number(goals[k])).length;
+ return `配额达标 ${met} / ${keys.length} 类`;
+});
 const simPoolResult=ref<{pool_id:string;path:string;count:number}|null>(null);
 const reviewStats=ref<any>();
 const downloadLink=ref("");
@@ -819,21 +853,41 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  </details>
 
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
- <div class="line" v-if="job.candidate_counts">
+ <div class="line" v-if="job.candidate_counts && (!Object.keys(job.label_counts||{}).length || Object.keys(job.label_counts||{}).length<=1)">
   <b v-if="job.finish_reason">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
   <span v-for="(n,k) in job.candidate_counts" :key="k">{{k}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张</span>
+ </div>
+ <div class="line muted" v-else-if="job.finish_reason||quotaSummary">
+  <b v-if="job.finish_reason" style="color:var(--text)">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
+  <span v-if="quotaSummary">{{quotaSummary}}</span>
  </div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
  <p v-if="job.state==='running'&&!job.rows?.length" class="muted">扫描中，首批候选发布后即可复核和导出。</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
  <p v-if="job.state==='empty'&&job.finish_reason!=='unchanged'" class="muted">没有符合条件的图片</p>
- <div class="line" v-if="job.rows?.length||job.filter_label">
-  <MiningSort :model-value="resultOrder" :disabled="busy||!!targetPage" @update:model-value="sortResults"/>
-  <span v-if="job.pending_clocks" class="muted">{{job.pending_clocks}} 个录像暂按分段和帧号排序</span>
-  <template v-if="!imageMode&&Object.keys(job.label_counts||{}).length>1">
-  <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 {{job.published??job.matched}}</button>
-  <button v-for="(num,label) in job.label_counts" :key="label" class="btn sm" :class="{secondary:job.filter_label!==label}" :disabled="busy||!num" @click="open(job.id,1,-1,String(label))">{{label}} {{num}}</button>
-  </template>
+ <div class="class-filter-panel" v-if="job.rows?.length||job.filter_label">
+  <div class="line class-filter-bar">
+   <MiningSort :model-value="resultOrder" :disabled="busy||!!targetPage" @update:model-value="sortResults"/>
+   <span v-if="job.pending_clocks" class="muted">{{job.pending_clocks}} 个录像暂按分段和帧号排序</span>
+   <template v-if="!imageMode&&allLabelEntries.length>1">
+    <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 · {{job.published??job.matched}}</button>
+    <input v-if="allLabelEntries.length>6" class="class-search" v-model.trim="labelFilterQuery" placeholder="搜类别…" aria-label="筛选类别"/>
+    <label v-if="allLabelEntries.length>6" class="class-nonzero"><input type="checkbox" v-model="labelOnlyNonZero"/> 仅看有图</label>
+    <span class="muted class-meta" v-if="allLabelEntries.length>6">共 {{allLabelEntries.length}} 类<template v-if="job.filter_label"> · 当前：<b>{{job.filter_label}}</b></template></span>
+    <button v-if="filteredLabelEntries.length>10&&!labelFilterQuery" class="btn sm secondary right" @click="labelsExpanded=!labelsExpanded">{{labelsExpanded?'收起类别 ▴':'展开全部 '+filteredLabelEntries.length+' 类 ▾'}}</button>
+   </template>
+  </div>
+  <div v-if="!imageMode&&allLabelEntries.length>1" class="class-filter-grid">
+   <button v-for="[label,num] in visibleLabelEntries" :key="label"
+    class="class-pill"
+    :class="{active:job.filter_label===label, other:label==='OTHER', met:job.config.goals?.[label]&&num>=job.config.goals[label]}"
+    :disabled="busy||!num"
+    :title="label+'：'+num+(job.config.goals?.[label]?' / '+job.config.goals[label]:'')+' 张'"
+    @click="open(job.id,1,-1,label)">
+    <span class="class-name">{{label}}</span>
+    <span class="class-cnt">{{num}}<template v-if="job.config.goals?.[label]">/{{job.config.goals[label]}}</template></span>
+   </button>
+  </div>
  </div>
  <div class="review-tools" v-if="canSelect">
   <div class="line">
@@ -1107,4 +1161,21 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 
 .screen,.form{display:grid;gap:14px;min-width:0}.form{padding:16px}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.grow{flex:1;min-width:220px}.right{margin-left:auto}.screen input,.screen select{height:34px;border:1px solid var(--border);border-radius:7px;color:inherit;background:#0d141e;padding:0 10px;max-width:100%}.screen input[type=number]{width:86px}.drop{border:1px dashed #415878;border-radius:8px;padding:12px}.pic{display:inline-block;position:relative;line-height:0;max-width:100%}.pic img{display:block;max-width:100%}.pic i{position:absolute;box-sizing:border-box;border:2px solid #32e5b4;pointer-events:none}.drop img{max-height:230px;touch-action:none;cursor:crosshair}.grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}.grid article{min-width:0;background:#151f2b;border-radius:10px;border:1px solid var(--border);overflow:hidden;padding-bottom:10px}.grid article.yes{border-color:#22be93}.grid article.no{opacity:.6}.grid article>div{margin:8px 10px 0}.photo{width:100%;background:#080d14;display:flex;justify-content:center;align-items:center;height:168px;border:0;padding:0;cursor:zoom-in}.photo img{max-height:168px}.file{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.pager{justify-content:center}.path{overflow-wrap:anywhere;user-select:text}.viewer{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0a1019fa;padding:20px}.viewer>.line{width:100%}.viewer img{max-height:62vh}.viewer{overflow:auto}.viewer i b{background:#072c2b;color:white;font:12px/18px monospace;padding:2px 5px}.hit-actions{display:flex;flex-wrap:wrap;gap:12px;max-height:14vh;overflow:auto;flex:none}.viewer .pic{flex:none}.viewer .path{max-width:80%}@media(max-width:1200px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .screen input[type=checkbox]{width:16px;height:16px}.pic i.region{border:2px dashed #ffd072}.pic i.peer-box{border:2px solid #fbbf24}.pic i.other-box{border:2px dashed #94a3b8}
+.class-filter-panel{display:grid;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:#111a26}
+.class-filter-bar{gap:8px 10px}
+.class-search{width:150px;height:30px !important;font-size:12px}
+.class-nonzero{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#b8c8dc;cursor:pointer;white-space:nowrap}
+.class-meta{font-size:12px}
+.class-filter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:6px}
+.class-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;height:30px;padding:0 10px;border-radius:6px;border:1px solid #2b3c54;background:#172232;color:#d6e3f3;font:12px/1 inherit;cursor:pointer;min-width:0;transition:border-color .15s,background .15s}
+.class-pill:hover:not(:disabled){border-color:#4e89d8;background:#1d2d44}
+.class-pill:disabled{opacity:.38;cursor:not-allowed}
+.class-pill.active{border-color:#50aaff;background:#1d3f6e;color:#ffffff;font-weight:600}
+.class-pill.met:not(.active){border-color:#266b58;background:#132a27}
+.class-pill.other{border-style:dashed;border-color:#55657d}
+.class-pill.other.active{border-style:solid;border-color:#94a3b8;background:#2b3a4f}
+.class-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.class-cnt{flex:none;font-variant-numeric:tabular-nums;font-size:11px;padding:2px 6px;border-radius:999px;background:#0d141e;color:#9cc2ea}
+.class-pill.active .class-cnt{background:#0e2544;color:#ffffff}
+.class-pill.met .class-cnt{color:#5eead4}
 </style>
