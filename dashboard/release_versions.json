@@ -3,8 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc12",
-    "road_review": "1.0.0",
+    "platform": "2.18.0-rc13",
+    "road_review": "1.1.0",
     "frame_review": "1.0.0",
     "mining_queue": "1.1.0",
     "scene_sampling": "1.0.0",
@@ -40,6 +40,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "road_review",
+      "version": "1.1.0",
+      "date": "2026-12-25",
+      "summary": "优先展示 RC3 检测结果，支持类别筛选、确认整图和修正预标框，保留人工结论"
+    },
     {
       "component": "road_review",
       "version": "1.0.0",

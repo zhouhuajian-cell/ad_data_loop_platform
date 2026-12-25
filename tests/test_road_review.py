@@ -53,6 +53,22 @@ class FrozenBoxes(unittest.TestCase):
         rev=view["rows"][0]["box_feedback"]["锥桶"]["revision"]
         self.assertIsNone(self.submit(decision="withdraw",boxes=[],revision=rev)["metrics"])
 
+    def test_prediction_view_is_not_a_vote(self):
+        result=review.review("results",1,category="锥桶")
+        item=result["rows"][0]
+        self.assertEqual(item["predictions"]["锥桶"],[self.box])
+        self.assertEqual(result["progress"]["independent"]["done"],0)
+        self.assertNotIn("predictions",review.review("independent",1)["rows"][0])
+        accept=dict(self.body,decision="accept_predictions",boxes=[])
+        with self.assertRaises(ValueError):review.review("independent",1,accept)
+        self.submit(decision="absent",absent=True,boxes=[])
+        result=review.review("results",1,accept)
+        self.assertEqual(result["rows"][0]["marked"],3)
+        self.assertEqual(result["rows"][0]["box_feedback"]["锥桶"]["boxes"],[])
+        self.assertTrue(review.review("independent",1)["assisted"])
+        self.assertIsNone(result["metrics"])
+        with self.assertRaises(ValueError):review.review("results",1,accept)
+
     def test_reject_invalid_and_cross_batch(self):
         for kw in [dict(label="小车"),dict(complete=False),dict(seal="wrong"),dict(boxes=[]),
                    dict(boxes=[self.box]*2),dict(sha256="bad"),dict(boxes=[[0,0,1.2,1]])]:

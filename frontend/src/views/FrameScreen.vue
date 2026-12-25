@@ -10,16 +10,25 @@ const route=useRoute();
 const router=useRouter();
 const taskCenter=computed(()=>"/tasks?module="+(imageMode.value?"IMAGE_FRAME":"OBJECT_FRAME"));
 const props=defineProps<{projects:any[],mode:string,reviewBatch?:boolean}>();
-const split=ref("independent")
-const splitNames:Record<string,string>={independent:"独立盲测",south:"跨区加测",diagnostic:"留出复核",training:"训练补标"}
+const split=ref("results")
+const category=ref("")
+const prefilled=computed(()=>props.reviewBatch&&split.value==="results")
+const colors:Record<string,string>={"锥桶":"#ffbd44","路桩":"#33f7ef","减速带":"#f29dff"}
+function predictionTitle(row:any){
+ return Object.keys(colors).filter(k=>row.predictions?.[k]?.length).map(k=>k+" "+row.predictions[k].length).join(" · ")
+}
+function initialBoxes(){
+ return selected.value?.box_feedback?.[boxLabel.value]?.boxes??selected.value?.predictions?.[boxLabel.value]??[]
+}
+const splitNames:Record<string,string>={results:"RC3 检测结果",independent:"独立盲测",south:"跨区加测",diagnostic:"留出复核",training:"训练补标"}
 const percent=(v:number|null)=>v==null?"待补样本":(v*100).toFixed(1)+"%"
 function nextPending(){
  const i=job.value?.next_pending;
  if(i!=null)void open("road-rc3",Math.floor(i/15)+1,i%15);
 }
-function changeSplit(key:string){
+function changeSplit(key:string,filter=""){
  if(busy.value||targetPage.value)return;
- split.value=key;job.value=null;
+ split.value=key;category.value=filter;job.value=null;
  void open("road-rc3");
 }
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
@@ -98,12 +107,12 @@ const drawing=ref<Rect|null>(null);
 let anchor:{x:number,y:number,id:number}|undefined;
 function loadBoxes(){
  anchor=undefined; drawing.value=null;
- draftBoxes.value=(selected.value?.box_feedback?.[boxLabel.value]?.boxes||[]).map((x:Rect)=>[...x]);
+ draftBoxes.value=initialBoxes().map((x:Rect)=>[...x]);
 }
 watch(boxLabel,loadBoxes);
 watch(()=>selected.value?.sha256,()=>{
- editingBoxes.value=!!props.reviewBatch;
- boxLabel.value=(props.reviewBatch&&boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null))||boxClasses.value[0]||"";
+ editingBoxes.value=!!props.reviewBatch&&!prefilled.value;
+ boxLabel.value=(prefilled.value&&(category.value||boxClasses.value.find(k=>selected.value?.predictions?.[k]?.length)))||(props.reviewBatch&&boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null))||boxClasses.value[0]||"";
  loadBoxes();
 });
 function pointOnFrame(e:PointerEvent){
@@ -118,21 +127,22 @@ function finishBox(e:PointerEvent){
  anchor=undefined;drawing.value=null;
 }
 function dirtyDraft(){
- return props.reviewBatch&&JSON.stringify(draftBoxes.value)!==JSON.stringify(selected.value?.box_feedback?.[boxLabel.value]?.boxes||[]);
+ return props.reviewBatch&&JSON.stringify(draftBoxes.value)!==JSON.stringify(initialBoxes());
 }
 function canLeave(){
  return !busy.value&&(!dirtyDraft()||window.confirm("当前类别的画框尚未保存，放弃修改？"));
 }
-async function saveBoxes(decision:"save"|"absent"|"withdraw"|"all_absent"){
+async function saveBoxes(decision:"save"|"absent"|"withdraw"|"all_absent"|"accept_predictions"){
  const row=selected.value,label=boxLabel.value;
  if(!row||!label)return;
+ if(decision==="accept_predictions"&&(!prefilled.value||dirtyDraft()))return;
  if(decision==="all_absent"&&!window.confirm("确认当前整帧没有锥桶、路桩和减速带？"))return;
  if(decision==="absent"&&!window.confirm("确认整张图没有"+label+"？"))return;
  await action("learn_boxes",{sha256:row.sha256,label,decision,complete:true,absent:decision==="absent"||decision==="all_absent",
-  ...(props.reviewBatch?{seal:job.value.seal,split:split.value,revisions:Object.fromEntries(boxClasses.value.map(k=>[k,row.box_feedback?.[k]?.revision||0]))}:{}),
+  ...(props.reviewBatch?{seal:row.seal||job.value.seal,split:split.value,category:category.value,revisions:Object.fromEntries(boxClasses.value.map(k=>[k,row.box_feedback?.[k]?.revision||0]))}:{}),
   boxes:decision==="save"?draftBoxes.value:[],revision:row.box_feedback?.[label]?.revision||0});
  if(!error.value){
-  editingBoxes.value=!!props.reviewBatch;
+  editingBoxes.value=!!props.reviewBatch&&(!prefilled.value||decision!=="accept_predictions");
   if(props.reviewBatch&&decision!=="withdraw"){
    const next=boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null);
    if(next)boxLabel.value=next;
@@ -268,7 +278,7 @@ function cancelPage(){
  request?.abort();request=undefined;targetPage.value=0;
 }
 async function api(query="",body?:any,signal?:AbortSignal){
- const endpoint=props.reviewBatch?base+"?road_review=road-rc3&split="+split.value+(query?"&"+query.slice(1):""):base+query;
+ const endpoint=props.reviewBatch?base+"?road_review=road-rc3&split="+split.value+"&category="+encodeURIComponent(category.value)+(query?"&"+query.slice(1):""):base+query;
  const res=await fetch(endpoint,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{signal,cache:"no-store"});
  const value=await res.json();
  if(!value.ok)throw Error(value.error||"加载失败");
@@ -512,7 +522,7 @@ function keys(e:KeyboardEvent){
  if(e.key==="ArrowRight")void move(1);
 }
 function paste(e:ClipboardEvent){if(imageMode.value&&idx.value<0&&e.clipboardData?.files[0])pick(e.clipboardData.files[0])}
-function url(row:any,thumb=false){return base+(props.reviewBatch?"?road_review=road-rc3&seal="+job.value.seal+"&id=":"?id=")+job.value.id+"&image="+row.sha256+(thumb?"&thumb=1":"")}
+function url(row:any,thumb=false){return base+(props.reviewBatch?"?road_review=road-rc3&seal="+(row.seal||job.value.seal)+"&id=":"?id=")+job.value.id+"&image="+row.sha256+(thumb?"&thumb=1":"")}
 function closeViewer(){if(!canLeave())return;cancelPage();idx.value=-1}
 watch(()=>[job.value,idx.value],()=>{
  const data=job.value,rows=data?.rows||[],i=idx.value;
@@ -581,10 +591,16 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button v-for="(title,k) in splitNames" :key="k" class="btn secondary" :class="{activeSplit:split===k}" :disabled="busy||!!targetPage" @click="changeSplit(String(k))">
    {{title}} <template v-if="job">{{job.progress[k].done}} / {{job.progress[k].total}}</template>
   </button>
-  <button class="btn right" :disabled="job?.next_pending==null||!!targetPage" @click="nextPending">继续标注</button>
+  <button class="btn right" :disabled="job?.next_pending==null||!!targetPage" @click="nextPending">{{prefilled?'查看待复核':'继续标注'}}</button>
  </div>
- <span>逐类框出所有目标，未出现的类别请选择「全图无此类」。只标可见实体减速带，不标平面标线和路缘石。柔性导向柱归入路桩。</span>
- <div class="muted">每类提交即保存，整组完成后显示框级和帧级对比。独立盲测单独验收，跨区加测用于检查长尾场景，训练补标不计入验收。</div>
+ <div v-if="prefilled&&job" class="line">
+  <button class="btn secondary" :class="{activeSplit:!category}" @click="changeSplit('results')">全部 {{job.progress.results.total}} 张</button>
+  <button v-for="(n,k) in job.categories" :key="k" class="btn secondary" :style="{color:colors[String(k)]}" :class="{activeSplit:category===k}" :disabled="!n" @click="changeSplit('results',String(k))">{{k}} {{n}} 张</button>
+  <span>点击图片看新版框，可直接确认或修正。减速带虚线框为检索区域。</span>
+ </div>
+ <span v-if="!prefilled">逐类框出所有目标，未出现的类别请选择「全图无此类」。只标可见实体减速带，不标平面标线和路缘石。柔性导向柱归入路桩。</span>
+ <div v-if="!prefilled&&job?.assisted" class="muted">本组含预标辅助复核，指标仅供参考，不作为独立盲测通过凭据。</div>
+ <div v-if="!prefilled" class="muted">每类提交即保存，整组完成后显示框级和帧级对比。独立盲测单独验收，跨区加测用于检查长尾场景，训练补标不计入验收。</div>
  <div v-if="job?.metrics" class="table-wrap">
   <table class="data-table"><thead><tr><th>类别</th><th>粒度</th><th>原 P</th><th>新 P</th><th>原 R</th><th>新 R</th><th>结果</th></tr></thead>
   <tbody><tr v-for="m in job.metrics" :key="m.label+m.unit"><td>{{m.label}}</td><td>{{m.unit==="box"?"框级":"帧级"}}</td>
@@ -803,10 +819,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="[r.decision,{picked:chosen.has(r.sha256)}]">
    <label class="select-frame" v-if="canSelect"><input type="checkbox" v-model="chosen" :value="r.sha256" :disabled="busy||!!targetPage||r.decision==='no'" :aria-label="'选择第 '+((page-1)*15+i+1)+' 张'"/></label>
    <button class="photo" :disabled="!!targetPage" @click="failed.has(url(r,true))?retry(url(r,true)):idx=i">
-    <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
+    <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="prefilled?{...box(r,h),borderColor:colors[h.label],borderStyle:h.label==='减速带'?'dashed':'solid'}:box(r,h)"/></span>
     <span v-else class="muted">{{failed.has(url(r,true))?'加载失败，点击重试':'加载中…'}}</span>
    </button>
-   <div v-if="reviewBatch" class="line">{{r.path}} · {{r.marked===3?"已标全":r.marked+" / 3 类"}}</div>
+   <div v-if="reviewBatch" class="line">{{prefilled?predictionTitle(r):r.path}} · {{r.marked===3?"已复核":r.marked?r.marked+" / 3 类":"待复核"}}</div>
    <template v-else>
    <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':hitNames(r)}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
    <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
@@ -826,7 +842,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="line">
    <b>第 {{(page-1)*15+idx+1}} / {{count}} 张</b>
    <label v-if="!reviewBatch" class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
-   <div class="box-legend" v-if="showBoxes">
+   <template v-if="prefilled">
+    <span v-for="c in boxClasses" :key="c" :style="{color:colors[c]}">{{c}} {{selected.predictions[c].length}} 框</span>
+    <span>{{splitNames[selected.batch]}}</span>
+    <button class="btn" v-if="selected.marked<3&&!editingBoxes" :disabled="busy||!!targetPage||!images.has(url(selected))||dirtyDraft()" @click="saveBoxes('accept_predictions')">{{selected.marked?'确认其余类别':'确认整图正确'}}</button>
+    <button class="btn secondary" :disabled="busy" @click="if(canLeave()){editingBoxes=!editingBoxes;loadBoxes()}">{{editingBoxes?'返回检测结果':'修正框'}}</button>
+   </template>
+   <div class="box-legend" v-if="showBoxes&&!reviewBatch">
     <span v-for="(h,i) in selected.hits" :key="i"><b :class="{region:h.region}">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
    </div>
    <button class="btn secondary right" @click="closeViewer()">关闭</button>
@@ -834,16 +856,19 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="!reviewBatch" class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
-  <div v-if="reviewBatch" class="line">
+  <div v-if="prefilled&&!editingBoxes" class="muted">仅查看不会保存标注。确认即认可未复核类别的所有框及空结果，保留已有人工结论。</div>
+  <div v-if="reviewBatch&&(!prefilled||editingBoxes)" class="line">
    <button v-for="c in boxClasses" :key="c" class="btn sm" :class="{secondary:c!==boxLabel}" :disabled="busy" @click="canLeave()&&(boxLabel=c)">
-    {{c}} {{selected.box_feedback[c]?.boxes==null?'待标':selected.box_feedback[c].boxes.length+' 框 ✓'}}
+    {{c}} {{selected.box_feedback[c]?.boxes==null?(prefilled?'预标 '+selected.predictions[c].length:'待标'):selected.box_feedback[c].boxes.length+' 框 ✓'}}
    </button>
-   <button class="btn sm secondary" @click="editingBoxes=!editingBoxes">{{editingBoxes?'移动画面':'返回画框'}}</button>
+   <button v-if="!prefilled" class="btn sm secondary" @click="editingBoxes=!editingBoxes">{{editingBoxes?'移动画面':'返回画框'}}</button>
    <button class="btn sm secondary" :disabled="!draftBoxes.length||busy" @click="draftBoxes.pop()">撤回一框</button>
+   <button v-if="prefilled&&draftBoxes.length" class="btn sm secondary" :disabled="busy" @click="draftBoxes=[]">清空本类</button>
    <button class="btn sm" :disabled="!draftBoxes.length||busy||!images.has(url(selected))" @click="saveBoxes('save')">确认已标全 · {{draftBoxes.length}}</button>
    <button class="btn sm secondary" :disabled="busy||!!draftBoxes.length||!images.has(url(selected))" @click="saveBoxes('absent')">全图无此类</button>
-   <button v-if="!selected.marked&&!draftBoxes.length" class="btn sm secondary" :disabled="busy||!images.has(url(selected))" @click="saveBoxes('all_absent')">三类均无</button>
+   <button v-if="!prefilled&&!selected.marked&&!draftBoxes.length" class="btn sm secondary" :disabled="busy||!images.has(url(selected))" @click="saveBoxes('all_absent')">三类均无</button>
    <button v-if="selected.box_feedback[boxLabel]?.boxes!=null" class="btn sm secondary" :disabled="busy" @click="saveBoxes('withdraw')">撤销标注</button>
+   <button v-if="prefilled" v-for="(_,i) in draftBoxes" :key="'delete'+i" class="btn sm secondary" :disabled="busy" @click="draftBoxes.splice(i,1)">删除框 {{i+1}}</button>
    <span>{{editingBoxes?'拖动画框 · 滚轮放大':'拖动平移 · 滚轮放大'}}</span>
   </div>
   <div v-if="!locked&&!imageMode&&!job.config.validation_only&&!job.config.paint_trial" class="line">
@@ -864,6 +889,9 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <template v-if="editingBoxes">
      <i v-for="(r,i) in (drawing?[...draftBoxes,drawing]:draftBoxes)" :key="i"
        :style="{left:r[0]*100+'%',top:r[1]*100+'%',width:(r[2]-r[0])*100+'%',height:(r[3]-r[1])*100+'%',border:'2px solid #4ade80'}"><b>{{i+1}}</b></i>
+    </template>
+    <template v-else-if="prefilled">
+     <i v-for="(h,i) in selected.hits" :key="i" :style="{...box(selected,h),borderColor:colors[h.label],borderWidth:2/scale+'px',borderStyle:h.label==='减速带'?'dashed':'solid'}"/>
     </template>
     <template v-else-if="showBoxes">
      <i v-for="(h,i) in selected.hits" :key="i" :class="{region:h.region}" :style="{...box(selected,h),borderWidth:2/scale+'px'}"><b :style="{transform:'scale('+1/scale+')'}">{{Number(i)+1}}</b></i>
