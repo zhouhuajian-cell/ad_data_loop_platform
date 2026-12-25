@@ -1,0 +1,14 @@
+{
+  "country_code": "CN",
+  "country_name": "China",
+  "region_code": "ASIA",
+  "taxonomy_version": "tsr-taxonomy-1.0.0",
+  "pack_version": "cn-pack-1.0.0",
+  "asset_library_dir": "/data/tsr_library_v2/CN",
+  "real_patch_bank_dir": "/data/tsr_real_patches/CN",
+  "classifier_head": "/data/models/tsr_heads/CN/head_v1.pt",
+  "strict_country_isolation": true,
+  "active_classes": 34,
+  "other_class": "OTHER",
+  "notes": "China (CN) country pack under unified 34+1 delivery standard. Strictly isolated for classification and simulation; global detector shares cross-country sign detection."
+}
