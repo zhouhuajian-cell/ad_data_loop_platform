@@ -10,7 +10,7 @@ import sys
 import time
 from contextlib import closing, contextmanager
 
-VERSION = "mining-queue-1.1"
+VERSION = "mining-queue-1.2"
 MONITOR_DOWN = "显存监测不可用，暂缓启动"
 ALERT_SECONDS = 30
 PYTHON = "/opt/ad_mining/venv/bin/python"
@@ -85,15 +85,27 @@ def snapshot(root, db=None):
     return rows
 
 
+def hub_fraction(pid):
+    # Read the service's limit, not the submitting panel's environment.
+    env = Path("/proc/%d/environ" % pid).read_bytes().split(b"\0")
+    value = next((item.split(b"=",1)[1] for item in env
+                  if item.startswith(b"PERCEPTION_GPU_FRACTION=")), b".78")
+    fraction = float(value)
+    if not 0 < fraction <= 1:
+        raise ValueError("invalid GPU memory budget")
+    return fraction
+
+
 def memory_wait(vote):
-    # The hub caps its standard allocator at 54%. Count its existing allocation
-    # only once. The exclusive vote worker replaces the standard model cache.
+    # Reserve the cold-start budget before a Hub PID appears in nvidia-smi.
+    # Votes evict the normal models and need their own independent floor.
     def query(arg):
         return subprocess.check_output(["nvidia-smi","-i","0","--query-"+arg,
             "--format=csv,noheader,nounits"],timeout=3,text=True).strip()
     try:
         total,free=map(int,query("gpu=memory.total,memory.free").split(","))
         used=0
+        fraction=None
         for line in query("compute-apps=pid,used_memory").splitlines():
             pid,mib=map(int,line.split(","))
             try:
@@ -101,8 +113,12 @@ def memory_wait(vote):
             except FileNotFoundError:
                 continue
             if any(p.endswith(b"/perception_hub.py") for p in cmd):
+                if fraction is not None:
+                    return MONITOR_DOWN
+                fraction=hub_fraction(pid)
                 used+=mib
-        required=max(2048,int(total*(.78 if vote else .54))+1536-used)
+        budget=max(fraction or .78, .78 if vote else 0)
+        required=max(2048,int(total*budget)+1536-used)
         return "" if free>=required else "等待显存 · 可用 %d / 需 %d MiB"%(free,required)
     except (OSError,ValueError,subprocess.SubprocessError):
         return MONITOR_DOWN

@@ -44,9 +44,19 @@ class MiningQueue(unittest.TestCase):
     def test_memory_fail_closed_and_reserve(self):
         with patch.object(queue.subprocess,"check_output",side_effect=OSError()):
             self.assertIn("监测不可用",queue.memory_wait(False))
-        for vote,free,wait in [(False,700,True),(False,9000,False),(True,9000,True),(True,11900,False)]:
+        for vote,free,wait in [(False,700,True),(False,9000,True),(False,11900,False),(True,9000,True),(True,11900,False)]:
             with patch.object(queue.subprocess,"check_output",side_effect=["12282, %s"%free,""]):
                 self.assertEqual(bool(queue.memory_wait(vote)),wait)
+
+    def test_live_hub_limit_and_resident_memory(self):
+        for limit,vote,wait in [(.54,False,False),(.78,False,True),(.54,True,True)]:
+            with patch.object(queue.subprocess,"check_output",side_effect=["12282, 4100","42, 4850"]), \
+                    patch.object(queue.Path,"read_bytes",side_effect=[b"/app/perception_hub.py\0",
+                        ("PERCEPTION_GPU_FRACTION="+str(limit)).encode()]):
+                self.assertEqual(bool(queue.memory_wait(vote)),wait)
+        with patch.object(queue.Path,"read_bytes",return_value=b"PERCEPTION_GPU_FRACTION=nan"):
+            with self.assertRaises(ValueError):
+                queue.hub_fraction(42)
 
     def test_exclusion_and_recovery(self):
         with TemporaryDirectory() as temp, patch.object(queue,"snapshot",return_value=[{"job":"a"}]), patch.object(queue,"memory_wait") as check:

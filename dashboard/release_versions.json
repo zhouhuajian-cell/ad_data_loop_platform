@@ -9,7 +9,7 @@
     "road_mining": "1.0.0-rc3",
     "road_review": "1.1.0",
     "frame_review": "1.0.0",
-    "mining_queue": "1.1.0",
+    "mining_queue": "1.2.0",
     "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
     "scene_goals": "1.0.0",
@@ -43,6 +43,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "mining_queue",
+      "version": "1.2.0",
+      "date": "2026-12-25",
+      "summary": "按统一感知进程的实际显存限额准入，保留冷启动和外部占用余量"
+    },
     {
       "component": "tsr_mining",
       "version": "1.0-rc3",
