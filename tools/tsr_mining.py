@@ -3,7 +3,7 @@ import hashlib
 import unicodedata
 from pathlib import Path
 
-VERSION = "tsr-mining-1.0-rc2"
+VERSION = "tsr-mining-1.0-rc3"
 SHA256 = "4fe725a134cbfd4812912fc4a788a4b803527b4b8c245c0d1ef728e5b25258cd"
 LABEL = "traffic sign"
 CLASSES = ("speed_limit", "prohibition", "warning", "mandatory", "guide", "signal", "crosswalk")
@@ -68,6 +68,7 @@ class SignMiner:
         if self.primary.names != dict(enumerate(CLASSES)):
             raise RuntimeError("TSR 类别顺序不匹配")
         self.world = None
+        self.semantic = None
         self.prompt = None
         if self.cfg.get("condition") or self.cfg.get("exclude"):
             self.vlm = engine.verifier()
@@ -85,6 +86,21 @@ class SignMiner:
             raise RuntimeError("TSR 返回帧数不一致")
         return [r.boxes.data.cpu().tolist() for r in out]
 
+    def verify_expansion(self, image, proposals):
+        """Run the established SigLIP and Qwen scene check only for dual-detector proposals."""
+        if not proposals:
+            return []
+        if self.semantic is None:
+            options = dict(target="交通标牌", labels=["交通标牌 "], mode="object",
+                           confidence=.35, condition="", exclude="", expand=True)
+            encoder = self.engine.ObjectEncoder(options)
+            self.semantic = self.engine.ConditionMatcher(encoder, options)
+        decisions, = self.semantic.match([image])
+        if not decisions:
+            return []
+        support = max(d["score"] for d in decisions)
+        return [dict(h, scene_support=support) for h in proposals]
+
     def match(self, images):
         cut = self.cfg.get("confidence", .35)
         hits = [candidates(row, cut) for row in self.predict(self.primary, images, 960, .25)]
@@ -98,7 +114,8 @@ class SignMiner:
             for i, view, raw in zip(missing, views, self.predict(self.world, views, 1280, .08)):
                 proposals = candidates(raw, .25, False, images[i].width/view.width)
                 if proposals:
-                    hits[i] = supplement(proposals, self.engine.ground(images[i], {LABEL: LABEL}, threshold=.25), cut)
+                    grounded = self.engine.ground(images[i], {LABEL: LABEL}, threshold=.25)
+                    hits[i] = self.verify_expansion(images[i], supplement(proposals, grounded, cut))
         for im, row in zip(images, hits):
             if row and self.prompt and not self.vlm.verify(im, self.prompt) >= .65:
                 row.clear()

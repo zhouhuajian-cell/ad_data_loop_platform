@@ -56,7 +56,8 @@ def _client(fd,role,pin):
                 for name,weights,modules in (
                     ("objects",[core.OBJECT_MODEL],["clip_evidence","clip_visual_corrections"]),
                     ("vectors",[core.SIGLIP],["perception_objects"]),
-                    ("tsr",[core.SIGN_MODEL,core.WORLD,core.GROUND],["perception_visual"]),
+                    ("tsr",[core.SIGN_MODEL,core.WORLD,core.GROUND,core.SIGLIP,core.POSE],
+                     ["perception_visual","frame_condition","frame_recall","perception_objects","perception_pose"]),
                     ("ground",[core.GROUND,core.POSE],["perception_visual","perception_pose"])):
                     assets=[manifest["artifacts"].get(k) for k in weights]
                     code=[manifest["code"].get(k) for k in modules+["perception_server","perception_rpc"]]

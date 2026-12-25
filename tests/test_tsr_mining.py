@@ -82,6 +82,8 @@ class SignRoutes(unittest.TestCase):
     def test_primary_and_dual_supplement(self):
         miner = tsr.SignMiner.__new__(tsr.SignMiner)
         miner.engine, miner.cfg, miner.primary, miner.world, miner.prompt = Mock(), {}, Mock(), None, None
+        miner.semantic = Mock()
+        miner.semantic.match.return_value = [[dict(score=.8)]]
         miner.engine.ground.return_value = [dict(label=tsr.LABEL, score=.6, box=[10, 10, 40, 40])]
         primary = [10, 10, 40, 40, .8, 0]
         miner.predict = Mock(side_effect=[[[primary, primary], [[10,10,40,40,.9,5]], []],
@@ -92,6 +94,9 @@ class SignRoutes(unittest.TestCase):
         self.assertTrue(result[0][0]["priority"])
         self.assertTrue(result[1][0]["expanded"])
         self.assertEqual(len(miner.predict.call_args_list[1].args[1]), 2)
+        miner.semantic.match.assert_called_once()
+        miner.semantic.match.return_value = [[]]
+        self.assertEqual(miner.verify_expansion(Image.new("RGB",(64,64)), result[1]), [])
         miner.cfg = dict(expand=False)
         miner.predict = Mock(return_value=[[]])
         self.assertEqual(miner.match([Image.new("RGB", (100,100))]), [[]])

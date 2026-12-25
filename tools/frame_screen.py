@@ -785,7 +785,7 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         from perception_engine import traffic_sign_miner
         check_tsr(cfg,status)
         cfg.update(policy=tsr_mining.VERSION,detector="tsr_sign.pt",
-                   perception_release=core.release_record("frame-clean",core.SIGN_MODEL,core.WORLD,core.GROUND,core.POSE))
+                   perception_release=core.release_record("frame-clean",core.SIGN_MODEL,core.WORLD,core.GROUND,core.SIGLIP,core.POSE))
         matcher=signs or traffic_sign_miner(cfg)
     elif cfg.get("paint_trial"):
         from perception_engine import road_paint as RoadPaint
