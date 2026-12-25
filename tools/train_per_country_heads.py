@@ -16,7 +16,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageFilter
+import io
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -28,7 +29,7 @@ BASE_CKPT = Path("/data/models/sk_tsr_v3/sk_tsr_v3.pt")
 
 
 def map_xml_object_to_class(attrib):
-    """Map company XML TrafficSign/Object attributes to standardized 34+1 class code."""
+    """Map audited company XML TrafficSign/Object attributes to standardized 34+1 class code."""
     fa = (attrib.get("firstAttribute") or "").upper()
     if fa == "OTHER" or not fa:
         return "OTHER"
@@ -38,6 +39,14 @@ def map_xml_object_to_class(attrib):
     bt = (attrib.get("BanType") or attrib.get("banType") or "").upper()
     wt = (attrib.get("WarningType") or attrib.get("warningType") or "").upper()
     sub = (attrib.get("secondAttribute") or attrib.get("subType") or "").upper()
+
+    if fa == "LIFTBAN":
+        s = f"{bt}_{sub}_{tp}_{lt}_{lto}"
+        if "OVERTAK" in s:
+            return "Release_Ban_Overtaking"
+        if "SPEED" in s:
+            return "Release_Speed_Limit"
+        return "All_Restrictions_End"
 
     if fa == "LIMIT":
         is_rel = tp == "RELEASE" or "RELEASE" in lto or "CANCEL" in lto
@@ -51,7 +60,11 @@ def map_xml_object_to_class(attrib):
             return "Release_Speed_Limit_Zone" if is_rel else "Speed_Limit_Zone"
         if "ALL" in lto or "ALL" in lt:
             return "All_Restrictions_End"
+        if "SLOW" in lto:
+            return "Release_Slow_Down_Ped" if (is_rel and "PED" in lto) else ("Slow_Down_Zone" if "ZONE" in lto else "Slow_Down_Ped")
         if "SPEED" in lt:
+            if tp == "MINSPEED":
+                return "Min_Speed"
             return "Release_Speed_Limit" if is_rel else "Max_Speed"
         return "OTHER"
 
@@ -59,17 +72,19 @@ def map_xml_object_to_class(attrib):
         s = f"{bt}_{sub}_{tp}_{lt}"
         if "OVERTAK" in s:
             return "Release_Ban_Overtaking" if ("RELEASE" in s or "CANCEL" in s) else "Ban_Overtaking"
-        if "NOENTRY" in s or "NO_ENTRY" in s or "ENTRY" in s:
+        if "PARKING" in s:
+            return "Ban_NoParking"
+        if "NOENTRY" in s or "NO_ENTRY" in s:
             return "Ban_NoEntry"
-        if "NOPASS" in s or "NO_PASS" in s or "PASS" in s:
+        if "NOPASS" in s or "NO_PASS" in s:
             return "Ban_NoPass"
         if "STOP" in s:
             return "Ban_Stop"
-        if "TURNLEFT" in s or "TURN_LEFT" in s or "LEFT" in s:
+        if "TURNLEFT" in s or "TURN_LEFT" in s:
             return "Ban_TurnLeft"
-        if "TURNRIGHT" in s or "TURN_RIGHT" in s or "RIGHT" in s:
+        if "TURNRIGHT" in s or "TURN_RIGHT" in s:
             return "Ban_TurnRight"
-        if "TURN" in s or "UTURN" in s:
+        if "BAN_TURN" in s or "UTURN" in s or lt == "BAN_TURN":
             return "Ban_Turn"
         return "OTHER"
 
@@ -83,12 +98,17 @@ def map_xml_object_to_class(attrib):
             return "Warning_Sidewalk"
         if "WIND" in s or "DOUBLE" in s:
             return "Warning_WindingRoad"
-        if "LEFT" in s:
+        if "TURNLEFT" in s or "LEFT" in s:
             return "Warning_TurnLeft"
-        if "RIGHT" in s:
+        if "TURNRIGHT" in s or "RIGHT" in s:
             return "Warning_TurnRight"
         if "RIDER" in s or "CYCL" in s or "BIKE" in s:
             return "Slow_Down_Rider"
+        return "OTHER"
+
+    if fa == "INDICATE":
+        if lt in ("TURNROUND", "ROUNDABOUT") or "ROUNDABOUT" in f"{lt}_{sub}":
+            return "Mandatory_Roundabout"
         return "OTHER"
 
     if fa == "SLOW" or "SLOW" in f"{fa}_{sub}_{lto}":
@@ -101,6 +121,27 @@ def map_xml_object_to_class(attrib):
         if "ZONE" in s:
             return "Slow_Down_Zone"
     return "OTHER"
+
+
+def augment_road_crop(crop, rng):
+    """Train-only realistic road degradation (brightness/backlit, slight tilt, blur, JPEG). Never flips horizontally!"""
+    im = crop
+    if rng.random() < 0.75:
+        im = ImageEnhance.Brightness(im).enhance(rng.uniform(0.65, 1.38))
+    if rng.random() < 0.65:
+        im = ImageEnhance.Contrast(im).enhance(rng.uniform(0.72, 1.32))
+    if rng.random() < 0.50:
+        im = ImageEnhance.Color(im).enhance(rng.uniform(0.78, 1.25))
+    if rng.random() < 0.45:
+        im = im.rotate(rng.uniform(-6.0, 6.0), resample=Image.BILINEAR, expand=False)
+    if rng.random() < 0.35:
+        im = im.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.3, 1.1)))
+    if rng.random() < 0.35:
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=rng.randint(45, 82))
+        buf.seek(0)
+        im = Image.open(buf).convert("RGB")
+    return im
 
 
 class ResidualMLP(nn.Module):
@@ -152,7 +193,10 @@ def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=N
     return by_cls
 
 
-def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device):
+def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device, rng=None):
+    """Extract fused SigLIP-SO400M + DINOv2-Small features.
+    Each item is (jpg_path, box, y_id, n_aug) where n_aug=0 for raw/val and >0 for train-only tail augmentation.
+    """
     feats, ys = [], []
     batch_crops, batch_y = [], []
 
@@ -173,7 +217,7 @@ def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device):
         batch_crops.clear()
         batch_y.clear()
 
-    for jp, (x0, y0, x1, y1), y in items:
+    for jp, (x0, y0, x1, y1), y, n_aug in items:
         try:
             with Image.open(jp) as im:
                 im = im.convert("RGB")
@@ -182,10 +226,16 @@ def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device):
                 crop = im.crop((max(0, int(x0 - pad)), max(0, int(y0 - pad)), min(W, int(x1 + pad)), min(H, int(y1 + pad))))
                 batch_crops.append(crop)
                 batch_y.append(y)
+                if len(batch_crops) >= 8:
+                    flush()
+                if n_aug > 0 and rng is not None:
+                    for _ in range(n_aug):
+                        batch_crops.append(augment_road_crop(crop, rng))
+                        batch_y.append(y)
+                        if len(batch_crops) >= 8:
+                            flush()
         except Exception:
             continue
-        if len(batch_crops) >= 8:
-            flush()
     flush()
     if not feats:
         return torch.zeros((0, 1)), torch.zeros((0,), dtype=torch.long)
@@ -195,8 +245,9 @@ def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device):
 def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc, dino_model, base_meta, device):
     rng = random.Random(20261226)
     t0 = time.time()
-    tr_map = collect_crops_from_batches(train_batches, max_per_cls=220, max_other=700, rng=rng)
-    va_map = collect_crops_from_batches(val_batches, max_per_cls=60, max_other=200, rng=rng) if val_batches else {}
+    # Full-scale overnight sampling: up to 600 real crops/class + 2,500 hard OTHER negatives!
+    tr_map = collect_crops_from_batches(train_batches, max_per_cls=600, max_other=2500, rng=rng)
+    va_map = collect_crops_from_batches(val_batches, max_per_cls=120, max_other=400, rng=rng) if val_batches else {}
 
     # Keep classes with >= 3 train samples
     valid_labels = sorted(c for c, v in tr_map.items() if c != "OTHER" and len(v) >= 3)
@@ -208,23 +259,29 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
 
     lbl2id = {c: i for i, c in enumerate(valid_labels)}
     tr_items, va_items = [], []
+    raw_train_counts = {}
     for c in valid_labels:
         if va_map:
-            for jp, box in tr_map[c]:
-                tr_items.append((jp, box, lbl2id[c]))
-            for jp, box in va_map.get(c, []):
-                va_items.append((jp, box, lbl2id[c]))
+            tr_list = list(tr_map[c])
+            va_list = list(va_map.get(c, []))
         else:
             arr = list(tr_map[c])
             rng.shuffle(arr)
             cut = max(1, int(len(arr) * 0.15))
-            for jp, box in arr[:cut]:
-                va_items.append((jp, box, lbl2id[c]))
-            for jp, box in arr[cut:]:
-                tr_items.append((jp, box, lbl2id[c]))
+            va_list = arr[:cut]
+            tr_list = arr[cut:]
+        raw_train_counts[c] = len(tr_list)
+        # Train-only realistic road-degradation augmentation for rare tail classes (< 80 samples, capped at 5x)
+        n_aug = 0
+        if c != "OTHER" and 0 < len(tr_list) < 80:
+            n_aug = min(5, max(1, (80 - len(tr_list)) // max(1, len(tr_list))))
+        for jp, box in tr_list:
+            tr_items.append((jp, box, lbl2id[c], n_aug))
+        for jp, box in va_list:
+            va_items.append((jp, box, lbl2id[c], 0))
 
-    X_tr, y_tr = extract_features(tr_items, sig_proc, sig_model, dino_proc, dino_model, device)
-    X_va, y_va = extract_features(va_items, sig_proc, sig_model, dino_proc, dino_model, device)
+    X_tr, y_tr = extract_features(tr_items, sig_proc, sig_model, dino_proc, dino_model, device, rng=rng)
+    X_va, y_va = extract_features(va_items, sig_proc, sig_model, dino_proc, dino_model, device, rng=None)
     d_in, n_cls = X_tr.shape[1], len(valid_labels)
 
     X_tr_g, y_tr_g = X_tr.to(device), y_tr.to(device)
@@ -244,9 +301,9 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     m1 = ResidualMLP(d_in, n_cls).to(device)
     m2 = CosineHead(d_in, n_cls).to(device)
     opt = torch.optim.AdamW(list(m1.parameters()) + list(m2.parameters()), lr=2.5e-3, weight_decay=2e-2)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=80)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=100)
 
-    for ep in range(80):
+    for ep in range(100):
         m1.train(); m2.train()
         opt.zero_grad()
         l1 = F.cross_entropy(m1(X_tr_g), y_tr_g, weight=cls_w, label_smoothing=0.04)
@@ -272,9 +329,37 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         hi = confs >= 0.70
         hi_prec = float((preds[hi] == y_np[hi]).mean()) if hi.any() else 0.0
 
+        # Per-class P / R / F1 breakdown on unseen real validation
+        per_class = {}
+        f1s = []
+        for idx, cname in enumerate(valid_labels):
+            tp_c = int(((preds == idx) & (y_np == idx)).sum())
+            fp_c = int(((preds == idx) & (y_np != idx)).sum())
+            fn_c = int(((preds != idx) & (y_np == idx)).sum())
+            sup = tp_c + fn_c
+            if sup == 0 and fp_c == 0:
+                continue
+            p_c = tp_c / (tp_c + fp_c) if (tp_c + fp_c) > 0 else 0.0
+            r_c = tp_c / sup if sup > 0 else 0.0
+            f1_c = 2 * p_c * r_c / (p_c + r_c) if (p_c + r_c) > 0 else 0.0
+            per_class[cname] = dict(precision=round(p_c, 4), recall=round(r_c, 4), f1=round(f1_c, 4), support=sup)
+            if sup > 0 and cname != "OTHER":
+                f1s.append(f1_c)
+        macro_f1 = float(np.mean(f1s)) if f1s else 0.0
+
     out_dir = OUT_ROOT / cc
     out_dir.mkdir(parents=True, exist_ok=True)
     out_p = out_dir / "head_v1.pt"
+    metrics_obj = dict(
+        val_samples=len(y_np),
+        train_raw=int(sum(raw_train_counts.values())),
+        train_with_aug=int(len(y_tr)),
+        top1=round(top1, 4),
+        macro_f1=round(macro_f1, 4),
+        hi_conf_precision=round(hi_prec, 4),
+        hi_conf_coverage=round(float(hi.mean()), 4),
+        per_class=per_class,
+    )
     torch.save(dict(
         version=f"{cc.lower()}-tsr-head-v1.0.0",
         country=cc,
@@ -286,10 +371,11 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         m1=m1.cpu().state_dict(),
         m2=m2.cpu().state_dict(),
         protos=protos.cpu().half(),
-        metrics=dict(val_samples=len(y_np), top1=round(top1, 4), hi_conf_precision=round(hi_prec, 4), hi_conf_coverage=round(float(hi.mean()), 4)),
+        metrics=metrics_obj,
     ), out_p)
-    print(f"[{cc}] DONE in {time.time()-t0:.1f}s | classes={n_cls} train={len(y_tr)} val={len(y_np)} top1={top1:.2%} hi70_P={hi_prec:.2%} -> {out_p} ({out_p.stat().st_size/1024/1024:.2f} MB)", flush=True)
-    return dict(country=cc, classes=n_cls, train=len(y_tr), val=len(y_np), top1=round(top1, 4), hi_conf_precision=round(hi_prec, 4), path=str(out_p))
+    sha256 = hashlib.sha256(out_p.read_bytes()).hexdigest()[:16]
+    print(f"[{cc}] DONE in {time.time()-t0:.1f}s | classes={n_cls} train={len(y_tr)} (raw {sum(raw_train_counts.values())}) val={len(y_np)} top1={top1:.2%} macroF1={macro_f1:.2%} hi70_P={hi_prec:.2%} -> {out_p} ({out_p.stat().st_size/1024/1024:.2f} MB, sha={sha256})", flush=True)
+    return dict(country=cc, classes=n_cls, train_raw=int(sum(raw_train_counts.values())), train_with_aug=int(len(y_tr)), val=len(y_np), top1=round(top1, 4), macro_f1=round(macro_f1, 4), hi_conf_precision=round(hi_prec, 4), sha256=sha256, path=str(out_p), per_class=per_class)
 
 
 def main():
