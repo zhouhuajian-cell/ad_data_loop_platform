@@ -41,6 +41,25 @@ class SignRoutes(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     frame.check_tsr(dict(cfg, tsr_route={}), status)
 
+    def test_screen_does_not_invoke_other_specialists(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp, patch.object(frame, "ROOT", Path(tmp)), \
+                patch.object(frame, "projects",return_value={}), patch.object(frame,"start"):
+            state=frame.create(dict(target="TSR",mode="object",project="fixture"))
+            cfg=state["config"]
+            cfg["per_second"]=True
+            folder=frame.ROOT/state["id"]
+            data=[(Image.new("RGB",(64,64)),dict(path="fixture",sha256="abc"))]
+            miner=Mock()
+            miner.match.return_value=[[dict(label="TSR",priority=True,score=.9,box=[2,3,30,29])]]
+            with patch.object(frame,"inputs",return_value=iter(())), \
+                    patch.object(frame,"prefetched",return_value=[data]), \
+                    patch.object(engine,"traffic_sign_miner",return_value=miner), \
+                    patch("road_feedback.refine",side_effect=AssertionError("wrong specialist")):
+                frame._screen(folder,cfg,state,None)
+            self.assertEqual(state["matched"],1)
+            self.assertEqual(state["priority"],1)
+
     def test_cache_is_scoped_to_sign_detector(self):
         import scene_indexed
         svc = Mock(identity="production",capabilities={"ground":"constant","tsr":"v1"})
