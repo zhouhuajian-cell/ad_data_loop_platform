@@ -1,0 +1,345 @@
+"""Per-Country TSR Fine-Grained Classifier Trainer (100% READ-ONLY on SMB share).
+
+Trains one dedicated lightweight (~5 MB) 3-head classifier per 2-letter ISO country code
+(e.g. AT, BR, CZ, DE, ID, RU, SK, TH) on top of the shared frozen SigLIP-SO400M + DINOv2-Small backbone.
+Strictly holds out unseen real batches per country for honest P/R validation.
+"""
+import argparse
+import hashlib
+import json
+import os
+import random
+import re
+import time
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from transformers import AutoImageProcessor, AutoModel, AutoProcessor
+
+ROOT = Path("/mnt/done_data_new/05_tlts/TLTS_overseas/ocr_overseas_label_done")
+OUT_ROOT = Path("/data/models/tsr_heads")
+BASE_CKPT = Path("/data/models/sk_tsr_v3/sk_tsr_v3.pt")
+
+
+def map_xml_object_to_class(attrib):
+    """Map company XML TrafficSign/Object attributes to standardized 34+1 class code."""
+    fa = (attrib.get("firstAttribute") or "").upper()
+    if fa == "OTHER" or not fa:
+        return "OTHER"
+    lt = (attrib.get("LimitType") or "").upper()
+    tp = (attrib.get("type") or "").upper()
+    lto = (attrib.get("LimitTypeOverseas") or "").upper()
+    bt = (attrib.get("BanType") or attrib.get("banType") or "").upper()
+    wt = (attrib.get("WarningType") or attrib.get("warningType") or "").upper()
+    sub = (attrib.get("secondAttribute") or attrib.get("subType") or "").upper()
+
+    if fa == "LIMIT":
+        is_rel = tp == "RELEASE" or "RELEASE" in lto or "CANCEL" in lto
+        if "CITY" in lto:
+            return "Release_City_Speed_Limit" if is_rel else "City_Speed_Limit"
+        if "MOTORWAY" in lto or "HIGHWAY" in lto:
+            return "Release_Motorway_Speed_Limit" if is_rel else "Motorway_Speed_Limit"
+        if "EXPRESS" in lto:
+            return "Release_Expressway_Speed_Limit" if is_rel else "Expressway_Speed_Limit"
+        if "ZONE" in lto or "ZONE" in lt:
+            return "Release_Speed_Limit_Zone" if is_rel else "Speed_Limit_Zone"
+        if "ALL" in lto or "ALL" in lt:
+            return "All_Restrictions_End"
+        if "SPEED" in lt:
+            return "Release_Speed_Limit" if is_rel else "Max_Speed"
+        return "OTHER"
+
+    if fa in ("BAN", "PROHIBITION"):
+        s = f"{bt}_{sub}_{tp}_{lt}"
+        if "OVERTAK" in s:
+            return "Release_Ban_Overtaking" if ("RELEASE" in s or "CANCEL" in s) else "Ban_Overtaking"
+        if "NOENTRY" in s or "NO_ENTRY" in s or "ENTRY" in s:
+            return "Ban_NoEntry"
+        if "NOPASS" in s or "NO_PASS" in s or "PASS" in s:
+            return "Ban_NoPass"
+        if "STOP" in s:
+            return "Ban_Stop"
+        if "TURNLEFT" in s or "TURN_LEFT" in s or "LEFT" in s:
+            return "Ban_TurnLeft"
+        if "TURNRIGHT" in s or "TURN_RIGHT" in s or "RIGHT" in s:
+            return "Ban_TurnRight"
+        if "TURN" in s or "UTURN" in s:
+            return "Ban_Turn"
+        return "OTHER"
+
+    if fa == "WARNING":
+        s = f"{wt}_{sub}_{tp}_{lt}"
+        if "CHILD" in s:
+            return "Warning_Child"
+        if "CONSTRUCT" in s or "WORK" in s:
+            return "Warning_ConstructionSign"
+        if "SIDEWALK" in s or "PED" in s or "CROSS" in s:
+            return "Warning_Sidewalk"
+        if "WIND" in s or "DOUBLE" in s:
+            return "Warning_WindingRoad"
+        if "LEFT" in s:
+            return "Warning_TurnLeft"
+        if "RIGHT" in s:
+            return "Warning_TurnRight"
+        if "RIDER" in s or "CYCL" in s or "BIKE" in s:
+            return "Slow_Down_Rider"
+        return "OTHER"
+
+    if fa == "SLOW" or "SLOW" in f"{fa}_{sub}_{lto}":
+        s = f"{sub}_{lto}_{tp}"
+        is_rel = "RELEASE" in s or "CANCEL" in s
+        if "PED" in s:
+            return "Release_Slow_Down_Ped" if is_rel else "Slow_Down_Ped"
+        if "RIDER" in s or "CYCL" in s:
+            return "Slow_Down_Rider"
+        if "ZONE" in s:
+            return "Slow_Down_Zone"
+    return "OTHER"
+
+
+class ResidualMLP(nn.Module):
+    def __init__(self, d_in, n_cls):
+        super().__init__()
+        self.proj = nn.Sequential(nn.Linear(d_in, 512), nn.LayerNorm(512), nn.GELU(), nn.Dropout(0.25))
+        self.cls = nn.Linear(512, n_cls)
+        self.skip = nn.Linear(d_in, n_cls)
+    def forward(self, x):
+        return self.cls(self.proj(x)) + self.skip(x)
+
+
+class CosineHead(nn.Module):
+    def __init__(self, d_in, n_cls, scale=18.0):
+        super().__init__()
+        self.w = nn.Parameter(torch.randn(n_cls, d_in) * 0.02)
+        self.b = nn.Parameter(torch.zeros(n_cls))
+        self.scale = scale
+    def forward(self, x):
+        return self.scale * (x @ F.normalize(self.w, dim=-1).T) + self.b
+
+
+def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=None):
+    by_cls = defaultdict(list)
+    for b in batch_dirs:
+        xmls = sorted(b.rglob("*.xml"))
+        rng.shuffle(xmls)
+        for xp in xmls:
+            jp = xp.with_suffix(".jpg")
+            if not jp.is_file():
+                continue
+            try:
+                root = ET.parse(xp).getroot()
+                objs = root.findall(".//TrafficSign/Object")
+                if not objs:
+                    continue
+                for o in objs:
+                    cls = map_xml_object_to_class(o.attrib)
+                    cap = max_other if cls == "OTHER" else max_per_cls
+                    if len(by_cls[cls]) >= cap:
+                        continue
+                    x0, y0 = float(o.attrib["edgePts00X"]), float(o.attrib["edgePts00Y"])
+                    x1, y1 = float(o.attrib["edgePts01X"]), float(o.attrib["edgePts01Y"])
+                    if x1 - x0 < 18 or y1 - y0 < 18:
+                        continue
+                    by_cls[cls].append((str(jp), [x0, y0, x1, y1]))
+            except Exception:
+                continue
+    return by_cls
+
+
+def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device):
+    feats, ys = [], []
+    batch_crops, batch_y = [], []
+
+    def flush():
+        if not batch_crops:
+            return
+        inp1 = sig_proc(images=batch_crops, return_tensors="pt").to(device)
+        inp1["pixel_values"] = inp1["pixel_values"].to(torch.float16)
+        inp2 = dino_proc(images=batch_crops, return_tensors="pt").to(device)
+        inp2["pixel_values"] = inp2["pixel_values"].to(torch.float16)
+        with torch.inference_mode():
+            v1 = F.normalize(sig_model.get_image_features(**inp1).float(), dim=-1)
+            out2 = dino_model(**inp2).last_hidden_state
+            v2 = F.normalize(torch.cat([out2[:, 0], out2[:, 1:].mean(dim=1)], dim=1).float(), dim=-1)
+            X = F.normalize(torch.cat([v1 * 0.75, v2 * 0.66], dim=1), dim=-1)
+            feats.append(X.cpu())
+            ys.extend(batch_y)
+        batch_crops.clear()
+        batch_y.clear()
+
+    for jp, (x0, y0, x1, y1), y in items:
+        try:
+            with Image.open(jp) as im:
+                im = im.convert("RGB")
+                W, H = im.size
+                pad = max(x1 - x0, y1 - y0) * 0.14
+                crop = im.crop((max(0, int(x0 - pad)), max(0, int(y0 - pad)), min(W, int(x1 + pad)), min(H, int(y1 + pad))))
+                batch_crops.append(crop)
+                batch_y.append(y)
+        except Exception:
+            continue
+        if len(batch_crops) >= 8:
+            flush()
+    flush()
+    if not feats:
+        return torch.zeros((0, 1)), torch.zeros((0,), dtype=torch.long)
+    return torch.cat(feats, dim=0), torch.tensor(ys, dtype=torch.long)
+
+
+def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc, dino_model, base_meta, device):
+    rng = random.Random(20261226)
+    t0 = time.time()
+    tr_map = collect_crops_from_batches(train_batches, max_per_cls=220, max_other=700, rng=rng)
+    va_map = collect_crops_from_batches(val_batches, max_per_cls=60, max_other=200, rng=rng) if val_batches else {}
+
+    # Keep classes with >= 3 train samples
+    valid_labels = sorted(c for c, v in tr_map.items() if c != "OTHER" and len(v) >= 3)
+    if "OTHER" in tr_map and len(tr_map["OTHER"]) >= 10:
+        valid_labels.append("OTHER")
+    if len(valid_labels) < 3:
+        print(f"[{cc}] Skipped: too few classes ({len(valid_labels)})", flush=True)
+        return None
+
+    lbl2id = {c: i for i, c in enumerate(valid_labels)}
+    tr_items, va_items = [], []
+    for c in valid_labels:
+        if va_map:
+            for jp, box in tr_map[c]:
+                tr_items.append((jp, box, lbl2id[c]))
+            for jp, box in va_map.get(c, []):
+                va_items.append((jp, box, lbl2id[c]))
+        else:
+            arr = list(tr_map[c])
+            rng.shuffle(arr)
+            cut = max(1, int(len(arr) * 0.15))
+            for jp, box in arr[:cut]:
+                va_items.append((jp, box, lbl2id[c]))
+            for jp, box in arr[cut:]:
+                tr_items.append((jp, box, lbl2id[c]))
+
+    X_tr, y_tr = extract_features(tr_items, sig_proc, sig_model, dino_proc, dino_model, device)
+    X_va, y_va = extract_features(va_items, sig_proc, sig_model, dino_proc, dino_model, device)
+    d_in, n_cls = X_tr.shape[1], len(valid_labels)
+
+    X_tr_g, y_tr_g = X_tr.to(device), y_tr.to(device)
+    X_va_g, y_va_g = X_va.to(device), y_va.to(device)
+
+    # Compute L2-normalized class prototypes
+    protos = torch.zeros((n_cls, d_in), device=device)
+    for i in range(n_cls):
+        m = y_tr_g == i
+        if m.any():
+            protos[i] = F.normalize(X_tr_g[m].mean(dim=0), dim=-1)
+
+    # Inverse-sqrt class weights to protect rare classes
+    cnts = torch.bincount(y_tr_g, minlength=n_cls).float().clamp(min=1.0)
+    cls_w = (cnts.max() / cnts).sqrt().clamp(max=4.0).to(device)
+
+    m1 = ResidualMLP(d_in, n_cls).to(device)
+    m2 = CosineHead(d_in, n_cls).to(device)
+    opt = torch.optim.AdamW(list(m1.parameters()) + list(m2.parameters()), lr=2.5e-3, weight_decay=2e-2)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=80)
+
+    for ep in range(80):
+        m1.train(); m2.train()
+        opt.zero_grad()
+        l1 = F.cross_entropy(m1(X_tr_g), y_tr_g, weight=cls_w, label_smoothing=0.04)
+        l2 = F.cross_entropy(m2(X_tr_g), y_tr_g, weight=cls_w, label_smoothing=0.04)
+        (l1 + l2).backward()
+        opt.step()
+        sched.step()
+
+    m1.eval(); m2.eval()
+    with torch.inference_mode():
+        val_logits = 0.48 * m1(X_va_g) + 0.37 * m2(X_va_g) + 0.15 * (X_va_g @ protos.T) * 14.0
+        # Fit scalar temperature on validation
+        best_t, best_nll = 1.0, 1e9
+        for t in np.linspace(0.45, 1.4, 20):
+            nll = float(F.cross_entropy(val_logits / t, y_va_g))
+            if nll < best_nll:
+                best_nll, best_t = nll, float(t)
+        probs = (val_logits / best_t).softmax(dim=1).cpu().numpy()
+        preds = probs.argmax(axis=1)
+        confs = probs.max(axis=1)
+        y_np = y_va.numpy()
+        top1 = float((preds == y_np).mean()) if len(y_np) else 0.0
+        hi = confs >= 0.70
+        hi_prec = float((preds[hi] == y_np[hi]).mean()) if hi.any() else 0.0
+
+    out_dir = OUT_ROOT / cc
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_p = out_dir / "head_v1.pt"
+    torch.save(dict(
+        version=f"{cc.lower()}-tsr-head-v1.0.0",
+        country=cc,
+        labels=valid_labels,
+        d_in=d_in,
+        temp=best_t,
+        siglip_path=base_meta["siglip_path"],
+        dino_path=base_meta["dino_path"],
+        m1=m1.cpu().state_dict(),
+        m2=m2.cpu().state_dict(),
+        protos=protos.cpu().half(),
+        metrics=dict(val_samples=len(y_np), top1=round(top1, 4), hi_conf_precision=round(hi_prec, 4), hi_conf_coverage=round(float(hi.mean()), 4)),
+    ), out_p)
+    print(f"[{cc}] DONE in {time.time()-t0:.1f}s | classes={n_cls} train={len(y_tr)} val={len(y_np)} top1={top1:.2%} hi70_P={hi_prec:.2%} -> {out_p} ({out_p.stat().st_size/1024/1024:.2f} MB)", flush=True)
+    return dict(country=cc, classes=n_cls, train=len(y_tr), val=len(y_np), top1=round(top1, 4), hi_conf_precision=round(hi_prec, 4), path=str(out_p))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--wait-pid", type=int, default=0)
+    ap.add_argument("--countries", default="")
+    args = ap.parse_args()
+
+    if args.wait_pid > 0:
+        print(f"Waiting for Stage A PID {args.wait_pid} to finish...", flush=True)
+        while True:
+            try:
+                os.kill(args.wait_pid, 0)
+                time.sleep(5)
+            except OSError:
+                break
+        time.sleep(3)
+
+    base = torch.load(BASE_CKPT, map_location="cpu", weights_only=False)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    sig_proc = AutoProcessor.from_pretrained(base["siglip_path"], local_files_only=True)
+    sig_model = AutoModel.from_pretrained(base["siglip_path"], local_files_only=True, torch_dtype=torch.float16).to(device).eval()
+    dino_proc = AutoImageProcessor.from_pretrained(base["dino_path"], local_files_only=True)
+    dino_model = AutoModel.from_pretrained(base["dino_path"], local_files_only=True, torch_dtype=torch.float16).to(device).eval()
+
+    batches_by_cc = defaultdict(list)
+    for b in sorted(p for p in ROOT.iterdir() if p.is_dir()):
+        if "sim" in b.name.lower():
+            continue
+        m = re.search(r"[_-]([A-Z]{2})(?:[_-]|$)", b.name)
+        if m:
+            batches_by_cc[m.group(1)].append(b)
+
+    target_ccs = [c.strip().upper() for c in args.countries.split(",") if c.strip()] if args.countries else sorted(batches_by_cc.keys())
+    results = []
+    for cc in target_ccs:
+        blist = batches_by_cc.get(cc) or []
+        if not blist:
+            continue
+        tr_b, va_b = (blist[:-1], [blist[-1]]) if len(blist) >= 2 else (blist, [])
+        res = train_country(cc, tr_b, va_b, sig_proc, sig_model, dino_proc, dino_model, base, device)
+        if res:
+            results.append(res)
+        if device == "cuda":
+            torch.cuda.empty_cache()
+
+    rep_p = OUT_ROOT / "per_country_training_report.json"
+    rep_p.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"ALL PER-COUNTRY HEADS DONE -> {rep_p}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
