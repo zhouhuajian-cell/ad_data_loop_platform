@@ -210,6 +210,22 @@ async function selectAll(confirmed=false){
   if(job.value?.id===id)chosen.value=new Set(r.job.keys);
  }catch(e:any){error.value=e.message}finally{busy.value=false}
 }
+const shareExportOpen=ref(false),shareExportDir=ref(localStorage.getItem("cleaning.export.shareDir")||"\\\\192.168.20.206\\Data_Platform\\"),shareExportConfirm=ref(false),shareExportResult=ref<{count:number,unc_path:string,exported_dir:string}|null>(null);
+watch(shareExportDir,v=>localStorage.setItem("cleaning.export.shareDir",v));
+async function exportToShare(){
+ if(!chosen.value.size||busy.value)return;
+ const target=shareExportDir.value.trim();
+ if(!target){error.value="请填写目标网盘路径";return}
+ const id=job.value.id,keys=Array.from(chosen.value);
+ if(shareExportConfirm.value&&!window.confirm("将所选 "+keys.length+" 张原图标记为确认交付并直接导出到网盘？不会写入训练标签。"))return;
+ busy.value=true;error.value="";shareExportResult.value=null;
+ try{
+  const r=await api("",{action:"export_selection",id,sort:resultOrder.value,keys,confirm:shareExportConfirm.value,filter_label:job.value.filter_label||"",target_dir:target});
+  if(job.value?.id!==id)return;
+  shareExportResult.value={count:r.job.count,unc_path:r.job.unc_path,exported_dir:r.job.exported_dir};
+  if(shareExportConfirm.value)await open(id,page.value);
+ }catch(e:any){error.value=e.message}finally{busy.value=false}
+}
 async function exportSelected(confirm:boolean){
  if(!chosen.value.size||busy.value)return;
  const id=job.value.id,keys=Array.from(chosen.value);
@@ -810,6 +826,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" v-if="chosen.size" :disabled="busy" @click="chosen.clear()">取消选择</button>
    <span aria-live="polite">已选 {{chosen.size}} / {{count}} 张</span>
    <button class="btn secondary right" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(false)">导出所选</button>
+   <button class="btn secondary" :disabled="busy||!chosen.size||!!targetPage" @click="shareExportOpen=!shareExportOpen">导出到网盘</button>
    <button v-if="['running','paused','review','failed','stopped'].includes(job.state)" class="btn" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(true)">确认交付并导出</button>
    <details class="review-more">
     <summary>更多</summary>
@@ -820,6 +837,18 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
      <a v-if="downloadLink" :href="downloadLink">重新下载本次选择</a>
     </div>
    </details>
+  </div>
+  <div v-if="shareExportOpen" class="line" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle);flex-wrap:wrap">
+   <input class="grow" v-model.trim="shareExportDir" aria-label="目标网盘路径" placeholder="粘贴网盘路径，如 \\192.168.20.206\Data_Platform\... 或 \\192.168.20.206\to_label_new\..."/>
+   <button class="btn sm secondary" type="button" @click="shareExportDir='\\\\192.168.20.206\\Data_Platform\\'">Data_Platform</button>
+   <button class="btn sm secondary" type="button" @click="shareExportDir='\\\\192.168.20.206\\to_label_new\\'">to_label_new</button>
+   <button class="btn sm secondary" type="button" @click="shareExportDir='\\\\192.168.20.206\\done_data_new\\'">done_data_new</button>
+   <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="shareExportConfirm"/>同时确认交付</label>
+   <button class="btn sm" :disabled="busy||!chosen.size||!shareExportDir.trim()" @click="exportToShare">{{busy?'导出中…':'开始导出 ('+chosen.size+' 张)'}}</button>
+  </div>
+  <div v-if="shareExportResult" class="review-note" style="margin-top:6px">
+   已导出 <b>{{shareExportResult.count}}</b> 张到网盘：<span class="mono">{{shareExportResult.unc_path}}</span>
+   <button class="btn sm secondary" style="margin-left:8px" @click="copy(shareExportResult.unc_path)">复制路径</button>
   </div>
   <div v-if="canLearn" class="review-note" aria-live="polite">
    <template v-if="reviewStats">已复核 {{reviewStats.reviewed}} 张 · {{reviewStats.labels}} 条整帧标注 · 影子训练已收录 {{reviewStats.included??'待查询'}} 条 · {{reviewStats.online?'每分钟检查更新':'学习服务状态待核对'}}</template>

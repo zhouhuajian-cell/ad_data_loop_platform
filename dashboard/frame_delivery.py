@@ -1,10 +1,70 @@
 """Explicit, immutable frame selections. Never infer object truth from delivery."""
 import fcntl
 import json
+import os
+from pathlib import Path
 import re
 import time
 import uuid
 import zipfile
+
+WRITABLE_ROOTS = (
+    "/mnt/Data_Platform",
+    "/mnt/to_label_new",
+    "/mnt/done_data_new",
+    "/mnt/share_new",
+    "/data/delivery",
+)
+
+
+def resolve_export_dir(raw):
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("请填写目标网盘目录")
+    text = raw.strip().strip('"').strip("'").replace("\\", "/")
+    if text.startswith("//192.168.20.206/"):
+        text = "/mnt/" + text[len("//192.168.20.206/"):]
+    elif re.match(r"^[WwZz]:(/|$)", text):
+        text = "/mnt/Data_Platform" + text[2:]
+    elif re.match(r"^[Vv]:(/|$)", text):
+        text = "/mnt/done_data_new" + text[2:]
+    text = re.sub(r"/+", "/", text).rstrip("/")
+    if not text.startswith("/") or any(p == ".." for p in text.split("/")):
+        raise ValueError("目标路径格式无效，请填写网盘路径（如 \\\\192.168.20.206\\Data_Platform\\...）")
+    matched = next((r for r in WRITABLE_ROOTS if text == r or text.startswith(r + "/")), None)
+    if not matched:
+        raise ValueError("仅支持导出到可写网盘目录（Data_Platform / to_label_new / done_data_new / share_new）")
+    if not Path(matched).is_dir():
+        raise ValueError("服务器未挂载目标网盘：" + matched)
+    target = Path(text)
+    target.mkdir(parents=True, exist_ok=True)
+    real = os.path.realpath(str(target))
+    real_root = os.path.realpath(matched)
+    if real != real_root and not real.startswith(real_root + os.sep):
+        raise ValueError("目标路径越界")
+    return Path(real)
+
+
+def to_unc(path):
+    s = str(path)
+    if s.startswith("/mnt/"):
+        return "\\\\192.168.20.206\\" + s[len("/mnt/"):].replace("/", "\\")
+    return s
+
+
+def export_to_dir(screen, folder, token, raw_dir):
+    base_dir = resolve_export_dir(raw_dir)
+    manifest = archive_rows(screen, folder, token)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    dest = base_dir / f"export_{stamp}_{token[:8]}"
+    frames_dir = dest / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=False)
+    for row in manifest["frames"]:
+        rel = Path(row["file"])
+        out_path = dest / rel
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(screen.verified_source(row))
+    (dest / "manifest.json").write_bytes(json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+    return dict(token=token, count=len(manifest["frames"]), exported_dir=str(dest), unc_path=to_unc(dest))
 
 
 def candidates(screen,folder,cfg,label):
@@ -46,7 +106,10 @@ def handle(screen,body):
         screen.dump(target/(token+".json"),dict(keys=keys,created=time.time(),confirm=confirm))
         if confirm:
             screen.dump(folder/"approved.json",sorted(approved.union(keys)))
-        return dict(token=token,count=len(keys))
+        target_dir = body.get("target_dir")
+    if target_dir:
+        return export_to_dir(screen, folder, token, target_dir)
+    return dict(token=token,count=len(keys))
 
 
 def archive_rows(screen,folder,token):
