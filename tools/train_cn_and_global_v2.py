@@ -102,7 +102,7 @@ def harvest_cn_real_patches(cn_batches, max_per_cls=12):
                 im = None
                 for idx, o in enumerate(objs):
                     cls = map_xml_object_to_class(o.attrib)
-                    if cls == "OTHER" or counts[cls] >= max_per_cls:
+                    if cls == "Other" or counts[cls] >= max_per_cls:
                         continue
                     x0, y0 = float(o.attrib["edgePts00X"]), float(o.attrib["edgePts00Y"])
                     x1, y1 = float(o.attrib["edgePts01X"]), float(o.attrib["edgePts01Y"])

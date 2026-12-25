@@ -29,51 +29,66 @@ BASE_CKPT = Path("/data/models/sk_tsr_v3/sk_tsr_v3.pt")
 
 
 def map_xml_object_to_class(attrib):
-    """Map audited company XML TrafficSign/Object attributes to standardized 34+1 class code."""
+    """Map company XML TrafficSign/Object attributes to the official 35-class network labels
+    (34 target classes + 'Other'), aligned 1:1 with 海外标识牌需求明细.
+    """
     fa = (attrib.get("firstAttribute") or "").upper()
     if fa == "OTHER" or not fa:
-        return "OTHER"
+        return "Other"
     lt = (attrib.get("LimitType") or "").upper()
     tp = (attrib.get("type") or "").upper()
     lto = (attrib.get("LimitTypeOverseas") or "").upper()
-    bt = (attrib.get("BanType") or attrib.get("banType") or "").upper()
-    wt = (attrib.get("WarningType") or attrib.get("warningType") or "").upper()
-    sub = (attrib.get("secondAttribute") or attrib.get("subType") or "").upper()
+    tr = (
+        attrib.get("TrafficReduceType")
+        or attrib.get("trafficReduceType")
+        or attrib.get("LimitTypeOverseasTrafficReduce")
+        or attrib.get("limitTypeOverseasTrafficReduce")
+        or attrib.get("secondAttribute")
+        or attrib.get("subType")
+        or ""
+    ).upper()
+    # Also scan all attribute values for TrafficReduce sub-types (ResidentialArea / PedestrianOrChild / NonMotorizedArea)
+    all_vals = " ".join(str(v).upper() for v in attrib.values())
 
     if fa == "LIFTBAN":
-        s = f"{bt}_{sub}_{tp}_{lt}_{lto}"
-        if "OVERTAK" in s:
-            return "Release_Ban_Overtaking"
-        if "SPEED" in s:
-            return "Release_Speed_Limit"
-        return "All_Restrictions_End"
+        if "OVERTAK" in all_vals:
+            return "Ban_Cancel_Overtaking"
+        if "SPEED" in all_vals:
+            return "non_speed"
+        return "E_SIGN_ALL_RESTRICTIONS_END"
 
     if fa == "LIMIT":
         is_rel = tp == "RELEASE" or "RELEASE" in lto or "CANCEL" in lto
+        if "ALLRESTRICTIONS" in lto or "ALL_RESTRICTIONS" in lto or "ALL" in lto:
+            return "E_SIGN_ALL_RESTRICTIONS_END"
+        if "TRAFFICREDUCE" in lto or "TRAFFICREDUCE" in all_vals:
+            if "RESIDENTIAL" in all_vals:
+                return "E_SIGN_RESIDENTIAL_ZONE_END" if is_rel else "E_SIGN_RESIDENTIAL_ZONE_START"
+            if "PEDESTRIAN" in all_vals or "CHILD" in all_vals:
+                return "E_SIGN_PEDESTRIAN_ZONE_END" if is_rel else "E_SIGN_PEDESTRIAN_ZONE_START"
+            if "NONMOTOR" in all_vals or "BICYCLE" in all_vals:
+                return "E_SIGN_BICYCLE_STREET_END" if is_rel else "E_SIGN_BICYCLE_STREET_START"
+            return "E_SIGN_REGULATED_ZONE_END" if is_rel else "E_SIGN_REGULATED_ZONE_START"
         if "CITY" in lto:
-            return "Release_City_Speed_Limit" if is_rel else "City_Speed_Limit"
+            return "E_SIGN_CITY_LIMIT_CANCEL" if is_rel else "E_SIGN_CITY_LIMIT"
         if "MOTORWAY" in lto or "HIGHWAY" in lto:
-            return "Release_Motorway_Speed_Limit" if is_rel else "Motorway_Speed_Limit"
+            return "E_SIGN_GUIDE_HIGHWAY_END" if is_rel else "E_SIGN_GUIDE_HIGHWAY_START"
         if "EXPRESS" in lto:
-            return "Release_Expressway_Speed_Limit" if is_rel else "Expressway_Speed_Limit"
+            return "E_SIGN_GUIDE_UNNUMBERED_HIGHWAY_END" if is_rel else "E_SIGN_GUIDE_UNNUMBERED_HIGHWAY_START"
         if "ZONE" in lto or "ZONE" in lt:
-            return "Release_Speed_Limit_Zone" if is_rel else "Speed_Limit_Zone"
-        if "ALL" in lto or "ALL" in lt:
-            return "All_Restrictions_End"
-        if "SLOW" in lto:
-            return "Release_Slow_Down_Ped" if (is_rel and "PED" in lto) else ("Slow_Down_Zone" if "ZONE" in lto else "Slow_Down_Ped")
+            return "E_SIGN_PROHIBITION_SPEED_LIMIT_ZONE_CANCEL" if is_rel else "E_SIGN_PROHIBITION_SPEED_LIMIT_ZONE"
         if "SPEED" in lt:
             if tp == "MINSPEED":
-                return "Min_Speed"
-            return "Release_Speed_Limit" if is_rel else "Max_Speed"
-        return "OTHER"
+                return "Other"
+            return "non_speed" if is_rel else "max_speed"
+        return "Other"
 
     if fa in ("BAN", "PROHIBITION"):
-        s = f"{bt}_{sub}_{tp}_{lt}"
+        s = f"{lt}_{tp}_{tr}"
+        if "CANCEL_OVERTAK" in s or ("OVERTAK" in s and ("RELEASE" in s or "CANCEL" in s)):
+            return "Ban_Cancel_Overtaking"
         if "OVERTAK" in s:
-            return "Release_Ban_Overtaking" if ("RELEASE" in s or "CANCEL" in s) else "Ban_Overtaking"
-        if "PARKING" in s:
-            return "Ban_NoParking"
+            return "Ban_Overtaking"
         if "NOENTRY" in s or "NO_ENTRY" in s:
             return "Ban_NoEntry"
         if "NOPASS" in s or "NO_PASS" in s:
@@ -84,43 +99,29 @@ def map_xml_object_to_class(attrib):
             return "Ban_TurnLeft"
         if "TURNRIGHT" in s or "TURN_RIGHT" in s:
             return "Ban_TurnRight"
+        if "GOSTRAIGHT" in s or "STRAIGHT" in s:
+            return "Ban_Straight"
         if "BAN_TURN" in s or "UTURN" in s or lt == "BAN_TURN":
             return "Ban_Turn"
-        return "OTHER"
+        return "Other"
 
     if fa == "WARNING":
-        s = f"{wt}_{sub}_{tp}_{lt}"
+        s = f"{lt}_{tp}_{tr}"
         if "CHILD" in s:
             return "Warning_Child"
         if "CONSTRUCT" in s or "WORK" in s:
             return "Warning_ConstructionSign"
         if "SIDEWALK" in s or "PED" in s or "CROSS" in s:
-            return "Warning_Sidewalk"
+            return "Warning_SideWalk"
         if "WIND" in s or "DOUBLE" in s:
-            return "Warning_WindingRoad"
+            return "WARNING_WINDINGROAD"
         if "TURNLEFT" in s or "LEFT" in s:
-            return "Warning_TurnLeft"
+            return "WARNING_TURNLEFT"
         if "TURNRIGHT" in s or "RIGHT" in s:
-            return "Warning_TurnRight"
-        if "RIDER" in s or "CYCL" in s or "BIKE" in s:
-            return "Slow_Down_Rider"
-        return "OTHER"
+            return "WARNING_TURNRIGHT"
+        return "Other"
 
-    if fa == "INDICATE":
-        if lt in ("TURNROUND", "ROUNDABOUT") or "ROUNDABOUT" in f"{lt}_{sub}":
-            return "Mandatory_Roundabout"
-        return "OTHER"
-
-    if fa == "SLOW" or "SLOW" in f"{fa}_{sub}_{lto}":
-        s = f"{sub}_{lto}_{tp}"
-        is_rel = "RELEASE" in s or "CANCEL" in s
-        if "PED" in s:
-            return "Release_Slow_Down_Ped" if is_rel else "Slow_Down_Ped"
-        if "RIDER" in s or "CYCL" in s:
-            return "Slow_Down_Rider"
-        if "ZONE" in s:
-            return "Slow_Down_Zone"
-    return "OTHER"
+    return "Other"
 
 
 def augment_road_crop(crop, rng):
@@ -180,7 +181,7 @@ def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=N
                     continue
                 for o in objs:
                     cls = map_xml_object_to_class(o.attrib)
-                    cap = max_other if cls == "OTHER" else max_per_cls
+                    cap = max_other if cls == "Other" else max_per_cls
                     if len(by_cls[cls]) >= cap:
                         continue
                     x0, y0 = float(o.attrib["edgePts00X"]), float(o.attrib["edgePts00Y"])
@@ -250,9 +251,9 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     va_map = collect_crops_from_batches(val_batches, max_per_cls=120, max_other=400, rng=rng) if val_batches else {}
 
     # Keep classes with >= 3 train samples
-    valid_labels = sorted(c for c, v in tr_map.items() if c != "OTHER" and len(v) >= 3)
-    if "OTHER" in tr_map and len(tr_map["OTHER"]) >= 10:
-        valid_labels.append("OTHER")
+    valid_labels = sorted(c for c, v in tr_map.items() if c != "Other" and len(v) >= 3)
+    if "Other" in tr_map and len(tr_map["Other"]) >= 10:
+        valid_labels.append("Other")
     if len(valid_labels) < 3:
         print(f"[{cc}] Skipped: too few classes ({len(valid_labels)})", flush=True)
         return None
@@ -273,7 +274,7 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         raw_train_counts[c] = len(tr_list)
         # Train-only realistic road-degradation augmentation for rare tail classes (< 80 samples, capped at 5x)
         n_aug = 0
-        if c != "OTHER" and 0 < len(tr_list) < 80:
+        if c != "Other" and 0 < len(tr_list) < 80:
             n_aug = min(5, max(1, (80 - len(tr_list)) // max(1, len(tr_list))))
         for jp, box in tr_list:
             tr_items.append((jp, box, lbl2id[c], n_aug))
@@ -343,7 +344,7 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
             r_c = tp_c / sup if sup > 0 else 0.0
             f1_c = 2 * p_c * r_c / (p_c + r_c) if (p_c + r_c) > 0 else 0.0
             per_class[cname] = dict(precision=round(p_c, 4), recall=round(r_c, 4), f1=round(f1_c, 4), support=sup)
-            if sup > 0 and cname != "OTHER":
+            if sup > 0 and cname != "Other":
                 f1s.append(f1_c)
         macro_f1 = float(np.mean(f1s)) if f1s else 0.0
 
