@@ -301,13 +301,81 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
 
     from ultralytics import YOLO
 
+    def eval_box_tightness(model_obj, val_img_dir, val_lbl_dir, max_imgs=400):
+        """Measure class-agnostic Recall@0.50, Recall@0.75, Mean IoU, and Pred/GT box width & height ratios
+        so we directly verify boxes are neither undersized nor oversized for simulation!
+        """
+        import numpy as np
+        imgs = sorted(val_img_dir.glob("*.jpg"))[:max_imgs]
+        gt_total = 0
+        hit50 = 0
+        hit75 = 0
+        ious, w_ratios, h_ratios = [], [], []
+        for ip in imgs:
+            lp = val_lbl_dir / (ip.stem + ".txt")
+            if not lp.exists():
+                continue
+            gts = []
+            for ln in lp.read_text(encoding="utf-8").splitlines():
+                ps = ln.strip().split()
+                if len(ps) < 5:
+                    continue
+                cx, cy, bw, bh = map(float, ps[1:5])
+                gts.append([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2])
+            if not gts:
+                continue
+            gt_total += len(gts)
+            res = model_obj.predict(str(ip), imgsz=960, conf=0.25, device=0, verbose=False)[0]
+            if res.boxes is None or len(res.boxes) == 0:
+                continue
+            preds = res.boxes.xyxyn.cpu().numpy()
+            used = set()
+            for g in gts:
+                best_iou, best_j = 0.0, -1
+                ga = max(1e-9, (g[2] - g[0]) * (g[3] - g[1]))
+                for j, p in enumerate(preds):
+                    if j in used:
+                        continue
+                    ix0, iy0 = max(g[0], p[0]), max(g[1], p[1])
+                    ix1, iy1 = min(g[2], p[2]), min(g[3], p[3])
+                    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+                    pa = max(1e-9, (p[2] - p[0]) * (p[3] - p[1]))
+                    iou = inter / max(1e-9, ga + pa - inter)
+                    if iou > best_iou:
+                        best_iou, best_j = iou, j
+                if best_j >= 0 and best_iou >= 0.50:
+                    used.add(best_j)
+                    hit50 += 1
+                    if best_iou >= 0.75:
+                        hit75 += 1
+                    ious.append(best_iou)
+                    p = preds[best_j]
+                    w_ratios.append((p[2] - p[0]) / max(1e-6, g[2] - g[0]))
+                    h_ratios.append((p[3] - p[1]) / max(1e-6, g[3] - g[1]))
+        return dict(
+            gt_boxes=gt_total,
+            class_agnostic_recall_50=round(hit50 / max(1, gt_total), 4),
+            class_agnostic_recall_75=round(hit75 / max(1, gt_total), 4),
+            mean_iou=round(float(np.mean(ious)), 4) if ious else 0.0,
+            median_w_ratio=round(float(np.median(w_ratios)), 4) if w_ratios else 0.0,
+            median_h_ratio=round(float(np.median(h_ratios)), 4) if h_ratios else 0.0,
+        )
+
     def eval_suite(model_obj, label):
         r = model_obj.val(data=str(yaml_p), imgsz=960, batch=4, device=0, workers=2, verbose=False)
-        ov = dict(precision=round(float(r.box.mp), 4), recall=round(float(r.box.mr), 4), map50=round(float(r.box.map50), 4), map50_95=round(float(r.box.map), 4))
+        tight = eval_box_tightness(model_obj, V2_WORK / "images" / "val", V2_WORK / "labels" / "val", max_imgs=400)
+        ov = dict(
+            precision=round(float(r.box.mp), 4),
+            recall=round(float(r.box.mr), 4),
+            map50=round(float(r.box.map50), 4),
+            map75=round(float(r.box.map75), 4),
+            map50_95=round(float(r.box.map), 4),
+            box_tightness=tight,
+        )
         per = {}
         for tag, yp in tag_yamls.items():
             rt = model_obj.val(data=str(yp), imgsz=960, batch=4, device=0, workers=2, verbose=False)
-            per[tag] = dict(precision=round(float(rt.box.mp), 4), recall=round(float(rt.box.mr), 4), map50=round(float(rt.box.map50), 4))
+            per[tag] = dict(precision=round(float(rt.box.mp), 4), recall=round(float(rt.box.mr), 4), map50=round(float(rt.box.map50), 4), map75=round(float(rt.box.map75), 4))
         print(f"{label} OVERALL: {ov} | PER_TAG: {per}", flush=True)
         return ov, per
 
@@ -323,6 +391,8 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
         workers=4,
         lr0=0.0008,
         lrf=0.05,
+        box=10.0,
+        dfl=2.0,
         cos_lr=True,
         fliplr=0.0,
         mosaic=0.30,
