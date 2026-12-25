@@ -842,7 +842,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span>
    </div>
    <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
-   <div v-if="r.capture_time" class="review-note" style="overflow-wrap:anywhere">{{r.capture_time}}</div>
+   <div v-if="r.capture_time && r.capture_time !== r.path.split('/').pop()" class="review-note" style="overflow-wrap:anywhere">{{r.capture_time}}</div>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
    <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
    </template>
