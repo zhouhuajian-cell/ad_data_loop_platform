@@ -9,7 +9,19 @@ const {images,failed,plan,retry}=useFrameImages();
 const route=useRoute();
 const router=useRouter();
 const taskCenter=computed(()=>"/tasks?module="+(imageMode.value?"IMAGE_FRAME":"OBJECT_FRAME"));
-const props=defineProps<{projects:any[],mode:string}>();
+const props=defineProps<{projects:any[],mode:string,reviewBatch?:boolean}>();
+const split=ref("independent")
+const splitNames:Record<string,string>={independent:"独立盲测",diagnostic:"留出复核",training:"训练补标"}
+const percent=(v:number|null)=>v==null?"待补样本":(v*100).toFixed(1)+"%"
+function nextPending(){
+ const i=job.value?.next_pending;
+ if(i!=null)void open("road-rc3",Math.floor(i/15)+1,i%15);
+}
+function changeSplit(key:string){
+ if(busy.value||targetPage.value)return;
+ split.value=key;job.value=null;
+ void open("road-rc3");
+}
 const source=ref("directory"),directory=ref(""),project=ref(""),labels=ref<string[]>([]);
 const picker=ref<HTMLDetailsElement>();
 function closePicker(){
@@ -79,7 +91,7 @@ const skippedVideos=computed(()=>{
 });
 type Rect=[number,number,number,number];
 const editingBoxes=ref(false), boxLabel=ref(""), draftBoxes=ref<Rect[]>([]);
-const boxClasses=computed(()=>Array.from(new Set<string>([job.value?.config?.target,
+const boxClasses=computed<string[]>(()=>props.reviewBatch?(job.value?.config.labels||[]):Array.from(new Set<string>([job.value?.config?.target,
  ...(job.value?.config?.labels||[]),"叉车","水马","路桩","行人","自行车","摩托车","小车","货车","公交车",
  "限速标志","禁令标志","警告标志","指示标志","指路标志","信号灯","人行横道标志"].filter(Boolean))));
 const drawing=ref<Rect|null>(null);
@@ -90,7 +102,9 @@ function loadBoxes(){
 }
 watch(boxLabel,loadBoxes);
 watch(()=>selected.value?.sha256,()=>{
- editingBoxes.value=false;boxLabel.value=boxClasses.value[0]||"";loadBoxes();
+ editingBoxes.value=!!props.reviewBatch;
+ boxLabel.value=(props.reviewBatch&&boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null))||boxClasses.value[0]||"";
+ loadBoxes();
 });
 function pointOnFrame(e:PointerEvent){
  const r=canvas.value!.getBoundingClientRect();
@@ -103,13 +117,29 @@ function finishBox(e:PointerEvent){
  if(r&&(r[2]-r[0])*selected.value.width>=2&&(r[3]-r[1])*selected.value.height>=2)draftBoxes.value.push(r);
  anchor=undefined;drawing.value=null;
 }
-async function saveBoxes(decision:"save"|"absent"|"withdraw"){
+function dirtyDraft(){
+ return props.reviewBatch&&JSON.stringify(draftBoxes.value)!==JSON.stringify(selected.value?.box_feedback?.[boxLabel.value]?.boxes||[]);
+}
+function canLeave(){
+ return !busy.value&&(!dirtyDraft()||window.confirm("当前类别的画框尚未保存，放弃修改？"));
+}
+async function saveBoxes(decision:"save"|"absent"|"withdraw"|"all_absent"){
  const row=selected.value,label=boxLabel.value;
  if(!row||!label)return;
+ if(decision==="all_absent"&&!window.confirm("确认当前整帧没有锥桶、路桩和减速带？"))return;
  if(decision==="absent"&&!window.confirm("确认整张图没有"+label+"？"))return;
- await action("learn_boxes",{sha256:row.sha256,label,decision,complete:true,absent:decision==="absent",
+ await action("learn_boxes",{sha256:row.sha256,label,decision,complete:true,absent:decision==="absent"||decision==="all_absent",
+  ...(props.reviewBatch?{seal:job.value.seal,split:split.value,revisions:Object.fromEntries(boxClasses.value.map(k=>[k,row.box_feedback?.[k]?.revision||0]))}:{}),
   boxes:decision==="save"?draftBoxes.value:[],revision:row.box_feedback?.[label]?.revision||0});
- if(!error.value){editingBoxes.value=false;loadBoxes()}
+ if(!error.value){
+  editingBoxes.value=!!props.reviewBatch;
+  if(props.reviewBatch&&decision!=="withdraw"){
+   const next=boxClasses.value.find(k=>selected.value?.box_feedback?.[k]?.boxes==null);
+   if(next)boxLabel.value=next;
+   else if(job.value.next_pending!=null){loadBoxes();nextPending();return}
+  }
+  loadBoxes()
+ }
 }
 const boxPreference="cleaning.viewer.showBoxes";
 const showBoxes=ref(localStorage.getItem(boxPreference)!=="0");
@@ -238,7 +268,8 @@ function cancelPage(){
  request?.abort();request=undefined;targetPage.value=0;
 }
 async function api(query="",body?:any,signal?:AbortSignal){
- const res=await fetch(base+query,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{signal,cache:"no-store"});
+ const endpoint=props.reviewBatch?base+"?road_review=road-rc3&split="+split.value+(query?"&"+query.slice(1):""):base+query;
+ const res=await fetch(endpoint,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{signal,cache:"no-store"});
  const value=await res.json();
  if(!value.ok)throw Error(value.error||"加载失败");
  return value;
@@ -345,6 +376,7 @@ async function createGroup(){
 let firstLoad=true;
 const visualPrompt=ref(false);
 async function init(){
+ if(props.reviewBatch){await open("road-rc3");return}
  pathMode.value=false;
  incremental.value=false;
  creating.value=false;editing.value=false;deleting.value=false;
@@ -466,7 +498,7 @@ async function action(name:string,data:any={}){
 }
 function decide(row:any,d:string){return action("review",{sha256:row.sha256,decision:row.decision===d?"":d})}
 async function move(step:number){
- if(targetPage.value)return;
+ if(targetPage.value||!canLeave())return;
  const j=idx.value+step;
  if(j>=0&&j<job.value.rows.length)idx.value=j;
  else if(page.value+step>=1&&page.value+step<=pages.value)await open(job.value.id,page.value+step,step<0?14:0);
@@ -480,8 +512,8 @@ function keys(e:KeyboardEvent){
  if(e.key==="ArrowRight")void move(1);
 }
 function paste(e:ClipboardEvent){if(imageMode.value&&idx.value<0&&e.clipboardData?.files[0])pick(e.clipboardData.files[0])}
-function url(row:any,thumb=false){return base+"?id="+job.value.id+"&image="+row.sha256+(thumb?"&thumb=1":"")}
-function closeViewer(){cancelPage();idx.value=-1}
+function url(row:any,thumb=false){return base+(props.reviewBatch?"?road_review=road-rc3&seal="+job.value.seal+"&id=":"?id=")+job.value.id+"&image="+row.sha256+(thumb?"&thumb=1":"")}
+function closeViewer(){if(!canLeave())return;cancelPage();idx.value=-1}
 watch(()=>[job.value,idx.value],()=>{
  const data=job.value,rows=data?.rows||[],i=idx.value;
  const keys:string[]=[];
@@ -544,7 +576,22 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </script>
 <template>
 <section class="screen">
-<div class="panel form">
+<div class="panel form" v-if="reviewBatch">
+ <div class="line">
+  <button v-for="(title,k) in splitNames" :key="k" class="btn secondary" :class="{activeSplit:split===k}" :disabled="busy||!!targetPage" @click="changeSplit(String(k))">
+   {{title}} <template v-if="job">{{job.progress[k].done}} / {{job.progress[k].total}}</template>
+  </button>
+  <button class="btn right" :disabled="job?.next_pending==null||!!targetPage" @click="nextPending">继续标注</button>
+ </div>
+ <span>逐类框出所有目标，未出现的类别请选择「全图无此类」。只标可见实体减速带，不标平面标线和路缘石。柔性导向柱归入路桩。</span>
+ <div class="muted">盲标不显示预测框。每类提交即保存，整组完成后显示框级和帧级对比。只有独立盲测用于验收。</div>
+ <div v-if="job?.metrics" class="table-wrap">
+  <table class="data-table"><thead><tr><th>类别</th><th>粒度</th><th>原 P</th><th>新 P</th><th>原 R</th><th>新 R</th><th>结果</th></tr></thead>
+  <tbody><tr v-for="m in job.metrics" :key="m.label+m.unit"><td>{{m.label}}</td><td>{{m.unit==="box"?"框级":"帧级"}}</td>
+   <td>{{percent(m.baseline.p)}}</td><td>{{percent(m.candidate.p)}}</td><td>{{percent(m.baseline.r)}}</td><td>{{percent(m.candidate.r)}}</td><td>{{m.status}}</td></tr></tbody></table>
+ </div>
+</div>
+<div class="panel form" v-else>
  <template v-if="!creating">
   <MiningControls class="object-controls" :title="imageMode?'以图搜图':'物体挖掘'" :start-label="extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始挖掘'"
    :disabled="busy||!samplingValid||!goalsValid||!goalKeys.length||(imageMode&&(!picture||similarity<.5||similarity>1))||(pathMode?!sourcePaths.length:!current||group==='legacy')"
@@ -681,6 +728,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 <p class="muted" v-if="submitted">{{submitted}}</p>
 <p v-if="error" class="alert-box danger">{{error}}</p>
 <template v-if="job && !creating && !pathMode">
+ <template v-if="!reviewBatch">
  <div class="line">
   <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</strong>
   <span v-if="job.config.source_format">{{job.config.source_format.replace('image','图片')}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
@@ -750,6 +798,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <template v-else>按类别复核整帧后进入学习流程</template>。交付选择不参与训练。
   </div>
  </div>
+ </template>
  <div class="grid" v-if="job.rows">
   <article v-for="(r,i) in job.rows" :key="r.sha256" :class="[r.decision,{picked:chosen.has(r.sha256)}]">
    <label class="select-frame" v-if="canSelect"><input type="checkbox" v-model="chosen" :value="r.sha256" :disabled="busy||!!targetPage||r.decision==='no'" :aria-label="'选择第 '+((page-1)*15+i+1)+' 张'"/></label>
@@ -757,12 +806,15 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <span v-if="images.has(url(r,true))" class="pic"><img :src="images.get(url(r,true))" decoding="async"/><i v-for="(h,k) in r.hits" :key="k" :class="{region:h.region}" :style="box(r,h)"/></span>
     <span v-else class="muted">{{failed.has(url(r,true))?'加载失败，点击重试':'加载中…'}}</span>
    </button>
+   <div v-if="reviewBatch" class="line">{{r.path}} · {{r.marked===3?"已标全":r.marked+" / 3 类"}}</div>
+   <template v-else>
    <div class="line"><span v-if="job.config.target||job.config.feedback_counts" :class="{muted:r.hits[0].priority===false}">{{r.hits[0].priority!==false?'优先复核':'补充复核'}}</span><b>{{imageMode?'相似度':hitNames(r)}} {{(100*r.score).toFixed(1)}}{{job.config.target||(!imageMode&&r.hits[0].region)?' 分':'%'}}</b><span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span></div>
    <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
    <small v-if="r.hits[0].weak_context" class="muted">上下文不足 · 补充复核</small>
    <small v-else-if="r.hits.some((h:any)=>h.expanded)" class="muted">扩展匹配</small>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
    <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+   </template>
   </article>
  </div>
  <div v-if="pages>1&&job.rows" class="line pager pagebar">
@@ -773,15 +825,27 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
  <div class="viewer" v-if="selected" :class="{reviewing:canLearn}" @click.self="closeViewer()">
   <div class="line">
    <b>第 {{(page-1)*15+idx+1}} / {{count}} 张</b>
-   <label class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
+   <label v-if="!reviewBatch" class="box-toggle" title="按 B 显示或隐藏框和编号"><input type="checkbox" v-model="showBoxes" aria-keyshortcuts="B"/>检测框 <kbd>B</kbd></label>
    <div class="box-legend" v-if="showBoxes">
     <span v-for="(h,i) in selected.hits" :key="i"><b :class="{region:h.region}">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
    </div>
    <button class="btn secondary right" @click="closeViewer()">关闭</button>
   </div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
-  <div class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
+  <div v-if="!reviewBatch" class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
   <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
+  <div v-if="reviewBatch" class="line">
+   <button v-for="c in boxClasses" :key="c" class="btn sm" :class="{secondary:c!==boxLabel}" :disabled="busy" @click="canLeave()&&(boxLabel=c)">
+    {{c}} {{selected.box_feedback[c]?.boxes==null?'待标':selected.box_feedback[c].boxes.length+' 框 ✓'}}
+   </button>
+   <button class="btn sm secondary" @click="editingBoxes=!editingBoxes">{{editingBoxes?'移动画面':'返回画框'}}</button>
+   <button class="btn sm secondary" :disabled="!draftBoxes.length||busy" @click="draftBoxes.pop()">撤回一框</button>
+   <button class="btn sm" :disabled="!draftBoxes.length||busy||!images.has(url(selected))" @click="saveBoxes('save')">确认已标全 · {{draftBoxes.length}}</button>
+   <button class="btn sm secondary" :disabled="busy||!!draftBoxes.length||!images.has(url(selected))" @click="saveBoxes('absent')">全图无此类</button>
+   <button v-if="!selected.marked&&!draftBoxes.length" class="btn sm secondary" :disabled="busy||!images.has(url(selected))" @click="saveBoxes('all_absent')">三类均无</button>
+   <button v-if="selected.box_feedback[boxLabel]?.boxes!=null" class="btn sm secondary" :disabled="busy" @click="saveBoxes('withdraw')">撤销标注</button>
+   <span>{{editingBoxes?'拖动画框 · 滚轮放大':'拖动平移 · 滚轮放大'}}</span>
+  </div>
   <div v-if="!locked&&!imageMode&&!job.config.validation_only&&!job.config.paint_trial" class="line">
     <button class="btn sm secondary" @click="editingBoxes=!editingBoxes;loadBoxes()">{{editingBoxes?'取消编辑':'精确框标注'}}</button>
     <template v-if="editingBoxes">
@@ -837,7 +901,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </select>
    <button class="btn sm secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="manualTag()">＋ 帧标签</button>
   </div>
-  <div class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
+  <div v-if="!reviewBatch" class="line"><span class="path">{{selected.path}}</span><button class="btn sm secondary" @click="copy(selected.path)">复制源路径</button>{{notice}}</div>
   <div class="line pager"><label v-if="canSelect"><input type="checkbox" v-model="chosen" :value="selected.sha256" :disabled="busy||selected.decision==='no'"/> 选中此图</label><button class="btn secondary" :disabled="busy||!!targetPage||(page===1&&idx===0)" @click="move(-1)">← 上一张</button>
    <button class="btn secondary" aria-label="缩小" :disabled="scale<=1" @click="zoom(0.8)">−</button>
    <button class="btn secondary" title="点击复位 · 滚轮缩放，放大后拖动" @click="resetZoom">{{Math.round(scale*100)}}%</button>
@@ -851,6 +915,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 </section>
 </template>
 <style scoped>
+.activeSplit{outline:1px solid #65afff;color:#a8d6ff}
 .review-tools{display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .review-tools .btn{font-size:14px;height:32px}
 .review-note{font-size:13px;line-height:1.6;color:#9fb9cf}

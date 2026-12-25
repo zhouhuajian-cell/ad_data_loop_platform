@@ -1,0 +1,191 @@
+"""Blind, version-bound validation in the existing frame annotation page."""
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import sqlite3
+import time
+from contextlib import closing
+
+ROOT=Path("/data/avsynth/state/road-review/rc3")
+BATCH="road-rc3"
+SIZE=15
+SPLITS=("independent","diagnostic","training")
+CLASSES=("锥桶","路桩","减速带")
+
+
+def load():
+    raw=(ROOT/"manifest.json").read_bytes()
+    seal=hashlib.sha256(raw).hexdigest()
+    if seal!=(ROOT/"manifest.sha256").read_text().strip():
+        raise ValueError("回归集版本校验失败")
+    data=json.loads(raw)
+    if data["labels"]!=list(CLASSES) or len({r["sha256"] for r in data["items"]})!=len(data["items"]):
+        raise ValueError("回归数据异常")
+    return seal,data["items"]
+
+
+def image(row):
+    raw=(ROOT/"frames"/(row["sha256"]+".jpg")).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=row["sha256"]:
+        raise ValueError("原图已变化，请重新核对")
+    return raw
+
+
+def overlap(a,b):
+    x,y,u,v=a
+    l,t,r,d=b
+    inter=max(0,min(u,r)-max(x,l))*max(0,min(v,d)-max(y,t))
+    return inter/((u-x)*(v-y)+(r-l)*(d-t)-inter)
+
+
+def match(truth,pred):
+    # Maximal cardinality at IoU >= 0.5, with each instance counted once.
+    edges=[[i for i,p in enumerate(pred) if overlap(t,p)>=.5] for t in truth]
+    owners={}
+    def assign(j,visited):
+        for i in edges[j]:
+            if i in visited:continue
+            visited.add(i)
+            if i not in owners or assign(owners[i],visited):
+                owners[i]=j
+                return True
+        return False
+    for j in range(len(truth)):assign(j,set())
+    return len(owners)
+
+
+def score(rows,votes):
+    result=[]
+    for label in CLASSES:
+        for unit in ("frame","box"):
+            row=dict(label=label,unit=unit)
+            for side in ("baseline","candidate"):
+                tp=fp=fn=tn=0
+                for item in rows:
+                    truth=votes[item["sha256"]][label]["boxes"]
+                    pred=item[side][label]
+                    hits=match(truth,pred) if unit=="box" else int(bool(truth and pred))
+                    tp+=hits
+                    fp+=(len(pred) if unit=="box" else int(bool(pred)))-hits
+                    fn+=(len(truth) if unit=="box" else int(bool(truth)))-hits
+                    tn+=int(not truth and not pred)
+                row[side]=dict(tp=tp,fp=fp,fn=fn,tn=tn,p=tp/(tp+fp) if tp+fp else None,
+                               r=tp/(tp+fn) if tp+fn else None)
+            old,new=row["baseline"],row["candidate"]
+            if any(v[k] is None for v in (old,new) for k in ("p","r")):
+                row["status"]="样本不足"
+            elif any(new[k]<old[k] for k in ("p","r")):
+                row["status"]="下降"
+            elif min(new["p"],new["r"])<.85:
+                row["status"]="未达门槛"
+            else:
+                row["status"]="未下降"
+            result.append(row)
+    return result
+
+
+def validate(boxes,row):
+    if not isinstance(boxes,list) or len(boxes)>256:
+        raise ValueError("无效框列表")
+    seen=set()
+    for b in boxes:
+        if (not isinstance(b,list) or len(b)!=4 or
+                not all(type(x) in (int,float) and math.isfinite(x) and 0<=x<=1 for x in b)
+                or (b[2]-b[0])*row["width"]<2 or (b[3]-b[1])*row["height"]<2 or tuple(b) in seen):
+            raise ValueError("框重复、过小或超出原图")
+        seen.add(tuple(b))
+
+
+def review(split,page,body=None):
+    seal,items=load()
+    if split not in SPLITS or type(page)!=int or page<1:
+        raise ValueError("无效批次或页码")
+    rows=[r for r in items if r["split"]==split]
+    start=(page-1)*SIZE
+    if start>=len(rows):raise ValueError("超出页码")
+    with closing(sqlite3.connect(ROOT/"reviews.sqlite3",timeout=8)) as db,db:
+        db.execute("""CREATE TABLE IF NOT EXISTS votes(
+          revision INTEGER PRIMARY KEY,seal TEXT,sha TEXT,label TEXT,boxes TEXT,created REAL)""")
+        db.execute("BEGIN IMMEDIATE" if body else "BEGIN")
+        votes={r["sha256"]:{} for r in items}
+        for rev,key,label,payload in db.execute(
+                "SELECT revision,sha,label,boxes FROM votes WHERE seal=? ORDER BY revision",(seal,)):
+            votes[key][label]=dict(revision=rev,boxes=json.loads(payload))
+        if body:
+            if body.get("seal")!=seal or body.get("action")!="learn_boxes":
+                raise ValueError("版本已改变，请刷新")
+            key=body.get("sha256")
+            row=next((r for r in rows[start:start+SIZE] if r["sha256"]==key),None)
+            if not row:raise ValueError("当前页未找到原图")
+            image(row)
+            decision=body.get("decision")
+            label=body.get("label")
+            boxes=body.get("boxes")
+            validate(boxes,row)
+            if body.get("complete") is not True or decision not in ("save","absent","withdraw","all_absent"):
+                raise ValueError("请确认完整标注")
+            if bool(boxes)!=(decision=="save") or body.get("absent") is not (decision in ("absent","all_absent")):
+                raise ValueError("请明确确认目标存在或不存在")
+            if decision=="all_absent":
+                if any(v["boxes"] is not None for v in votes[key].values()):
+                    raise ValueError("此帧已有标注，请逐类处理")
+                labels=CLASSES
+            elif label in CLASSES:labels=[label]
+            else:raise ValueError("类别错误")
+            for name in labels:
+                rev=(body.get("revisions") or {}).get(name,0) if decision=="all_absent" else body.get("revision")
+                if type(rev)!=int or rev!=votes[key].get(name,{}).get("revision",0):
+                    raise ValueError("标注已更新，请刷新后再操作")
+                payload=None if decision=="withdraw" else boxes
+                cur=db.execute("INSERT INTO votes(seal,sha,label,boxes,created) VALUES(?,?,?,?,?)",
+                               (seal,key,name,json.dumps(payload),time.time()))
+                votes[key][name]=dict(revision=cur.lastrowid,boxes=payload)
+    def count(r):
+        return sum(v["boxes"] is not None for v in votes[r["sha256"]].values())
+    progress={s:dict(total=sum(r["split"]==s for r in items),
+                     done=sum(r["split"]==s and count(r)==3 for r in items)) for s in SPLITS}
+    page_rows=[dict(sha256=r["sha256"],width=r["width"],height=r["height"],hits=[],
+                    path=f"帧 {n+1}",box_feedback=votes[r["sha256"]],marked=count(r))
+               for n,r in enumerate(rows) if start<=n<start+SIZE]
+    return dict(id=BATCH,state="validation",seal=seal,split=split,progress=progress,
+                next_pending=next((i for i,r in enumerate(rows) if count(r)<3),None),
+                config=dict(mode="object",labels=CLASSES,validation_only=True),
+                matched=len(rows),filtered=len(rows),rows=page_rows,
+                metrics=score(rows,votes) if progress[split]["done"]==len(rows) else None)
+
+
+def endpoint(handler,query,post=False):
+    try:
+        if query.get("road_review")!=[BATCH]:raise ValueError("未知复核批次")
+        if post:
+            if int(handler.headers.get("Content-Length") or 0)>100000:
+                raise ValueError("标注请求过大")
+            body=handler._body()
+            job=review(body["split"],body["page"],body)
+        elif "image" in query:
+            from PIL import Image
+            seal,items=load()
+            row=next((r for r in items if r["sha256"]==query["image"][0]),None)
+            if not row or query.get("seal")!=[seal]:raise ValueError("样本已变化")
+            data=image(row)
+            if "thumb" in query:
+                im=Image.open(io.BytesIO(data))
+                im.thumbnail((480,320))
+                stream=io.BytesIO()
+                im.save(stream,"JPEG",quality=88)
+                data=stream.getvalue()
+            handler.send_response(200)
+            handler.send_header("Content-Type","image/jpeg")
+            handler.send_header("Cache-Control","private, max-age=3600")
+            handler.send_header("Content-Length",str(len(data)))
+            handler.end_headers()
+            return handler.wfile.write(data)
+        else:
+            job=review(query.get("split",["independent"])[0],int(query.get("page",["1"])[0]))
+        return handler._send(200,dict(ok=True,job=job))
+    except (BrokenPipeError,ConnectionResetError):
+        return
+    except (ValueError,TypeError,KeyError,OSError,sqlite3.Error,AttributeError) as exc:
+        return handler._send(400,dict(ok=False,error=str(exc)[:180]))

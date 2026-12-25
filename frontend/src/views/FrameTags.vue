@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import {computed,ref,onMounted} from 'vue'
+import {computed,ref,onMounted,defineAsyncComponent} from 'vue'
 import {useRoute} from 'vue-router'
+const FrameScreen=defineAsyncComponent(()=>import("./FrameScreen.vue"))
 const route=useRoute()
+const road=ref(route.query.roadReview==="rc3")
 const task=ref(String(route.query.deliveryJob||''))
 const project=ref(''),state=ref('delivery'),labels=ref<string[]>([])
 const states:Record<string,string>={delivery:'已确认交付',human:'人工确认标签',auto:'自动确认',candidate:'候选',rejected:'已驳回'}
@@ -47,14 +49,17 @@ async function inspect(row:any){
 }
 function image(id:number|string){return delivery.value?'/api/frame-screen?delivery_only=1&id='+encodeURIComponent(task.value)+'&image='+id:'/api/frame-screen?tag_frame='+id}
 function summary(r:any){return delivery.value?currentTask.value?.title:r.tags.filter((t:any)=>t.state===state.value).map((t:any)=>t.label).join(' · ')}
-onMounted(()=>load())
+onMounted(()=>{if(!road.value)void load()})
 </script>
 <template>
 <section class="tag-index" @keydown.esc="picture=null">
  <div class="tools">
-  <button v-for="(title,s) in states" :key="s" class="btn sm" :class="{secondary:s!==state}" @click="reset(String(s))">{{title}}</button>
-  <button class="btn sm secondary refresh" @click="load()" :disabled="loading">刷新</button>
+  <button v-for="(title,s) in states" :key="s" class="btn sm" :class="{secondary:road||s!==state}" @click="road=false;reset(String(s))">{{title}}</button>
+  <button class="btn sm" :class="{secondary:!road}" @click="road=true;picture=null">道路三类 · 帧标注</button>
+  <button v-if="!road" class="btn sm secondary refresh" @click="load()" :disabled="loading">刷新</button>
  </div>
+ <FrameScreen v-if="road" review-batch mode="object" :projects="[]"/>
+ <template v-else>
  <div class="tools" v-if="delivery">
   <select v-if="data.tasks?.length" aria-label="已确认交付任务" v-model="task" @change="reset()">
    <option v-if="!currentTask" value="">选择清洗任务</option>
@@ -85,6 +90,7 @@ onMounted(()=>load())
    <div v-for="r in reviews" :key="r.id">{{new Date(r.created*1000).toLocaleString()}}　{{r.label}} {{r.slot<0?"帧标签":"#"+(r.slot+1)}}　{{r.decision==='yes'?'确认':r.decision==='no'?'驳回':'撤销'}}　{{r.reason}}　{{r.policy}}</div>
   </details>
  </div>
+ </template>
 </section>
 </template>
 <style scoped>

@@ -3,7 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc11",
+    "platform": "2.18.0-rc12",
+    "road_review": "1.0.0",
     "frame_review": "1.0.0",
     "mining_queue": "1.1.0",
     "scene_sampling": "1.0.0",
@@ -39,6 +40,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "road_review",
+      "version": "1.0.0",
+      "date": "2026-12-25",
+      "summary": "原帧级标签页支持三类盲标及新旧版本框级、帧级对比，验收记录与在线学习隔离"
+    },
     {
       "component": "frame_review",
       "version": "1.0.0",

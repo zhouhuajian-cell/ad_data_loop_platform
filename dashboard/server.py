@@ -2264,6 +2264,9 @@ class H(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send(400,{"ok":False,"error":str(exc)[:200]})
         if u.path == "/api/frame-screen":
+            if "road_review" in q:
+                import road_review
+                return road_review.endpoint(self,q,self.command=="POST")
             if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
             import frame_screen
             if "selection" in q:
@@ -5565,6 +5568,9 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
         q = parse_qs(u.query)
 
         if u.path == "/api/frame-screen":
+            if "road_review" in q:
+                import road_review
+                return road_review.endpoint(self,q,self.command=="POST")
             if TOOLS_DIR not in sys.path:sys.path.insert(0,TOOLS_DIR)
             import frame_screen
             from bump_review_dispatch import endpoint as review_endpoint
