@@ -11,14 +11,15 @@ from contextlib import closing
 ROOT=Path("/data/avsynth/state/road-review/rc3")
 BATCH="road-rc3"
 SIZE=15
-SPLITS=("independent","diagnostic","training")
+SPLITS=("independent","diagnostic","training","south")
 CLASSES=("锥桶","路桩","减速带")
 
 
-def load():
-    raw=(ROOT/"manifest.json").read_bytes()
+def load(folder=None):
+    folder=folder or ROOT
+    raw=(folder/"manifest.json").read_bytes()
     seal=hashlib.sha256(raw).hexdigest()
-    if seal!=(ROOT/"manifest.sha256").read_text().strip():
+    if seal!=(folder/"manifest.sha256").read_text().strip():
         raise ValueError("回归集版本校验失败")
     data=json.loads(raw)
     if data["labels"]!=list(CLASSES) or len({r["sha256"] for r in data["items"]})!=len(data["items"]):
@@ -26,8 +27,21 @@ def load():
     return seal,data["items"]
 
 
+def batches():
+    seal,items=load()
+    records={seal:items}
+    if (ROOT/"south"/"manifest.json").is_file():
+        extra,more=load(ROOT/"south")
+        if extra==seal or any(r["split"]!="south" for r in more) or (
+                {r["sha256"] for r in items}&{r["sha256"] for r in more}):
+            raise ValueError("跨区样本与原验收集重复")
+        records[extra]=more
+    return records
+
+
 def image(row):
-    raw=(ROOT/"frames"/(row["sha256"]+".jpg")).read_bytes()
+    folder=ROOT/"south" if row["split"]=="south" else ROOT
+    raw=(folder/"frames"/(row["sha256"]+".jpg")).read_bytes()
     if hashlib.sha256(raw).hexdigest()!=row["sha256"]:
         raise ValueError("原图已变化，请重新核对")
     return raw
@@ -99,20 +113,23 @@ def validate(boxes,row):
 
 
 def review(split,page,body=None):
-    seal,items=load()
+    manifests=batches()
+    items=[r for batch in manifests.values() for r in batch]
     if split not in SPLITS or type(page)!=int or page<1:
         raise ValueError("无效批次或页码")
     rows=[r for r in items if r["split"]==split]
     start=(page-1)*SIZE
     if start>=len(rows):raise ValueError("超出页码")
+    seal=next(key for key,group in manifests.items() if any(r["split"]==split for r in group))
     with closing(sqlite3.connect(ROOT/"reviews.sqlite3",timeout=8)) as db,db:
         db.execute("""CREATE TABLE IF NOT EXISTS votes(
           revision INTEGER PRIMARY KEY,seal TEXT,sha TEXT,label TEXT,boxes TEXT,created REAL)""")
         db.execute("BEGIN IMMEDIATE" if body else "BEGIN")
         votes={r["sha256"]:{} for r in items}
-        for rev,key,label,payload in db.execute(
-                "SELECT revision,sha,label,boxes FROM votes WHERE seal=? ORDER BY revision",(seal,)):
-            votes[key][label]=dict(revision=rev,boxes=json.loads(payload))
+        for batch_id in manifests:
+            for rev,key,label,payload in db.execute(
+                    "SELECT revision,sha,label,boxes FROM votes WHERE seal=? ORDER BY revision",(batch_id,)):
+                votes[key][label]=dict(revision=rev,boxes=json.loads(payload))
         if body:
             if body.get("seal")!=seal or body.get("action")!="learn_boxes":
                 raise ValueError("版本已改变，请刷新")
@@ -166,7 +183,8 @@ def endpoint(handler,query,post=False):
             job=review(body["split"],body["page"],body)
         elif "image" in query:
             from PIL import Image
-            seal,items=load()
+            seal=query.get("seal",[""])[0]
+            items=batches().get(seal,[])
             row=next((r for r in items if r["sha256"]==query["image"][0]),None)
             if not row or query.get("seal")!=[seal]:raise ValueError("样本已变化")
             data=image(row)

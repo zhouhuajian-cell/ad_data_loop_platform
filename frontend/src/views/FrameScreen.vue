@@ -11,7 +11,7 @@ const router=useRouter();
 const taskCenter=computed(()=>"/tasks?module="+(imageMode.value?"IMAGE_FRAME":"OBJECT_FRAME"));
 const props=defineProps<{projects:any[],mode:string,reviewBatch?:boolean}>();
 const split=ref("independent")
-const splitNames:Record<string,string>={independent:"独立盲测",diagnostic:"留出复核",training:"训练补标"}
+const splitNames:Record<string,string>={independent:"独立盲测",south:"跨区加测",diagnostic:"留出复核",training:"训练补标"}
 const percent=(v:number|null)=>v==null?"待补样本":(v*100).toFixed(1)+"%"
 function nextPending(){
  const i=job.value?.next_pending;
@@ -584,7 +584,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button class="btn right" :disabled="job?.next_pending==null||!!targetPage" @click="nextPending">继续标注</button>
  </div>
  <span>逐类框出所有目标，未出现的类别请选择「全图无此类」。只标可见实体减速带，不标平面标线和路缘石。柔性导向柱归入路桩。</span>
- <div class="muted">盲标不显示预测框。每类提交即保存，整组完成后显示框级和帧级对比。只有独立盲测用于验收。</div>
+ <div class="muted">每类提交即保存，整组完成后显示框级和帧级对比。独立盲测单独验收，跨区加测用于检查长尾场景，训练补标不计入验收。</div>
  <div v-if="job?.metrics" class="table-wrap">
   <table class="data-table"><thead><tr><th>类别</th><th>粒度</th><th>原 P</th><th>新 P</th><th>原 R</th><th>新 R</th><th>结果</th></tr></thead>
   <tbody><tr v-for="m in job.metrics" :key="m.label+m.unit"><td>{{m.label}}</td><td>{{m.unit==="box"?"框级":"帧级"}}</td>
