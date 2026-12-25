@@ -1,0 +1,193 @@
+{
+  "country": "GB",
+  "region": "EU",
+  "version": "country-pack-1.0.0-alpha1",
+  "taxonomy_version": "tsr-taxonomy-1.0.0",
+  "quota_per_class": 100,
+  "template_root": "/data/tsr_library_alpha",
+  "source_share": "/mnt/share_SH/duxinyu/assetss_alpha_1/GB",
+  "prototype_path": "/data/models/tsr_heads/GB/prototypes_v1.pt",
+  "real_patch_dir": "/data/tsr_real_patches/GB",
+  "sim_engine": "tsr-sim-2.0.0",
+  "delivery_dir_template": "{date}_LYNK01_{country}_2M_TLTS_{cls}_{count}",
+  "active_classes": [
+    "Ban_NoEntry",
+    "Ban_NoPass",
+    "Ban_Overtaking",
+    "Ban_Stop",
+    "Ban_Turn",
+    "Ban_TurnLeft",
+    "Ban_TurnRight",
+    "Max_Speed",
+    "Motorway_Speed_Limit",
+    "Release_Motorway_Speed_Limit",
+    "Release_Slow_Down_Zone",
+    "Slow_Down_Zone",
+    "Speed_Limit_Zone",
+    "Warning_Child",
+    "Warning_ConstructionSign",
+    "Warning_Sidewalk",
+    "Warning_TurnLeft",
+    "Warning_TurnRight",
+    "Warning_WindingRoad"
+  ],
+  "classes": {
+    "Ban_NoEntry": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_NoEntry.png"
+      ]
+    },
+    "Ban_NoPass": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_NoPass.png"
+      ]
+    },
+    "Ban_Overtaking": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_Overtaking.png"
+      ]
+    },
+    "Ban_Stop": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_Stop.png"
+      ]
+    },
+    "Ban_Turn": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_Turn.png"
+      ]
+    },
+    "Ban_TurnLeft": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_TurnLeft.png"
+      ]
+    },
+    "Ban_TurnRight": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Ban_TurnRight.png"
+      ]
+    },
+    "Max_Speed": {
+      "shape": "circle",
+      "has_text": true,
+      "use_sd_refine": false,
+      "templates": [
+        "GB/Max_Speed_20.png",
+        "GB/Max_Speed_30.png",
+        "GB/Max_Speed_40.png",
+        "GB/Max_Speed_50.png",
+        "GB/Max_Speed_60.png"
+      ]
+    },
+    "Motorway_Speed_Limit": {
+      "shape": "rect_or_square",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Motorway_Speed_Limit.png"
+      ]
+    },
+    "Release_Motorway_Speed_Limit": {
+      "shape": "rect_or_square",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Release_Motorway_Speed_Limit.png"
+      ]
+    },
+    "Release_Slow_Down_Zone": {
+      "shape": "rect_or_square",
+      "has_text": true,
+      "use_sd_refine": false,
+      "templates": [
+        "GB/Release_Slow_Down_Zone.png"
+      ]
+    },
+    "Slow_Down_Zone": {
+      "shape": "rect_or_square",
+      "has_text": true,
+      "use_sd_refine": false,
+      "templates": [
+        "GB/Slow_Down_Zone.png"
+      ]
+    },
+    "Speed_Limit_Zone": {
+      "shape": "rect_or_square",
+      "has_text": true,
+      "use_sd_refine": false,
+      "templates": [
+        "GB/Speed_Limit_Zone_20.png"
+      ]
+    },
+    "Warning_Child": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Warning_Child.png"
+      ]
+    },
+    "Warning_ConstructionSign": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Warning_ConstructionSign.png"
+      ]
+    },
+    "Warning_Sidewalk": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Warning_Sidewalk.png"
+      ]
+    },
+    "Warning_TurnLeft": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Warning_TurnLeft.png"
+      ]
+    },
+    "Warning_TurnRight": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Warning_TurnRight.png"
+      ]
+    },
+    "Warning_WindingRoad": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "GB/Warning_WindingRoad_1.png",
+        "GB/Warning_WindingRoad_2.png"
+      ]
+    }
+  }
+}

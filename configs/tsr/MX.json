@@ -1,0 +1,146 @@
+{
+  "country": "MX",
+  "region": "NA",
+  "version": "country-pack-1.0.0-alpha1",
+  "taxonomy_version": "tsr-taxonomy-1.0.0",
+  "quota_per_class": 100,
+  "template_root": "/data/tsr_library_alpha",
+  "source_share": "/mnt/share_SH/duxinyu/assetss_alpha_1/MX",
+  "prototype_path": "/data/models/tsr_heads/MX/prototypes_v1.pt",
+  "real_patch_dir": "/data/tsr_real_patches/MX",
+  "sim_engine": "tsr-sim-2.0.0",
+  "delivery_dir_template": "{date}_LYNK01_{country}_2M_TLTS_{cls}_{count}",
+  "active_classes": [
+    "Ban_NoEntry",
+    "Ban_Overtaking",
+    "Ban_Stop",
+    "Ban_Straight",
+    "Ban_Turn",
+    "Ban_TurnLeft",
+    "Ban_TurnRight",
+    "Warning_Child",
+    "Warning_ConstructionSign",
+    "Warning_Sidewalk",
+    "Warning_TurnLeft",
+    "Warning_TurnRight",
+    "Warning_WindingRoad",
+    "max_speed"
+  ],
+  "classes": {
+    "Ban_NoEntry": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_NoEntry.png"
+      ]
+    },
+    "Ban_Overtaking": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_Overtaking.png"
+      ]
+    },
+    "Ban_Stop": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_Stop_1.png"
+      ]
+    },
+    "Ban_Straight": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_Straight.png"
+      ]
+    },
+    "Ban_Turn": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_Turn.png"
+      ]
+    },
+    "Ban_TurnLeft": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_TurnLeft.png"
+      ]
+    },
+    "Ban_TurnRight": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Ban_TurnRight.png"
+      ]
+    },
+    "Warning_Child": {
+      "shape": "hexagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Warning_Child.png"
+      ]
+    },
+    "Warning_ConstructionSign": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Warning_ConstructionSign.png"
+      ]
+    },
+    "Warning_Sidewalk": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Warning_Sidewalk.png"
+      ]
+    },
+    "Warning_TurnLeft": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Warning_TurnLeft.png"
+      ]
+    },
+    "Warning_TurnRight": {
+      "shape": "circle",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Warning_TurnRight.png"
+      ]
+    },
+    "Warning_WindingRoad": {
+      "shape": "diamond",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/Warning_WindingRoad.png"
+      ]
+    },
+    "max_speed": {
+      "shape": "octagon",
+      "has_text": false,
+      "use_sd_refine": true,
+      "templates": [
+        "MX/max_speed_20.png",
+        "MX/max_speed_40.png",
+        "MX/max_speed_60.png",
+        "MX/max_speed_80.png"
+      ]
+    }
+  }
+}
