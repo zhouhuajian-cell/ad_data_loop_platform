@@ -4,11 +4,11 @@ import unicodedata
 from itertools import combinations,product
 
 if __package__:
-    from . import scene_mining as mining
+    from . import tsr_mining, scene_mining as mining
     from .perception_scenarios import TITLES
     from .perception_validation import digest
 else:
-    import scene_mining as mining
+    import tsr_mining, scene_mining as mining
     from perception_scenarios import TITLES
     from perception_validation import digest
 
@@ -23,7 +23,7 @@ OBJECTS = {
     "water filled road barrier": "水马|注水隔离墩|注水围挡", "bollard": "路桩|防撞柱|隔离桩",
     "road debris": "道路落物|道路散落物|散落物|抛洒物", "dog": "狗|犬",
     "cat": "猫", "cow": "牛", "horse": "马匹", "bird": "鸟", "train": "火车",
-    "excavator": "挖掘机", "traffic sign": "交通标志牌|交通标牌|交通标志",
+    "excavator": "挖掘机", tsr_mining.LABEL: "|".join(tsr_mining.ALIASES),
     "rider": "骑行者|骑车人|骑行", "vehicle": "机动车|车辆",
     "road fork":"大角度分叉|道路分叉|分叉路口","crosswalk":"斑马线|人行横道",
     "road construction":"道路施工|施工区","traffic light":"红绿灯|信号灯",
@@ -74,6 +74,7 @@ def _branch(text):
     text=text.replace("雨夜","夜晚雨天").replace("雪夜","夜晚雪天").replace("夜间下雨","夜晚雨天")
     text=re.sub(r"^(?:请帮我|帮我|请|找出|找一下|找|挖掘|搜索|查找|筛选|我想要|我需要)+","",text)
     text=re.sub(r"(?:的|场景|视频|片段|数据|clip)+$","",text)
+    text=re.sub(r"^(?:全部|所有)(?:的)?(?=道路|交通|tsr|路牌|traffic sign)", "", text)
     opts=dict(tags={},targets=[],exclude=[],relation="",rule={},preset="",open="",front=False)
     if re.search(r"(?<!\d)[-−]\d|不是|不需要|禁止|不出现|排除.*(?:和|与|以及)|不含.*(?:和|与|以及)",text):
         raise ValueError("请将排除条件和数值范围分别写明")
@@ -187,6 +188,8 @@ def plan_scene(query):
     verify=any(b["relation"] or b["preset"] or b["front"] for b in branches)
     data=dict(version=VERSION,query=q,branches=branches,review_only=True,
               recommended="ground" if static else "vote" if verify else "evidence")
+    if any(tsr_mining.LABEL in b["targets"]+b["exclude"] for b in branches):
+        data.update(tsr_route=tsr_mining.contract(),recommended="ground")
     return dict(data,plan_id=digest(data))
 
 

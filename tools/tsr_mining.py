@@ -1,0 +1,108 @@
+"""Shared traffic sign mining policy. Coordinates are pixels on the original RGB frame."""
+import hashlib
+import unicodedata
+from pathlib import Path
+
+VERSION = "tsr-mining-1.0-rc2"
+SHA256 = "4fe725a134cbfd4812912fc4a788a4b803527b4b8c245c0d1ef728e5b25258cd"
+LABEL = "traffic sign"
+CLASSES = ("speed_limit", "prohibition", "warning", "mandatory", "guide", "signal", "crosswalk")
+ALIASES = ("tsr", "道路tsr", "交通标牌", "交通标志", "交通标志牌", "交通标识牌",
+           "交通标识", "道路交通标识", "道路交通标牌", "道路交通标志", "道路交通标志牌",
+           "道路交通标识牌", "道路标志牌", "道路标识牌", "路牌", LABEL, "traffic signs")
+PROMPTS = [LABEL, "a traffic sign", "background", "road", "building"]
+
+
+def is_sign(text):
+    return unicodedata.normalize("NFKC", str(text)).strip().lower() in ALIASES
+
+
+def contract():
+    return dict(policy=VERSION, sha256=SHA256,
+                code=hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest())
+
+
+def iou(a, b):
+    x, y, u, v = a[:4]
+    l, t, r, d = b[:4]
+    area = max(0, min(u, r)-max(x, l))*max(0, min(v, d)-max(y, t))
+    return area / max(1, (u-x)*(v-y)+(r-l)*(d-t)-area)
+
+
+def candidates(rows, threshold, primary=True, scale=1):
+    result = []
+    for x, y, u, v, score, k in sorted(rows, key=lambda row: -row[4]):
+        if score < threshold or min(u-x, v-y) < (8 if primary else 16):
+            continue
+        if (primary and CLASSES[int(k)] == "signal") or (not primary and k >= 2):
+            continue
+        box = [round(c*scale) for c in (x, y, u, v)]
+        if any(iou(box, h["box"]) >= .5 for h in result):
+            continue
+        result.append(dict(label=LABEL, score=score, detection=score, box=box,
+                           source="tsr_sign.pt" if primary else "world+dino",
+                           tsr_class=CLASSES[int(k)] if primary else LABEL,
+                           priority=primary, expanded=not primary))
+    return result
+
+
+def supplement(world, grounded, threshold):
+    # Both models must see the same object. At least one must meet the user's cutoff.
+    hits = []
+    for h in world:
+        score = max((g["score"] for g in grounded if g["label"] == LABEL
+                     and iou(g["box"], h["box"]) >= .35), default=0)
+        if score >= .25 and max(score, h["score"]) >= threshold:
+            hits.append(dict(h, dino_score=score, score=max(score, h["score"])))
+    return hits
+
+
+class SignMiner:
+    def __init__(self, engine, cfg=None):
+        self.engine = engine
+        self.cfg = cfg or {}
+        path = engine.core.SIGN_MODEL
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != SHA256:
+            raise RuntimeError("TSR 权重摘要不匹配，禁止降级")
+        self.primary = engine.detector(path)
+        if self.primary.names != dict(enumerate(CLASSES)):
+            raise RuntimeError("TSR 类别顺序不匹配")
+        self.world = None
+        self.prompt = None
+        if self.cfg.get("condition") or self.cfg.get("exclude"):
+            self.vlm = engine.verifier()
+            self.prompt = ("Is there a road traffic sign in this scene?"
+                           " Required condition: " + (self.cfg.get("condition") or "none") +
+                           ". Reject if present: " + (self.cfg.get("exclude") or "none") +
+                           ". Answer A for yes, B for no, C for unclear.")
+
+    @staticmethod
+    def predict(model, images, size, threshold):
+        import numpy as np
+        inputs = [np.asarray(im.convert("RGB"))[:, :, ::-1].copy() for im in images]
+        out = model.predict(inputs, imgsz=size, conf=threshold, verbose=False)
+        if len(out) != len(images):
+            raise RuntimeError("TSR 返回帧数不一致")
+        return [r.boxes.data.cpu().tolist() for r in out]
+
+    def match(self, images):
+        cut = self.cfg.get("confidence", .35)
+        hits = [candidates(row, cut) for row in self.predict(self.primary, images, 960, .25)]
+        missing = [i for i, row in enumerate(hits) if not row]
+        if missing and self.cfg.get("expand", True):
+            if self.world is None:
+                self.world = self.engine.detector(self.engine.core.WORLD, PROMPTS)
+            views = [images[i].copy() for i in missing]
+            for im in views:
+                im.thumbnail((1600, 1600))
+            for i, view, raw in zip(missing, views, self.predict(self.world, views, 1280, .08)):
+                proposals = candidates(raw, .25, False, images[i].width/view.width)
+                if proposals:
+                    hits[i] = supplement(proposals, self.engine.ground(images[i], {LABEL: LABEL}, threshold=.25), cut)
+        for im, row in zip(images, hits):
+            if row and self.prompt and not self.vlm.verify(im, self.prompt) >= .65:
+                row.clear()
+            for hit in row:
+                if self.cfg.get("labels"):
+                    hit["label"] = self.cfg["labels"][0]
+        return hits

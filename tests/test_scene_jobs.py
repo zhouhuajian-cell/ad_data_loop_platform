@@ -25,6 +25,14 @@ class Jobs(TestCase):
         with patch.object(jobs.subprocess,"Popen"):
             self.uid=jobs.handle(self.root,dict(self.spec,job_action="start"))["task"]["id"]
 
+    def test_changed_plan_stops_before_inference(self):
+        with jobs.transaction(self.root) as db:
+            token=jobs.lookup(db,self.uid)["token"]
+        with patch("perception_engine.plan_scene",return_value={"plan_id":"changed"}), \
+                patch("perception_engine.search_page") as search, self.assertRaises(ValueError):
+            jobs.run(self.root,self.uid,token)
+        search.assert_not_called()
+
     def call(self,action,**kwargs):
         return jobs.handle(self.root,dict(job_action=action,job=self.uid,**kwargs))
 

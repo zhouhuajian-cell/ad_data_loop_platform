@@ -3,7 +3,8 @@
   "baseline_recorded_at": "2026-11-24",
   "note": "首次建立版本基线；不追溯此前版本",
   "versions": {
-    "platform": "2.18.0-rc15",
+    "platform": "2.18.0-rc16",
+    "tsr_mining": "1.0-rc2",
     "mining_order": "1.0.0",
     "road_mining": "1.0.0-rc3",
     "road_review": "1.1.0",
@@ -42,6 +43,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "tsr_mining",
+      "version": "1.0-rc2",
+      "date": "2026-12-25",
+      "summary": "标牌专项候选版，指定物体与自然语言共享 tsr_sign.pt 主检、双模型补检、服务与权重版本约束"
+    },
     {
       "component": "mining_order",
       "version": "1.0.0",

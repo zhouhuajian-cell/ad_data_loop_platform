@@ -130,6 +130,34 @@ def frame_learning(screen, body):
     return result
 
 
+def pinned_sign_request(screen,body):
+    """Bridge panels with an older frame SDK. Old scans stay on their recorded worker."""
+    if body.get("action")=="search":
+        if body.get("mode")!="object":
+            return False
+        labels=body.get("labels") or []
+        name=body.get("target") or (labels[0] if isinstance(labels,list) and len(labels)==1 else "")
+        if not name:
+            return False
+    else:
+        cfg=screen.load(screen.job(body["id"])/"config.json")
+        return bool(cfg.get("tsr_hub"))
+    config=Path(__file__).with_name("scene_panel.json")
+    if not config.is_file():
+        return False
+    settings=json.loads(config.read_bytes())
+    if not settings.get("tsr_frames"):
+        return False
+    import importlib.util
+    path=Path(settings["release"])/"tools"/"tsr_mining.py"
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=settings["files"].get(path.name):
+        raise RuntimeError("TSR 模型路由摘要不匹配")
+    spec=importlib.util.spec_from_file_location("pinned_tsr",path)
+    router=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(router)
+    return router.is_sign(name)
+
+
 def scheduled_command(screen,body):
     if "sort" in body and body.get("action") in ("approve_page","review","learn_frame","learn_boxes","tag_frame","tag_hit"):
         import frame_results
@@ -145,6 +173,9 @@ def scheduled_command(screen,body):
         launcher=Path(__file__).resolve().parents[1]/"tools"/"mining_queue.py"
         if not os.access(launcher,os.X_OK):
             raise RuntimeError("统一挖掘调度不可用，禁止绕过队列")
+        if pinned_sign_request(screen,body):
+            import scene_panel
+            return scene_panel.invoke(dict(action="tsr_frame",request=body),screen.ROOT.parent/"clip_flow")["job"]
         screen.PYTHON=str(launcher)
     return screen.command(body)
 

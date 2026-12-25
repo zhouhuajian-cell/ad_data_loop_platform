@@ -210,6 +210,10 @@ def run(root,job,token):
     spec=json.loads(row["spec"])
     if spec["version"]!=VERSION or spec["pin"]!=os.environ.get("SCENE_HUB_SHA256",""):
         raise ValueError("运行版本与任务不一致")
+    # A changed query compiler or specialist must fail before indexing or GPU work.
+    from perception_engine import plan_scene
+    if plan_scene(spec["query"])["plan_id"]!=spec["plan_id"]:
+        raise ValueError("场景算法版本已变化，请保留原任务并重新创建")
     if not row["total"] and spec.get("path"):
         from scene_source import prepare
         class Interrupted(Exception):

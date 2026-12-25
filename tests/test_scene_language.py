@@ -116,6 +116,30 @@ class Api(unittest.TestCase):
         self.assertEqual(incremental_training.collect(profile,self.root,set()),[])
         self.assertEqual(before,self.db.read_bytes())
 
+    def test_traffic_sign_routes(self):
+        svc=Mock(identity="production@fixture")
+        svc.signs.return_value=[dict(label="traffic sign",tsr_class="guide",source="tsr_sign.pt",
+                                     score=.92,box=[4,6,23,26])]
+        request=dict(self.body,query="道路交通标识牌",mode="auto")
+        with patch.object(search.ce,"read_matching_frame",return_value=np.zeros((32,32,3),np.uint8)):
+            result=engine.search_page(self.root,request,ground=svc)
+        self.assertTrue(result["items"])
+        self.assertGreater(result["coverage"]["tsr_frames"],0)
+        self.assertFalse(result["items"][0]["training_eligible"])
+        svc.assert_not_called()
+        with patch.dict("os.environ",SCENE_HUB_REGISTRY=""),self.assertRaises(RuntimeError):
+            engine.search_page(self.root,request)
+        for f in self.frames:
+            f["signs"]=[dict(label="guide",score=.9,box=[.2,.2,.45,.5])]
+        with closing(sqlite3.connect(self.db)) as c,c:
+            c.execute("UPDATE evidence_records SET evidence=?",(m._pack(dict(detection=dict(frames=self.frames))),))
+        self.assertTrue(engine.search_page(self.root,dict(request,mode="evidence"))["items"])
+        for f in self.frames:
+            f["signs"][0]["label"]="signal"
+        with closing(sqlite3.connect(self.db)) as c,c:
+            c.execute("UPDATE evidence_records SET evidence=?",(m._pack(dict(detection=dict(frames=self.frames))),))
+        self.assertFalse(engine.search_page(self.root,dict(request,mode="evidence"))["items"])
+
     def test_open_and_review(self):
         im=np.zeros((32,32,3),np.uint8)
         def ground(im,labels):

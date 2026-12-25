@@ -10,6 +10,11 @@ from contextlib import contextmanager,ExitStack
 
 import numpy as np
 
+if __package__:
+    from . import tsr_mining
+else:
+    import tsr_mining
+
 
 class GpuBusy(RuntimeError):
     """No inference was started. An evidence-only first page is safe."""
@@ -51,6 +56,7 @@ def _client(fd,role,pin):
                 for name,weights,modules in (
                     ("objects",[core.OBJECT_MODEL],["clip_evidence","clip_visual_corrections"]),
                     ("vectors",[core.SIGLIP],["perception_objects"]),
+                    ("tsr",[core.SIGN_MODEL,core.WORLD,core.GROUND],["perception_visual"]),
                     ("ground",[core.GROUND,core.POSE],["perception_visual","perception_pose"])):
                     assets=[manifest["artifacts"].get(k) for k in weights]
                     code=[manifest["code"].get(k) for k in modules+["perception_server","perception_rpc"]]
@@ -61,6 +67,8 @@ def _client(fd,role,pin):
                                cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
             encoder=None
             detector=None
+            signs=None
+            sign_options=None
             while True:
                 msg,arrays=rpc.receive(pipe)
                 op=msg["op"]
@@ -73,6 +81,22 @@ def _client(fd,role,pin):
                         raise ValueError("无效减速带批次")
                     perception_engine.attach_bumps(frames)
                     rpc.send(pipe,dict(regions=[f["speed_bumps"] for f in frames]))
+                    continue
+                if role=="production" and op=="tsr":
+                    import perception_engine
+                    from PIL import Image
+                    if len(arrays)!=1 or msg["params"]["contract"]!=tsr_mining.contract():
+                        raise ValueError("TSR 客户端版本或批次不匹配")
+                    options=msg["params"].get("options",{})
+                    if signs is None:
+                        if (set(options)-{"confidence","expand","condition","exclude","labels"}
+                                or not .25<=options.get("confidence",.35)<=.95):
+                            raise ValueError("无效标牌配置")
+                        signs=tsr_mining.SignMiner(perception_engine,options)
+                        sign_options=options
+                    if options!=sign_options:
+                        raise ValueError("标牌任务参数不一致")
+                    rpc.send(pipe,dict(hits=signs.match([Image.fromarray(arrays[0])])[0]))
                     continue
                 if role=="production" and op=="objects":
                     from clip_evidence import Detector
@@ -139,6 +163,9 @@ class Adapter:
         self.rpc.send(self.pipe,dict(op=op,params=params),[np.asarray(im) for im in images])
         return self.receive()
 
+    def signs(self,image,**options):
+        return self.call("tsr",[image],contract=tsr_mining.contract(),options=options)["hits"]
+
     def __call__(self,image,labels):
         for name,phrase in labels.items():
             if name not in self.phrases:
@@ -173,6 +200,21 @@ class Adapter:
 
     def vote(self,images,description,swap=False,semantic=True):
         return self.call("scene_vote",images,description=description,swap=swap,semantic=semantic)["votes"]
+
+
+@contextmanager
+def frame_signs(cfg):
+    """Frame worker already holds both queue admission and the object GPU lease."""
+    raw=Path(os.environ["SCENE_HUB_REGISTRY"]).read_bytes()
+    pin=hashlib.sha256(raw).hexdigest()
+    if pin!=cfg["tsr_hub"] or pin!=os.environ["SCENE_HUB_SHA256"]:
+        raise RuntimeError("TSR 服务版本不匹配")
+    options={k:cfg[k] for k in ("confidence","expand","labels","condition","exclude")}
+    with _client_process(json.loads(raw)["profiles"]["production"],"production",pin) as adapter:
+        class FrameSigns:
+            def match(self,images):
+                return [adapter.signs(im,**options) for im in images]
+        yield FrameSigns()
 
 
 @contextmanager

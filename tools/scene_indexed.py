@@ -117,7 +117,14 @@ def build(root,row,plan,model,held,counts,refresh=False):
 def augment(root,clip,labels,model,counts,refresh,detect):
     db=assets.Catalog(root)
     key=clip["asset_clip"]
-    version=assets.evidence_key("ground",model,["ground-0.25-0.5s",list(labels.items())])
+    params=["ground-0.25-0.5s",list(labels.items())]
+    if "traffic sign" in labels:
+        if __package__:
+            from . import tsr_mining
+        else:
+            import tsr_mining
+        params.append(assets.evidence_key("tsr",model,tsr_mining.contract()))
+    version=assets.evidence_key("ground",model,params)
     tracks=None if refresh else db.get(key,"ground",version)
     if tracks is None:
         start=len(clip["tracks"])

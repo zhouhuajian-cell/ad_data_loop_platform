@@ -58,7 +58,14 @@ def augment(clip,labels,ground,counts):
         im=Image.fromarray(ce.read_matching_frame(frame)[:,:,::-1])
         w,h=im.size
         hits[i]=[]
-        for d in ground(im,labels):
+        detections=[]
+        if "traffic sign" in labels:
+            detections.extend(ground.signs(im))
+            counts["tsr_frames"]=counts.get("tsr_frames",0)+1
+        other={k:v for k,v in labels.items() if k!="traffic sign"}
+        if other:
+            detections.extend(ground(im,other))
+        for d in detections:
             l,t,r,b=d["box"]
             if d["label"] not in labels or not (0<=l<r<=w and 0<=t<b<=h and 0<=d["score"]<=1):
                 raise ValueError("开放词汇模型返回无效结果")
@@ -131,6 +138,8 @@ def search_page(root,body,*,ground=None,judge=None):
                 if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
                     raise RuntimeError("项目缺少证据，原始帧挖掘需要绑定统一感知服务")
             if mode!="evidence" and not (ground or judge or os.getenv("SCENE_HUB_REGISTRY")):
+                if plan.get("tsr_route"):
+                    raise RuntimeError("TSR 专项未绑定感知服务，禁止降级")
                 deferred="未绑定感知模型服务，本轮只查询已有证据"
                 mode="evidence"
             body=dict(body,mode=mode)
@@ -147,7 +156,7 @@ def search_page(root,body,*,ground=None,judge=None):
                     return _page(Path(root),body,adapter if mode!="vote" else None,
                                  adapter if mode=="vote" else None)
             except GpuBusy as exc:
-                if mode in ("hybrid","indexed") or body.get("queued_mining") or body.get("fill") or not auto or body.get("cursor"):
+                if request.get("tsr_route") or mode in ("hybrid","indexed") or body.get("queued_mining") or body.get("fill") or not auto or body.get("cursor"):
                     raise
                 deferred=str(exc)+"，本轮只查询已有证据"
                 body=dict(body,mode="evidence")
@@ -191,6 +200,11 @@ def _page(root,body,ground,judge):
         warnings.add("原帧按需推理，环境标签为视觉估计。缺少标定时不推算米制条件")
         if scene_raw.fields(plan)-scene_raw.ENV.keys():
             warnings.add("部分行为需要时序标注或专项证据，不能仅由图像推断")
+    mixed_bump=plan.get("tsr_route") and any(
+        "speed_bump" in b["targets"]+b["exclude"] for b in plan["branches"])
+    if mode=="ground" and plan.get("tsr_route"):
+        labels["traffic sign"]="traffic sign"
+        labels.pop("speed_bump",None)
     if mode=="ground" and not labels:
         raise ValueError("此查询请使用已有证据或多帧复核")
     if any(b["exclude"] for b in plan["branches"]):
@@ -228,7 +242,8 @@ def _page(root,body,ground,judge):
             counts["missing_source"]+=1
             continue
         indexed=mode=="indexed" or (mode in ("raw","hybrid") and mining._unpack(row["payload"]).get("asset_clip"))
-        raw=bool(indexed) or mode=="raw" or (mode in ("hybrid","ground") and (not row["evidence"] or not row["confirmed"]))
+        raw=bool(indexed) or mode=="raw" or (mode in ("hybrid","ground")
+                and (mixed_bump or not row["evidence"] or not row["confirmed"]))
         if indexed:
             if __package__:
                 from . import scene_indexed
@@ -246,7 +261,10 @@ def _page(root,body,ground,judge):
             continue
         else:
             try:
-                clip=mining._record(row)
+                if plan.get("tsr_route") and mode in ("evidence","vote"):
+                    clip=mining._record(row,stored_signs=True)
+                else:
+                    clip=mining._record(row)
             except (ValueError,KeyError,IndexError,TypeError,zlib.error):
                 counts["invalid_evidence"]+=1
                 continue

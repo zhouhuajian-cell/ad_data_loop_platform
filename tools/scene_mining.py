@@ -245,7 +245,7 @@ def _revision(row):
     return hashlib.sha256(row["evidence"]+row["confirmed"].encode()+(row["context"] or b"")).hexdigest()
 
 
-def _record(row):
+def _record(row, *, stored_signs=False):
     if __package__:
         from . import clip_evidence as ce
     else:
@@ -273,8 +273,17 @@ def _record(row):
             h["box"]=h["box_norm"]
     if any(f["bumps"] for f in frames):
         tracks.extend(ce.tracks(frames,lambda f:f["bumps"]))
+    if stored_signs:
+        def recorded(frame):
+            return [dict(d,label="traffic sign",raw_label="traffic sign",tsr_class=d["label"],
+                         source="stored_sign",expanded=True)
+                    for d in frame.get("signs",[]) if d["label"] in ce.RAW_SIGN_LABEL
+                    and d["label"]!="signal" and d["score"]>=.45 and ce.valid_detection(d)]
+        tracks.extend(ce.tracks(frames,recorded))
     depth,pos=_positions(ctx)
     fields={"frame","box","label","raw_label","score","lane_id","rider_support","scale"}
+    if stored_signs:
+        fields.update(("source","tsr_class","expanded"))
     tracks=[[{k:v for k,v in d.items() if k in fields} for d in t] for t in tracks]
     for track in tracks:
         _motion(track,times,depth,pos)

@@ -67,6 +67,29 @@ def dispatch(body):
                 scene_search.mining._unpack(row["evidence"])["detection"]["frames"]):
             raise ValueError("来源不可用或属于冻结验证集，禁止回流")
         return clip_flow.act(body)
+    if action=="tsr_frame":
+        import tsr_mining
+        if not json.loads(CONFIG.read_bytes()).get("tsr_frames"):
+            raise ValueError("标牌专项尚未启用，禁止降级")
+        os.environ["FRAME_SCREEN_DIR"]=str(clip_flow.ROOT.parent/"frame_screen")
+        import frame_screen
+        request=body["request"]
+        if request.get("action")=="search":
+            labels=request.get("labels") or []
+            name=request.get("target") or (labels[0] if isinstance(labels,list) and len(labels)==1 else "")
+            if request.get("mode")!="object" or not tsr_mining.is_sign(name):
+                raise ValueError("仅允许标牌检索")
+        elif request.get("action") in ("resume","continue_remaining"):
+            cfg=frame_screen.load(frame_screen.job(request["id"])/"config.json")
+            if not cfg.get("tsr_hub"):
+                raise ValueError("仅允许原版本标牌任务续扫")
+        else:
+            raise ValueError("无效标牌操作")
+        launcher=Path(__file__).resolve().parents[1]/"tools"/"mining_queue.py"
+        if not os.access(launcher,os.X_OK):
+            raise RuntimeError("统一挖掘队列不可用")
+        frame_screen.PYTHON=str(launcher)
+        return dict(ok=True,job=frame_screen.command(request))
     if action!="mine_scene":
         raise ValueError("仅允许场景查询和人工反馈")
     result=clip_flow.act(body)

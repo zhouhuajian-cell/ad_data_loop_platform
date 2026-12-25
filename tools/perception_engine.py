@@ -46,6 +46,15 @@ def local_world(weight, prompts):
             os.chdir(previous)
 
 
+def traffic_sign_miner(cfg=None):
+    import sys
+    if __package__:
+        from .tsr_mining import SignMiner
+    else:
+        from tsr_mining import SignMiner
+    return SignMiner(sys.modules[__name__], cfg)
+
+
 def detector(weight, prompts=None):
     weight = str(weight)
     if prompts and not core.service_endpoint():

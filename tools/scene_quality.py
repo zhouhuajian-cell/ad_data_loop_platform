@@ -126,6 +126,12 @@ def focus(clip,event,plan,weak=None):
         if hit:
             info.update(hit)
             info["priority"]=hit["stable"] and (tagged or hit["score"]>=.7)
+            if "traffic sign" in targets:
+                sources=[d for tid in event["tracks"] for d in clip["tracks"][tid]
+                         if d["frame"]==hit["frame"] and lang._is(d,"traffic sign")]
+                info["tsr_sources"]=[d.get("source","unknown") for d in sources]
+                if not sources or any(d.get("source")!="tsr_sign.pt" for d in sources):
+                    info.update(priority=False,reason="标牌补检或历史证据，需人工复核")
         else:
             info["reason"]="未定位连续目标"
     else:

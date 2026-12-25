@@ -2,9 +2,9 @@
 import base64, contextlib, hashlib, io, json, os, re, subprocess, sys, time, uuid, zipfile
 from pathlib import Path
 if __package__:
-    from . import frame_tags
+    from . import frame_tags, tsr_mining
 else:
-    import frame_tags
+    import frame_tags, tsr_mining
 
 if __package__:
     from . import perception_pipeline as core
@@ -579,6 +579,8 @@ class ScanHistory:
                 "visual_box","confidence","similarity","per_second","stride","policy","encoder",
                 "detector","perception_release","fusion_models","expand","reuse_tags",
                 "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
+        if cfg.get("tsr_route"):
+            fields += ("tsr_route","tsr_hub")
         if cfg.get("bump_fusion"):
             fields += ("bump_fusion",)
         if cfg.get("bump_lock"):
@@ -695,11 +697,17 @@ def recover_checkpoint(folder,status):
 def screen(folder,cfg,status,worker_lock=None):
     import sqlite3
     # One-shot callers without a job id have no resumable task to attach to.
-    if not cfg.get("group") and (cfg["mode"]!="object" or not status.get("id")):
-        return _screen(folder,cfg,status,None,worker_lock)
-    dbfile=str(ROOT/"scan-history.sqlite3") if cfg.get("group") else ":memory:"
-    with contextlib.closing(sqlite3.connect(dbfile,timeout=30)) as db:
-        return _screen(folder,cfg,status,db,worker_lock)
+    with contextlib.ExitStack() as resources:
+        db=None
+        if cfg.get("group") or (cfg["mode"]=="object" and status.get("id")):
+            dbfile=str(ROOT/"scan-history.sqlite3") if cfg.get("group") else ":memory:"
+            db=resources.enter_context(contextlib.closing(sqlite3.connect(dbfile,timeout=30)))
+        signs=None
+        if cfg.get("tsr_hub"):
+            from scene_adapter import frame_signs
+            check_tsr(cfg,status)
+            signs=resources.enter_context(frame_signs(cfg))
+        return _screen(folder,cfg,status,db,worker_lock,signs)
 
 
 def pause_reference(folder,status,lock,timing):
@@ -737,15 +745,26 @@ def bump_policy(cfg):
     return {k: cfg.get(k) for k in fields}
 
 
+def check_tsr(cfg, status):
+    expected=tsr_mining.contract()
+    if (cfg.get("tsr_hub")!=status["config"].get("tsr_hub")
+            or cfg.get("tsr_hub")!=os.getenv("SCENE_HUB_SHA256")
+            or cfg.get("tsr_route")!=expected or status["config"].get("tsr_route")!=expected
+            or not tsr_mining.is_sign(cfg.get("target"))):
+        raise ValueError("TSR 路由版本不一致，请保留原任务并重新创建")
+
+
 def check_continuation(cfg, status):
     core.check_release(cfg.get("perception_release"))
+    if cfg.get("tsr_route") or status.get("config",{}).get("tsr_route"):
+        check_tsr(cfg, status)
     if "减速带" in cfg.get("labels", []):
         lock = cfg.get("bump_lock")
         if not lock or lock != bump_policy(cfg) or lock != status["config"].get("bump_lock"):
             raise ValueError("减速带算法版本缺失或已变化，请保留原任务并重新全量扫描")
 
 
-def _screen(folder,cfg,status,db,worker_lock=None):
+def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
     import itertools
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
@@ -762,7 +781,13 @@ def _screen(folder,cfg,status,db,worker_lock=None):
     if (cfg["mode"]=="object" and not cfg.get("target") and cfg.get("expand")
             and "减速带" in cfg.get("labels",[]) and not cfg.get("paint_trial")):
         cfg.update(fusion_preview=True, road_evidence=True)
-    if cfg.get("paint_trial"):
+    if cfg.get("tsr_route") or status.get("config",{}).get("tsr_route"):
+        from perception_engine import traffic_sign_miner
+        check_tsr(cfg,status)
+        cfg.update(policy=tsr_mining.VERSION,detector="tsr_sign.pt",
+                   perception_release=core.release_record("frame-clean",core.SIGN_MODEL,core.WORLD,core.GROUND,core.POSE))
+        matcher=signs or traffic_sign_miner(cfg)
+    elif cfg.get("paint_trial"):
         from perception_engine import road_paint as RoadPaint
         definitions=paint_catalog()
         if cfg["paint_trial"]!=definitions["version"] or not set(cfg["labels"])<={r["name"] for r in definitions["items"] if r["enabled"]}:
@@ -828,7 +853,7 @@ def _screen(folder,cfg,status,db,worker_lock=None):
             if (cfg["perception_release"]["build"]!=expected["build"]
                     or any(actual.get(k)!=expected[v] for k,v in required.items())):
                 raise ValueError("工作进程实际加载的减速带版本不匹配，禁止扫描")
-    examples=reviewed_features(matcher,cfg) if matcher is not None else None
+    examples=reviewed_features(matcher,cfg) if matcher is not None and not cfg.get("tsr_route") else None
     if cfg.get("project") and not cfg.get("per_second"):
         from mining_bridge import list_projects
         count=next((p["asset_count"] for p in list_projects()["projects"] if p["name"]==cfg["project"]),0)
@@ -1169,6 +1194,10 @@ def create(body):
     # Named object searches with scene-only conditions should use the same
     # specialist as the category picker, including on frames with reused tags.
     scene = ""
+    labels = body.get("labels")
+    if (body.get("mode")=="object" and not body.get("target") and isinstance(labels,list)
+            and len(labels)==1 and tsr_mining.is_sign(labels[0])):
+        body=dict(body,target=labels[0])
     if (body.get("mode")=="object" and str(body.get("target","")).strip()=="减速带"
             and not body.get("exclude") and (not body.get("condition") or body.get("condition") in SCENES)):
         scene=body.get("condition") or ""
@@ -1256,6 +1285,11 @@ def create(body):
         cfg["context_preview"]=True
         if visual_enabled() and (cfg.get("target") or cfg.get("visual_box")):
             cfg["mask_preview"]=True
+    if mode=="object" and tsr_mining.is_sign(cfg.get("target")):
+        cfg.update(tsr_route=tsr_mining.contract(),tsr_hub=os.getenv("SCENE_HUB_SHA256"),
+                   policy=tsr_mining.VERSION,detector="tsr_sign.pt",
+                   expand=body.get("expand",True) is True,fusion_preview=False,road_evidence=False,
+                   context_preview=False,mask_preview=False)
     cfg["goals"]=validated_goals(cfg,body)
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
