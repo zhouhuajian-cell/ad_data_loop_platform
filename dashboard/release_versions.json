@@ -5,12 +5,13 @@
   "versions": {
     "platform": "2.18.0-rc16",
     "tsr_mining": "1.0-rc3",
-    "tsr_country_candidate": "1.0-rc2",
+    "tsr_country_candidate": "1.0-rc3",
     "mining_order": "1.0.0",
     "road_mining": "1.0.0-rc3",
     "road_review": "1.1.0",
     "frame_review": "1.0.0",
-    "mining_queue": "1.2.0",
+    "mining_queue": "1.3.0",
+    "road_sampling": "1.0",
     "scene_sampling": "1.0.0",
     "frame_results": "1.1.0",
     "scene_goals": "1.0.0",
@@ -44,6 +45,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "tsr_country_candidate",
+      "version": "1.0-rc3",
+      "date": "2026-12-26",
+      "summary": "海外国家独立审批和版本切换，保留仿真定位备选框，检测去重策略不变"
+    },
     {
       "component": "tsr_country_candidate",
       "version": "1.0-rc2",

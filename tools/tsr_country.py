@@ -6,7 +6,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-VERSION = "tsr-country-1.0-rc2"
+VERSION = "tsr-country-1.0-rc3"
+PRIORITY = ("AT","BR","CZ","DE","ID","RU","SK","TH","CN")
 COUNTRIES = tuple("AT BR CN CZ DE ID RU SK TH".split())
 DEFAULT = Path(__file__).resolve().parents[1]/"configs/tsr/taxonomy_35.json"
 # Only explicit mappings. A template directory or a fuzzy filename match is not approval.
@@ -71,14 +72,15 @@ def checked(root, record):
 
 
 class Release:
-    def __init__(self, manifest, expected, *, evaluation=False):
+    def __init__(self, manifest, expected, *, evaluation=False, approval=None):
         self.path=Path(manifest).resolve()
         self.root=self.path.parent
         if not expected or digest(self.path)!=expected:
             raise ValueError("标牌发布清单不一致")
         self.data=json.loads(self.path.read_bytes())
-        if self.data["version"]!=VERSION or set(self.data["routes"])!=set(COUNTRIES):
-            raise ValueError("标牌版本或九国路由不完整")
+        if self.data["version"]!=VERSION or not self.data["routes"] or set(self.data["routes"])-set(COUNTRIES):
+            raise ValueError("标牌版本或国家路由无效")
+        self.scope=None
         self.pin=expected
         self.evaluation=evaluation
         if not evaluation:
@@ -94,14 +96,27 @@ class Release:
                 from .tsr_acceptance import require_gate
             else:
                 from tsr_acceptance import require_gate
-            require_gate(self)
+            if approval is None:
+                require_gate(self)
+            else:
+                if __package__:
+                    from .tsr_rollout import validate
+                else:
+                    from tsr_rollout import validate
+                self.scope=validate(self,approval)
+
+    def check_scope(self,cc):
+        if self.scope is not None and cc!=self.scope:
+            raise ValueError("国家授权不匹配")
 
     def detector(self,cc):
+        self.check_scope(cc)
         name=self.data["routes"][cc]["detector"]
         record=self.data["detectors"][name]
         return str(checked(self.root,record)),record["sha256"]
 
     def asset(self,cc,code):
+        self.check_scope(cc)
         if code=="Other" or code not in self.classes:
             raise ValueError("不可交付的标牌类别")
         spec=self.data["routes"][cc]["assets"].get(code)
@@ -124,7 +139,44 @@ def active_pin():
 def active_release():
     if not active_pin():
         return None
-    return Release(os.environ["TSR_COUNTRY_MANIFEST"],active_pin())
+    path=Path(os.environ["TSR_COUNTRY_MANIFEST"])
+    if json.loads(path.read_bytes()).get("format")=="tsr-routes-1":
+        return RouteTable(path,active_pin())
+    return Release(path,active_pin())
+
+
+class RouteTable:
+    """Load one immutable generation. Never resolve a newer pointer during a task."""
+    def __init__(self,path,expected):
+        raw=Path(path).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=expected:
+            raise ValueError("国家路由清单摘要变化")
+        table=json.loads(raw)
+        if table.get("format")!="tsr-routes-1" or set(table["countries"])!=set(COUNTRIES):
+            raise ValueError("国家路由表不完整")
+        self.pin=expected
+        self.entries={}
+        self.classes=taxonomy()
+        for cc,entry in table["countries"].items():
+            if entry=="production":
+                continue
+            if entry.get("country")!=cc:
+                raise ValueError("国家路由错配")
+            signed=Release(entry["manifest"],entry["release"],approval=entry)
+            if signed.classes!=self.classes or signed.scope!=cc:
+                raise ValueError("国家类别或凭证错误")
+            signed.detector(cc)
+            checked(signed.root,signed.data["routes"][cc]["head"])
+            self.entries[cc]=signed
+
+
+def selected(release,cc):
+    if isinstance(release,RouteTable):
+        if cc and cc not in COUNTRIES:
+            raise ValueError("未知国家代码")
+        return release.entries.get(cc)
+    return release
+
 
 
 class FineHeads:
@@ -147,6 +199,7 @@ class FineHeads:
             from .perception_engine import load_country_head
         else:
             from perception_engine import load_country_head
+        self.release.check_scope(cc)
         ck=load_country_head(self.release,cc)
         labels=ck["labels"]
         if (ck["country"]!=cc or len(labels)!=len(set(labels)) or not set(labels)<=self.release.classes.keys()

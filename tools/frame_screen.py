@@ -1542,7 +1542,8 @@ def command(body):
             if not row or hit_idx<0 or hit_idx>=len(row.get("hits") or []):
                 raise ValueError("无效检测框")
             h=row["hits"][hit_idx]
-            if h.get("tsr_release") and h["tsr_release"]!=s["config"]["tsr_route"]["country_release"]:
+            if h.get("tsr_release") and h["tsr_release"]!=s["config"]["tsr_route"].get(
+                    "country_pins",{}).get(h.get("country"),s["config"]["tsr_route"]["country_release"]):
                 raise ValueError("标牌版本已改变")
             if body.get("previous_label",h["label"])!=h["label"]:
                 raise ValueError("标注已更新，请刷新")
@@ -1664,7 +1665,7 @@ def task_rows():
                     elapsed_seconds=s.get("elapsed_seconds"),recent_fps=s.get("recent_fps"),
                     router=c.get("bump_router"),
                     goals=c.get("goals",{}),counts=s.get("candidate_counts",{}),reason=s.get("finish_reason"),
-                    per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
+                    road_sampling=c.get("road_sampling"),per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):
             continue
     return rows

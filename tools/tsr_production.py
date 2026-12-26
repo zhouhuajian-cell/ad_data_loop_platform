@@ -92,13 +92,14 @@ def verify_render(rendered,record,detect):
 def produce(miner, image, source, xml, object_index, target, *, country=""):
     """Use the same detector and classifier before and after replacement."""
     from PIL import Image
-    from tsr_country import country as resolve
+    from tsr_country import country as resolve,selected
     from tsr_mining import iou
     cc=resolve(source,country)
-    if not cc or not miner.release:
+    release=selected(miner.release,cc)
+    if not cc or not release:
         raise ValueError("未绑定国家专项模型")
-    def detect(bgr):
-        return miner.match([Image.fromarray(bgr[:,:,::-1])],cc)[0]
+    def detect(bgr, verification=False):
+        return miner.match([Image.fromarray(bgr[:,:,::-1])],cc,verification=verification)[0]
     hits=detect(image)
     objects=xml.findall(".//TrafficSign/Object")
     if not 0<=object_index<len(objects):
@@ -109,6 +110,6 @@ def produce(miner, image, source, xml, object_index, target, *, country=""):
         raise ValueError("原牌定位不足")
     shape=objects[object_index].get("shape","")
     neighbors=[box for j,box in enumerate(boxes) if j!=object_index]
-    out,record=simulate(miner.release,image,hits,index,target,shape,neighbors)
-    jpg,record=verify_render(out,record,detect)
+    out,record=simulate(release,image,hits,index,target,shape,neighbors)
+    jpg,record=verify_render(out,record,lambda bgr:detect(bgr,True))
     return jpg,update_xml(xml,object_index,record),record

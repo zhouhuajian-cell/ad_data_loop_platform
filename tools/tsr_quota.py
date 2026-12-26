@@ -22,8 +22,8 @@ def save(path, obj):
 def prepare(spec, lib, quota):
     import re
     if not re.fullmatch("[A-Z]{2}",spec["country"]):raise ValueError("invalid country")
-    from tsr_country import active_release
-    release=active_release()
+    from tsr_country import active_release,selected
+    release=selected(active_release(),spec["country"])
     if release:
         if spec.get("tsr_release",release.pin)!=release.pin:
             raise ValueError("标牌配额任务版本不一致")
@@ -267,8 +267,8 @@ def main():
     root.mkdir(exist_ok=False)
     (root / "annotations").mkdir()
     save(root / "dataset.json", spec)
-    from tsr_country import active_release
-    release=active_release()
+    from tsr_country import active_release,selected
+    release=selected(active_release(),spec["country"])
     model = YOLO(release.detector(spec["country"])[0] if release else SIGN_MODEL)
     if release:
         from perception_engine import traffic_sign_miner
@@ -385,7 +385,7 @@ def main():
         jpg, added, kept, before, after = result
         if release:
             frame=Image.fromarray(cv2.imdecode(jpg,1)[:,:,::-1])
-            review=verifier.match([frame],spec["country"])[0]
+            review=verifier.match([frame],spec["country"],verification=True)[0]
             for item in added:
                 found=next((hit for hit in review if not hit["needs_review"]
                             and hit["fine_code"]==item["class"] and iou(hit["box"],item["bbox"])>=.5),None)

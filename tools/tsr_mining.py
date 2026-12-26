@@ -23,7 +23,9 @@ def is_sign(text):
 
 
 def contract():
-    return dict(policy=VERSION, sha256=SHA256, country_release=tsr_country.active_pin(),
+    bundle=tsr_country.active_release()
+    pins={k:v.pin for k,v in bundle.entries.items()} if isinstance(bundle,tsr_country.RouteTable) else {}
+    return dict(policy=VERSION, sha256=SHA256, country_release=tsr_country.active_pin(),country_pins=pins,
                 code=hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest())
 
 
@@ -117,23 +119,27 @@ class SignMiner:
         return [self.match([im],tsr_country.country(path,self.cfg.get("country")))[0]
                 for im,path in zip(images,paths)]
 
-    def match(self, images, cc=""):
+    def match(self, images, cc="", *, verification=False):
         cut = self.cfg.get("confidence", .35)
+        release=tsr_country.selected(getattr(self,"release",None),cc)
+        if cc and release is None and isinstance(getattr(self,"release",None),tsr_country.RouteTable):
+            cc=""  # Explicitly designated production route.
         detector=self.primary
         floor=None
         if cc:
-            if not self.release or cc not in tsr_country.COUNTRIES:
+            if not release or cc not in tsr_country.COUNTRIES:
                 raise ValueError("标牌国家模型不可用")
-            route=self.release.data["routes"][cc]
+            route=release.data["routes"][cc]
             floor=route.get("addition_floor")
             name=route["detector"]
-            if name not in self.specialists:
-                path,_=self.release.detector(cc)
+            model_id=(release.pin,name)
+            if model_id not in self.specialists:
+                path,_=release.detector(cc)
                 model=self.engine.detector(path)
                 if model.names!=dict(enumerate(CLASSES)):
                     raise ValueError("国家检测器类别不匹配")
-                self.specialists[name]=model
-            detector=self.specialists[name]
+                self.specialists[model_id]=model
+            detector=self.specialists[model_id]
         main=self.primary if floor is not None else detector
         hits = [candidates(row, cut) for row in self.predict(main, images, 960, .25)]
         missing = [i for i, row in enumerate(hits) if not row]
@@ -154,19 +160,20 @@ class SignMiner:
             else:
                 from tsr_fusion import merge
             extra=self.predict(detector,images,960,.25)
-            source=self.release.data["detectors"][name]["file"]
-            hits=[merge(row,candidates(other,cut),floor,source) for row,other in zip(hits,extra)]
+            source=release.data["detectors"][name]["file"]
+            hits=[merge(row,candidates(other,cut),floor,source,verification=verification)
+                  for row,other in zip(hits,extra)]
         for im, row in zip(images, hits):
             if row and self.prompt and not self.vlm.verify(im, self.prompt) >= .65:
                 row.clear()
             if cc and row:
-                if self.fine is None:
+                if self.fine is None or self.fine.release is not release:
                     encoder=self.engine.ObjectEncoder({})
-                    self.fine=tsr_country.FineHeads(self.release,lambda ims:encoder.features(ims).float().cpu())
+                    self.fine=tsr_country.FineHeads(release,lambda ims:encoder.features(ims).float().cpu())
                 self.fine.classify(cc,im,row)
                 for hit in row:
                     if floor is None and not hit["expanded"]:
-                        hit["source"]=self.release.data["detectors"][name]["file"]
+                        hit["source"]=release.data["detectors"][name]["file"]
                     if hit["needs_review"]:
                         hit["priority"]=False
             for hit in row:

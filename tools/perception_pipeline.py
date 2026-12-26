@@ -31,7 +31,8 @@ if os.getenv("TSR_COUNTRY_MANIFEST") or os.getenv("TSR_COUNTRY_SHA256"):
     else:
         import tsr_country
     bundle = tsr_country.active_release()
-    DETECTORS = DETECTORS | frozenset(bundle.detector(cc)[0] for cc in tsr_country.COUNTRIES)
+    DETECTORS = DETECTORS | frozenset(tsr_country.selected(bundle,cc).detector(cc)[0]
+                                       for cc in tsr_country.COUNTRIES if tsr_country.selected(bundle,cc))
 ENCODERS = (SIGLIP, CLIP)
 MASKS = (ROAD_MODEL, ROAD_PUBLIC)
 TRAINING_COMPONENTS = ("incremental_models", "incremental_training", "assess_incremental")
@@ -66,7 +67,7 @@ COMPONENTS = (
     "quality_contract", "auto_qc", "pipeline_sim", "batch_walk", "clip_review_worker",
     "frame_context", "frame_zero_shot", "clip_context_fusion", "clip_lidar_events",
     "frame_recall", "frame_road_objects", "frame_spatial", "clip_flow", "clip_visual_corrections",
-    "clip_dimension_completion", "clip_weak_evidence", "clip_sensor_manifest", "tsr_engine", "tsr_mining", "tsr_fusion", "tsr_country", "tsr_production", "tsr_acceptance", "tsr_sim_v2",
+    "clip_dimension_completion", "clip_weak_evidence", "clip_sensor_manifest", "tsr_engine", "tsr_mining", "tsr_fusion", "tsr_rollout", "tsr_country", "tsr_production", "tsr_acceptance", "tsr_sim_v2",
     "tsr_quota", "gnd_lane_delivery", "camera_acceptance", "run_tsr_detect_pool", "gnd_mask_4a",
     "clip_refresh", "clip_xml_objects", "clip_construction_vision", "clip_ru_crop_semantics",
     "clip_ru_visual_supplement", "frame_index_rank", "frame_reference_rank", "frame_tags",

@@ -11,11 +11,14 @@ else:
     from tsr_country import COUNTRIES, DEFAULT, VERSION, MATERIALS, digest, taxonomy
 
 
-def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources=None, fusion=None):
+def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources=None, fusion=None, countries=COUNTRIES):
     import torch
     classes=taxonomy(table)
     from tsr_fusion import policy
-    floors=policy(json.loads(fusion.read_bytes()),COUNTRIES) if fusion else {}
+    if not countries or set(countries)-set(COUNTRIES):
+        raise ValueError("unknown country package")
+    floors=policy({cc:v for cc,v in json.loads(fusion.read_bytes()).items() if cc in countries},
+                  countries) if fusion else {}
     overrides=json.loads(sources.read_bytes()) if sources else {}
     approved=json.loads(catalog.read_bytes()) if catalog else {}
     if set(approved)-set(COUNTRIES):
@@ -36,9 +39,9 @@ def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources
             "v2":models/"tsr_sign_global/tsr_sign_global_v2.pt"}.items()}
         data=dict(version=VERSION,taxonomy=archive(table,"taxonomy.json"),detectors=detectors,
                   routes={},code={name:digest(Path(__file__).with_name(name)) for name in
-                    ("tsr_fusion.py","tsr_country.py","tsr_mining.py","tsr_sim_v2.py","train_per_country_heads.py",
+                    ("tsr_rollout.py","tsr_fusion.py","tsr_country.py","tsr_mining.py","tsr_sim_v2.py","train_per_country_heads.py",
                      "tsr_production.py","tsr_shape_guard.py","tsr_engine.py","tsr_acceptance.py")})
-        for cc in COUNTRIES:
+        for cc in countries:
             record=archive(Path(overrides.get(cc,models/"tsr_heads"/cc/"head_v1.pt")),"heads/"+cc+".pt")
             head=torch.load(root/record["file"],map_location="cpu",weights_only=True)
             if head["country"]!=cc or not set(head["labels"])<=classes.keys() or "Other" not in head["labels"]:
@@ -86,6 +89,7 @@ if __name__=="__main__":
     parser.add_argument("--models",type=Path,default=Path("/data/models"))
     parser.add_argument("--library",type=Path,default=Path("/data/tsr_library_v3"))
     parser.add_argument("--baseline",type=Path,default=Path("/opt/ad_mining/tsr_sign.pt"))
+    parser.add_argument("--countries",nargs="+",choices=COUNTRIES,default=COUNTRIES)
     parser.add_argument("--fusion",type=Path)
     parser.add_argument("--sources",type=Path)
     parser.add_argument("--catalog",type=Path)

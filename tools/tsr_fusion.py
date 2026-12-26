@@ -2,7 +2,7 @@
 from math import isfinite
 
 
-def merge(primary, extra, floor, source):
+def merge(primary, extra, floor, source, *, verification=False):
     if __package__:
         from .tsr_mining import iou
     else:
@@ -11,9 +11,18 @@ def merge(primary, extra, floor, source):
         raise ValueError("invalid calibrated floor")
     result=list(primary)
     for item in sorted(extra,key=lambda row:-row["score"]):
-        if item["score"]<floor or any(iou(item["box"],x["box"])>=.35 for x in result):
+        if item["score"]<floor:
             continue
-        result.append(dict(item,source=source,priority=False,added_by_country=True))
+        overlaps=[x for x in result if iou(item["box"],x["box"])>=.35]
+        if overlaps:
+            # A known simulated panel has its own geometry. Preserve a second
+            # localization for reclassification, never as a second mining hit.
+            if not verification or not any(x.get("tsr_class")==item.get("tsr_class")
+                    and not x.get("expanded") and item["score"]>x["score"] for x in overlaps):
+                continue
+            result.append(dict(item,source=source,priority=False,verification_only=True))
+        else:
+            result.append(dict(item,source=source,priority=False,added_by_country=True))
     return result
 
 

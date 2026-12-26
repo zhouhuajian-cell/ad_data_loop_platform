@@ -115,10 +115,12 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
                 training_groups.add(item["group"])
     seen=set()
     freeze=hashlib.sha256()
-    for cc in COUNTRIES:
+    individual={}
+    for cc in release["routes"]:
         path=root/cc
         rows,pred,classified=[json.loads((path/f).read_bytes()) for f in ("set.json","pred.json",fine_file)]
         freeze.update((path/"set.json").read_bytes())
+        individual[cc]=digest(path/"set.json")
         route=release["routes"][cc]["detector"]
         series={name:[] for name in ("active","v1","v2","fine")}
         floor=release["routes"][cc].get("addition_floor")
@@ -164,7 +166,7 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
                                          {k for k,v in release["routes"][cc]["assets"].items() if v.get("approved")})
         status["blockers"]=blockers(status)
         result[cc]=status
-    return dict(release=pin,frozen_sha256=freeze.hexdigest(),countries=result,
+    return dict(release=pin,frozen_sha256=freeze.hexdigest(),freeze_by_country=individual,countries=result,
                 passed=all(not row["blockers"] for row in result.values()))
 
 
