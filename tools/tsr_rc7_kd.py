@@ -17,51 +17,16 @@ from tsr_cascade import RC7
 SCRIPT=Path(__file__).resolve()
 
 
+if __package__:
+    from .perception_distill import Distill,transfer_loss as aligned_loss
+else:
+    from perception_distill import Distill,transfer_loss as aligned_loss
+
+
 def transfer_loss(student,teacher):
-    """Match P3-P5 by stride. Preserve P2 in the teacher only."""
-    import torch
-    from torch.nn import functional as F
-    if (len(teacher["feats"])!=4 or len(student["feats"])!=3
-            or any(a.shape[-2:]!=b.shape[-2:] for a,b in zip(student["feats"],teacher["feats"][1:]))):
-        raise ValueError("unaligned detector pyramid")
-    off=teacher["feats"][0].shape[-2]*teacher["feats"][0].shape[-1]
-    scores=teacher["scores"][:,:,off:].detach().float()
-    logits=student["scores"].float()
-    if logits.shape!=scores.shape or student["boxes"].shape!=teacher["boxes"][:,:,off:].shape:
-        raise ValueError("teacher/student output mismatch")
-    p=scores.sigmoid()
-    confidence=p.amax(dim=1)
-    mask=confidence.ge(.35)
-    if not mask.any():
-        return logits.sum()*0
-    w=confidence[mask]
-    truth=p.transpose(1,2)[mask]
-    loss=F.binary_cross_entropy_with_logits(logits.transpose(1,2)[mask],truth,reduction="none").sum(-1)
-    def bins(value):
-        return value.transpose(1,2)[mask].float().reshape(len(w),4,-1)
-    loc=F.kl_div(bins(student["boxes"]).log_softmax(-1),
-                 bins(teacher["boxes"][:,:,off:].detach()).softmax(-1),reduction="none").sum(-1).mean(-1)
-    return ((loss+.5*loc)*w).sum()/w.sum().clamp_min(1)
-
-
-class Distill:
-    def __init__(self,gt,teacher):
-        self.gt,self.teacher=gt,teacher
-        self.calls=self.informative=0
-
-    def __call__(self,preds,batch):
-        import torch
-        regular,items=self.gt(preds,batch)
-        if not torch.is_grad_enabled():
-            return regular,items
-        with torch.no_grad():
-            raw=self.teacher(batch["img"])[1]
-        value=transfer_loss(preds,raw)
-        if not torch.isfinite(value):
-            raise RuntimeError("invalid distillation loss")
-        self.calls+=1
-        self.informative+=int(value.detach()>0)
-        return regular+.25*value*batch["img"].shape[0]/regular.numel(),items
+    if len(teacher["feats"])!=4 or len(student["feats"])!=3:
+        raise ValueError("TSR requires a P2 teacher and P3 student")
+    return aligned_loss(student,teacher)
 
 
 def train(v,data,teacher,out,kind,resume):
@@ -123,7 +88,7 @@ def train(v,data,teacher,out,kind,resume):
             raise ValueError("incompatible distillation targets")
         model.eval().requires_grad_(False)
         # Attach after EMA construction. Checkpoints contain only the student.
-        t.model.criterion=Distill(t.model.init_criterion(),model)
+        t.model.criterion=Distill(t.model.init_criterion(),model,CLASSES)
     def guard(t):
         if not cpu:
             left=free()

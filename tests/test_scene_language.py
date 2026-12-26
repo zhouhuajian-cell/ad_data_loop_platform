@@ -116,6 +116,26 @@ class Api(unittest.TestCase):
         self.assertEqual(incremental_training.collect(profile,self.root,set()),[])
         self.assertEqual(before,self.db.read_bytes())
 
+    def test_shared_fusion_only_writes_shadow(self):
+        import perception_fusion as policy
+        env={"PERCEPTION_FUSION_MODE":"shadow","SCENE_HUB_SHA256":"c"*64}
+        frame=np.zeros((32,32,3),np.uint8)
+        adapter=Mock(identity="production@test",fusion_hub=env["SCENE_HUB_SHA256"],fusion_fast_pin="")
+        adapter.fusion_fast.return_value=[dict(label="truck",box=[5,5,26,25],score=.91)]
+        with patch.dict("os.environ",env),patch.object(search.ce,"read_matching_frame",return_value=frame):
+            req=dict(self.body,query="货车",mode="evidence",queued_mining=True,fusion_pin=policy.contract())
+            before=self.db.read_bytes()
+            page=engine.search_page(self.root,req,ground=adapter)
+            self.assertFalse(page["items"])
+            self.assertEqual(len(page["fusion_shadow"]),1)
+            event=page["fusion_shadow"][0]
+            self.assertFalse(event["training_eligible"])
+            self.assertFalse(event["baseline_hit"])
+            self.assertTrue(event["observations"])
+            self.assertEqual(before,self.db.read_bytes())
+            with self.assertRaises(ValueError):
+                engine.search_page(self.root,dict(req,fusion_pin={"version":"wrong"}),ground=adapter)
+
     def test_traffic_sign_routes(self):
         svc=Mock(identity="production@fixture")
         svc.signs.return_value=[dict(label="traffic sign",tsr_class="guide",source="tsr_sign.pt",

@@ -59,7 +59,7 @@ def contract(core,device):
                 raise ValueError("model changed while hashing weights")
         models[name]=fingerprint([abi,name,parts])
     return dict(models=models,ground=core.GROUND,describe=core.DINO,half=True,
-                trt=bool(os.getenv("PERCEPTION_TRT_DIR")))
+                trt=bool(os.getenv("PERCEPTION_TRT_DIR")),trt_weight=core.OBJECT_MODEL)
 
 
 def inputs(op,p,arrays,scope):
@@ -71,7 +71,9 @@ def inputs(op,p,arrays,scope):
         frames=arrays[0]
         name=p.get("name")
     elif op=="detect":
-        if scope.get("trt") or len({a.shape for a in arrays})!=1:
+        # The legacy TensorRT switch affects only the vehicle model. Open-vocabulary
+        # requests carry a separate validated engine/weight digest in their parameters.
+        if (scope.get("trt") and scope.get("trt_weight",p.get("weight"))==p.get("weight")) or len({a.shape for a in arrays})!=1:
             return None
         name=p.get("weight")
         frames=arrays

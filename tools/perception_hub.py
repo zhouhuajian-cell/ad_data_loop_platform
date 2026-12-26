@@ -266,6 +266,17 @@ class UnifiedEngine:
         with self.mutex:
             # A foreground request may have arrived since a vote was queued.
             self.admit(op)
+            if "fusion_bundle" in params:
+                import perception_fastpath
+                import perception_pipeline as core
+                if (role!="production" or op!="detect" or params.get("weight")!=core.WORLD_SMALL
+                        or params.get("options")!={"imgsz":640,"conf":.25} or len(arrays)!=1):
+                    raise ValueError("unexpected fusion request")
+                route=perception_fastpath.resolve(params["fusion_bundle"],params["prompts"])
+                if route and route[1]["backend"]=="tensorrt":
+                    import tensorrt,torch
+                    if route[1]["trt"]!=tensorrt.__version__ or route[1]["device"]!=torch.cuda.get_device_name(0):
+                        raise ValueError("incompatible cached engine")
             self.calls[role+"/"+op]+=1
             if op=="scene_vote":
                 if self.worker.child is None:

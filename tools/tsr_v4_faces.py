@@ -20,10 +20,13 @@ def crop(bgr, box, pad=.16):
 
 class Encoder:
     def __init__(self, path, device="cpu"):
-        from transformers import AutoModel
+        if __package__:
+            from .perception_engine import local_face_encoder
+        else:
+            from perception_engine import local_face_encoder
         import torch
         self.device=device
-        self.net=AutoModel.from_pretrained(str(path),local_files_only=True,use_safetensors=True).eval().to(device)
+        self.net=local_face_encoder(path,device)
         self.mean=torch.tensor([.485,.456,.406],device=device)
         self.std=torch.tensor([.229,.224,.225],device=device)
 

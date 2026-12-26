@@ -94,6 +94,8 @@ def inputs(cfg):
         step=1 if cfg.get("per_second") else cfg.get("stride",1)
         for root in roots:
             part=dict(path=str(root),per_second=cfg.get("per_second",False))
+            if cfg.get("shared_fusion"):
+                part["shared_fusion"]=cfg["shared_fusion"]
             sources.append(part)
             try:
                 stream=itertools.islice(directory_frames(root,part),0,None,step)
@@ -139,6 +141,13 @@ def project_paths(cfg):
                         value=IndexedPath(path)
                         value.asset_id=asset_id
                         value.vector_id=vector_id
+                        if cfg.get("shared_fusion"):
+                            try:
+                                video=json.loads(metadata or "{}")["video_source"]
+                                if video.get("video_path"):
+                                    value.timeline=(video["video_path"],float(video["timestamp"]))
+                            except (TypeError,AttributeError,ValueError,KeyError,OverflowError):
+                                pass
                         yield value,metadata
 
 
@@ -237,7 +246,14 @@ def directory_frames(root, cfg):
             opened = cap.isOpened()
             length = cap.get(cv2.CAP_PROP_FRAME_COUNT) if opened else 0
             count = int(length) if math.isfinite(length) and 0 < length < 2**31 else 0
-            fps=cap.get(cv2.CAP_PROP_FPS) if opened and cfg.get("per_second") else 1
+            original_fps=cap.get(cv2.CAP_PROP_FPS) if opened and (cfg.get("per_second") or cfg.get("shared_fusion")) else None
+            fps=original_fps if opened and cfg.get("per_second") else 1
+            def frame_ref(index):
+                value=reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+                if cfg.get("shared_fusion") and original_fps and 1<=original_fps<=240:
+                    value=IndexedPath(value)
+                    value.timeline=((str(path),stamp),index/original_fps)
+                return value
             if not 1<=fps<=240:fps=10
             if not count and opened and kind == 2:
                 # Some containers have no frame-count header. Discover frames
@@ -246,7 +262,7 @@ def directory_frames(root, cfg):
                 while cap.grab():
                     if index == math.ceil(second*fps):
                         produced = True
-                        yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+                        yield frame_ref(index)
                         second += 1
                     index += 1
                 if index:
@@ -264,7 +280,7 @@ def directory_frames(root, cfg):
         for sec in range(math.ceil(count/fps)):
             index=math.ceil(sec*fps)
             if index>=count:break
-            yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+            yield frame_ref(index)
     if not produced:
         raise UnreadableSource("视频无法解码，请检查文件和编码格式，例如 " + str(cfg["first_unreadable_video"]))
 
@@ -515,6 +531,12 @@ def prefetched(iterator, stop, workers=4, direct=False):
     import source_frames
     from concurrent.futures import ThreadPoolExecutor
     from collections import deque
+    def direct_read(path,resize):
+        from bump_stream import read
+        result=read(path,_read_candidate,resize)
+        if result and hasattr(path,"timeline"):
+            result[1]["path"]=path
+        return result
     with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=1) as video:
         pending=deque()
         while not stop.exists():
@@ -522,8 +544,7 @@ def prefetched(iterator, stop, workers=4, direct=False):
             for path in itertools.islice(iterator,12-len(pending)):
                 executor=video if source_frames.is_reference(path) else pool
                 if direct and executor is video:
-                    from bump_stream import read
-                    pending.append(executor.submit(read,path,_read_candidate,direct if isinstance(direct,list) else None))
+                    pending.append(executor.submit(direct_read,path,direct if isinstance(direct,list) else None))
                 else:
                     pending.append(executor.submit(_read_candidate,path))
             if not pending:
@@ -579,6 +600,8 @@ class ScanHistory:
                 "visual_box","confidence","similarity","per_second","stride","policy","encoder",
                 "detector","perception_release","fusion_models","expand","reuse_tags",
                 "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
+        if cfg.get("shared_fusion"):
+            fields += ("shared_fusion",)
         if cfg.get("tsr_route"):
             fields += ("tsr_route","tsr_hub","country")
         if cfg.get("bump_fusion"):
@@ -826,6 +849,11 @@ def sign_review_pending(row):
 
 
 def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
+    cascade=None
+    if cfg.get("shared_fusion"):
+        from perception_engine import shared_fusion
+        from fusion_clients import frame_batch
+        cascade=shared_fusion(cfg["shared_fusion"])
     import itertools
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
@@ -1014,6 +1042,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
                 for proposals,hits in zip(fork_hits,matches):
                     hits.extend(h for h in proposals if h["score"]>=cfg["confidence"])
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
+            if cascade is not None:
+                frame_batch(cascade,cfg,matcher,pending,matches,folder,status)
         if reuse:
             fresh = iter(matches)
             matches = []
@@ -1374,6 +1404,14 @@ def create(body):
     if cfg.get("tsr_route",{}).get("country_release"):
         cfg["labels"]=list(tsr_mining.tsr_country.active_release().classes)
     cfg["goals"]=validated_goals(cfg,body)
+    profile=None
+    if os.getenv("PERCEPTION_FUSION_MODE","off")!="off":
+        from perception_fusion import contract as fusion_contract
+        profile=fusion_contract()
+    if profile and not (cfg.get("tsr_route") or cfg.get("paint_trial")
+                        or (mode=="object" and not cfg.get("target") and
+                            set(cfg.get("labels") or [])<={"减速带",LANE_FORK})):
+        cfg["shared_fusion"]=profile
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
     if mode=="image":

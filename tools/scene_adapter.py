@@ -65,6 +65,8 @@ def _client(fd,role,pin):
                         capabilities[name]=hashlib.sha256(json.dumps([assets,code,manifest["protocol"]],
                                                                     sort_keys=True).encode()).hexdigest()
             rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],capabilities=capabilities,
+                               fusion_hub=pin if role=="production" and hub.get("frame_results") else None,
+                               fusion_fast=os.getenv("PERCEPTION_FUSION_FAST_SHA256",""),
                                cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
             encoder=None
             detector=None
@@ -107,6 +109,14 @@ def _client(fd,role,pin):
                         reply["back_evidence"]=audit[0] if audit and any(
                             h.get("decision")=="back" for h in audit[0]) else []
                     rpc.send(pipe,reply)
+                    continue
+                if role=="production" and op=="fusion_fast":
+                    from perception_fusion import fast_operator
+                    from PIL import Image
+                    if len(arrays)!=1:
+                        raise ValueError("单帧检测请求错误")
+                    rpc.send(pipe,dict(hits=fast_operator(Image.fromarray(arrays[0]),msg["params"]["labels"],
+                                                          rpc,core.WORLD_SMALL)))
                     continue
                 if role=="production" and op=="objects":
                     from clip_evidence import Detector
@@ -157,6 +167,8 @@ class Adapter:
         if handshake["cooling"]:
             raise GpuBusy("7B 冷却中，请稍后复核")
         self.identity=handshake["identity"]
+        self.fusion_hub=handshake.get("fusion_hub")
+        self.fusion_fast_pin=handshake.get("fusion_fast","")
         self.capabilities=handshake.get("capabilities",{})
         self.acquire=None
         self.phrases={}
@@ -182,6 +194,25 @@ class Adapter:
             if name not in self.phrases:
                 self.phrases[name]=phrase if phrase.isascii() else self.call("translate",text=phrase)["value"]
         return self.call("ground",[image],labels={k:self.phrases[k] for k in labels},threshold=.25)["hits"]
+
+    def fusion_fast(self,image,labels):
+        return self.call("fusion_fast",[image],labels=self._fusion_prompts(labels))["hits"]
+
+    def _fusion_prompts(self,labels):
+        result={}
+        for name,phrase in labels.items():
+            if phrase.isascii():
+                result[name]=phrase
+            else:
+                key=(name,phrase)
+                if key not in self.phrases:
+                    self.phrases[key]=self.call("translate",text=phrase)["value"]
+                result[name]=self.phrases[key]
+        return result
+
+    def fusion_ground(self,image,labels):
+        # Do not reuse per-query translations as the canonical cross-client prompt.
+        return self.call("ground",[image],labels=self._fusion_prompts(labels),threshold=.25)["hits"]
 
     def objects(self,bgr):
         return self.call("objects",bgr)["objects"]

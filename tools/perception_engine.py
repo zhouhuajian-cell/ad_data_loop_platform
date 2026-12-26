@@ -56,6 +56,11 @@ def load_country_head(release,cc):
     return torch.load(path,map_location="cpu",weights_only=True)
 
 
+def local_face_encoder(path,device):
+    from transformers import AutoModel
+    return AutoModel.from_pretrained(str(path),local_files_only=True,use_safetensors=True).eval().to(device)
+
+
 def country_dino(release):
     from transformers import AutoImageProcessor,AutoModel
     path=release.data["backbones"][1]
@@ -99,6 +104,49 @@ def offline_v4_signs(release):
         raise ValueError("inconsistent V4 package")
     weight,_=paths.pop()
     return Signs.from_release(release,detector(weight),device="cuda")
+
+
+def distillation_loss(student,teacher):
+    """Training-only. The student owns its vocabulary and supervised criterion."""
+    if __package__:
+        from .perception_distill import Distill
+    else:
+        from perception_distill import Distill
+    names=[student.names[i] for i in range(len(student.names))]
+    return Distill(student.init_criterion(),teacher,names)
+
+
+def fusion_contract():
+    if __package__:
+        from .perception_fusion import contract
+    else:
+        from perception_fusion import contract
+    return contract()
+
+
+def shared_fusion(pin,adapter=None):
+    """Bind one per-task state machine to the existing, version-checked Hub."""
+    if __package__:
+        from .perception_fusion import Fusion, validate, GROUND_CUT, fast_operator
+    else:
+        from perception_fusion import Fusion, validate, GROUND_CUT, fast_operator
+    validate(pin)
+    if not pin:
+        return None
+    if adapter is not None:
+        if (getattr(adapter,"fusion_hub",None)!=pin["hub"] or
+                getattr(adapter,"fusion_fast_pin","")!=pin["fast"]):
+            raise RuntimeError("Clip 融合调用缺少匹配的统一感知服务或共享缓存")
+        return Fusion(adapter.fusion_ground,adapter.fusion_fast)
+    if not core.service_endpoint():
+        raise RuntimeError("通用融合只支持统一感知服务")
+    hub=rpc.call("health")[0]["hub"]
+    if hub.get("config")!=pin["hub"] or hub.get("policy")!="production" or not hub.get("frame_results") or hub.get("quarantined"):
+        raise RuntimeError("未绑定匹配的生产感知服务和共享推理缓存")
+    def supplemental(image,labels):
+        import numpy as np
+        return rpc.call("ground",[np.asarray(image)],labels=labels,threshold=GROUND_CUT)[0]["hits"]
+    return Fusion(supplemental,lambda im,labels:fast_operator(im,labels,rpc,core.WORLD_SMALL))
 
 
 def traffic_sign_cascade(small, teacher, version, identity):
