@@ -101,6 +101,15 @@ def offline_v4_signs(release):
     return Signs.from_release(release,detector(weight),device="cuda")
 
 
+def traffic_sign_cascade(small, teacher, version, identity):
+    """Per-stream experimental cascade. Never overrides the signed production miner."""
+    if __package__:
+        from .tsr_cascade import Cascade
+    else:
+        from tsr_cascade import Cascade
+    return Cascade(small, teacher, version, identity)
+
+
 def traffic_sign_miner(cfg=None):
     import sys
     if __package__:
