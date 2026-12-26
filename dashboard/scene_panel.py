@@ -105,13 +105,19 @@ def dispatch(body):
 if __name__=="__main__":
     os.nice(12)
     config=json.loads(CONFIG.read_bytes())
+    request=json.load(sys.stdin)
+    inner=request.get("request",{}) if request.get("action")=="tsr_frame" else {}
+    if inner.get("action") in ("resume","continue_remaining"):
+        pin=config.get("frame_job_pins",{}).get(str(inner.get("id","")))
+        if pin:
+            config=dict(config,release=pin["release"],files=pin["files"])
     tools=Path(config["release"])/"tools"
     sys.path.insert(0,str(tools))
     try:
         for name,sha in config["files"].items():
             if hashlib.sha256((tools/name).read_bytes()).hexdigest()!=sha:
                 raise ValueError("场景组件版本已变化")
-        answer=dispatch(json.load(sys.stdin))
+        answer=dispatch(request)
     except (ValueError,RuntimeError) as exc:
         answer=dict(ok=False,error=str(exc)[:180])
     print(json.dumps(answer,allow_nan=False))
