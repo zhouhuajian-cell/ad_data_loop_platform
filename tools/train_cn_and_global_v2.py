@@ -178,14 +178,14 @@ def copy_with_retry(task):
     return False
 
 
-def train_global_detector_v2(cn_tr_batches, cn_va_batches):
+def train_global_detector_v2(cn_tr_batches, cn_va_batches, stage_a=V1_WEIGHT):
     t0 = time.time()
     rng = random.Random(20261226)
     global V2_OUT_DIR,V2_WORK
     from tsr_training_guard import run_dir,grouped,provenance
     V2_OUT_DIR=run_dir(V2_OUT_DIR)
     V2_WORK=V2_OUT_DIR/"work"
-    base_w = str(V1_WEIGHT) if V1_WEIGHT.is_file() else "/opt/ad_mining/tsr_sign.pt"
+    base_w = str(stage_a)
     print(f"=== STAGE D: Global 9-Country + Rework Detector V2 (init={base_w}) ===", flush=True)
 
     for sp in ("train", "val"):
@@ -225,41 +225,19 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
             train_items.append(("REWORK", x[0], x[1]))
             tr_cnt["REWORK"] += 1
 
-    # 3. 8-country overseas replay (600 train + 200 unseen val per country -> zero forgetting!)
-    by_cc = defaultdict(list)
-    for b in sorted(p for p in OVERSEAS_ROOT.iterdir() if p.is_dir()):
-        if "sim" in b.name.lower():
-            continue
-        m = re.search(r"[_-]([A-Z]{2})(?:[_-]|$)", b.name)
-        if m:
-            by_cc[m.group(1)].append(b)
-    for cc, blist in sorted(by_cc.items()):
-        if len(blist) >= 2:
-            vb, trbs = [blist[-1]], blist[:-1]
-        else:
-            vb, trbs = [], blist
-        if vb:
-            vs = scan_dir_for_yolo(vb[0], 200, rng)
-            for x in vs:
-                val_items.append((cc, x[0], x[1]))
-                va_cnt[cc] += 1
-        pool = []
-        pb = max(200, 700 // max(1, len(trbs)))
-        for b in trbs:
-            pool.extend(scan_dir_for_yolo(b, pb, rng))
-        rng.shuffle(pool)
-        if not vb and len(pool) >= 200:
-            pool,held=grouped(pool,lambda x:x[0])
-            for x in held[:200]:
-                val_items.append((cc, x[0], x[1]))
-                va_cnt[cc] += 1
-        for x in pool[:600]:
-            train_items.append((cc, x[0], x[1]))
-            tr_cnt[cc] += 1
+    # Both stages consume the same overseas holdouts and complete eligible training set.
+    from tsr_overseas_dataset import full_split
+    train, held = full_split(OVERSEAS_ROOT, V2_OUT_DIR, map_coarse)
+    for split, items, counts in ((train, train_items, tr_cnt), (held, val_items, va_cnt)):
+        for cc, (jpg, lines) in split:
+            items.append((cc, jpg, lines))
+            counts[cc] += 1
 
     print(f"V2 scanned in {time.time()-t0:.1f}s | train={len(train_items)} {dict(tr_cnt)} | val={len(val_items)} {dict(va_cnt)}", flush=True)
 
     provenance(V2_OUT_DIR,{"train":[x[1] for x in train_items],"validation":[x[1] for x in val_items]})
+    from tsr_overseas_dataset import verify_parent
+    parent_sha = verify_parent(stage_a, V2_OUT_DIR/"sources.json")
     # Copy all selected images directly to local SSD (4 threads, retry, 100% read-only on /mnt/)
     copy_tasks = []
     meta_records = []
@@ -277,7 +255,7 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
     ok_n = 0
     for ok, (sp, tag, stem, dst_img, dst_lbl, lines) in zip(results, meta_records):
         if not ok:
-            continue
+            raise OSError(f"Training image copy failed: {dst_img}")
         ok_n += 1
         dst_lbl.write_text("\n".join(lines) + "\n", encoding="utf-8")
         if sp == "val":
@@ -416,8 +394,13 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
 
     post_ov, post_per = eval_suite(YOLO(str(dst_p)), "AFTER_V2")
 
+    from tsr_overseas_dataset import regressions
+    blockers = regressions(pre_per, post_per, tr_cnt)
+    print("Per-country P/R blockers:", blockers, flush=True)
     rep = dict(
         train_counts=dict(tr_cnt),
+        review_only=True,
+        country_regressions=blockers,
         val_counts=dict(va_cnt),
         before_v2=pre_ov,
         before_v2_per_country=pre_per,
@@ -425,6 +408,7 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
         after_v2_per_country=post_per,
         weight_path=str(dst_p),
         sha256=sha,
+        parent_sha256=parent_sha,
         elapsed_seconds=round(time.time() - t0, 1),
     )
     (V2_OUT_DIR / "eval_report_v2.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -435,6 +419,8 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--wait-pid", type=int, default=0)
+    ap.add_argument("--stage-a",type=Path,default=V1_WEIGHT,
+                    help="Use an audited Stage A run's tsr_sign_global.pt and matching manifest")
     args = ap.parse_args()
 
     if args.wait_pid > 0:
@@ -447,6 +433,8 @@ def main():
                 break
         time.sleep(3)
 
+    from tsr_overseas_dataset import verify_parent
+    verify_parent(args.stage_a)
     # 1. Train CN per-country 34+1 head (strictly country-isolated, Choice A)
     cn_batches = get_cn_batches()
     # Hold out 1 batch from each CN source (A19002 last, M57 last 2, digital_665 last) for honest unseen validation
@@ -488,7 +476,7 @@ def main():
     cn_patches = harvest_cn_real_patches(cn_batches, max_per_cls=12)
 
     # 3. Train Global 9-Country + Rework Detector V2
-    v2_rep = train_global_detector_v2(cn_tr_batches, cn_va_batches)
+    v2_rep = train_global_detector_v2(cn_tr_batches, cn_va_batches, args.stage_a)
 
     # 4. Update master report
     master = json.loads(MASTER_REPORT.read_text(encoding="utf-8")) if MASTER_REPORT.exists() else {}
