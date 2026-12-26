@@ -2,14 +2,14 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { timingText, type ScreenTiming } from "../screenTiming";
 const liveTiming = ref<Record<string, ScreenTiming>>({});
-const savedScans=ref<Record<string,{frames?:number;skipped:number}>>({});
+const savedScans=ref<Record<string,{frames?:number;skipped:number;road?:{highway:number;urban:number}}>>({});
 async function refreshTiming(){
   // Some panel versions only expose the worker checkpoint in the object list.
-  if(store.tasks.some(t=>t.screen?.mode==="object"&&["running","failed"].includes(t.state))){
+  if(store.tasks.some(t=>t.screen?.mode==="object"&&(["running","failed"].includes(t.state)||!savedScans.value[t.job]))){
     try{
       const data=await fetch("/api/frame-screen?mode=object",{cache:"no-store"}).then(r=>r.json());
       if(data.ok)savedScans.value=Object.fromEntries(data.jobs.map((j:any)=>[j.id,{
-        frames:j.checkpoint_scanned,
+        frames:j.checkpoint_scanned,road:j.config.road_sampling,
         skipped:j.config.sources?.reduce((n:number,s:any)=>n+(s.unreadable_videos||0),0)??j.config.unreadable_videos??0
       }]));
     }catch{savedScans.value={}}
@@ -124,6 +124,11 @@ const selectedJob = ref("");
 const overviewId=ref("");
 const overview=computed(()=>allTasks.value.find(t=>t.job===overviewId.value));
 const activeSlot=computed(()=>gpuQueue.value.find(r=>r.job===overviewId.value));
+function samplingText(t:any){
+  const road=t.screen.road_sampling||savedScans.value[t.job]?.road
+  if(road)return "高速 "+road.highway+" 抽 1 · 城区 "+road.urban+" 抽 1"
+  return t.screen.per_second?"每秒 1 帧":"每 "+t.screen.stride+" 帧取 1 帧"
+}
 function taskName(t:any){return t.displayName||t.customName||t.screen?.target||t.sceneTask?.query||t.job}
 function taskModule(t:any){
  return t.sceneTask?"Clip 挖掘":t.screen?.mode==="object"?"指定物体":t.screen?.mode==="image"?"以图搜图":t.module==="CLIP"?"Clip 重判":t.module==="CLEAN"?"清洗":t.module;
@@ -966,7 +971,7 @@ onUnmounted(() => {
           <template v-if="overview.screen">
             <dt>清洗项目</dt><dd>{{overview.screen.groupName}}</dd>
             <dt>目标</dt><dd>{{overview.screen.target}}</dd>
-            <dt>抽帧</dt><dd>{{overview.screen.road_sampling ? '高速 '+overview.screen.road_sampling.highway+' 抽 1 · 城区 '+overview.screen.road_sampling.urban+' 抽 1' : overview.screen.per_second?'每秒 1 帧':'每 '+overview.screen.stride+' 帧取 1 帧'}}</dd>
+            <dt>抽帧</dt><dd>{{samplingText(overview)}}</dd>
             <template v-if="savedScans[overview.job]?.frames!=null"><dt>断点</dt><dd>已保存 {{savedScans[overview.job].frames}} 帧</dd></template>
             <template v-if="overview.screen.fps"><dt>速度</dt><dd>{{timingText(liveTiming[overview.job]||overview.screen,overview.done,overview.state==='running')}}</dd></template>
             <dt>不可读</dt><dd>{{overview.screen.unreadable||0}} 帧 · 跳过 {{overview.screen.unreadable_videos||savedScans[overview.job]?.skipped||0}} 个文件</dd>
