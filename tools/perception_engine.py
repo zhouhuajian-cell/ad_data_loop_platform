@@ -76,6 +76,16 @@ def simulate_country_sign(*args,**kwargs):
     return produce(*args,**kwargs)
 
 
+def offline_sign_candidate(weight, expected_sha):
+    """Trusted validation runners only. Keep all production and country pins unchanged."""
+    import sys
+    if __package__:
+        from .tsr_v3 import OfflineSigns
+    else:
+        from tsr_v3 import OfflineSigns
+    return OfflineSigns(sys.modules[__name__], weight, expected_sha)
+
+
 def traffic_sign_miner(cfg=None):
     import sys
     if __package__:

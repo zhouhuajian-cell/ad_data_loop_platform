@@ -11,7 +11,7 @@ else:
     from tsr_country import COUNTRIES, DEFAULT, VERSION, MATERIALS, digest, taxonomy
 
 
-def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources=None, fusion=None, countries=COUNTRIES):
+def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources=None, fusion=None, countries=COUNTRIES, v3_run=None):
     import torch
     classes=taxonomy(table)
     from tsr_fusion import policy
@@ -41,6 +41,17 @@ def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources
                   routes={},code={name:digest(Path(__file__).with_name(name)) for name in
                     ("tsr_geometry.py","tsr_rollout.py","tsr_fusion.py","tsr_country.py","tsr_mining.py","tsr_sim_v2.py","train_per_country_heads.py",
                      "tsr_production.py","tsr_shape_guard.py","tsr_engine.py","tsr_acceptance.py")})
+        if v3_run:
+            if fusion or "CN" in countries:
+                raise ValueError("V3 overseas primary only")
+            from tsr_v3 import VERSION as candidate_version
+            training=json.loads((v3_run/"trained.json").read_bytes())
+            if (training["version"]!=candidate_version or training["pin"]!=digest(v3_run/"global-pin.json")
+                    or training["sha"]!=digest(v3_run/"tsr_sign_global_v3.pt")):
+                raise ValueError("V3 training contract mismatch")
+            detectors["v3"]=archive(v3_run/"tsr_sign_global_v3.pt","detectors/v3.pt")
+            data["training"]=archive(v3_run/"trained.json","training.json")
+            data["code"]["tsr_v3.py"]=digest(Path(__file__).with_name("tsr_v3.py"))
         for cc in countries:
             record=archive(Path(overrides.get(cc,models/"tsr_heads"/cc/"head_v1.pt")),"heads/"+cc+".pt")
             head=torch.load(root/record["file"],map_location="cpu",weights_only=True)
@@ -68,7 +79,7 @@ def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources
                     assets[code]["approved"]=bool(entry and entry["reviewed"])
                     if entry and "speed" in entry:
                         assets[code]["speed"]=entry["speed"]
-            data["routes"][cc]=dict(detector="v2" if cc=="CN" else "v1",
+            data["routes"][cc]=dict(detector="v3" if v3_run else ("v2" if cc=="CN" else "v1"),
                                      head=record,labels=head["labels"],assets=assets,addition_floor=floors.get(cc))
         data["backbone_hashes"]={str(p):digest(p) for path in paths for p in sorted(Path(path).iterdir())
                                   if p.suffix in (".safetensors",".json",".bin")}
@@ -91,6 +102,7 @@ if __name__=="__main__":
     parser.add_argument("--baseline",type=Path,default=Path("/opt/ad_mining/tsr_sign.pt"))
     parser.add_argument("--countries",nargs="+",choices=COUNTRIES,default=COUNTRIES)
     parser.add_argument("--fusion",type=Path)
+    parser.add_argument("--v3-run",type=Path)
     parser.add_argument("--sources",type=Path)
     parser.add_argument("--catalog",type=Path)
     parser.add_argument("--taxonomy",dest="table",type=Path,default=DEFAULT)

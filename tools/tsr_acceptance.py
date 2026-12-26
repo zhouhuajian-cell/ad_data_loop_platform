@@ -68,7 +68,12 @@ def blockers(row):
     if not row["negative"] or not row["positive"]:
         bad.append("missing_positive_or_negative")
     candidate=row.get("merged",row[row["route"]])
-    for ref in ("active","v1"):
+    references=("active","v1")
+    if row["route"]=="v3":
+        references+=("v2",)
+        if not row.get("verified_ad_rear_negatives"):
+            bad.append("ad_rear_truth")
+    for ref in references:
         for field in ("frame","iou50","iou75","iou85"):
             for m in ("p","r"):
                 before,after=row[ref][field][m],candidate[field][m]
@@ -123,7 +128,8 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
         freeze.update((path/"set.json").read_bytes())
         individual[cc]=digest(path/"set.json")
         route=release["routes"][cc]["detector"]
-        series={name:[] for name in ("active","v1","v2","fine")}
+        versions=("active","v1","v2","v3") if route=="v3" else ("active","v1","v2")
+        series={name:[] for name in (*versions,"fine")}
         floor=release["routes"][cc].get("addition_floor")
         if floor is not None:
             from tsr_fusion import merge
@@ -146,7 +152,7 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
                 box=bounds(attrs)
                 if min(box[2]-box[0],box[3]-box[1])>=8:
                     gt.append(dict(box=box,code=map_xml_object_to_class(attrs)))
-            for name in ("active","v1","v2"):
+            for name in versions:
                 series[name].append((gt,candidates(pred[key][name],.35)))
             expected=series[route][-1][1]
             if floor is not None:
@@ -161,7 +167,7 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
         status=dict(route=route,positive=positives,negative=sum(not r["objects"] for r in rows),
                     independent=bool(training_ids) and not any(r["sha"] in training_ids or r["group"] in training_groups for r in rows),split="external" if cc in ("AT","CN","CZ","DE") else
                     "single_batch" if cc=="SK" else "development_holdout",fine=fine_score(series["fine"]))
-        status.update({key:score(series[key]) for key in ("active","v1","v2")})
+        status.update({key:score(series[key]) for key in versions})
         status["addition_floor"]=floor
         status["unmapped_assets"]=sorted(set(release["routes"][cc]["labels"])-{"Other"}-
                                          {k for k,v in release["routes"][cc]["assets"].items() if v.get("approved")})

@@ -47,7 +47,7 @@ def replay(root,manifest,panel,output):
         miner=engine.traffic_sign_miner(dict(expand=False,confidence=.35))
         miner.release=release
         miner.fine=FineHeads(release,vectors)
-        for cc in COUNTRIES:
+        for cc in release.data['routes']:
             d=root/cc
             out=output/cc
             out.mkdir()
