@@ -64,6 +64,8 @@ def fine_score(rows):
 
 V4_REFERENCES=("active","v1","v2","v3","v3_rc2")
 V4_LEVELS=("frame","iou50","iou75","iou85")
+RC3_VERSION="tsr-global-4.0-rc3"
+RC3_REFERENCES=(*V4_REFERENCES,"v4_rc1","v4_rc2","v4_rc21")
 
 
 def _v4_metric(value):
@@ -93,7 +95,18 @@ def _v4_blockers(row):
     total_boxes=None
     valid={}
     references=V4_REFERENCES
-    if row.get("graded"):
+    if row.get("version")==RC3_VERSION:
+        references=RC3_REFERENCES
+        auto=row.get("auto_front")
+        candidate=row.get("v4")
+        if (row.get("graded") is not True or row.get("scope")!="auto_front"
+                or not isinstance(auto,dict) or not isinstance(candidate,dict)
+                or any(not _v4_metric(auto.get(level)) or candidate.get(level)!=auto[level]
+                       for level in V4_LEVELS)):
+            bad.append("review_not_automatic")
+        if row.get("hard_truth_verified") is not True:
+            bad.append("hard_sample_truth")
+    elif row.get("graded"):
         references=(*references,"v4_rc1")
         if row.get("scope")!="auto_front":
             bad.append("review_not_automatic")
@@ -118,6 +131,12 @@ def _v4_blockers(row):
                 predicted=value["tp"]+value["fp"]
             if truth!=total_boxes or value["tp"]+value["fp"]!=predicted:
                 bad.append(name+"."+level+".support")
+    if row.get("version")==RC3_VERSION:
+        for level in ("iou50","frame"):
+            values=valid.get(("v4",level))
+            for axis in ("p","r"):
+                if not values or values[axis]<=.90:
+                    bad.append("below_target."+level+"."+axis)
     for ref in references:
         for level in V4_LEVELS:
             if (ref,level) in valid and ("v4",level) in valid:

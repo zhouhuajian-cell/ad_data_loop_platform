@@ -32,11 +32,37 @@ OUT_ROOT = Path("/data/models/tsr_heads")
 BASE_CKPT = Path("/data/models/sk_tsr_v3/sk_tsr_v3.pt")
 
 
+def _traffic_reduce_subtype(attrib):
+    """Read both GT and historical simulation dialects without picking a conflicting label."""
+    fields = ("trafficReduceSubType", "TrafficReduceSubType", "trafficReduceSubtype",
+              "TrafficReduceSubtype", "TrafficReduceType", "trafficReduceType",
+              "LimitTypeOverseasTrafficReduce", "limitTypeOverseasTrafficReduce")
+    values = set()
+    for field in fields + ("secondAttribute", "subType"):
+        raw = (attrib.get(field) or "").strip().upper()
+        value = re.sub(r"[-_\s]", "", raw)
+        if value in ("", "UNKNOWN", "NONE", "NO"):
+            continue
+        if "RESIDENTIAL" in value:
+            value = "RESIDENTIAL"
+        elif "PEDESTRIAN" in value or "CHILD" in value:
+            value = "PEDESTRIAN"
+        elif "NONMOTOR" in value or "BICYCLE" in value:
+            value = "NONMOTOR"
+        elif field not in fields and value != "OTHER":
+            # Generic attributes may describe a different level of the GT hierarchy.
+            continue
+        values.add(value)
+    if len(values) > 1:
+        raise ValueError("Conflicting TrafficReduce subtypes: " + ", ".join(sorted(values)))
+    return next(iter(values), "")
+
+
 def map_xml_object_to_class(attrib):
     """Map company XML TrafficSign/Object attributes to the official 35-class network labels
     (34 target classes + 'Other'), aligned 1:1 with 海外标识牌需求明细.
     """
-    fa = (attrib.get("firstAttribute") or "").upper()
+    fa = (attrib.get("firstAttribute") or "").strip().upper()
     if fa == "OTHER" or not fa:
         return "Other"
     lt = (attrib.get("LimitType") or "").upper()
@@ -66,11 +92,12 @@ def map_xml_object_to_class(attrib):
         if "ALLRESTRICTIONS" in lto or "ALL_RESTRICTIONS" in lto or "ALL" in lto:
             return "E_SIGN_ALL_RESTRICTIONS_END"
         if "TRAFFICREDUCE" in lto or "TRAFFICREDUCE" in all_vals:
-            if "RESIDENTIAL" in all_vals:
+            subtype = _traffic_reduce_subtype(attrib) or all_vals
+            if "RESIDENTIAL" in subtype:
                 return "E_SIGN_RESIDENTIAL_ZONE_END" if is_rel else "E_SIGN_RESIDENTIAL_ZONE_START"
-            if "PEDESTRIAN" in all_vals or "CHILD" in all_vals:
+            if "PEDESTRIAN" in subtype or "CHILD" in subtype:
                 return "E_SIGN_PEDESTRIAN_ZONE_END" if is_rel else "E_SIGN_PEDESTRIAN_ZONE_START"
-            if "NONMOTOR" in all_vals or "BICYCLE" in all_vals:
+            if "NONMOTOR" in subtype or "BICYCLE" in subtype:
                 return "E_SIGN_BICYCLE_STREET_END" if is_rel else "E_SIGN_BICYCLE_STREET_START"
             return "E_SIGN_REGULATED_ZONE_END" if is_rel else "E_SIGN_REGULATED_ZONE_START"
         if "CITY" in lto:
@@ -87,7 +114,7 @@ def map_xml_object_to_class(attrib):
             return "non_speed" if is_rel else "max_speed"
         return "Other"
 
-    if fa in ("BAN", "PROHIBITION"):
+    if fa in ("BAN", "PROHIBITION", "PROHIBIT"):
         s = f"{lt}_{tp}_{tr}"
         if "CANCEL_OVERTAK" in s or ("OVERTAK" in s and ("RELEASE" in s or "CANCEL" in s)):
             return "Ban_Cancel_Overtaking"
@@ -184,6 +211,9 @@ def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=N
                 if not objs:
                     continue
                 for o in objs:
+                    if (o.get("labelType", "").strip().upper() != "POS"
+                            or o.get("isVirtualScene", "false").strip().lower() != "false"):
+                        continue
                     cls = map_xml_object_to_class(o.attrib)
                     cap = max_other if cls == "Other" else max_per_cls
                     if len(by_cls[cls]) >= cap:
@@ -195,7 +225,7 @@ def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=N
                     if x1 - x0 < 18 or y1 - y0 < 18:
                         continue
                     by_cls[cls].append((str(jp), [x0, y0, x1, y1]))
-            except Exception:
+            except (ET.ParseError, OSError):
                 continue
     return by_cls
 

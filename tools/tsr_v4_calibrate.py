@@ -94,6 +94,8 @@ def inherit(previous):
 
 
 if __name__=="__main__":
+    if VERSION=="tsr-global-4.0-rc3":
+        raise SystemExit("V4 RC3 uses tsr_rc3_develop.py and tsr_rc3_freeze.py, not legacy calibration")
     if sys.argv[1]=="inherit":
         inherit(Path(sys.argv[2]))
         sys.exit(0)

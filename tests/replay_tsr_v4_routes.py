@@ -7,7 +7,7 @@ from PIL import Image
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from tsr_country import Release,digest
-from tsr_v4 import select,VERSION
+from tsr_v4 import VERSION
 import perception_engine
 
 
@@ -22,7 +22,7 @@ def run(v,w):
     miner=perception_engine.traffic_sign_miner(dict(expand=True,confidence=.35))
     miner.release=release
     source=read(v/"sources.json")["selected"]
-    dev=read(w/"development.json")
+    dev=read(w/"local-dev.json")
     report={}
     for cc in release.data["routes"]:
         examples=[]
@@ -40,10 +40,18 @@ def run(v,w):
         assert digest(path)==sha
         with Image.open(path) as image:
             hits,=miner.match_sources([image],[str(path)])
-        assert hits and all(h["tsr_release"]==release.pin and h["country"]==cc and
-            h["sign_policy"]==VERSION and h["fine_code"] in release.classes and h["face_kind"]=="front"
-            and not h["expanded"] for h in hits)
-        report[cc]=dict(sha=sha,hits=len(hits),detail=sum(h.get("detail",False) for h in hits))
+        if not hits:
+            raise AssertionError("empty route "+cc)
+        for h in hits:
+            assert h["tsr_release"]==release.pin and h["country"]==cc
+            assert h["sign_policy"]==VERSION and h["fine_code"] in release.classes
+            assert not h["expanded"] and not h["simulation_only"]
+            if h["decision"]=="review":
+                assert h["needs_review"] and not h["priority"]
+            else:
+                assert h["decision"]=="front" and h["face_kind"]=="front"
+        assert any(h["decision"]=="front" for h in hits),cc
+        report[cc]=dict(sha=sha,hits=len(hits),review=sum(h["decision"]=="review" for h in hits),detail=sum(h.get("detail",False) for h in hits))
         print(cc,report[cc],flush=True)
     assert miner.world is None
     (w/"route-smoke.json").write_text(json.dumps(report))

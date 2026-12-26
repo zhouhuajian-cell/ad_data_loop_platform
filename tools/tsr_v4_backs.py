@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 
 
-VERSION = "tsr-global-4.0-rc2.1"
+VERSION = "tsr-global-4.0-rc3"
 POOL_TYPE = "tsr-back-review"
 
 

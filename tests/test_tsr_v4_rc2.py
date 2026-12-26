@@ -21,7 +21,7 @@ class Graded(unittest.TestCase):
         self.policy=dict(primary_margin=.32, detail_margin=.45,detail_threshold=.75,negative_gaps=NEGATIVE_GAPS)
 
     def hit(self,kind,lead,detail=False,box=None):
-        return grade(dict(score=.9,box=box or [10,10,40,40],face_kind=kind,class_gap=lead,
+        return grade(dict(score=.9,box=box or [10,10,40,40],face_kind=kind,class_gap=lead,rear_margin=1 if kind=="rear" else -1,
                           face_margin=lead if kind=="front" else -lead,sign_policy=VERSION,
                           detail=detail,label="traffic sign",country="DE",tsr_release="c"*64),self.policy)
 
@@ -29,7 +29,7 @@ class Graded(unittest.TestCase):
         auto=self.hit("front",.4)
         small=self.hit("front",.4,True)
         dubious=self.hit("ad",.05)
-        ambig=self.hit("rear",.4)
+        ambig=self.hit("rear",.1)
         for h in [small,dubious,ambig,self.hit("front",.01)]:
             self.assertEqual(h["decision"],"review")
             self.assertTrue(h["needs_review"])
@@ -39,7 +39,7 @@ class Graded(unittest.TestCase):
         back=self.hit("rear",.72)
         self.assertEqual(back["fine_code"],"Other")
         self.assertTrue(back["simulation_only"])
-        all_hits=[small,back,auto,self.hit("ad",.9),self.hit("junk",.26),ambig,dubious]
+        all_hits=[small,back,auto,self.hit("ad",.9),self.hit("junk",.6),ambig,dubious]
         self.assertEqual(select(all_hits,self.policy),[auto,small,ambig,dubious])
         self.assertEqual(select(all_hits,self.policy,include_review=False),[auto])
         self.assertTrue(usable(auto))
@@ -99,9 +99,10 @@ class Graded(unittest.TestCase):
         gray=self.hit("front",.8,box=[3,10,40,55])
         red=self.hit("front",.8,box=[51,10,95,50])
         f.predict(image,[gray,red])
-        self.assertEqual(grade(gray,self.policy)["decision"],"back")
+        gray["rear_margin"]=.8
+        self.assertEqual(grade(gray,self.policy)["decision"],"review")
         self.assertEqual(grade(red,self.policy)["decision"],"front")
-        self.assertEqual(select([gray,red],self.policy),[red])
+        self.assertEqual(select([gray,red],self.policy,include_review=False),[red])
 
     @unittest.skipUnless(sys.platform.startswith("linux"),"Linux job locking")
     def test_review_is_not_a_page_approval(self):

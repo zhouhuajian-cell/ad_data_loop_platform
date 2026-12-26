@@ -21,7 +21,11 @@ class V4Tests(unittest.TestCase):
                          negative_gaps=tsr_v4.NEGATIVE_GAPS,version=tsr_v4.VERSION,components=tsr_v4.COMPONENTS,parent=tsr_v4.PARENT)
         self.model=SimpleNamespace(names=dict(enumerate(tsr_mining.CLASSES)))
         self.img=Image.new("RGB",(1000,600))
-        self.faces=SimpleNamespace(predict=lambda b,h:np.asarray([[1.,0,0,0],[0.,1,0,0],[0.,0,1,0],[0.,0,0,1],[.8,0,0,0]]))
+        def predict(b,h):
+            for i,row in enumerate(h):
+                row["rear_margin"]=1 if i==1 else -1
+            return np.asarray([[1.,0,0,0],[0.,1,0,0],[0.,0,1,0],[0.,0,0,1],[.8,0,0,0]])
+        self.faces=SimpleNamespace(predict=predict)
         self.refiner=SimpleNamespace(refine=lambda b,boxes:[[l+1,t,r,bottom] for l,t,r,bottom in boxes])
         self.runner=tsr_v4.Signs(self.model,self.faces,self.refiner,self.policy)
 

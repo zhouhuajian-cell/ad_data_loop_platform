@@ -24,7 +24,7 @@ from tsr_v4_train import read,TEST_PIN,SOURCE_PIN
 def replay(v,manifest):
     torch.set_num_threads(2)
     cv2.setNumThreads(1)
-    torch.cuda.set_per_process_memory_fraction(.30)
+    torch.cuda.set_per_process_memory_fraction(.45)
     release=Release(manifest,manifest.parent.name,evaluation=True)
     runner=engine.offline_v4_signs(release)
     root=Path("review")/release.pin
@@ -36,6 +36,11 @@ def replay(v,manifest):
     isolated={r["sha"] for items in holdout.values() for r in items}
     supervised={r["sha"] for r in read("supervision.json")}
     used=set(read(v/"sources.json")["selected"]) | supervised
+    for item in read("real-training.json"):
+        if item["country"]=="RO" or item["split"] not in ("train","dev") or item["sha"] not in supervised:
+            raise ValueError("invalid RC3 source")
+    if supervised & set(read(v/"ro-diagnostic.json")):
+        raise ValueError("RO overlap")
     if used & isolated or sum(map(len,holdout.values()))!=len(isolated):
         raise ValueError("leakage")
     for k,sha in runner.policy["artifacts"].items():
@@ -65,7 +70,7 @@ def replay(v,manifest):
     for cc,items in holdout.items():
         dest=root/(cc+".json")
         if dest.exists():
-            proposals=read(dest)
+            raise FileExistsError("use an empty replay directory")
         else:
             proposals={r["sha"]:predict(v/"holdout-all"/(r["sha"]+".jpg"),r["sha"]) for r in items}
             dest.with_suffix(".tmp").write_text(json.dumps(proposals))

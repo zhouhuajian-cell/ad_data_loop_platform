@@ -51,9 +51,19 @@ def report(v,manifest,previous):
     if prior["test"]!=TEST_PIN or prior["release"]!=policy["previous_release"]:
         raise ValueError("RC1 mismatch")
     out["previous_release"]=prior["release"]
+    legacy_policy=read(before.parents[1]/"policy.json")
+    old_versions={}
+    for name,folder,pin in [
+        ("v4_rc2","v4-rc2-20261226","4c73d9820fa0f7687eb28acb3a384a99a1599b5bb8956645cc9e2597a1d899b5"),
+        ("v4_rc21","v4-rc2.1-20261226","f03f2c997719517ccab5e535277902ffa1e22177eccda465c25387332041229f")]:
+        directory=before.parents[2]/folder/"review"/pin
+        summary=read(directory/"diagnostic.json")
+        if summary["release"]!=pin or summary["test"]!=TEST_PIN:
+            raise ValueError("old test mismatch")
+        old_versions[name]=(directory,summary)
     rows={}
     for cc,items in test.items():
-        views={k:[] for k in (*BASELINES,"v4_rc1","added","verified","v4","auto_front","review_only")}
+        views={k:[] for k in (*BASELINES,"v4_rc1",*old_versions,"added","verified","v4","auto_front","review_only")}
         proposals=read(root/(cc+".json"))
         truth={r["sha"]:r["objects"] for r in items}
         if set(proposals)!=set(truth):
@@ -66,12 +76,19 @@ def report(v,manifest,previous):
             if set(pred)!=set(truth):
                 raise ValueError("baseline coverage gap")
             views[name]=[(g,pred[k]) for k,g in truth.items()]
+        for name,(directory,summary) in old_versions.items():
+            historical=read(directory/(cc+".json"))
+            if set(historical)!=set(truth):raise ValueError("baseline frame set mismatch")
+            views[name]=[(g,[h for h in historical[k] if h["decision"]=="front"]) for k,g in truth.items()]
+            metrics=geometry(views[name])
+            if any(metrics[m]!=summary["automatic"][cc][m] for m in ("iou50","frame","iou75","iou85")):
+                raise ValueError("previous automatic metrics changed")
         old=read(before/(cc+".json"))
         if set(old)!=set(truth):
             raise ValueError("incomplete RC1 replay")
         for j,(key,g) in enumerate(truth.items()):
             prior_hits=[h for h in old[key] if h["face_kind"]=="front" and
-                        h["face_margin"]>=policy["detail_margin" if h.get("detail") else "primary_margin"]]
+                        h["face_margin"]>=legacy_policy["detail_margin" if h.get("detail") else "primary_margin"]]
             views["v4_rc1"].append((g,prior_hits))
             raw=proposals[key]
             if ([h["detector_box"] for h in raw if not h.get("detail")]!=
@@ -98,7 +115,9 @@ def report(v,manifest,previous):
         if cc!="INT8" and (stats["auto_front"]["iou50"]!=live["automatic"][cc]["iou50"]
                 or stats["auto_front"]["frame"]!=live["automatic"][cc]["frame"]):
             raise ValueError("automatic branch mismatch")
-        item["blockers"]=blockers(dict(item,v4=stats["auto_front"],graded=True,scope="auto_front"))
+        item["blockers"]=blockers(dict(item,v4=stats["auto_front"],graded=True,scope="auto_front",version=policy["version"]))
+        item["target_misses"]=[level+"."+k for level in ("iou50","frame") for k in ("p","r")
+                               if (stats["auto_front"][level][k] or 0)<=.90]
         item["review_frames"]=sum(bool(h) for _,h in views["review_only"])
         item["review_boxes"]=sum(len(h) for _,h in views["review_only"])
         item["review_tp"]=sum(h["decision"]=="review" for gt,hits in g for _,h,_ in pairs(gt,hits,.5))
@@ -139,7 +158,7 @@ def report(v,manifest,previous):
         if extra!=Counter(diag["ro_automatic"]):
             raise ValueError("RO automatic mismatch")
         out.update(gpu=diag["gpu"],seconds=diag["seconds"],total=diag["frames"],
-                   ro=dict(v3=old,v3_rc2=read(v/"refine/ro-retention.json"),v4_rc1=prior["ro_retention"],v4=new,auto_front=extra))
+                   ro=dict(v3=old,v3_rc2=read(v/"refine/ro-retention.json"),v4_rc1=prior["ro_retention"],v4_rc21=old_versions["v4_rc21"][1]["ro_automatic"],v4=new,auto_front=extra))
     (root/"report.json").write_text(json.dumps(out,indent=2))
     return out
 

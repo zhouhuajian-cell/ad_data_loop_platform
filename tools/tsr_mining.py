@@ -189,7 +189,8 @@ class SignMiner:
                 row.clear()
             if cc and row:
                 if self.fine is None or self.fine.release is not release:
-                    encoder=self.engine.ObjectEncoder({})
+                    encoder=(self.v4_pipelines[model_id].verifier.encoder.context if is_v4
+                             else self.engine.ObjectEncoder({}))
                     self.fine=tsr_country.FineHeads(release,lambda ims:encoder.features(ims).float().cpu())
                 self.fine.classify(cc,im,row)
                 for hit in row:

@@ -11,11 +11,11 @@ import tempfile
 
 if __package__:
     from .tsr_country import COUNTRIES, PRIORITY, Release, RouteTable, checked, digest
-    from .tsr_acceptance import blockers
+    from .tsr_acceptance import blockers, RC3_VERSION
     from .tsr_release_check import paired
 else:
     from tsr_country import COUNTRIES, PRIORITY, Release, RouteTable, checked, digest
-    from tsr_acceptance import blockers
+    from tsr_acceptance import blockers, RC3_VERSION
     from tsr_release_check import paired
 
 
@@ -71,17 +71,70 @@ def _v4_evidence(proof):
     return bad,verified
 
 
+def hard_review_digest(proof):
+    """Bind paired, human-reviewed records to this country, release and frozen data."""
+    payload={field:proof[field] for field in
+             ("country","release","scope","frozen_sha256","frame_mining")}
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False,
+                                    allow_nan=False,separators=(",",":")).encode()).hexdigest()
+
+
+def _rc3_evidence(proof):
+    """Account for hard false positives and missed true signs independently."""
+    if proof.get("scope")!="auto_front":
+        return ["review_not_automatic"]
+    if proof.get("hard_review_sha256")!=hard_review_digest(proof):
+        return ["hard_review_digest"]
+    outcomes={"ad":False,"back":False,"gray_front":True,"night_electronic":True}
+    groups={key:[] for key in outcomes}
+    seen=set()
+    for item in proof["frame_mining"]:
+        # Ordinary frames contribute to paired P/R too. A manual review flag
+        # must not count as a successful automatic detection in that metric.
+        decision=item.get("after_decision")
+        if (decision not in ("front","review","back","reject","none")
+                or item.get("after") is not (decision=="front")):
+            return ["review_not_automatic"]
+        negative=item.get("negative_kind")
+        positive=item.get("positive_kind")
+        if negative not in groups and positive not in groups:
+            continue
+        kind=positive or negative
+        source=item.get("source_sha256")
+        if (kind not in groups or (positive is not None and negative is not None)
+                or (positive is not None)!=outcomes[kind] or item.get("truth") is not outcomes[kind]
+                or item.get("review_source")!="human"
+                or not all(item.get(k) is True for k in ("reviewed","independent","native_frame"))
+                or any(item.get(k) for k in ("synthetic","pseudo_label","review_only","simulation_only"))
+                or not isinstance(source,str) or not re.fullmatch("[0-9a-f]{64}",source)
+                or source in seen or item.get("country",proof["country"])!=proof["country"]):
+            return ["invalid_hard_review"]
+        seen.add(source)
+        groups[kind].append(item)
+    bad=[]
+    for kind,items in groups.items():
+        if not items:
+            bad.append(kind+"_missing_truth")
+        elif sum(i["after"]==outcomes[kind] for i in items)<sum(i["before"]==outcomes[kind] for i in items):
+            bad.append(kind+"_regression")
+    return bad
+
+
 def reasons(bundle,cc,data):
     if data.get("release")!=bundle.pin or data.get("country")!=cc or not data.get("frozen_sha256"):
         return ["identity"]
     row=copy.deepcopy(data["metrics"])
     route=bundle.data["routes"][cc]
     v4=route["detector"]=="v4"
+    version=bundle.data.get("v4",{}).get("version","") if v4 else ""
+    rc3=version==RC3_VERSION
     if v4 and not isinstance(row,dict):
         return ["invalid_metric"]
-    if v4 and str(bundle.data.get("v4",{}).get("version","")).startswith("tsr-global-4.0-rc2"):
+    if rc3 or str(version).startswith("tsr-global-4.0-rc2"):
         if row.get("scope")!="auto_front" or row.get("graded") is not True:
             return ["review_not_automatic"]
+    if rc3 and row.get("version")!=version:
+        return ["candidate_version"]
     if v4 and any(row.get(k) for k in ("diagnostic_only","validation_only","review_only")):
         return ["diagnostic_only"]
     if (row["route"]!=route["detector"] or row.get("addition_floor")!=route.get("addition_floor")
@@ -109,6 +162,10 @@ def reasons(bundle,cc,data):
     bad=[]
     if v4:
         bad,row["verified_ad_rear_negatives"]=_v4_evidence(proof)
+        if rc3:
+            hard=_rc3_evidence(proof)
+            row["hard_truth_verified"]=not hard
+            bad.extend(hard)
     bad.extend(blockers(row))
     if not row.get("frame_mining") or row.get("full_drops"):
         bad.append("paired_replay")
@@ -120,7 +177,7 @@ def reasons(bundle,cc,data):
     if not proof.get("training_audit_sha256") or not proof.get("negative_review_sha256"):
         bad.append("provenance")
     if v4:
-        # blockers() checked the candidate and all five references, including support.
+        # blockers() checked the candidate and all required references, including support.
         return sorted(set(bad))
     for key in ("active", "v1", "merged" if "merged" in row else row["route"]):
         for field in ("frame","iou50","iou75","iou85"):

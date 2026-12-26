@@ -8,19 +8,19 @@ from PIL import Image
 
 if __package__:
     from . import tsr_v4_faces as faces, tsr_v4_edges as edges, tsr_v4_detail as detail
-    from . import tsr_v4_triangle as triangle
+    from . import tsr_v4_triangle as triangle, tsr_rc3_classifier as real
     from .tsr_country import checked, digest
     from .tsr_mining import SignMiner, candidates, CLASSES
 else:
     import tsr_v4_faces as faces, tsr_v4_edges as edges, tsr_v4_detail as detail
-    import tsr_v4_triangle as triangle
+    import tsr_v4_triangle as triangle, tsr_rc3_classifier as real
     from tsr_country import checked, digest
     from tsr_mining import SignMiner, candidates, CLASSES
 
-VERSION="tsr-global-4.0-rc2.1"
-COMPONENTS=dict(rear="tsr-rear-1.0-rc1",face=faces.VERSION,detail=detail.VERSION,edge=edges.VERSION,triangle=triangle.VERSION)
+VERSION="tsr-global-4.0-rc3"
+COMPONENTS=dict(rear=real.REAR_VERSION,face=real.VERSION,detail=detail.VERSION,edge=edges.VERSION,triangle=triangle.VERSION)
 # Minimum top-vs-runner-up gap, not a calibrated probability.
-NEGATIVE_GAPS={"ad":.25,"junk":.25,"rear":.50}
+NEGATIVE_GAPS={"ad":.40,"junk":.50,"rear":.25}
 PARENT="255ee489c93c61fdd3f98a3b808873835e41320f2c0360b1fd4076908aeba746"
 
 
@@ -45,8 +45,12 @@ def grade(hit,policy):
     if (kind not in faces.KINDS or not math.isfinite(margin) or not math.isfinite(lead)
             or lead<0 or (kind=="front" and margin<0) or (kind!="front" and margin>0)):
         raise ValueError("invalid TSR decision evidence")
-    if hit.get("metal_support") and kind not in ("ad","junk"):
-        decision="back"
+    rear=hit.get("rear_margin")
+    if rear is None or not math.isfinite(rear):
+        raise ValueError("missing real-world rear evidence")
+    if (kind=="rear" and rear<=0) or (kind!="rear" and rear>0):
+        # Never suppress a front on the basis of a metal pattern alone.
+        decision="review"
     elif kind=="front":
         cutoff=policy["detail_margin" if hit.get("detail") else "primary_margin"]
         decision="front" if margin>=cutoff else "review"
@@ -101,7 +105,13 @@ class Signs:
                 raise ValueError("V4 encoder drift")
         if device!="cpu" and not release.evaluation:
             raise ValueError("GPU face embedding is reserved for isolated evaluations")
-        verifier=faces.FaceVerifier(checked(release.root,config["face"]),backbone,device,
+        context=Path(release.data["backbones"][0])
+        if not policy.get("context") or set(policy["context"])!={"config.json","model.safetensors","preprocessor_config.json"}:
+            raise ValueError("missing context weights")
+        if any(release.data["backbone_hashes"].get(str(context/name))!=pin
+               for name,pin in policy["context"].items()):
+            raise ValueError("context identity mismatch")
+        verifier=real.ContextVerifier(checked(release.root,config["face"]),backbone,device,
                                     rear=checked(release.root,config["rear"]))
         refiner=edges.EdgeRefiner(checked(release.root,config["edge"]))
         return cls(model,verifier,refiner,policy)

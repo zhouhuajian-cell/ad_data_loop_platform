@@ -77,7 +77,7 @@ def sign_decision(hit):
     if hit.get("simulation_only"):
         return "back"
     # Earlier policies did not grade the sign face.
-    return hit.get("decision", "front" if not str(hit.get("sign_policy","")).startswith("tsr-global-4.0-rc2") else "review")
+    return hit.get("decision", "front" if hit.get("sign_policy") in (None,"tsr-global-4.0-rc1") else "review")
 
 
 class ClipSigns:

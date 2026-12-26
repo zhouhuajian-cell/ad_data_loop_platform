@@ -74,7 +74,7 @@ def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources
             for k in ("face","edge","rear"):
                 if data["v4"][k]["sha256"]!=policy["artifacts"][files[k]]:
                     raise ValueError("V4 weights inconsistent with calibration")
-            for filename in ("tsr_v4.py","tsr_v4_faces.py","tsr_v4_edges.py","tsr_v4_detail.py","tsr_v4_triangle.py","tsr_v4_backs.py"):
+            for filename in ("tsr_v4.py","tsr_v4_faces.py","tsr_v4_edges.py","tsr_v4_detail.py","tsr_v4_triangle.py","tsr_v4_backs.py","tsr_rc3_classifier.py"):
                 data["code"][filename]=digest(Path(__file__).with_name(filename))
         for cc in countries:
             record=archive(Path(overrides.get(cc,models/"tsr_heads"/cc/"head_v1.pt")),"heads/"+cc+".pt")
