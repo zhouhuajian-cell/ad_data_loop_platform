@@ -87,6 +87,18 @@ def report(root,ref,experiments,out):
     return dict(metrics=columns,countries=result,test=ref["test"],release=ref["release"])
 
 
+def verify_face_scope(directory,paired,face):
+    """Legacy filtering reports bind the test through the signed input snapshot."""
+    frozen=directory/"freeze.json"
+    if digest(frozen)!=face.get("freeze") or digest(paired/"paired.jsonl")!=face.get("proposals"):
+        raise ValueError("unbound face replay")
+    test=read(frozen)["test"]
+    if (test!=PINS["holdout-all/test.json"] or face.get("test",test)!=test
+            or read(paired/"paired.json")["test"]!=test):
+        raise ValueError("face holdout mismatch")
+    return dict(face,test=test)
+
+
 def snapshot(root,out,jobs):
     path=Path((root/"candidate.txt").read_text().strip())
     if digest(path)!=path.parent.name:
@@ -118,6 +130,8 @@ def snapshot(root,out,jobs):
     if not live:
         paths=dict(new="run-44/external/paired.json",face="filter-full/verification.json",rerank="rank-44/ranked.json")
         experiments={k:read(root/p) for k,p in paths.items() if (root/p).is_file()}
+        if "face" in experiments:
+            experiments["face"]=verify_face_scope(root/"filter-full",root/"run-44/external",experiments["face"])
         if "new" in experiments:
             weight=read(root/"run-44/detector/trained.json")["sha"]
             for x in experiments.values():
@@ -137,13 +151,19 @@ if __name__=="__main__":
     p.add_argument("root",type=Path)
     p.add_argument("output",type=Path)
     p.add_argument("--prefix",required=True)
+    p.add_argument("--resume-watcher",action="store_true")
     args=p.parse_args()
     root=local_root(args.root)
     if args.output.name in ("",".",".."):
         raise ValueError("new output required")
     dest=local_root(args.output.parent)/args.output.name
-    dest.mkdir()
+    if dest.is_symlink():
+        raise ValueError("local output required")
+    dest.mkdir(exist_ok=args.resume_watcher)
     local_root(dest)
+    if args.resume_watcher and ({f.name for f in dest.iterdir()}!={"status.json"}
+                               or read(dest/"status.json")["complete"] is not False):
+        raise ValueError("watcher requires incomplete status only")
     jobs={"run-44/external/paired.json":args.prefix+"-all","joint-44/joint.json":args.prefix+"-joint",
           "filter-full/verification.json":args.prefix+"-filtercomplete","rank-44/ranked.json":args.prefix+"-rank"}
     try:

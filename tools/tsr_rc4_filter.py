@@ -147,7 +147,7 @@ def run(root,v,data,paired,out,frozen=None,branch='pilot_tiles'):
     pool={r['sha']:r for r in rows}
     if set(pool)!=held or len(rows)!=len(pool):
         raise ValueError("external coverage gap")
-    results=dict(freeze=digest(out/"freeze.json"),branch=branch,detectors=spec["weights"],
+    results=dict(freeze=digest(out/"freeze.json"),test=pin["test"],branch=branch,detectors=spec["weights"],
                  proposals=digest(proposals),validation_only=True,countries={})
     aggregate=defaultdict(list)
     with (out/"evidence.jsonl").open("x") as log:
