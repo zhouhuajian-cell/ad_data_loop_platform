@@ -159,6 +159,9 @@ def pinned_sign_request(screen,body):
 
 
 def scheduled_command(screen,body):
+    if body.get("action")=="tsr_label":
+        import tsr_label
+        return tsr_label.command(screen.job(body.get("id")),body)
     if "sort" in body and body.get("action") in ("approve_page","review","learn_frame","learn_boxes","tag_frame","tag_hit"):
         import frame_results
         return frame_results.command(screen,body)

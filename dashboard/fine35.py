@@ -5,7 +5,13 @@ import json
 import sqlite3
 
 
-def attach(folder,state,rows):
+BACK="Other·背面"
+NOISE="非交通牌"
+CHECK="待核实"
+GROUPS=(BACK,NOISE,CHECK)
+
+
+def attach(folder,state,rows,label=""):
     file=folder/"fine35-2.sqlite3"
     if not file.is_file():
         return
@@ -18,6 +24,25 @@ def attach(folder,state,rows):
                 or len(binding["classes"])!=35 or not binding.get("review_only")):
             raise ValueError("细分类与检测任务绑定不符")
         predictions=dict(db.execute("SELECT id,result FROM predictions"))
+    index=folder/"face-review.json"
+    triage=json.loads(index.read_bytes()) if index.is_file() else None
+    if triage and (triage["revision"]["job"]!=folder.name or len(triage["groups"])!=len(rows)):
+        raise ValueError("标牌朝向分组与任务不匹配")
+    section=label if label in GROUPS else ""
+    votes={}
+    human=folder/"tsr-human.sqlite3"
+    annotation=None
+    if triage and human.is_file():
+        with closing(sqlite3.connect(human.resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
+            if dict(db.execute("SELECT k,v FROM info")).get("job")!=folder.name:
+                raise ValueError("人工复核任务不一致")
+            votes={(sha,idx):(answer,code) for sha,idx,answer,code in db.execute(
+                "SELECT sha,idx,answer,code FROM votes")}
+            people=[dict(actor=name,count=count,unsure=unsure) for name,count,unsure in db.execute(
+                "SELECT actor,count(*),sum(answer='unsure') FROM votes GROUP BY actor ORDER BY count(*) DESC")]
+        annotation=dict(people=people,done=len(votes),total=sum(len(g) for g in triage["groups"].values()))
+    filtered=[]
+    stats={group:{"boxes":0,"frames":0} for group in ("",*GROUPS)}
     names=binding["classes"]
     done=total=boxes=corrected=0
     for row in rows:
@@ -47,9 +72,43 @@ def attach(folder,state,rows):
                 hit["detector_box"]=hit["box"]
                 hit["box"]=hit["review_box"]
                 corrected+=1
+        if triage:
+            groups=triage["groups"].get(token)
+            if not groups or len(groups)!=len(hits):
+                raise ValueError("标牌分组与检测框不一致")
+            present=set()
+            chosen=[]
+            for i,(h,group) in enumerate(zip(hits,groups)):
+                vote=votes.get((row["sha256"],i))
+                if vote:
+                    answer,code=vote
+                    group={"front":"front","back":"back","reject":"junk","unsure":"unclear"}[answer]
+                    h["human_answer"]=answer
+                    if answer=="front":
+                        h.update(label=code,manual_label=code,fine_name=names[code],needs_review=False)
+                target={"back":BACK,"front":"","junk":NOISE,"ad":NOISE,
+                        "artifact":NOISE,"unclear":CHECK,"back_suspect":CHECK}[group]
+                h.update(source_index=i,face_group=group)
+                stats[target]["boxes"]+=1
+                present.add(target)
+                if target:
+                    h.update(predicted_fine_code=h.get("fine_code"),label=target,
+                             fine_name=target,needs_review=True,priority=False)
+                    if target==BACK:
+                        h.update(fine_code="Other",fine_id=0,simulation_only=True)
+                if target==section:
+                    chosen.append(h)
+            for group in present:
+                stats[group]["frames"]+=1
+            if chosen:
+                filtered.append(dict(row,hits=chosen,score=max(h["score"] for h in chosen)))
+    if triage:
+        rows[:]=filtered
+        state["faces"]=dict(section=section,counts=stats,annotation=annotation,pool_id=triage["pool_id"],
+                            version=triage["revision"]["version"])
     progress=meta.get("progress",{})
-    state["fine35"]=dict(version=binding["version"],classes=names,done=done,rows=len(rows),
+    state["fine35"]=dict(version=binding["version"],classes=names,done=done,rows=len(triage["groups"]) if triage else len(rows),
                          boxes=total,classified=boxes,corrected=corrected,
-                         completed=bool(progress.get("completed") and done==len(rows)),
+                         completed=bool(progress.get("completed") and done==(len(triage["groups"]) if triage else len(rows))),
                          mode=progress.get("mode"),errors=progress.get("errors",0),
                          updated=progress.get("updated"))

@@ -47,7 +47,7 @@ def detail(screen,d,page,label,order):
         from .fine35 import attach
     else:
         from fine35 import attach
-    attach(d,state,rows)
+    attach(d,state,rows,label)
     classes=state["fine35"]["classes"] if state.get("fine35") else state["config"].get("labels") or []
     counts=Counter(dict.fromkeys(classes,0))
     if state.get("fine35"):
@@ -57,6 +57,8 @@ def detail(screen,d,page,label,order):
         if len(hit_labels)>1:
             hit_labels.difference_update(("OTHER","Other"))
         counts.update(hit_labels)
+    if state.get("faces") and state["faces"]["section"]:
+        counts[state["faces"]["section"]]=len(rows)
     if label and label not in counts:
         raise ValueError("无效的目标类别")
     if state.get("fine35") and label=="Other":
@@ -95,6 +97,12 @@ def detail(screen,d,page,label,order):
 def endpoint(handler,screen,query):
     try:
         d=screen.job(query["id"][0])
+        if "tsr_labels" in query:
+            import tsr_label
+            return tsr_label.export_labels(handler,d)
+        if "tsr_image" in query:
+            import tsr_label
+            return tsr_label.image(handler,screen,d,query["tsr_image"][0])
         job=detail(screen,d,query.get("page",[1])[0],query.get("filter_label",[""])[0],query["sort"][0])
         return handler._send(200,dict(ok=True,job=job))
     except (ValueError,OSError,KeyError,sqlite3.Error) as exc:
@@ -106,6 +114,8 @@ def command(screen,body):
     order=ordering.validate(body["sort"])
     d=screen.job(body["id"])
     args=screen,d,body.get("page",1),body.get("filter_label",""),order
+    if (d/"face-review.json").is_file() and body.get("filter_label") in ("Other·背面","非交通牌","待核实"):
+        raise ValueError("此分组仅供核对，不允许整帧交付或排除")
     if body["action"]=="approve_page":
         with (d/"review.lock").open("a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
