@@ -49,7 +49,7 @@ def scan_batch(batch_dir, max_imgs=900, rng=None):
         try:
             root = ET.parse(xp).getroot()
             objs = root.findall(".//TrafficSign/Object")
-            if not objs:
+            if not objs and root.find(".//TrafficSign") is None:
                 continue
             with Image.open(jp) as im:
                 W, H = float(im.width), float(im.height)
@@ -66,7 +66,7 @@ def scan_batch(batch_dir, max_imgs=900, rng=None):
                     lines.append(f"{cid} {((x0+x1)/2)/W:.6f} {((y0+y1)/2)/H:.6f} {(x1-x0)/W:.6f} {(y1-y0)/H:.6f}")
                 except Exception:
                     continue
-            if lines:
+            if lines or not objs:
                 samples.append((jp, lines))
         except Exception:
             continue
@@ -74,6 +74,10 @@ def scan_batch(batch_dir, max_imgs=900, rng=None):
 
 
 def main():
+    global OUT_DIR,WORK
+    from tsr_training_guard import run_dir,grouped,provenance
+    OUT_DIR=run_dir(OUT_DIR)
+    WORK=OUT_DIR/"work"
     t0 = time.time()
     rng = random.Random(20261226)
     batches_by_cc = defaultdict(list)
@@ -98,8 +102,6 @@ def main():
 
     print(f"Real countries: {sorted(batches_by_cc.keys())} | train_batches={len(train_batches)} val_batches={len(val_batches)}", flush=True)
 
-    if WORK.exists():
-        shutil.rmtree(WORK)
     for sp in ("train", "val"):
         (WORK / "images" / sp).mkdir(parents=True, exist_ok=True)
         (WORK / "labels" / sp).mkdir(parents=True, exist_ok=True)
@@ -124,8 +126,8 @@ def main():
             got.extend(scan_batch(b, max_imgs=per_b, rng=rng))
         rng.shuffle(got)
         if cc not in cc_val_cnt and len(got) >= 200:
-            val_part = got[:250]
-            train_part = got[250:2750]
+            train_part,val_part=grouped(got,lambda row:row[0])
+            train_part,val_part=train_part[:2500],val_part[:250]
             val_samples.extend((cc, x) for x in val_part)
             cc_val_cnt[cc] += len(val_part)
         else:
@@ -135,6 +137,8 @@ def main():
 
     print(f"Prepared in {time.time()-t0:.1f}s | train={len(train_samples)} {dict(cc_train_cnt)} | val={len(val_samples)} {dict(cc_val_cnt)}", flush=True)
 
+    provenance(OUT_DIR,{"train":[x[0] for cc,x in train_samples],
+                        "validation":[x[0] for cc,x in val_samples]})
     for sp, items in (("train", train_samples), ("val", val_samples)):
         for idx, (cc, (jp, lines)) in enumerate(items):
             stem = f"{cc}_{sp}_{idx:05d}"
@@ -236,4 +240,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from tsr_training_guard import training_lease
+    with training_lease():
+        main()

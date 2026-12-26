@@ -97,7 +97,10 @@ def _client(fd,role,pin):
                         sign_options=options
                     if options!=sign_options:
                         raise ValueError("标牌任务参数不一致")
-                    rpc.send(pipe,dict(hits=signs.match([Image.fromarray(arrays[0])])[0]))
+                    cc=msg["params"].get("country","")
+                    if cc and not signs.release:
+                        raise RuntimeError("未绑定标牌国家版本")
+                    rpc.send(pipe,dict(hits=signs.match([Image.fromarray(arrays[0])],cc)[0]))
                     continue
                 if role=="production" and op=="objects":
                     from clip_evidence import Detector
@@ -164,8 +167,9 @@ class Adapter:
         self.rpc.send(self.pipe,dict(op=op,params=params),[np.asarray(im) for im in images])
         return self.receive()
 
-    def signs(self,image,**options):
-        return self.call("tsr",[image],contract=tsr_mining.contract(),options=options)["hits"]
+    def signs(self,image,source_path="",country="",**options):
+        cc=tsr_mining.tsr_country.country(source_path,country) if tsr_mining.tsr_country.active_pin() else ""
+        return self.call("tsr",[image],contract=tsr_mining.contract(),country=cc,options=options)["hits"]
 
     def __call__(self,image,labels):
         for name,phrase in labels.items():
@@ -213,6 +217,9 @@ def frame_signs(cfg):
     options={k:cfg[k] for k in ("confidence","expand","labels","condition","exclude")}
     with _client_process(json.loads(raw)["profiles"]["production"],"production",pin) as adapter:
         class FrameSigns:
+            def match_sources(self,images,paths):
+                return [adapter.signs(im,source_path=path,country=cfg.get("country",""),**options)
+                        for im,path in zip(images,paths)]
             def match(self,images):
                 return [adapter.signs(im,**options) for im in images]
         yield FrameSigns()

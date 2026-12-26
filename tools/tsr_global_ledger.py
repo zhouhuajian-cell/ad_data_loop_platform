@@ -115,6 +115,9 @@ def sync_regions(regions_path):
 
 def sync_country_pack(spec_path):
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    spec.setdefault("country",spec.get("country_code"))
+    spec.setdefault("region",spec.get("region_code"))
+    spec.setdefault("version",spec.get("pack_version","1.0.0"))
     with _connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -141,7 +144,9 @@ def sync_country_pack(spec_path):
                     json.dumps(spec, ensure_ascii=False),
                 ),
             )
-    print(f"Synced country_pack {spec['country']} ({len(spec.get('active_classes', []))} classes) -> PG16.", flush=True)
+    active=spec.get("active_classes",0)
+    count=len(active) if isinstance(active,list) else int(active)
+    print(f"Synced country_pack {spec['country']} ({count} classes) -> PG16.", flush=True)
 
 
 def ingest_frame_screen_job(country, job_id, is_sim=False):
@@ -152,15 +157,18 @@ def ingest_frame_screen_job(country, job_id, is_sim=False):
         hits = r.get("hits") or []
         if not hits:
             continue
-        labels = sorted({h["label"] for h in hits if h.get("label")})
+        from tsr_country import canonical, country as resolve_country
+        if any(resolve_country(r["path"],h.get("country") or country)!=country for h in hits):
+            raise ValueError("跨国标牌禁止混入样本池")
+        labels = sorted({canonical(h["label"]) for h in hits if h.get("label")})
         if not labels:
             continue
-        if labels == ["OTHER"]:
+        if labels == ["Other"]:
             kind = "pure_other"
-            primary = "OTHER"
+            primary = "Other"
         else:
             kind = "sim" if is_sim else "real"
-            non_other = [h for h in hits if h.get("label") != "OTHER"]
+            non_other = [h for h in hits if canonical(h.get("label")) != "Other"]
             primary = non_other[0]["label"] if non_other else labels[0]
         records.append((
             country,

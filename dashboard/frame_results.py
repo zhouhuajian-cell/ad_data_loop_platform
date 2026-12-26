@@ -46,8 +46,8 @@ def detail(screen,d,page,label,order):
     counts=Counter(dict.fromkeys(state["config"].get("labels") or [],0))
     for r in rows:
         hit_labels={h["label"] for h in r["hits"]}
-        if len(hit_labels)>1 and "OTHER" in hit_labels:
-            hit_labels.discard("OTHER")
+        if len(hit_labels)>1:
+            hit_labels.difference_update(("OTHER","Other"))
         counts.update(hit_labels)
     if label and label not in counts:
         raise ValueError("无效的目标类别")

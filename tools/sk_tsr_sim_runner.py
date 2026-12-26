@@ -31,11 +31,8 @@ DELIV_DIR = OUT_ROOT / "delivery_28x100"
 SIM_JOB_DIR = Path(f"/data/avsynth/state/frame_screen/{SIM_JOB_ID}")
 
 TEMPLATES = {
-    "All_Restrictions_End":         ["PL/pl_road_sign_b_42.png"],
     "Ban_NoEntry":                  ["SK/prohibition_no_entry.png", "SK/prohibition_no_entry_v2.png"],
-    "Ban_NoPass":                   ["SK/prohibition_no_motor_vehicles.png"],
     "Ban_Overtaking":               ["SK/prohibition_no_overtaking.png", "SK/prohibition_no_overtaking_v2.png"],
-    "Ban_Stop":                     ["SK/prohibition_no_parking.png"],
     "Ban_Turn":                     ["SK/prohibition_no_u_turn.png", "SK/prohibition_no_u_turn_v3.png"],
     "Ban_TurnLeft":                 ["SK/prohibition_no_left.png", "SK/prohibition_no_left_v3.png"],
     "Ban_TurnRight":                ["SK/prohibition_no_right.png"],
@@ -44,20 +41,11 @@ TEMPLATES = {
     "Expressway_Speed_Limit":       ["SK/SK_311_cesta_pre_motorov_vozidl.png", "SK/SK_332_cesta_pre_motorov_vozidl.png"],
     "Motorway_Speed_Limit":         ["SK/SK_309_dia_nica.png", "SK/SK_330_dia_nica.png"],
     "Release_Motorway_Speed_Limit": ["SK/SK_310_koniec_dia_nice.png", "SK/SK_331_koniec_dia_nice.png"],
-    "Release_Ban_Overtaking":       ["PL/pl_road_sign_b_27.png"],
-    "Release_Speed_Limit":          ["PL/pl_road_sign_b_34_40.png", "PL/pl_road_sign_b_34_50.png"],
-    "Speed_Limit_Zone":             ["PL/pl_road_sign_b_43_30.png", "PL/pl_road_sign_b_43_40.png"],
-    "Release_Speed_Limit_Zone":     ["PL/pl_road_sign_b_44_30.png", "PL/pl_road_sign_b_44_40.png"],
     "Slow_Down_Ped":                ["SK/SK_317_pe_ia_z_na.png"],
     "Release_Slow_Down_Ped":        ["SK/SK_318_koniec_pe_ej_z_ny.png", "SK/SK_316_koniec_obytnej_z_ny.png"],
-    "Slow_Down_Rider":              ["AT/AT_gefahrenzeichen_11a.png"],
     "Slow_Down_Zone":               ["SK/SK_315_obytn_z_na.png"],
     "Warning_Child":                ["SK/warning_children.png", "SK/warning_children_v2.png", "SK/warning_children_v3.png"],
     "Warning_ConstructionSign":     ["SK/warning_roadwork.png", "SK/warning_roadwork_v2.png", "SK/warning_roadwork_v3.png"],
-    "Warning_Sidewalk":             ["AT/AT_gefahrenzeichen_11.png"],
-    "Warning_TurnLeft":             ["AT/AT_gefahrenzeichen_2b.png"],
-    "Warning_TurnRight":            ["AT/AT_gefahrenzeichen_2a.png"],
-    "Warning_WindingRoad":          ["AT/AT_gefahrenzeichen_2c.png", "AT/AT_gefahrenzeichen_2d.png"],
 }
 
 
@@ -90,17 +78,19 @@ def main():
     if os.path.isdir("/opt/ue5_synth/.venvs/sd_pkgs"):
         simv2.SD_PKGS_DIR = "/opt/ue5_synth/.venvs/sd_pkgs"
 
-    if SIM_DIR.exists():
-        shutil.rmtree(SIM_DIR)
-    if DELIV_DIR.exists():
-        shutil.rmtree(DELIV_DIR)
-    SIM_DIR.mkdir(parents=True, exist_ok=True)
-    DELIV_DIR.mkdir(parents=True, exist_ok=True)
+    if SIM_DIR.exists() or DELIV_DIR.exists():
+        raise FileExistsError("请指定空的版本输出目录，禁止覆盖既有交付")
 
     src_dir = Path(f"/data/avsynth/state/frame_screen/{SOURCE_JOB}")
     src_status = json.loads((src_dir / "status.json").read_text(encoding="utf-8"))
     src_rows = json.loads((src_dir / "rows.json").read_text(encoding="utf-8"))
-    target_classes = [c for c in src_status["config"]["labels"] if c != "OTHER"]
+    from tsr_country import taxonomy,country
+    target_classes = [c for c in src_status["config"]["labels"] if c not in ("OTHER","Other")]
+    if set(target_classes)-taxonomy().keys():
+        raise ValueError("旧标牌类别不可直接用于官方交付")
+    if any(country(r["path"],src_status["config"].get("country"))!="SK" for r in src_rows):
+        raise ValueError("SK 生产不得混入未确认国家")
+
 
     real_by_cls = defaultdict(list)
     for r in src_rows:
@@ -119,7 +109,9 @@ def main():
     assets_by_cls = {}
     for cls in need_classes:
         items = []
-        for rel in TEMPLATES[cls]:
+        for rel in TEMPLATES.get(cls,[]):
+            if not rel.startswith("SK/"):
+                raise ValueError("SK 禁止跨国素材")
             p = LIB / rel
             if not p.is_file():
                 continue
@@ -130,10 +122,20 @@ def main():
             if im is None or im.ndim != 3 or im.shape[2] != 4:
                 continue
             items.append((rel, sh, FAMILY[sh], im))
-        assert items, f"Missing templates for {cls}"
+        if not items:
+            raise ValueError(f"Missing SK templates for {cls}")
         assets_by_cls[cls] = items
 
-    pool = json.loads(POOL_PATH.read_text(encoding="utf-8"))["items"]
+    pool_data=json.loads(POOL_PATH.read_text(encoding="utf-8"))
+    if pool_data.get("country")!="SK":
+        raise ValueError("未核实的 SK 底图池")
+    pool=pool_data["items"]
+    if not all("shape" in x for x in pool):
+        raise ValueError("底图池尚未核验牌面形状，请通过统一仿真入口核验后再使用")
+    if pool_data.get("review_only"):
+        raise ValueError("底图池待复核，禁止直接交付")
+    SIM_DIR.mkdir(parents=True,exist_ok=False)
+    DELIV_DIR.mkdir(parents=True,exist_ok=False)
     random.Random(20261226).shuffle(pool)
     buckets = defaultdict(list)
     for s in pool:

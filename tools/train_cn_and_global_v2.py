@@ -29,7 +29,7 @@ from PIL import Image
 import torch
 from transformers import AutoImageProcessor, AutoModel, AutoProcessor
 
-sys.path.insert(0, "/opt/ue5_synth/tools")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from train_per_country_heads import (
     BASE_CKPT,
     OUT_ROOT,
@@ -137,7 +137,7 @@ def scan_dir_for_yolo(batch_dir, max_imgs, rng):
         try:
             r = ET.parse(xp).getroot()
             objs = r.findall(".//TrafficSign/Object")
-            if not objs:
+            if not objs and r.find(".//TrafficSign") is None:
                 continue
             with Image.open(jp) as im:
                 W, H = float(im.width), float(im.height)
@@ -154,7 +154,7 @@ def scan_dir_for_yolo(batch_dir, max_imgs, rng):
                     lines.append(f"{cid} {((x0+x1)/2)/W:.6f} {((y0+y1)/2)/H:.6f} {(x1-x0)/W:.6f} {(y1-y0)/H:.6f}")
                 except Exception:
                     continue
-            if lines:
+            if lines or not objs:
                 samples.append((jp, lines))
         except Exception:
             continue
@@ -178,11 +178,13 @@ def copy_with_retry(task):
 def train_global_detector_v2(cn_tr_batches, cn_va_batches):
     t0 = time.time()
     rng = random.Random(20261226)
+    global V2_OUT_DIR,V2_WORK
+    from tsr_training_guard import run_dir,grouped,provenance
+    V2_OUT_DIR=run_dir(V2_OUT_DIR)
+    V2_WORK=V2_OUT_DIR/"work"
     base_w = str(V1_WEIGHT) if V1_WEIGHT.is_file() else "/opt/ad_mining/tsr_sign.pt"
     print(f"=== STAGE D: Global 9-Country + Rework Detector V2 (init={base_w}) ===", flush=True)
 
-    if V2_WORK.exists():
-        shutil.rmtree(V2_WORK)
     for sp in ("train", "val"):
         (V2_WORK / "images" / sp).mkdir(parents=True, exist_ok=True)
         (V2_WORK / "labels" / sp).mkdir(parents=True, exist_ok=True)
@@ -212,10 +214,11 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
     if MISS_REWORK_ROOT.is_dir():
         miss_all = scan_dir_for_yolo(MISS_REWORK_ROOT, 2600, rng)
         rng.shuffle(miss_all)
-        for x in miss_all[:300]:
+        miss_train,miss_val=grouped(miss_all,lambda x:x[0])
+        for x in miss_val[:300]:
             val_items.append(("REWORK", x[0], x[1]))
             va_cnt["REWORK"] += 1
-        for x in miss_all[300:2300]:
+        for x in miss_train[:2000]:
             train_items.append(("REWORK", x[0], x[1]))
             tr_cnt["REWORK"] += 1
 
@@ -243,16 +246,17 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
             pool.extend(scan_dir_for_yolo(b, pb, rng))
         rng.shuffle(pool)
         if not vb and len(pool) >= 200:
-            for x in pool[:200]:
+            pool,held=grouped(pool,lambda x:x[0])
+            for x in held[:200]:
                 val_items.append((cc, x[0], x[1]))
                 va_cnt[cc] += 1
-            pool = pool[200:]
         for x in pool[:600]:
             train_items.append((cc, x[0], x[1]))
             tr_cnt[cc] += 1
 
     print(f"V2 scanned in {time.time()-t0:.1f}s | train={len(train_items)} {dict(tr_cnt)} | val={len(val_items)} {dict(va_cnt)}", flush=True)
 
+    provenance(V2_OUT_DIR,{"train":[x[1] for x in train_items],"validation":[x[1] for x in val_items]})
     # Copy all selected images directly to local SSD (4 threads, retry, 100% read-only on /mnt/)
     copy_tasks = []
     meta_records = []
@@ -301,12 +305,12 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
 
     from ultralytics import YOLO
 
-    def eval_box_tightness(model_obj, val_img_dir, val_lbl_dir, max_imgs=400):
+    def eval_box_tightness(model_obj, val_img_dir, val_lbl_dir):
         """Measure class-agnostic Recall@0.50, Recall@0.75, Mean IoU, and Pred/GT box width & height ratios
         so we directly verify boxes are neither undersized nor oversized for simulation!
         """
         import numpy as np
-        imgs = sorted(val_img_dir.glob("*.jpg"))[:max_imgs]
+        imgs = sorted(val_img_dir.glob("*.jpg"))
         gt_total = 0
         hit50 = 0
         hit75 = 0
@@ -363,7 +367,7 @@ def train_global_detector_v2(cn_tr_batches, cn_va_batches):
 
     def eval_suite(model_obj, label):
         r = model_obj.val(data=str(yaml_p), imgsz=960, batch=4, device=0, workers=2, verbose=False)
-        tight = eval_box_tightness(model_obj, V2_WORK / "images" / "val", V2_WORK / "labels" / "val", max_imgs=400)
+        tight = eval_box_tightness(model_obj, V2_WORK / "images" / "val", V2_WORK / "labels" / "val")
         ov = dict(
             precision=round(float(r.box.mp), 4),
             recall=round(float(r.box.mr), 4),
@@ -475,7 +479,7 @@ def main():
     if pc_rep_p.exists() and cn_head_res:
         arr = json.loads(pc_rep_p.read_text(encoding="utf-8"))
         arr = [x for x in arr if x.get("country") != "CN"] + [cn_head_res]
-        pc_rep_p.write_text(json.dumps(arr, ensure_ascii=False, indent=2), encoding="utf-8")
+        (Path(cn_head_res["path"]).parent/"per_country_training_report.json").write_text(json.dumps(arr, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 2. Harvest CN Real Patch Bank
     cn_patches = harvest_cn_real_patches(cn_batches, max_per_cls=12)
@@ -488,9 +492,11 @@ def main():
     master["cn_head"] = cn_head_res
     master["cn_real_patches"] = cn_patches
     master["stage_d_global_v2_9countries"] = v2_rep
-    MASTER_REPORT.write_text(json.dumps(master, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"ROUND2_CN_AND_GLOBAL_V2_DONE -> {MASTER_REPORT}", flush=True)
+    (V2_OUT_DIR/"tsr_overnight_report.json").write_text(json.dumps(master, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("ROUND2_CN_AND_GLOBAL_V2_DONE", V2_OUT_DIR, flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    from tsr_training_guard import training_lease
+    with training_lease():
+        main()

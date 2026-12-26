@@ -235,7 +235,7 @@ def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device, 
                         batch_y.append(y)
                         if len(batch_crops) >= 8:
                             flush()
-        except Exception:
+        except (OSError,ValueError):
             continue
     flush()
     if not feats:
@@ -250,6 +250,14 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     tr_map = collect_crops_from_batches(train_batches, max_per_cls=600, max_other=2500, rng=rng)
     va_map = collect_crops_from_batches(val_batches, max_per_cls=120, max_other=400, rng=rng) if val_batches else {}
 
+    from tsr_training_guard import grouped, provenance, run_dir
+    if not va_map:
+        train,valid=grouped([(label,pair) for label,items in tr_map.items() for pair in items],lambda x:x[1][0])
+        tr_map,va_map=defaultdict(list),defaultdict(list)
+        for label,pair in train:
+            tr_map[label].append(pair)
+        for label,pair in valid:
+            va_map[label].append(pair)
     # Keep classes with >= 3 train samples
     valid_labels = sorted(c for c, v in tr_map.items() if c != "Other" and len(v) >= 3)
     if "Other" in tr_map and len(tr_map["Other"]) >= 10:
@@ -262,15 +270,8 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     tr_items, va_items = [], []
     raw_train_counts = {}
     for c in valid_labels:
-        if va_map:
-            tr_list = list(tr_map[c])
-            va_list = list(va_map.get(c, []))
-        else:
-            arr = list(tr_map[c])
-            rng.shuffle(arr)
-            cut = max(1, int(len(arr) * 0.15))
-            va_list = arr[:cut]
-            tr_list = arr[cut:]
+        tr_list = list(tr_map[c])
+        va_list = list(va_map.get(c, []))
         raw_train_counts[c] = len(tr_list)
         # Train-only realistic road-degradation augmentation for rare tail classes (< 80 samples, capped at 5x)
         n_aug = 0
@@ -281,6 +282,11 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         for jp, box in va_list:
             va_items.append((jp, box, lbl2id[c], 0))
 
+    cal_items,va_items=grouped(va_items,lambda x:x[0],.5)
+    out_dir=run_dir(OUT_ROOT/cc)
+    provenance(out_dir,{key:[x[0] for x in values] for key,values in
+                        (("train",tr_items),("calibration",cal_items),("validation",va_items))})
+    X_cal,y_cal=extract_features(cal_items,sig_proc,sig_model,dino_proc,dino_model,device,rng=None)
     X_tr, y_tr = extract_features(tr_items, sig_proc, sig_model, dino_proc, dino_model, device, rng=rng)
     X_va, y_va = extract_features(va_items, sig_proc, sig_model, dino_proc, dino_model, device, rng=None)
     d_in, n_cls = X_tr.shape[1], len(valid_labels)
@@ -316,10 +322,12 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     m1.eval(); m2.eval()
     with torch.inference_mode():
         val_logits = 0.48 * m1(X_va_g) + 0.37 * m2(X_va_g) + 0.15 * (X_va_g @ protos.T) * 14.0
-        # Fit scalar temperature on validation
+        xc=X_cal.to(device)
+        cal_logits=.48*m1(xc)+.37*m2(xc)+.15*(xc@protos.T)*14
+        # Fit on separate source groups. Never tune the operating point on validation.
         best_t, best_nll = 1.0, 1e9
         for t in np.linspace(0.45, 1.4, 20):
-            nll = float(F.cross_entropy(val_logits / t, y_va_g))
+            nll = float(F.cross_entropy(cal_logits / t, y_cal.to(device)))
             if nll < best_nll:
                 best_nll, best_t = nll, float(t)
         probs = (val_logits / best_t).softmax(dim=1).cpu().numpy()
@@ -348,8 +356,6 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
                 f1s.append(f1_c)
         macro_f1 = float(np.mean(f1s)) if f1s else 0.0
 
-    out_dir = OUT_ROOT / cc
-    out_dir.mkdir(parents=True, exist_ok=True)
     out_p = out_dir / "head_v1.pt"
     metrics_obj = dict(
         val_samples=len(y_np),
@@ -362,11 +368,11 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         per_class=per_class,
     )
     torch.save(dict(
-        version=f"{cc.lower()}-tsr-head-v1.0.0",
+        version=f"{cc.lower()}-tsr-head-{out_dir.name}",
         country=cc,
         labels=valid_labels,
         d_in=d_in,
-        temp=best_t,
+        temp=float(best_t),
         siglip_path=base_meta["siglip_path"],
         dino_path=base_meta["dino_path"],
         m1=m1.cpu().state_dict(),
@@ -423,10 +429,13 @@ def main():
         if device == "cuda":
             torch.cuda.empty_cache()
 
-    rep_p = OUT_ROOT / "per_country_training_report.json"
+    from tsr_training_guard import run_dir
+    rep_p = run_dir(OUT_ROOT) / "per_country_training_report.json"
     rep_p.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"ALL PER-COUNTRY HEADS DONE -> {rep_p}", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    from tsr_training_guard import training_lease
+    with training_lease():
+        main()

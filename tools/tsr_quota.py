@@ -22,12 +22,21 @@ def save(path, obj):
 def prepare(spec, lib, quota):
     import re
     if not re.fullmatch("[A-Z]{2}",spec["country"]):raise ValueError("invalid country")
+    from tsr_country import active_release
+    release=active_release()
+    if release:
+        if spec.get("tsr_release",release.pin)!=release.pin:
+            raise ValueError("标牌配额任务版本不一致")
+        spec.update(tsr_release=release.pin)
     assets = {}
     totals = Counter()
     for c in spec["classes"]:
         name = c["class"]
         path = (lib / c["material"]).resolve()
         path.relative_to((lib/spec["country"]).resolve())
+        if release and (name not in release.classes or
+                        hashlib.sha256(path.read_bytes()).digest()!=hashlib.sha256(release.asset(spec["country"],name).read_bytes()).digest()):
+            raise ValueError("国家素材与该类别发布记录不匹配")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if c.get("sha256", digest) != digest:
             raise ValueError(f"Asset has changed: {path}")
@@ -134,14 +143,23 @@ def render(img, objs, classes, assets, remaining, model, refine=False):
         used_v2 = False
         import os as _os
         if _os.environ.get("TSR_ENGINE_LEGACY", "") != "1":
-            try:
-                import tsr_sim_v2
-                v2_res, _ = tsr_sim_v2.clean_2d_render(out, o["bbox"], fam, assets[name])
-                if v2_res is not None:
-                    out[:], box, _m2, _g2, iou = v2_res
-                    used_v2 = True
-            except Exception:
-                used_v2 = False
+            import tsr_sim_v2
+            v2_res, reason = tsr_sim_v2.clean_2d_render(out, o["bbox"], fam, assets[name])
+            if v2_res is None:
+                return "tsr_sim_v2_"+reason
+            rendered, box, mask2, geometry_iou, iou = v2_res
+            if np.any((mask2>0)&occupied):
+                return "neighbor"
+            for j,bb in enumerate(boxes):
+                if j==idx:
+                    continue
+                l,t,r,b=map(int,bb)
+                if np.any(mask2[max(0,t):b,max(0,l):r]):
+                    return "neighbor"
+            occupied |= mask2>0
+            out[:]=rendered
+            projected_points=None
+            used_v2 = True
         if not used_v2 and not composite(out,plan,[bb for j,bb in enumerate(boxes) if j!=idx],occupied):
             return "neighbor"
         remaining[name] -= 1
@@ -215,9 +233,9 @@ def align_slots(paths):
 
 def main():
     if __package__:
-        from .perception_rpc import detector as YOLO
+        from .perception_engine import detector as YOLO
     else:
-        from perception_rpc import detector as YOLO
+        from perception_engine import detector as YOLO
 
     p = argparse.ArgumentParser()
     p.add_argument("manifest", type=Path)
@@ -249,7 +267,15 @@ def main():
     root.mkdir(exist_ok=False)
     (root / "annotations").mkdir()
     save(root / "dataset.json", spec)
-    model = YOLO(SIGN_MODEL)
+    from tsr_country import active_release
+    release=active_release()
+    model = YOLO(release.detector(spec["country"])[0] if release else SIGN_MODEL)
+    if release:
+        from perception_engine import traffic_sign_miner
+        from tsr_country import country,xml_attributes
+        from tsr_mining import iou
+        from PIL import Image
+        verifier=traffic_sign_miner(dict(expand=False,confidence=.35))
     rem = {c["class"]:c["quota"] for c in spec["classes"]}
     paths = [
         p
@@ -319,6 +345,9 @@ def main():
             reasons["no_demand"] += 1
             continue
         src = path.parent.parent / ann["image"]
+        if release and country(ann.get("source_path",str(src)),ann.get("country"))!=spec["country"]:
+            reasons["country_mismatch"]+=1
+            continue
         import source_frames
         if not src.is_file() and not source_frames.is_reference(str(src)):
             reasons["missing"] += 1
@@ -354,6 +383,26 @@ def main():
             reasons[result] += 1
             continue
         jpg, added, kept, before, after = result
+        if release:
+            frame=Image.fromarray(cv2.imdecode(jpg,1)[:,:,::-1])
+            review=verifier.match([frame],spec["country"])[0]
+            for item in added:
+                found=next((hit for hit in review if not hit["needs_review"]
+                            and hit["fine_code"]==item["class"] and iou(hit["box"],item["bbox"])>=.5),None)
+                if found is None:
+                    break
+                review.remove(found)
+                code=item["class"]
+                attributes=xml_attributes(release.classes[code])
+                speed=release.data["routes"][spec["country"]]["assets"][code].get("speed")
+                if code=="max_speed" and not speed:
+                    break
+                if speed:
+                    attributes["fValue"]=str(speed)
+                item.update(tsr_release=release.pin,xml=attributes,verification=found,country=spec["country"])
+            if any("verification" not in item for item in added):
+                reasons["post_render_class_mismatch"]+=1
+                continue
         filename = key + "_composed.jpg"
         (root / filename).write_bytes(jpg.tobytes())
         save(

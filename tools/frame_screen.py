@@ -580,7 +580,7 @@ class ScanHistory:
                 "detector","perception_release","fusion_models","expand","reuse_tags",
                 "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
         if cfg.get("tsr_route"):
-            fields += ("tsr_route","tsr_hub")
+            fields += ("tsr_route","tsr_hub","country")
         if cfg.get("bump_fusion"):
             fields += ("bump_fusion",)
         if cfg.get("bump_lock"):
@@ -924,7 +924,13 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
                 matches=matcher.fusion.schedule(images,ranked)
                 status["schedule_stats"]=dict(matcher.fusion.stats)
             else:
-                matches=matcher.match(images) if matcher is not None else [[] for _ in images]
+                if cfg.get("tsr_route") and cfg["tsr_route"].get("country_release"):
+                    matches=matcher.match_sources(images,[meta["path"] for _,meta in pending])
+                    for group in matches:
+                        for hit in group:
+                            hit["label"]=hit.get("fine_code",cfg["target"])
+                else:
+                    matches=matcher.match(images) if matcher is not None else [[] for _ in images]
                 if cfg.get("paint_trial"):
                     matches=[[h for h in row if h["score"]>=cfg["confidence"]] for row in matches]
             apply_feedback(matcher,examples,images,matches)
@@ -1286,10 +1292,14 @@ def create(body):
         if visual_enabled() and (cfg.get("target") or cfg.get("visual_box")):
             cfg["mask_preview"]=True
     if mode=="object" and tsr_mining.is_sign(cfg.get("target")):
+        if body.get("country"):
+            cfg["country"]=tsr_mining.tsr_country.country(explicit=body["country"])
         cfg.update(tsr_route=tsr_mining.contract(),tsr_hub=os.getenv("SCENE_HUB_SHA256"),
                    policy=tsr_mining.VERSION,detector="tsr_sign.pt",
                    expand=body.get("expand",True) is True,fusion_preview=False,road_evidence=False,
                    context_preview=False,mask_preview=False)
+    if cfg.get("tsr_route",{}).get("country_release"):
+        cfg["labels"]=list(tsr_mining.tsr_country.active_release().classes)
     cfg["goals"]=validated_goals(cfg,body)
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
@@ -1395,8 +1405,8 @@ def detail(d,page,label=""):
         filtered=[]
         for row in items:
             labels={hit["label"] for hit in row["hits"]}
-            if len(labels)>1 and "OTHER" in labels:
-                labels.discard("OTHER")
+            if len(labels)>1:
+                labels.difference_update(("Other","OTHER"))
             for name in labels:
                 counts[name]=counts.get(name,0)+1
             if not label or label in labels:filtered.append(row)
@@ -1519,28 +1529,33 @@ def command(body):
             frame_tags.review(ROOT,d.name,s["config"],row,body)
             return detail(d,page,label)
         if action=="reclassify_hit":
+            if s["state"] not in ("review","stopped","paused") or s.get("resumable"):
+                raise ValueError("请在检索完成后改类，避免覆盖扫描断点")
             rows=load(d/"rows.json")
             key=body.get("sha256","")
             hit_idx=int(body.get("hit_index",-1))
             new_label=str(body.get("new_label") or "").strip()
             allowed_labels=set(s["config"].get("labels") or [])
-            if not new_label or (allowed_labels and new_label not in allowed_labels):
+            if not new_label or new_label not in allowed_labels:
                 raise ValueError("无效的目标类别")
             row=next((r for r in rows if r["sha256"]==key),None)
             if not row or hit_idx<0 or hit_idx>=len(row.get("hits") or []):
                 raise ValueError("无效检测框")
             h=row["hits"][hit_idx]
-            h["label"]=new_label
-            h["tsr_class"]=new_label
-            h["manual_reclassified"]=True
-            h["score"]=max(float(h.get("score") or 0),0.95)
-            row["hits"].sort(key=lambda x:(0 if x["label"]!="OTHER" else 1,-float(x.get("score") or 0)))
-            row["score"]=row["hits"][0]["score"]
+            if h.get("tsr_release") and h["tsr_release"]!=s["config"]["tsr_route"]["country_release"]:
+                raise ValueError("标牌版本已改变")
+            if body.get("previous_label",h["label"])!=h["label"]:
+                raise ValueError("标注已更新，请刷新")
+            if h["label"]!=new_label:
+                h.setdefault("prediction",{k:h[k] for k in ("label","score","tsr_class","fine_code","fine_score","fine_id","source") if k in h})
+                h.setdefault("corrections",[]).append(dict(previous=h["label"],label=new_label,time=time.time()))
+                h.update(label=new_label,manual_label=new_label,manual_reclassified=True)
+            # Preserve original score, machine classes, detection order and box indices.
             dump(d/"rows.json",rows)
             counts=dict.fromkeys(s["config"].get("labels") or [],0)
             for r in rows:
                 hl={x["label"] for x in r["hits"]}
-                if len(hl)>1 and "OTHER" in hl:hl.discard("OTHER")
+                if len(hl)>1:hl.difference_update(("Other","OTHER"))
                 for nm in hl:counts[nm]=counts.get(nm,0)+1
             s["candidate_counts"]=counts
             s["label_counts"]={k:v for k,v in counts.items() if v>0}
@@ -1549,19 +1564,25 @@ def command(body):
         if action=="export_sim_pool":
             rows=load(d/"rows.json")
             selected_keys=set(body.get("selected") or [])
+            rejected=set(load(d/"excluded.json")) if (d/"excluded.json").exists() else set()
             pure_other=[]
             for r in rows:
-                if selected_keys and r["sha256"] not in selected_keys:continue
+                if r["sha256"] in rejected or (selected_keys and r["sha256"] not in selected_keys):continue
                 hl={x["label"] for x in (r.get("hits") or [])}
-                if hl=={"OTHER"}:
+                if hl in ({"OTHER"},{"Other"}):
                     pure_other.append(r)
             if not pure_other:raise ValueError("没有可转入仿真池的纯 OTHER 图片")
             pool_dir=Path("/data/avsynth/state/clean_pools")
             pool_dir.mkdir(parents=True,exist_ok=True)
-            pool_id=f"SK_OTHER_SIM_{d.name[:8]}"
+            countries={tsr_mining.tsr_country.country(r["path"],h.get("country") or s["config"].get("country"))
+                       for r in pure_other for h in r["hits"]}
+            if len(countries)!=1 or not all(countries):
+                raise ValueError("仿真池必须属于同一个已确认国家")
+            cc=countries.pop()
+            pool_id=f"{cc}_OTHER_SIM_{d.name}_{uuid.uuid4().hex[:8]}"
             pool_path=pool_dir/f"{pool_id}.json"
             payload=dict(
-                pool_id=pool_id,
+                pool_id=pool_id,country=cc,review_only=True,
                 source_job=d.name,
                 created=time.time(),
                 count=len(pure_other),

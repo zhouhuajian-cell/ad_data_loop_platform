@@ -60,7 +60,10 @@ def augment(clip,labels,ground,counts):
         hits[i]=[]
         detections=[]
         if "traffic sign" in labels:
-            detections.extend(ground.signs(im))
+            if hasattr(ground,"signs"):
+                detections.extend(ground.signs(im,source_path=frame.get("path","")))
+            else:
+                raise RuntimeError("标牌专项接口缺失，禁止通用替代")
             counts["tsr_frames"]=counts.get("tsr_frames",0)+1
         other={k:v for k,v in labels.items() if k!="traffic sign"}
         if other:

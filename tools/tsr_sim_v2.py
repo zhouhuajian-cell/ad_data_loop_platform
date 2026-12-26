@@ -280,6 +280,9 @@ class SDRefiner:
         import torch
         from diffusers import DPMSolverMultistepScheduler, StableDiffusionInpaintPipeline
 
+        if str(device).startswith("cuda"):
+            from tsr_training_guard import training_lease
+            self.gpu_lease=training_lease()
         self.torch = torch
         self.device = device
         self.pipe = StableDiffusionInpaintPipeline.from_pretrained(
@@ -293,6 +296,13 @@ class SDRefiner:
         self.pipe.scheduler = DPMSolverMultistepScheduler.from_config(self.pipe.scheduler.config)
         self.pipe.enable_attention_slicing()
         self.pipe = self.pipe.to(device)
+
+    def close(self):
+        if hasattr(self,"pipe"):
+            del self.pipe
+        if hasattr(self,"gpu_lease"):
+            self.torch.cuda.empty_cache()
+            self.gpu_lease.close()
 
     def refine(self, bgr, mask_full, box, strength=0.19, seed=20261226):
         H, W = bgr.shape[:2]

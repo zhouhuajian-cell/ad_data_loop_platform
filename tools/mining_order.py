@@ -121,6 +121,8 @@ def frames(items,order,label="",clock=None):
         clock.preload(source_ref(r["path"]) for r in items)
     ordered=[]
     for r in items:
+        if label in ("OTHER","Other") and any(h["label"] not in ("Other","OTHER") for h in r["hits"]):
+            continue
         hits=[h for h in r["hits"] if not label or h["label"]==label]
         if not hits:continue
         level,kind=classify(hits)

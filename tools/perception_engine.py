@@ -46,6 +46,36 @@ def local_world(weight, prompts):
             os.chdir(previous)
 
 
+def load_country_head(release,cc):
+    import torch
+    if __package__:
+        from .tsr_country import checked
+    else:
+        from tsr_country import checked
+    path=checked(release.root,release.data["routes"][cc]["head"])
+    return torch.load(path,map_location="cpu",weights_only=True)
+
+
+def country_dino(release):
+    from transformers import AutoImageProcessor,AutoModel
+    path=release.data["backbones"][1]
+    return (AutoImageProcessor.from_pretrained(path,local_files_only=True),
+            AutoModel.from_pretrained(path,local_files_only=True).cpu().eval())
+
+
+def country_signs(source, images, cfg=None):
+    miner=traffic_sign_miner(cfg)
+    return miner.match_sources(images,source)
+
+
+def simulate_country_sign(*args,**kwargs):
+    if __package__:
+        from .tsr_production import produce
+    else:
+        from tsr_production import produce
+    return produce(*args,**kwargs)
+
+
 def traffic_sign_miner(cfg=None):
     import sys
     if __package__:

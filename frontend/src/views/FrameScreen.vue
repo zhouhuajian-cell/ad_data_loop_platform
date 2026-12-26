@@ -169,9 +169,9 @@ function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
 function hitColorClass(h:any){
  if(h?.region)return "region";
- if(h?.label==="OTHER")return "other-box";
+ if(["OTHER","Other"].includes(h?.label))return "other-box";
  const fl=job.value?.filter_label;
- if(fl && fl!=="OTHER" && h?.label && h.label!==fl)return "peer-box";
+ if(fl && !["OTHER","Other"].includes(fl) && h?.label && h.label!==fl)return "peer-box";
  return "";
 }
 const paintPresets: Record<string,string> = {[forkLabel]:"fork",分岔点:"fork",汇入点:"merge",虚实变化点:"transition",三色线:"tricolor",双黄线:"double_yellow",纵向减速标线:"longitudinal",斑马线:"zebra",黄实线:"solid",停止线:"stop"};
@@ -577,7 +577,7 @@ async function action(name:string,data:any={}){
 function decide(row:any,d:string){return action("review",{sha256:row.sha256,decision:row.decision===d?"":d})}
 function reclassifyHit(hitIndex:number,newLabel:string){
  if(!selected.value||!newLabel)return;
- return action("reclassify_hit",{sha256:selected.value.sha256,hit_index:hitIndex,new_label:newLabel});
+ return action("reclassify_hit",{sha256:selected.value.sha256,hit_index:hitIndex,previous_label:selected.value.hits[hitIndex].label,new_label:newLabel});
 }
 function exportSimPool(){
  simPoolResult.value=null;
@@ -880,7 +880,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div v-if="!imageMode&&allLabelEntries.length>1" class="class-filter-grid">
    <button v-for="[label,num] in visibleLabelEntries" :key="label"
     class="class-pill"
-    :class="{active:job.filter_label===label, other:label==='OTHER', met:job.config.goals?.[label]&&num>=job.config.goals[label]}"
+    :class="{active:job.filter_label===label, other:['OTHER','Other'].includes(label), met:job.config.goals?.[label]&&num>=job.config.goals[label]}"
     :disabled="busy||!num"
     :title="label+'：'+num+(job.config.goals?.[label]?' / '+job.config.goals[label]:'')+' 张'"
     @click="open(job.id,1,-1,label)">
@@ -897,7 +897,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" v-if="chosen.size" :disabled="busy" @click="chosen.clear()">取消选择</button>
    <span aria-live="polite">已选 {{chosen.size}} / {{count}} 张</span>
    <button class="btn secondary right" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(false)">导出所选</button>
-   <button v-if="job.label_counts?.OTHER" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="将纯 OTHER 图片导出为 TSR 仿真底图池">纯 OTHER 转仿真池 ({{chosen.size?('已选中的纯OTHER'):(job.label_counts.OTHER+' 张')}})</button>
+   <button v-if="(job.label_counts?.Other||job.label_counts?.OTHER)" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="将纯 OTHER 图片导出为 TSR 仿真底图池">纯 OTHER 转仿真池 ({{chosen.size?('已选中的纯OTHER'):((job.label_counts.Other||job.label_counts.OTHER)+' 张')}})</button>
    <button class="btn secondary" :disabled="busy||!chosen.size||!!targetPage" @click="shareExportOpen=!shareExportOpen">导出到网盘</button>
    <button v-if="['running','paused','review','failed','stopped'].includes(job.state)" class="btn" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(true)">确认交付并导出</button>
    <details class="review-more">
@@ -1044,6 +1044,8 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
+    <span v-if="h.country">{{h.country}} · {{h.manual_label||h.fine_code}} · 模型 {{Math.round(h.fine_score*100)}}%</span>
+    <span v-if="h.manual_reclassified">人工改类 · 原 {{h.prediction?.label}}</span>
     <select v-if="(job.config.labels||[]).length>1" :value="h.label" aria-label="改类" :disabled="busy||!!targetPage" @change="reclassifyHit(Number(i),($event.target as HTMLSelectElement).value)" style="height:28px;font-size:12px">
      <option v-for="lbl in job.config.labels" :key="lbl" :value="lbl">改类 → {{lbl}}</option>
     </select>

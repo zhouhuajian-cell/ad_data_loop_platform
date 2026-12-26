@@ -3,7 +3,12 @@ import hashlib
 import unicodedata
 from pathlib import Path
 
-VERSION = "tsr-mining-1.0-rc3"
+if __package__:
+    from . import tsr_country
+else:
+    import tsr_country
+
+VERSION = "tsr-mining-1.0-rc3" if not tsr_country.active_pin() else tsr_country.VERSION
 SHA256 = "4fe725a134cbfd4812912fc4a788a4b803527b4b8c245c0d1ef728e5b25258cd"
 LABEL = "traffic sign"
 CLASSES = ("speed_limit", "prohibition", "warning", "mandatory", "guide", "signal", "crosswalk")
@@ -18,7 +23,7 @@ def is_sign(text):
 
 
 def contract():
-    return dict(policy=VERSION, sha256=SHA256,
+    return dict(policy=VERSION, sha256=SHA256, country_release=tsr_country.active_pin(),
                 code=hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest())
 
 
@@ -67,6 +72,9 @@ class SignMiner:
         self.primary = engine.detector(path)
         if self.primary.names != dict(enumerate(CLASSES)):
             raise RuntimeError("TSR 类别顺序不匹配")
+        self.release = tsr_country.active_release()
+        self.specialists = {}
+        self.fine = None
         self.world = None
         self.semantic = None
         self.prompt = None
@@ -101,9 +109,29 @@ class SignMiner:
         support = max(d["score"] for d in decisions)
         return [dict(h, scene_support=support) for h in proposals]
 
-    def match(self, images):
+    def match_sources(self,images,paths):
+        if not self.release:
+            return self.match(images)
+        if len(paths)!=len(images):
+            raise ValueError("TSR 帧和来源不匹配")
+        return [self.match([im],tsr_country.country(path,self.cfg.get("country")))[0]
+                for im,path in zip(images,paths)]
+
+    def match(self, images, cc=""):
         cut = self.cfg.get("confidence", .35)
-        hits = [candidates(row, cut) for row in self.predict(self.primary, images, 960, .25)]
+        detector=self.primary
+        if cc:
+            if not self.release or cc not in tsr_country.COUNTRIES:
+                raise ValueError("标牌国家模型不可用")
+            name=self.release.data["routes"][cc]["detector"]
+            if name not in self.specialists:
+                path,_=self.release.detector(cc)
+                model=self.engine.detector(path)
+                if model.names!=dict(enumerate(CLASSES)):
+                    raise ValueError("国家检测器类别不匹配")
+                self.specialists[name]=model
+            detector=self.specialists[name]
+        hits = [candidates(row, cut) for row in self.predict(detector, images, 960, .25)]
         missing = [i for i, row in enumerate(hits) if not row]
         if missing and self.cfg.get("expand", True):
             if self.world is None:
@@ -119,6 +147,16 @@ class SignMiner:
         for im, row in zip(images, hits):
             if row and self.prompt and not self.vlm.verify(im, self.prompt) >= .65:
                 row.clear()
+            if cc and row:
+                if self.fine is None:
+                    encoder=self.engine.ObjectEncoder({})
+                    self.fine=tsr_country.FineHeads(self.release,lambda ims:encoder.features(ims).float().cpu())
+                self.fine.classify(cc,im,row)
+                for hit in row:
+                    if not hit["expanded"]:
+                        hit["source"]=self.release.data["detectors"][name]["file"]
+                    if hit["needs_review"]:
+                        hit["priority"]=False
             for hit in row:
                 if self.cfg.get("labels"):
                     hit["label"] = self.cfg["labels"][0]

@@ -5,6 +5,7 @@
   "versions": {
     "platform": "2.18.0-rc16",
     "tsr_mining": "1.0-rc3",
+    "tsr_country_candidate": "1.0-rc1",
     "mining_order": "1.0.0",
     "road_mining": "1.0.0-rc3",
     "road_review": "1.1.0",
@@ -43,6 +44,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "tsr_country_candidate",
+      "version": "1.0-rc1",
+      "date": "2026-12-26",
+      "summary": "九国检测与官方35类候选，增加国家隔离、原始评分留存、贴牌后复检及分国发布门禁。未替换线上 RC3"
+    },
     {
       "component": "mining_queue",
       "version": "1.2.0",
