@@ -120,10 +120,13 @@ class SignMiner:
     def match(self, images, cc=""):
         cut = self.cfg.get("confidence", .35)
         detector=self.primary
+        floor=None
         if cc:
             if not self.release or cc not in tsr_country.COUNTRIES:
                 raise ValueError("标牌国家模型不可用")
-            name=self.release.data["routes"][cc]["detector"]
+            route=self.release.data["routes"][cc]
+            floor=route.get("addition_floor")
+            name=route["detector"]
             if name not in self.specialists:
                 path,_=self.release.detector(cc)
                 model=self.engine.detector(path)
@@ -131,7 +134,8 @@ class SignMiner:
                     raise ValueError("国家检测器类别不匹配")
                 self.specialists[name]=model
             detector=self.specialists[name]
-        hits = [candidates(row, cut) for row in self.predict(detector, images, 960, .25)]
+        main=self.primary if floor is not None else detector
+        hits = [candidates(row, cut) for row in self.predict(main, images, 960, .25)]
         missing = [i for i, row in enumerate(hits) if not row]
         if missing and self.cfg.get("expand", True):
             if self.world is None:
@@ -144,6 +148,14 @@ class SignMiner:
                 if proposals:
                     grounded = self.engine.ground(images[i], {LABEL: LABEL}, threshold=.25)
                     hits[i] = self.verify_expansion(images[i], supplement(proposals, grounded, cut))
+        if floor is not None and floor<1:
+            if __package__:
+                from .tsr_fusion import merge
+            else:
+                from tsr_fusion import merge
+            extra=self.predict(detector,images,960,.25)
+            source=self.release.data["detectors"][name]["file"]
+            hits=[merge(row,candidates(other,cut),floor,source) for row,other in zip(hits,extra)]
         for im, row in zip(images, hits):
             if row and self.prompt and not self.vlm.verify(im, self.prompt) >= .65:
                 row.clear()
@@ -153,7 +165,7 @@ class SignMiner:
                     self.fine=tsr_country.FineHeads(self.release,lambda ims:encoder.features(ims).float().cpu())
                 self.fine.classify(cc,im,row)
                 for hit in row:
-                    if not hit["expanded"]:
+                    if floor is None and not hit["expanded"]:
                         hit["source"]=self.release.data["detectors"][name]["file"]
                     if hit["needs_review"]:
                         hit["priority"]=False

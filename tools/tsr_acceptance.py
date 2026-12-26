@@ -67,7 +67,7 @@ def blockers(row):
         bad.append("source_isolation")
     if not row["negative"] or not row["positive"]:
         bad.append("missing_positive_or_negative")
-    candidate=row[row["route"]]
+    candidate=row.get("merged",row[row["route"]])
     for ref in ("active","v1"):
         for field in ("frame","iou50","iou75","iou85"):
             for m in ("p","r"):
@@ -94,7 +94,9 @@ def require_gate(release):
             or not data.get("gpu_passed") or not data.get("frozen_sha256")):
         raise ValueError("标牌验收版本不一致")
     for cc,row in data["countries"].items():
-        if row["route"]!=release.data["routes"][cc]["detector"] or blockers(row):
+        cfg=release.data["routes"][cc]
+        if (row["route"]!=cfg["detector"] or row.get("addition_floor")!=cfg.get("addition_floor")
+                or (cfg.get("addition_floor") is not None and "merged" not in row) or blockers(row)):
             raise ValueError(cc+" 未通过标牌质量门禁")
 
 
@@ -119,6 +121,10 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
         freeze.update((path/"set.json").read_bytes())
         route=release["routes"][cc]["detector"]
         series={name:[] for name in ("active","v1","v2","fine")}
+        floor=release["routes"][cc].get("addition_floor")
+        if floor is not None:
+            from tsr_fusion import merge
+            series["merged"]=[]
         if not rows or set(pred)!=set(classified) or set(pred)!={r["sha"] for r in rows}:
             raise ValueError(cc+" missing frames")
         for row in rows:
@@ -139,9 +145,13 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
                     gt.append(dict(box=box,code=map_xml_object_to_class(attrs)))
             for name in ("active","v1","v2"):
                 series[name].append((gt,candidates(pred[key][name],.35)))
+            expected=series[route][-1][1]
+            if floor is not None:
+                expected=merge(series["active"][-1][1],expected,floor,release["detectors"][route]["file"])
+                series["merged"].append((gt,expected))
             hits=classified[key]
             if (any(h["country"]!=cc or h["tsr_release"]!=pin for h in hits)
-                    or [h["box"] for h in hits]!=[h["box"] for h in series[route][-1][1]]):
+                    or [h["box"] for h in hits]!=[h["box"] for h in expected]):
                 raise ValueError(cc+" classification evidence mismatch")
             series["fine"].append((gt,hits))
         positives=sum(bool(g) for g,h in series["fine"])
@@ -149,6 +159,7 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
                     independent=bool(training_ids) and not any(r["sha"] in training_ids or r["group"] in training_groups for r in rows),split="external" if cc in ("AT","CN","CZ","DE") else
                     "single_batch" if cc=="SK" else "development_holdout",fine=fine_score(series["fine"]))
         status.update({key:score(series[key]) for key in ("active","v1","v2")})
+        status["addition_floor"]=floor
         status["unmapped_assets"]=sorted(set(release["routes"][cc]["labels"])-{"Other"}-
                                          {k for k,v in release["routes"][cc]["assets"].items() if v.get("approved")})
         status["blockers"]=blockers(status)

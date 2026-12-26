@@ -6,7 +6,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-VERSION = "tsr-country-1.0-rc1"
+VERSION = "tsr-country-1.0-rc2"
 COUNTRIES = tuple("AT BR CN CZ DE ID RU SK TH".split())
 DEFAULT = Path(__file__).resolve().parents[1]/"configs/tsr/taxonomy_35.json"
 # Only explicit mappings. A template directory or a fuzzy filename match is not approval.

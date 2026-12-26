@@ -40,7 +40,8 @@ def check(manifest,report,evidence=None,issue=False):
                             and extra["gpu"]["real_job_verified"] is True)
     for cc,row in data["countries"].items():
         route=bundle.data["routes"][cc]
-        if row["route"]!=route["detector"]:
+        if (row["route"]!=route["detector"] or row.get("addition_floor")!=route.get("addition_floor")
+                or (route.get("addition_floor") is not None and "merged" not in row)):
             raise ValueError("detector mismatch")
         row["unmapped_assets"]=sorted(set(route["labels"])-{"Other"}-
                                       {k for k,v in route["assets"].items() if v.get("approved")})

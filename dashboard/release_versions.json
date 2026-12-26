@@ -5,7 +5,7 @@
   "versions": {
     "platform": "2.18.0-rc16",
     "tsr_mining": "1.0-rc3",
-    "tsr_country_candidate": "1.0-rc1",
+    "tsr_country_candidate": "1.0-rc2",
     "mining_order": "1.0.0",
     "road_mining": "1.0.0-rc3",
     "road_review": "1.1.0",
@@ -44,6 +44,12 @@
     "asset_audit": "1.0.0"
   },
   "changes": [
+    {
+      "component": "tsr_country_candidate",
+      "version": "1.0-rc2",
+      "date": "2026-12-26",
+      "summary": "海外八国优先回放，保留原标牌检测并按国家补检，增量训练巴西和中国分类头，实卡压测与素材审核隔离"
+    },
     {
       "component": "tsr_country_candidate",
       "version": "1.0-rc1",
