@@ -23,6 +23,7 @@ def replay(root,manifest,panel,output):
     import scene_adapter
     from train_per_country_heads import map_xml_object_to_class
     from tsr_production import simulate,update_xml,verify_render
+    from tsr_geometry import bounds
     if torch.cuda.is_available() or engine.core.service_endpoint():
         raise RuntimeError("Start replay with CUDA_VISIBLE_DEVICES=-1 and without a worker socket")
     cv2.setNumThreads(1)
@@ -68,7 +69,7 @@ def replay(root,manifest,panel,output):
                 fine[key]=hits
                 doc=ET.parse(d/(key+".xml")).getroot()
                 objects=doc.findall(".//TrafficSign/Object")
-                boxes=[[float(obj.get("edgePts"+k)) for k in ("00X","00Y","01X","01Y")] for obj in objects]
+                boxes=[bounds(obj.attrib) for obj in objects]
                 for idx,hit in enumerate(hits):
                     j=max(range(len(boxes)),key=lambda i:iou(boxes[i],hit["box"]),default=None)
                     if j is None or iou(boxes[j],hit["box"])<.75:

@@ -39,7 +39,7 @@ def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources
             "v2":models/"tsr_sign_global/tsr_sign_global_v2.pt"}.items()}
         data=dict(version=VERSION,taxonomy=archive(table,"taxonomy.json"),detectors=detectors,
                   routes={},code={name:digest(Path(__file__).with_name(name)) for name in
-                    ("tsr_rollout.py","tsr_fusion.py","tsr_country.py","tsr_mining.py","tsr_sim_v2.py","train_per_country_heads.py",
+                    ("tsr_geometry.py","tsr_rollout.py","tsr_fusion.py","tsr_country.py","tsr_mining.py","tsr_sim_v2.py","train_per_country_heads.py",
                      "tsr_production.py","tsr_shape_guard.py","tsr_engine.py","tsr_acceptance.py")})
         for cc in countries:
             record=archive(Path(overrides.get(cc,models/"tsr_heads"/cc/"head_v1.pt")),"heads/"+cc+".pt")

@@ -103,6 +103,7 @@ def require_gate(release):
 def evaluate(root,manifest,fine_file="fine.json",training=None):
     import hashlib
     from train_per_country_heads import map_xml_object_to_class
+    from tsr_geometry import bounds
     release=json.loads(manifest.read_bytes())
     pin=digest(manifest)
     result={}
@@ -142,7 +143,7 @@ def evaluate(root,manifest,fine_file="fine.json",training=None):
                 raise ValueError("source annotation mismatch")
             gt=[]
             for attrs in row["objects"]:
-                box=[float(attrs["edgePts"+k]) for k in ("00X","00Y","01X","01Y")]
+                box=bounds(attrs)
                 if min(box[2]-box[0],box[3]-box[1])>=8:
                     gt.append(dict(box=box,code=map_xml_object_to_class(attrs)))
             for name in ("active","v1","v2"):

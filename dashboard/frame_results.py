@@ -43,7 +43,15 @@ def detail(screen,d,page,label,order):
     if not (d/"approved.json").exists():
         return state
     rows=screen.load(d/"rows.json")
-    counts=Counter(dict.fromkeys(state["config"].get("labels") or [],0))
+    if __package__:
+        from .fine35 import attach
+    else:
+        from fine35 import attach
+    attach(d,state,rows)
+    classes=state["fine35"]["classes"] if state.get("fine35") else state["config"].get("labels") or []
+    counts=Counter(dict.fromkeys(classes,0))
+    if state.get("fine35"):
+        counts["待细分"]=0
     for r in rows:
         hit_labels={h["label"] for h in r["hits"]}
         if len(hit_labels)>1:
@@ -51,6 +59,8 @@ def detail(screen,d,page,label,order):
         counts.update(hit_labels)
     if label and label not in counts:
         raise ValueError("无效的目标类别")
+    if state.get("fine35") and label=="Other":
+        rows=[r for r in rows if all(h["label"]=="Other" for h in r["hits"])]
     clock=ordering.Timeline()
     items=ordering.frames(rows,order,label,clock)
     if clock.missing:

@@ -11,6 +11,10 @@ Waits for Stage A (--wait-pid) to finish, then runs:
 4. Evaluate all 9 countries + 漏标返修 Before vs After, update /data/models/tsr_overnight_report.json,
    and clean up local temp SSD cache.
 """
+if __package__:
+    from .tsr_geometry import bounds as sign_bounds
+else:
+    from tsr_geometry import bounds as sign_bounds
 import argparse
 import concurrent.futures
 import hashlib
@@ -104,8 +108,10 @@ def harvest_cn_real_patches(cn_batches, max_per_cls=12):
                     cls = map_xml_object_to_class(o.attrib)
                     if cls == "Other" or counts[cls] >= max_per_cls:
                         continue
-                    x0, y0 = float(o.attrib["edgePts00X"]), float(o.attrib["edgePts00Y"])
-                    x1, y1 = float(o.attrib["edgePts01X"]), float(o.attrib["edgePts01Y"])
+                    try:
+                        x0, y0, x1, y1 = sign_bounds(o.attrib)
+                    except (ValueError, KeyError):
+                        continue
                     w, h = x1 - x0, y1 - y0
                     if min(w, h) < 42 or max(w, h) / max(1.0, min(w, h)) > 2.2:
                         continue
@@ -144,10 +150,7 @@ def scan_dir_for_yolo(batch_dir, max_imgs, rng):
             lines = []
             for o in objs:
                 try:
-                    x0 = max(0.0, min(W, float(o.attrib["edgePts00X"])))
-                    y0 = max(0.0, min(H, float(o.attrib["edgePts00Y"])))
-                    x1 = max(0.0, min(W, float(o.attrib["edgePts01X"])))
-                    y1 = max(0.0, min(H, float(o.attrib["edgePts01Y"])))
+                    x0, y0, x1, y1 = sign_bounds(o.attrib, W, H)
                     if x1 - x0 < 8 or y1 - y0 < 8:
                         continue
                     cid = map_coarse(o.attrib)

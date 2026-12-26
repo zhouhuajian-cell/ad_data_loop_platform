@@ -3,6 +3,10 @@
 Real-road patches preserve authentic retro-reflective film texture and camera optics,
 giving higher realism than flat vector PNGs when used in TSR simulation.
 """
+if __package__:
+    from .tsr_geometry import bounds as sign_bounds
+else:
+    from tsr_geometry import bounds as sign_bounds
 import argparse
 import json
 import re
@@ -39,10 +43,7 @@ def _parse_boxes(xml_p):
         if obj.attrib.get("firstAttribute") == "OTHER":
             continue
         try:
-            x0 = int(round(float(obj.attrib["edgePts00X"])))
-            y0 = int(round(float(obj.attrib["edgePts00Y"])))
-            x1 = int(round(float(obj.attrib["edgePts01X"])))
-            y1 = int(round(float(obj.attrib["edgePts01Y"])))
+            x0, y0, x1, y1 = map(round, sign_bounds(obj.attrib))
             if x1 > x0 and y1 > y0:
                 objs.append((folder_cls, [x0, y0, x1, y1]))
         except Exception:

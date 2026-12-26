@@ -4,6 +4,10 @@ Trains one dedicated lightweight (~5 MB) 3-head classifier per 2-letter ISO coun
 (e.g. AT, BR, CZ, DE, ID, RU, SK, TH) on top of the shared frozen SigLIP-SO400M + DINOv2-Small backbone.
 Strictly holds out unseen real batches per country for honest P/R validation.
 """
+if __package__:
+    from .tsr_geometry import bounds as sign_bounds
+else:
+    from tsr_geometry import bounds as sign_bounds
 import argparse
 import hashlib
 import json
@@ -184,8 +188,10 @@ def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=N
                     cap = max_other if cls == "Other" else max_per_cls
                     if len(by_cls[cls]) >= cap:
                         continue
-                    x0, y0 = float(o.attrib["edgePts00X"]), float(o.attrib["edgePts00Y"])
-                    x1, y1 = float(o.attrib["edgePts01X"]), float(o.attrib["edgePts01Y"])
+                    try:
+                        x0, y0, x1, y1 = sign_bounds(o.attrib)
+                    except (ValueError, KeyError):
+                        continue
                     if x1 - x0 < 18 or y1 - y0 < 18:
                         continue
                     by_cls[cls].append((str(jp), [x0, y0, x1, y1]))

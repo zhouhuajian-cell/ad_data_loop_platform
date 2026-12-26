@@ -2,6 +2,10 @@
 train/val split (split strictly by batch dir), measures baseline tsr_sign.pt P/R/mAP50,
 and fine-tunes isolated /data/models/tsr_sign_global/tsr_sign_global.pt.
 """
+if __package__:
+    from .tsr_geometry import bounds as sign_bounds
+else:
+    from tsr_geometry import bounds as sign_bounds
 import json
 import os
 import random
@@ -56,10 +60,7 @@ def scan_batch(batch_dir, max_imgs=900, rng=None):
             lines = []
             for o in objs:
                 try:
-                    x0 = max(0.0, min(W, float(o.attrib["edgePts00X"])))
-                    y0 = max(0.0, min(H, float(o.attrib["edgePts00Y"])))
-                    x1 = max(0.0, min(W, float(o.attrib["edgePts01X"])))
-                    y1 = max(0.0, min(H, float(o.attrib["edgePts01Y"])))
+                    x0, y0, x1, y1 = sign_bounds(o.attrib, W, H)
                     if x1 - x0 < 8 or y1 - y0 < 8:
                         continue
                     cid = map_coarse(o.attrib)

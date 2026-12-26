@@ -3,6 +3,10 @@
 Strictly writes to `/data/models/tsr_sign_global/` and NEVER modifies `/opt/ad_mining/tsr_sign.pt`.
 Specifically boosts recall on rectangular European/overseas city-limit & zone signs.
 """
+if __package__:
+    from .tsr_geometry import bounds as sign_bounds
+else:
+    from tsr_geometry import bounds as sign_bounds
 import argparse
 import json
 import random
@@ -69,10 +73,7 @@ def prepare_yolo_dataset(xml_root, work_dir):
                 lines.append(f"{cid} {((x0+x1)/2)/W:.6f} {((y0+y1)/2)/H:.6f} {(x1-x0)/W:.6f} {(y1-y0)/H:.6f}")
             for obj in root.findall(".//TrafficSign/Object"):
                 try:
-                    x0 = max(0.0, min(W, float(obj.attrib["edgePts00X"])))
-                    y0 = max(0.0, min(H, float(obj.attrib["edgePts00Y"])))
-                    x1 = max(0.0, min(W, float(obj.attrib["edgePts01X"])))
-                    y1 = max(0.0, min(H, float(obj.attrib["edgePts01Y"])))
+                    x0, y0, x1, y1 = sign_bounds(obj.attrib, W, H)
                     if x1 - x0 < 6 or y1 - y0 < 6:
                         continue
                     cid = map_coarse_id(obj.attrib.get("firstAttribute", "") + "_" + xml_p.parent.name)

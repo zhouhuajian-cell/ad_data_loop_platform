@@ -165,7 +165,8 @@ watch(showBoxes,enabled=>localStorage.setItem(boxPreference,enabled?"1":"0"));
 const count=computed(()=>job.value?.filtered??job.value?.matched??0);
 const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
 const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
-function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
+function className(code:string){return job.value?.fine35?.classes?.[code]||code}
+function hitName(h:any){if(h.fine_name)return h.fine_name;return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
 function hitColorClass(h:any){
  if(h?.region)return "region";
@@ -181,13 +182,14 @@ const labelsExpanded=ref(false);
 const labelOnlyNonZero=ref(false);
 const allLabelEntries=computed<[string,number][]>(()=>{
  const lc=job.value?.label_counts||{};
- return Object.entries(lc).map(([k,v])=>[k,Number(v||0)] as [string,number]);
+ const entries=Object.entries(lc).map(([k,v])=>[k,Number(v||0)] as [string,number]);
+ return job.value?.fine35?entries.sort((a,b)=>b[1]-a[1]):entries;
 });
 const filteredLabelEntries=computed<[string,number][]>(()=>{
  const q=labelFilterQuery.value.trim().toLowerCase();
  let list=allLabelEntries.value;
  if(labelOnlyNonZero.value)list=list.filter(([,n])=>n>0);
- if(q)list=list.filter(([k])=>k.toLowerCase().includes(q));
+ if(q)list=list.filter(([k])=>k.toLowerCase().includes(q)||className(k).includes(q));
  return list;
 });
 const visibleLabelEntries=computed<[string,number][]>(()=>{
@@ -656,7 +658,7 @@ function copy(text:string){
 }
 onMounted(()=>{
  void init();window.addEventListener("paste",paste);window.addEventListener("keydown",keys);
- timer=window.setInterval(()=>{if(!pathMode.value&&!request&&!document.hidden&&idx.value<0&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
+ timer=window.setInterval(()=>{if(!pathMode.value&&!request&&!document.hidden&&idx.value<0&&!busy.value&&(["running","queued","packing"].includes(job.value?.state)||(job.value?.fine35&&!job.value.fine35.completed)))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
 });
 onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListener("paste",paste);window.removeEventListener("keydown",keys)});
 </script>
@@ -852,6 +854,11 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <div v-for="item in skippedVideos.examples" :key="item.path" class="path">{{item.path}} · {{item.reason}}</div>
  </details>
 
+ <div v-if="job.fine35" class="line">
+  <strong>通用 35 类 · {{job.fine35.completed?'已完成':'补分类中'}}</strong>
+  <span>已发布候选 {{job.fine35.done}} / {{job.fine35.rows}} 张 · 已细分 {{job.fine35.classified}} / {{job.fine35.boxes}} 框 · 修正 {{job.fine35.corrected}} 框</span>
+  <span v-if="job.fine35.errors" class="alert-box danger">{{job.fine35.errors}} 张待重试</span>
+ </div>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts && (!Object.keys(job.label_counts||{}).length || Object.keys(job.label_counts||{}).length<=1)">
   <b v-if="job.finish_reason">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
@@ -873,7 +880,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 · {{job.published??job.matched}}</button>
     <input v-if="allLabelEntries.length>6" class="class-search" v-model.trim="labelFilterQuery" placeholder="搜类别…" aria-label="筛选类别"/>
     <label v-if="allLabelEntries.length>6" class="class-nonzero"><input type="checkbox" v-model="labelOnlyNonZero"/> 仅看有图</label>
-    <span class="muted class-meta" v-if="allLabelEntries.length>6">共 {{allLabelEntries.length}} 类<template v-if="job.filter_label"> · 当前：<b>{{job.filter_label}}</b></template></span>
+    <span class="muted class-meta" v-if="allLabelEntries.length>6">共 {{allLabelEntries.length}} 类<template v-if="job.filter_label"> · 当前：<b>{{className(job.filter_label)}}</b></template></span>
     <button v-if="filteredLabelEntries.length>10&&!labelFilterQuery" class="btn sm secondary right" @click="labelsExpanded=!labelsExpanded">{{labelsExpanded?'收起类别 ▴':'展开全部 '+filteredLabelEntries.length+' 类 ▾'}}</button>
    </template>
   </div>
@@ -884,7 +891,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     :disabled="busy||!num"
     :title="label+'：'+num+(job.config.goals?.[label]?' / '+job.config.goals[label]:'')+' 张'"
     @click="open(job.id,1,-1,label)">
-    <span class="class-name">{{label}}</span>
+    <span class="class-name">{{className(label)}}</span>
     <span class="class-cnt">{{num}}<template v-if="job.config.goals?.[label]">/{{job.config.goals[label]}}</template></span>
    </button>
   </div>
@@ -897,7 +904,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" v-if="chosen.size" :disabled="busy" @click="chosen.clear()">取消选择</button>
    <span aria-live="polite">已选 {{chosen.size}} / {{count}} 张</span>
    <button class="btn secondary right" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(false)">导出所选</button>
-   <button v-if="(job.label_counts?.Other||job.label_counts?.OTHER)" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="将纯 OTHER 图片导出为 TSR 仿真底图池">纯 OTHER 转仿真池 ({{chosen.size?('已选中的纯OTHER'):((job.label_counts.Other||job.label_counts.OTHER)+' 张')}})</button>
+   <button v-if="!job.fine35&&(job.label_counts?.Other||job.label_counts?.OTHER)" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="将纯 OTHER 图片导出为 TSR 仿真底图池">纯 OTHER 转仿真池 ({{chosen.size?('已选中的纯OTHER'):((job.label_counts.Other||job.label_counts.OTHER)+' 张')}})</button>
    <button class="btn secondary" :disabled="busy||!chosen.size||!!targetPage" @click="shareExportOpen=!shareExportOpen">导出到网盘</button>
    <button v-if="['running','paused','review','failed','stopped'].includes(job.state)" class="btn" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(true)">确认交付并导出</button>
    <details class="review-more">
@@ -941,7 +948,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <div v-if="reviewBatch" class="line">{{prefilled?predictionTitle(r):r.path}} · {{r.marked===3?"已复核":r.marked?r.marked+" / 3 类":"待复核"}}</div>
    <template v-else>
    <div class="line">
-    <b>{{imageMode?'相似度':job.filter_label||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
+    <b>{{imageMode?'相似度':className(job.filter_label)||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
     <span v-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
     <span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span>
    </div>
@@ -969,7 +976,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </template>
    <button v-if="reviewBatch" class="btn secondary" :disabled="busy" @click="if(canLeave()){editingBoxes=!editingBoxes;loadBoxes()}">{{editingBoxes?'返回帧复核':'调整框（可选）'}}</button>
    <div class="box-legend" v-if="showBoxes&&!reviewBatch">
-    <span v-for="(h,i) in selected.hits" :key="i"><b :class="hitColorClass(h)">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
+    <span v-for="(h,i) in selected.hits" :key="i"><b :class="hitColorClass(h)">框 {{Number(i)+1}}</b> {{hitName(h)}} <template v-if="h.fine_name">· 分类 {{(100*h.fine_score).toFixed(1)}}%{{h.fine_score<.7?' 待复核':''}}{{h.detector_box?' · 修正框':''}} · 检测 </template>{{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
    </div>
    <button class="btn secondary right" @click="closeViewer()">关闭</button>
   </div>

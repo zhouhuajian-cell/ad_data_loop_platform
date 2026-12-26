@@ -104,7 +104,8 @@ def produce(miner, image, source, xml, object_index, target, *, country=""):
     objects=xml.findall(".//TrafficSign/Object")
     if not 0<=object_index<len(objects):
         raise ValueError("无效的底图位置")
-    boxes=[[float(o.attrib["edgePts"+key]) for key in ("00X","00Y","01X","01Y")] for o in objects]
+    from tsr_geometry import bounds
+    boxes=[bounds(o.attrib) for o in objects]
     index=max(range(len(hits)),key=lambda i:iou(hits[i]["box"],boxes[object_index]),default=None)
     if index is None or iou(hits[index]["box"],boxes[object_index])<.75:
         raise ValueError("原牌定位不足")
