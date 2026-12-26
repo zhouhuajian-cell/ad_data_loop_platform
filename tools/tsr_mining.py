@@ -76,6 +76,7 @@ class SignMiner:
             raise RuntimeError("TSR 类别顺序不匹配")
         self.release = tsr_country.active_release()
         self.specialists = {}
+        self.v4_pipelines = {}
         self.fine = None
         self.world = None
         self.semantic = None
@@ -126,6 +127,7 @@ class SignMiner:
             cc=""  # Explicitly designated production route.
         detector=self.primary
         floor=None
+        name=None
         if cc:
             if not release or cc not in tsr_country.COUNTRIES:
                 raise ValueError("标牌国家模型不可用")
@@ -140,10 +142,22 @@ class SignMiner:
                     raise ValueError("国家检测器类别不匹配")
                 self.specialists[model_id]=model
             detector=self.specialists[model_id]
-        main=self.primary if floor is not None else detector
-        hits = [candidates(row, cut) for row in self.predict(main, images, 960, .25)]
+        is_v4=bool(cc and name=="v4")
+        if is_v4:
+            if floor is not None:
+                raise ValueError("V4 cannot mix legacy fusion and primary-only verification")
+            if model_id not in self.v4_pipelines:
+                if __package__:
+                    from .tsr_v4 import Signs
+                else:
+                    from tsr_v4 import Signs
+                self.v4_pipelines[model_id]=Signs.from_release(release,detector)
+            hits=self.v4_pipelines[model_id].match(images,cut)
+        else:
+            main=self.primary if floor is not None else detector
+            hits = [candidates(row, cut) for row in self.predict(main, images, 960, .25)]
         missing = [i for i, row in enumerate(hits) if not row]
-        if missing and self.cfg.get("expand", True):
+        if not is_v4 and missing and self.cfg.get("expand", True):
             if self.world is None:
                 self.world = self.engine.detector(self.engine.core.WORLD, PROMPTS)
             views = [images[i].copy() for i in missing]

@@ -86,6 +86,21 @@ def offline_sign_candidate(weight, expected_sha):
     return OfflineSigns(sys.modules[__name__], weight, expected_sha)
 
 
+def offline_v4_signs(release):
+    """Replay the same pinned V4 sign pipeline without publishing routes or changing fine heads."""
+    if core.service_endpoint() or not release.evaluation:
+        raise ValueError("offline V4 evaluation requires an isolated process")
+    if __package__:
+        from .tsr_v4 import Signs
+    else:
+        from tsr_v4 import Signs
+    paths={release.detector(cc) for cc in release.data["routes"]}
+    if len(paths)!=1 or any(r["detector"]!="v4" for r in release.data["routes"].values()):
+        raise ValueError("inconsistent V4 package")
+    weight,_=paths.pop()
+    return Signs.from_release(release,detector(weight),device="cuda")
+
+
 def traffic_sign_miner(cfg=None):
     import sys
     if __package__:

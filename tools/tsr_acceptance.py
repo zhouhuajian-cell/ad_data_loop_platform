@@ -1,6 +1,7 @@
 """Per-country release gate and paired replay of archived, original image coordinates."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 from statistics import mean,median
@@ -61,7 +62,76 @@ def fine_score(rows):
                 high_accuracy=accuracy(high),end_to_end=metric(tp,predictions-tp,targets-tp))
 
 
+V4_REFERENCES=("active","v1","v2","v3","v3_rc2")
+V4_LEVELS=("frame","iou50","iou75","iou85")
+
+
+def _v4_metric(value):
+    """Require nonempty, internally consistent confusion counts and exact rates."""
+    if not isinstance(value,dict):
+        return False
+    counts=[value.get(k) for k in ("tp","fp","fn")]
+    if not all(type(n) is int and n>=0 for n in counts):
+        return False
+    expected=metric(*counts)
+    return all(expected[k] is not None and type(value.get(k)) in (float,int)
+               and 0<=value[k]<=1 and math.isclose(value[k],expected[k],rel_tol=1e-12)
+               for k in ("p","r"))
+
+
+def _v4_blockers(row):
+    bad=[]
+    if row.get("independent") is not True:
+        bad.append("source_isolation")
+    if not all(type(row.get(k)) is int and row[k]>0 for k in ("positive","negative")):
+        bad.append("missing_positive_or_negative")
+    if row.get("verified_ad_rear_negatives") is not True:
+        bad.append("ad_rear_truth")
+    if "merged" in row or row.get("addition_floor") is not None:
+        bad.append("policy")
+    # The same frames and ground-truth boxes must be scored at all cutoffs.
+    total_boxes=None
+    valid={}
+    for name in ("v4",*V4_REFERENCES):
+        results=row.get(name)
+        predicted=None
+        for level in V4_LEVELS:
+            value=results.get(level) if isinstance(results,dict) else None
+            if not _v4_metric(value):
+                bad.append(name+"."+level+".invalid_metric")
+                continue
+            valid[name,level]=value
+            truth=value["tp"]+value["fn"]
+            if level=="frame":
+                if (truth!=row.get("positive") or type(row.get("negative")) is not int
+                        or value["fp"]>row["negative"]):
+                    bad.append(name+".frame.support")
+                continue
+            if total_boxes is None:
+                total_boxes=truth
+            if predicted is None:
+                predicted=value["tp"]+value["fp"]
+            if truth!=total_boxes or value["tp"]+value["fp"]!=predicted:
+                bad.append(name+"."+level+".support")
+    for ref in V4_REFERENCES:
+        for level in V4_LEVELS:
+            if (ref,level) in valid and ("v4",level) in valid:
+                for k in ("p","r"):
+                    if valid["v4",level][k]<valid[ref,level][k]:
+                        bad.append(".".join((ref,level,k)))
+    for name in ("fine_reference","frame_mining","clip_mining"):
+        trial=row.get(name)
+        if (not isinstance(trial,dict) or not all(_v4_metric(trial.get(t)) for t in ("before","after"))
+                or any(trial["after"][k]<trial["before"][k] for k in ("p","r"))):
+            bad.append(name)
+    if row.get("unmapped_assets") or row.get("simulation_accepted") is not True:
+        bad.append("simulation")
+    return bad
+
+
 def blockers(row):
+    if row["route"]=="v4":
+        return _v4_blockers(row)
     bad=[]
     if not row["independent"]:
         bad.append("source_isolation")
@@ -91,6 +161,8 @@ def blockers(row):
 
 
 def require_gate(release):
+    if any(route.get("detector")=="v4" for route in release.data["routes"].values()):
+        raise ValueError("V4 requires validated per-country rollout evidence")
     gate=release.root/"approval.json"
     if not os.getenv("TSR_COUNTRY_GATE_SHA256") or digest(gate)!=os.environ["TSR_COUNTRY_GATE_SHA256"]:
         raise ValueError("缺少标牌发布验收记录")
@@ -107,9 +179,11 @@ def require_gate(release):
 
 def evaluate(root,manifest,fine_file="fine.json",training=None):
     import hashlib
+    release=json.loads(manifest.read_bytes())
+    if any(route.get("detector")=="v4" for route in release["routes"].values()):
+        raise ValueError("V4 requires final SDK detections from the V4 evaluator, not raw detector outputs")
     from train_per_country_heads import map_xml_object_to_class
     from tsr_geometry import bounds
-    release=json.loads(manifest.read_bytes())
     pin=digest(manifest)
     result={}
     training_ids=set()

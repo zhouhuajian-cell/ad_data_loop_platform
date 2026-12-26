@@ -122,7 +122,7 @@ def sign_recovery(detection,tiles,masks,ids):
     return out
 
 
-def analyze(segmenter,model,detection,summary,context,confirmed):
+def analyze(segmenter,model,detection,summary,context,confirmed,sign_predict=None):
     frames=detection["frames"];n=len(frames);ids={name.lower():int(key) for key,name in segmenter.names.items()}
     old={o["frame"]:o for o in context.get("geometry",{}).get("observations",[])}
     # Additional independent observations between the original five samples.
@@ -143,7 +143,9 @@ def analyze(segmenter,model,detection,summary,context,confirmed):
         old[i]=dict(frame=i,**E.road_observation(cv2.resize(images[i],(640,360),interpolation=cv2.INTER_AREA),masks[i],ids))
     observations=[old[i] for i in sorted(old)]
     geometry=geometry_labels(context,confirmed,observations)
-    tiles=sign_tiles(model,frames,sign_positions,images) if sign_positions else {}
+    tiles={}
+    if sign_positions:
+        tiles=(sign_predict or sign_tiles)(model,frames,sign_positions,images)
     signs=sign_recovery(detection,tiles,masks,ids) if sign_positions else {}
     sign_presence=[]
     for i in sign_positions:
