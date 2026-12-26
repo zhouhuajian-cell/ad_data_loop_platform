@@ -61,7 +61,7 @@ def replay(v,manifest):
         if runner.model.predictor.device.type!="cuda":
             raise RuntimeError("CUDA required")
         return proposals
-    report=dict(release=release.pin,diagnostic_only=True,approved=[],test=TEST_PIN,countries={})
+    report=dict(release=release.pin,diagnostic_only=True,approved=[],test=TEST_PIN,countries={},automatic={},decisions={})
     for cc,items in holdout.items():
         dest=root/(cc+".json")
         if dest.exists():
@@ -75,12 +75,15 @@ def replay(v,manifest):
         pairs=[(r["objects"],select(proposals[r["sha"]],runner.policy)) for r in items]
         stats=score(pairs)
         report["countries"][cc]=stats
+        report["automatic"][cc]=score([(gt,[h for h in hits if h["decision"]=="front"]) for gt,hits in pairs])
+        report["decisions"][cc]=Counter(h["decision"] for raw in proposals.values() for h in raw)
         print(cc,len(items),stats["iou50"],stats["frame"],"free",low,flush=True)
         (root/"scores.json").write_text(json.dumps(report))
     diag=read(v/"ro-diagnostic.json")
     if used & set(diag) or digest(v/"ro-diagnostic.json")!=read(v/"diagnostic.json")["v2_error_sample"]:
         raise ValueError("diagnostic leakage or source change")
     stats=Counter()
+    automatic=Counter()
     with (root/"ro.jsonl").open("w") as f:
         for i,(key,r) in enumerate(diag.items()):
             proposals=predict(Path(r["path"]),key)
@@ -89,11 +92,13 @@ def replay(v,manifest):
                 tag=ref["subset"]+"_"+ref["kind"]
                 stats[tag+"_base"]+=1
                 stats[tag+"_retained"]+=int(any(iou(ref["box"],h["box"])>=.5 for h in hits))
+                automatic[tag+"_base"]+=1
+                automatic[tag+"_retained"]+=int(any(h["decision"]=="front" and iou(ref["box"],h["box"])>=.5 for h in hits))
             print(json.dumps([key,proposals]),file=f)
             if i%100==0:
                 print("RO diagnostic",i,"free",low,flush=True)
                 f.flush()
-    report.update(ro_retention=stats,frames=count,seconds=time.monotonic()-start,
+    report.update(ro_retention=stats,ro_automatic=automatic,frames=count,seconds=time.monotonic()-start,
                   gpu=dict(minimum_free_mib=low,peak_reserved_mib=torch.cuda.max_memory_reserved()/2**20,oom=0))
     (root/"diagnostic.json").write_text(json.dumps(report,indent=2))
     print(stats,report["gpu"],flush=True)

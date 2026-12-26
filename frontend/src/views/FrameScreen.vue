@@ -170,7 +170,12 @@ const showBoxes=ref(localStorage.getItem(boxPreference)!=="0");
 watch(showBoxes,enabled=>localStorage.setItem(boxPreference,enabled?"1":"0"));
 const count=computed(()=>job.value?.filtered??job.value?.matched??0);
 const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
-const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
+function gradedSigns(row:any){return row?.hits?.some((h:any)=>h.decision==="front"||h.decision==="review")}
+function needsSignCheck(row:any){
+ return gradedSigns(row)&&(row.hits.some((h:any)=>h.decision==="review"&&!["yes","no"].includes(h.review))
+  ||row.hits.every((h:any)=>h.review==="no"))
+}
+const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision&&!needsSignCheck(r)).map((r:any)=>r.sha256));
 function className(code:string){return job.value?.fine35?.classes?.[code]||code}
 function hitName(h:any){if(h.fine_name)return h.fine_name;return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
@@ -876,6 +881,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <span v-if="job.fine35.errors" class="alert-box danger">{{job.fine35.errors}} 张待重试</span>
  </div>
  <div class="muted" v-if="job.faces">按框分流，同一帧可出现在不同组。背面只用于仿真复核，非交通牌不入池。</div>
+ <div v-for="pool in job.sign_back_pools||[]" :key="pool.pool_id" class="muted">{{pool.country}} · Other 背面仿真复核池 · {{pool.frame_count}} 张 / {{pool.box_count}} 框</div>
  <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
  <div class="line" v-if="job.candidate_counts && (!Object.keys(job.label_counts||{}).length || Object.keys(job.label_counts||{}).length<=1)">
   <b v-if="job.finish_reason">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
@@ -970,13 +976,14 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <template v-else>
    <div class="line">
     <b>{{imageMode?'相似度':className(job.filter_label)||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
-    <span v-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
+    <span v-if="needsSignCheck(r)">待逐框复核</span>
+    <span v-else-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
     <span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span>
    </div>
    <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
    <div v-if="r.capture_time && r.capture_time !== r.path.split('/').pop()" class="review-note" style="overflow-wrap:anywhere">{{r.capture_time}}</div>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
-   <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+   <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="needsSignCheck(r)?idx=i:decide(r,'yes')">{{needsSignCheck(r)?'逐框复核':r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
    </template>
   </article>
  </div>
@@ -1003,7 +1010,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="!reviewBatch" class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
-  <div v-if="job.config.target && !job.fine35 && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
+  <div v-if="job.config.target && !job.fine35 && !gradedSigns(selected) && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
   <div v-if="reviewBatch&&!editingBoxes" class="review-votes line">
    <div class="line" v-for="c in boxClasses" :key="c">
     <b>{{c}}</b>
@@ -1069,15 +1076,18 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </div>
    <span class="muted">不确定可留空，再点撤销</span>
   </div>
-  <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
+  <div class="hit-actions" v-if="!locked&&!imageMode&&(!job.config.target||gradedSigns(selected))">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
+    <span v-if="h.decision==='review'">{{h.review==='yes'?'人工已确认':h.review==='no'?'已驳回':'待核实正面'}}</span>
+    <span v-else-if="h.decision==='front'">{{h.needs_review?'正面 · 类别待核实':'正面'}}</span>
+    <span v-if="h.detail">远距补检</span>
     <span v-if="h.country">{{h.country}} · {{h.manual_label||h.fine_code}} · 模型 {{Math.round(h.fine_score*100)}}%</span>
     <span v-if="h.manual_reclassified">人工改类 · 原 {{h.prediction?.label}}</span>
-    <select v-if="(job.config.labels||[]).length>1" :value="h.label" aria-label="改类" :disabled="busy||!!targetPage" @change="reclassifyHit(Number(i),($event.target as HTMLSelectElement).value)" style="height:28px;font-size:12px">
+    <select v-if="!job.config.target&&(job.config.labels||[]).length>1" :value="h.label" aria-label="改类" :disabled="busy||!!targetPage" @change="reclassifyHit(Number(i),($event.target as HTMLSelectElement).value)" style="height:28px;font-size:12px">
      <option v-for="lbl in job.config.labels" :key="lbl" :value="lbl">改类 → {{lbl}}</option>
     </select>
-    <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
+    <router-link v-if="h.review==='yes' && h.decision!=='review' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
    </div>
@@ -1099,7 +1109,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" aria-label="放大" :disabled="scale>=8" @click="zoom(1.25)">＋</button>
    <button v-if="failed.has(url(selected))" class="btn secondary" @click="retry(url(selected))">重试原图</button>
    <span v-else-if="!images.has(url(selected))" class="muted">原图加载中</span>
-   <template v-if="!locked&&!job.config.paint_trial"><button class="btn" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
+   <template v-if="!locked&&!job.config.paint_trial"><button class="btn" :disabled="busy||!!targetPage||needsSignCheck(selected)||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
    <button class="btn secondary" :disabled="busy||!!targetPage||(page===pages&&idx===job.rows.length-1)" @click="move(1)">下一张 →</button></div>
  </div>
 </template>

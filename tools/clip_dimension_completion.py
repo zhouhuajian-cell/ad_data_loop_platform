@@ -126,6 +126,8 @@ def finish(context, verified, manual=()):
     weak=accepted(context,verified,manual)
     context["weak_tags"]=weak
     context["completion_policy"]=POLICY
+    pending_sign="traffic_sign" not in manual and context.get("production_recovery",{}).get("sign_review")
     context["no_label"]={dim:dict(value="无",reason="已完成该维度判定，当前无可发布的正向标签或有充分证据的负向标签",policy=POLICY)
-                         for dim in E.DIMENSIONS if not verified.get(dim) and not weak.get(dim)}
+                         for dim in E.DIMENSIONS if not verified.get(dim) and not weak.get(dim)
+                         and not (pending_sign and dim=="traffic_sign")}
     return weak

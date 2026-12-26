@@ -252,5 +252,5 @@ class FineHeads:
                     confidence=float(vec[idx])
                     hit.update(country=cc,fine_code=code,fine_id=self.release.classes[code]["id"],
                                fine_score=confidence,tsr_release=self.release.pin,
-                               needs_review=confidence<.70 or code=="Other" or hit.get("expanded",False))
+                               needs_review=hit.get("decision")=="review" or confidence<.70 or code=="Other" or hit.get("expanded",False))
         return hits

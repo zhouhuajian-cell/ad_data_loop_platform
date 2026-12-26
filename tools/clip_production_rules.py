@@ -22,6 +22,7 @@ class Recovery:
                      for dim in E.DIMENSIONS}
         frames = detection["frames"]
         routes = E.sign_routes([f.get("path") for f in frames])
+        reviews = E.sign_review_candidates(frames)
         for f, route in zip(frames, routes):
             if f.get("tsr_v4") and tuple(f["tsr_v4"]) != route:
                 raise ValueError("Clip TSR evidence version changed")
@@ -53,6 +54,7 @@ class Recovery:
                     return out
                 options["sign_predict"] = predict
             result = visual.analyze(self.segmenter, self.sign_model, detection, summary, context, probe, **options)
+            reviews.extend(result.get("sign_review", []))
             recovery["geometry"] = result["geometry"]
             recovery["geometry_observations"] = result["observations"]
             recovery["visual_policy"] = result["policy"]
@@ -113,6 +115,15 @@ class Recovery:
                 else:
                     recovery["events"].append(event)
             recovery["negative_candidate"] = bool(evidence.get("negative"))
+        if reviews:
+            # Weak tags can be delivered. Face review stays in the pending facet only.
+            unique = {(item["frame"], item["label"], tuple(item["box"])): item for item in reviews}
+            recovery["sign_review"] = list(unique.values())
+            if "traffic_sign" not in summary.get("manual", {}):
+                candidates = context.setdefault("candidate", {}).setdefault("traffic_sign", [])
+                for label in sorted({r["label"] for r in reviews}):
+                    if label not in candidates:
+                        candidates.append(label)
         context["production_recovery"] = recovery
         context["perception_release"] = release_record("clip-context", OBJECT_MODEL, SIGN_MODEL)
         return recovery
@@ -128,6 +139,9 @@ def apply(summary, context, verified, manual):
             context["proof"][dim] = proof
     if "traffic_sign" not in manual:
         candidates = context["candidate"].setdefault("traffic_sign", [])
+        for item in recovery.get("sign_review", []):
+            if item["label"] not in candidates:
+                candidates.append(item["label"])
         for label in recovery["candidate_tracks"]:
             if label not in candidates:
                 candidates.append(label)
@@ -137,7 +151,7 @@ def apply(summary, context, verified, manual):
             for label, values in tracks.items():
                 summary["proof"].setdefault("traffic_sign", {}).setdefault(label, []).extend(values)
             context["proof"]["traffic_sign"] = dict(method="原图检测、连续轨迹和独立双模型局部分类", tracks=tracks)
-        elif recovery["candidate_tracks"] and verified["traffic_sign"] == ["无交通标志"]:
+        elif (recovery["candidate_tracks"] or recovery.get("sign_review")) and verified["traffic_sign"] == ["无交通标志"]:
             verified["traffic_sign"] = []
             context["proof"].pop("traffic_sign", None)
     if "events" not in manual:

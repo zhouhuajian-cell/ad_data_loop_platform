@@ -100,7 +100,13 @@ def _client(fd,role,pin):
                     cc=msg["params"].get("country","")
                     if cc and not signs.release:
                         raise RuntimeError("未绑定标牌国家版本")
-                    rpc.send(pipe,dict(hits=signs.match([Image.fromarray(arrays[0])],cc)[0]))
+                    audit=[] if msg["params"].get("audit") else None
+                    hits=signs.match([Image.fromarray(arrays[0])],cc,audit=audit)[0]
+                    reply=dict(hits=hits)
+                    if audit is not None:
+                        reply["back_evidence"]=audit[0] if audit and any(
+                            h.get("decision")=="back" for h in audit[0]) else []
+                    rpc.send(pipe,reply)
                     continue
                 if role=="production" and op=="objects":
                     from clip_evidence import Detector
@@ -217,6 +223,15 @@ def frame_signs(cfg):
     options={k:cfg[k] for k in ("confidence","expand","labels","condition","exclude")}
     with _client_process(json.loads(raw)["profiles"]["production"],"production",pin) as adapter:
         class FrameSigns:
+            def audited(self,images,paths):
+                result=[]
+                for im,path in zip(images,paths):
+                    cc=tsr_mining.tsr_country.country(path,cfg.get("country",""))
+                    response=adapter.call("tsr",[im],contract=tsr_mining.contract(),country=cc,
+                                          audit=True,options=options)
+                    result.append((response["hits"],response["back_evidence"]))
+                return result
+
             def match_sources(self,images,paths):
                 return [adapter.signs(im,source_path=path,country=cfg.get("country",""),**options)
                         for im,path in zip(images,paths)]

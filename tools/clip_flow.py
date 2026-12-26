@@ -675,7 +675,13 @@ def write_evidence(uid,source_hash,result,summary):
             for dim,decision in manual.items():
                 confirmed[dim]=decision["values"]
                 summary["pending"][dim]=[]
-        summary["pending"]={}
+        # Do not restore unreviewed historical project guesses. Only explicit
+        # face-review detections from this pass may enter the pending sign facet.
+        pending_signs = []
+        if "traffic_sign" not in summary.get("manual", {}):
+            reviews = quality.sign_review_candidates(result.get("frames", []))
+            pending_signs = sorted({r["label"] for r in reviews} - set(confirmed.get("traffic_sign", [])))
+        summary["pending"]={"traffic_sign":pending_signs} if pending_signs else {}
         archive_evidence(c,uid)
         # A new detection pass invalidates stale contextual review.
         c.execute("INSERT OR REPLACE INTO evidence_records VALUES(?,?,?,?,?,?,NULL,?)",
@@ -686,6 +692,8 @@ def write_evidence(uid,source_hash,result,summary):
                       ((uid,row["project"],dim,val) for dim,values in confirmed.items() for val in values))
         c.execute("DELETE FROM review_facet WHERE id=?",(uid,))
         c.executemany("INSERT INTO review_facet VALUES(?,?,?,?)",((uid,row["project"],dim,val) for dim,values in confirmed.items() for val in values))
+        c.executemany("INSERT INTO review_facet VALUES(?,?,?,?)",
+                      ((uid,row["project"],"traffic_sign",val) for val in pending_signs))
         refresh_quality(c,uid)
         publish_verified(c,uid,row["project"],confirmed)
         c.execute("UPDATE clips SET judged=1,status=CASE WHEN status='PENDING' THEN 'REVIEW' ELSE status END WHERE id=?",(uid,))

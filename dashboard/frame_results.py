@@ -123,7 +123,7 @@ def command(screen,body):
             cfg=current["config"]
             if current["state"] not in ("review","failed") or cfg.get("paint_trial") or cfg.get("validation_only"):
                 raise ValueError("当前任务不可修改")
-            keys=[r["sha256"] for r in current["rows"] if not r["decision"]]
+            keys=[r["sha256"] for r in current["rows"] if not r["decision"] and not screen.sign_review_pending(r)]
             if not keys or body.get("pending")!=keys:
                 raise ValueError("本页复核状态已变化，请刷新后重试")
             approved=screen.load(d/"approved.json")

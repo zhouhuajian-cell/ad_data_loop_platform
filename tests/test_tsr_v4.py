@@ -18,7 +18,7 @@ from tsr_v4_report import localization
 class V4Tests(unittest.TestCase):
     def setUp(self):
         self.policy=dict(primary_margin=.32,detail_margin=.45,detail_threshold=.75,
-                         version=tsr_v4.VERSION,components=tsr_v4.COMPONENTS,parent=tsr_v4.PARENT)
+                         negative_gaps=tsr_v4.NEGATIVE_GAPS,version=tsr_v4.VERSION,components=tsr_v4.COMPONENTS,parent=tsr_v4.PARENT)
         self.model=SimpleNamespace(names=dict(enumerate(tsr_mining.CLASSES)))
         self.img=Image.new("RGB",(1000,600))
         self.faces=SimpleNamespace(predict=lambda b,h:np.asarray([[1.,0,0,0],[0.,1,0,0],[0.,0,1,0],[0.,0,0,1],[.8,0,0,0]]))
@@ -28,13 +28,14 @@ class V4Tests(unittest.TestCase):
     def test_integration(self):
         full=[[i*100,100,i*100+30,130,.8,1] for i in range(1,5)]
         with patch.object(tsr_mining.SignMiner,"predict",side_effect=[[full],[[]],[[[120,200,140,220,.9,2]]]]) as calls:
-            a,b=self.runner.match([self.img])[0]
+            b,a=self.runner.match([self.img])[0]
         self.assertEqual(calls.call_count,3)
         self.assertEqual(a["box"],[101,100,130,130])
         self.assertEqual(a["detector_box"],[100,100,130,130])
         self.assertTrue(b["detail"])
         self.assertFalse(b["expanded"])
-        self.assertEqual(b["box"],[561,248,580,268])
+        self.assertEqual(b["box"],[560,248,580,268])
+        self.assertTrue(b["triangle_protected"])
         self.assertEqual(a["model_sha256"],b["model_sha256"])
 
     def test_classifier_fail_closed(self):

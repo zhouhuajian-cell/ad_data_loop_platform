@@ -8,6 +8,12 @@ else:
     from tsr_country import digest, xml_attributes
 
 
+def usable(hit):
+    # A face-review candidate, back or noise must not be used for a front replacement.
+    return not hit.get("simulation_only") and ("decision" not in hit or
+        (hit["decision"]=="front" and not hit.get("needs_review",True)))
+
+
 def simulate(release,image,hits,index,target,source_shape,neighbors=()):
     import cv2
     import numpy as np
@@ -15,6 +21,8 @@ def simulate(release,image,hits,index,target,source_shape,neighbors=()):
     from tsr_shape_guard import allowed_material, asset_geometry, is_single_sign
     from tsr_engine import FAMILY
     hit=hits[index]
+    if not usable(hit):
+        raise ValueError("待核实或背面标牌禁止正面贴牌")
     cc=hit["country"]
     if hit["tsr_release"]!=release.pin or hit.get("expanded"):
         raise ValueError("标牌来源不匹配或仅有补检证据")
@@ -82,7 +90,7 @@ def verify_render(rendered,record,detect):
     if not ok:
         raise ValueError("JPEG 编码失败")
     hits=detect(cv2.imdecode(jpg,cv2.IMREAD_COLOR))
-    evidence=[hit for hit in hits if hit.get("country")==record["country"]
+    evidence=[hit for hit in hits if usable(hit) and hit.get("country")==record["country"]
               and hit.get("tsr_release")==record["release"] and not hit.get("needs_review",True)
               and hit.get("fine_code")==record["code"] and iou(hit["box"],record["box"])>=.5]
     if not evidence:
@@ -100,7 +108,7 @@ def produce(miner, image, source, xml, object_index, target, *, country=""):
         raise ValueError("未绑定国家专项模型")
     def detect(bgr, verification=False):
         return miner.match([Image.fromarray(bgr[:,:,::-1])],cc,verification=verification)[0]
-    hits=detect(image)
+    hits=[h for h in detect(image) if usable(h)]
     objects=xml.findall(".//TrafficSign/Object")
     if not 0<=object_index<len(objects):
         raise ValueError("无效的底图位置")

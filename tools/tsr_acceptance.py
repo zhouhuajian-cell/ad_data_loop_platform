@@ -92,7 +92,12 @@ def _v4_blockers(row):
     # The same frames and ground-truth boxes must be scored at all cutoffs.
     total_boxes=None
     valid={}
-    for name in ("v4",*V4_REFERENCES):
+    references=V4_REFERENCES
+    if row.get("graded"):
+        references=(*references,"v4_rc1")
+        if row.get("scope")!="auto_front":
+            bad.append("review_not_automatic")
+    for name in ("v4",*references):
         results=row.get(name)
         predicted=None
         for level in V4_LEVELS:
@@ -113,7 +118,7 @@ def _v4_blockers(row):
                 predicted=value["tp"]+value["fp"]
             if truth!=total_boxes or value["tp"]+value["fp"]!=predicted:
                 bad.append(name+"."+level+".support")
-    for ref in V4_REFERENCES:
+    for ref in references:
         for level in V4_LEVELS:
             if (ref,level) in valid and ("v4",level) in valid:
                 for k in ("p","r"):

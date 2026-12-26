@@ -8,21 +8,27 @@ from PIL import Image
 
 if __package__:
     from . import tsr_v4_faces as faces, tsr_v4_edges as edges, tsr_v4_detail as detail
+    from . import tsr_v4_triangle as triangle
     from .tsr_country import checked, digest
     from .tsr_mining import SignMiner, candidates, CLASSES
 else:
     import tsr_v4_faces as faces, tsr_v4_edges as edges, tsr_v4_detail as detail
+    import tsr_v4_triangle as triangle
     from tsr_country import checked, digest
     from tsr_mining import SignMiner, candidates, CLASSES
 
-VERSION="tsr-global-4.0-rc1"
-COMPONENTS=dict(face=faces.VERSION,detail=detail.VERSION,edge=edges.VERSION)
+VERSION="tsr-global-4.0-rc2"
+COMPONENTS=dict(face=faces.VERSION,detail=detail.VERSION,edge=edges.VERSION,triangle=triangle.VERSION)
+# Minimum top-vs-runner-up gap, not a calibrated probability.
+NEGATIVE_GAPS={"ad":.25,"junk":.25,"rear":.50}
 PARENT="255ee489c93c61fdd3f98a3b808873835e41320f2c0360b1fd4076908aeba746"
 
 
 def validate(policy):
     if policy.get("version")!=VERSION or policy.get("components")!=COMPONENTS or policy.get("parent")!=PARENT:
         raise ValueError("TSR V4 version mismatch")
+    if policy.get("negative_gaps")!=NEGATIVE_GAPS:
+        raise ValueError("unversioned negative decision policy")
     for k in ("primary_margin","detail_margin","detail_threshold"):
         x=policy.get(k)
         if type(x) not in (int,float) or not math.isfinite(x) or not 0<=x<=1:
@@ -31,18 +37,41 @@ def validate(policy):
         raise ValueError("invalid V4 detail policy")
 
 
-def select(records, policy):
-    kept=[]
+def grade(hit,policy):
+    """Split face verification from taxonomy confidence and human decisions."""
+    kind=hit["face_kind"]
+    margin=hit["face_margin"]
+    lead=hit["class_gap"]
+    if (kind not in faces.KINDS or not math.isfinite(margin) or not math.isfinite(lead)
+            or lead<0 or (kind=="front" and margin<0) or (kind!="front" and margin>0)):
+        raise ValueError("invalid TSR decision evidence")
+    if kind=="front":
+        cutoff=policy["detail_margin" if hit.get("detail") else "primary_margin"]
+        decision="front" if margin>=cutoff else "review"
+    elif lead<policy["negative_gaps"][kind]:
+        decision="review"
+    else:
+        decision="back" if kind=="rear" else "reject"
+    hit.update(decision=decision,priority=decision=="front",needs_review=decision=="review",
+               simulation_only=decision=="back")
+    if decision=="back":
+        hit.update(fine_code="Other",fine_id=0,label="Other",needs_review=True)
+    return hit
+
+
+def select(records, policy, *, include_review=True):
+    """Return front predictions and optionally review candidates, never simulation backs."""
+    result=[]
     for h in records:
-        small=h.get("detail",False)
-        if small and h["score"]<policy["detail_threshold"]:
+        if h.get("sign_policy")!=VERSION or h.get("decision") not in ("front","review","back","reject"):
+            raise ValueError("ungraded or stale TSR hit")
+        if h.get("detail") and h["score"]<policy["detail_threshold"]:
             continue
-        if h["face_margin"]<policy["detail_margin" if small else "primary_margin"]:
-            continue
-        if h["face_kind"]!="front":
-            continue
-        kept.append(h)
-    return kept
+        if h["decision"]=="front" or (include_review and h["decision"]=="review"):
+            if h.get("simulation_only"):
+                raise ValueError("simulation-only sign in front route")
+            result.append(h)
+    return sorted(result,key=lambda h:(h["decision"]!="front",-h["score"]))
 
 
 class Signs:
@@ -92,14 +121,25 @@ class Signs:
         if len(refined)!=len(hits) or logits.shape!=(len(hits),4) or not np.isfinite(logits).all():
             raise ValueError("incomplete TSR V4 inference")
         for h,z,box in zip(hits,logits,refined):
+            proposed=box
+            box=triangle.protect(bgr,h,proposed)
             x,y,r,b=box
             if not (0<=x<r<=image.width and 0<=y<b<=image.height):
                 raise ValueError("refiner out of bounds")
-            h.update(face_kind=faces.KINDS[int(z.argmax())],face_margin=float(z[0]-z[1:].max()),
+            ordered=np.sort(z)
+            h.update(class_gap=float(ordered[-1]-ordered[-2]),triangle_protected=proposed!=box,
+                     face_kind=faces.KINDS[int(z.argmax())],face_margin=float(z[0]-z[1:].max()),
                      detector_box=h["box"],edge_adjusted=h["box"]!=box,box=box,
                      source="detectors/v4.pt",model_sha256=PARENT,
                      sign_policy=VERSION)
+            grade(h,self.policy)
         return hits
 
-    def match(self,images,cut=.35):
-        return [select(self.collect(im,cut),self.policy) for im in images]
+    def match(self,images,cut=.35,*,audit=None):
+        results=[]
+        for image in images:
+            raw=self.collect(image,cut)
+            if audit is not None:
+                audit.append(raw)
+            results.append(select(raw,self.policy))
+        return results

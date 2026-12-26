@@ -60,6 +60,8 @@ def project(cfg):
 
 
 def eligible(cfg, label, hit):
+    if hit.get("simulation_only") or hit.get("decision") in ("back","reject","review"):
+        return False
     if label in MANUAL or hit.get("weak_context") or hit.get("region"):
         return False
     threshold = CALIBRATED.get((cfg.get("policy"), cfg.get("detector"), label))
@@ -206,7 +208,8 @@ def review(root, job, cfg, row, body):
                 or decision not in ("yes", "no", "")
             ):
                 raise ValueError("无效目标或决定")
-            if cfg.get("mode") != "object" or cfg.get("target"):
+            graded = cfg.get("tsr_route") and row["hits"][slot].get("decision") in ("front", "review")
+            if cfg.get("mode") != "object" or (cfg.get("target") and not graded):
                 raise ValueError("此任务没有明确物体类别")
             frame = register(c, job, cfg, row)
         e = c.execute(

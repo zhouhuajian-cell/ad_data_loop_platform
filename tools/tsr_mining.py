@@ -120,7 +120,7 @@ class SignMiner:
         return [self.match([im],tsr_country.country(path,self.cfg.get("country")))[0]
                 for im,path in zip(images,paths)]
 
-    def match(self, images, cc="", *, verification=False):
+    def match(self, images, cc="", *, verification=False, audit=None):
         cut = self.cfg.get("confidence", .35)
         release=tsr_country.selected(getattr(self,"release",None),cc)
         if cc and release is None and isinstance(getattr(self,"release",None),tsr_country.RouteTable):
@@ -152,7 +152,14 @@ class SignMiner:
                 else:
                     from tsr_v4 import Signs
                 self.v4_pipelines[model_id]=Signs.from_release(release,detector)
-            hits=self.v4_pipelines[model_id].match(images,cut)
+            if audit is None:
+                hits=self.v4_pipelines[model_id].match(images,cut)
+            else:
+                evidence=[]
+                hits=self.v4_pipelines[model_id].match(images,cut,audit=evidence)
+                for raw in evidence:
+                    audit.append([dict(h,tsr_release=release.pin,country=cc,source_index=i)
+                                  for i,h in enumerate(raw)])
         else:
             main=self.primary if floor is not None else detector
             hits = [candidates(row, cut) for row in self.predict(main, images, 960, .25)]
@@ -190,6 +197,8 @@ class SignMiner:
                         hit["source"]=release.data["detectors"][name]["file"]
                     if hit["needs_review"]:
                         hit["priority"]=False
+                if is_v4:
+                    row.sort(key=lambda h:(not h["priority"], h["decision"]!="front",-h["score"]))
             for hit in row:
                 if self.cfg.get("labels"):
                     hit["label"] = self.cfg["labels"][0]

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image
 from tsr_v4_train import read,load_frames,DINO,SOURCE_PIN,TEST_PIN
-from tsr_v4 import Signs,select,VERSION,COMPONENTS,PARENT,faces,edges
+from tsr_v4 import Signs,select,VERSION,COMPONENTS,PARENT,faces,edges,NEGATIVE_GAPS,grade
 from tsr_training_guard import training_lease
 from tsr_country import digest
 from tsr_acceptance import score
@@ -23,7 +23,7 @@ def proposals(v):
     if digest(base)!=PARENT:
         raise ValueError("parent changed")
     d=perception_engine.detector(base)
-    policy=dict(version=VERSION,components=COMPONENTS,parent=PARENT,detail_threshold=.35,primary_margin=0.,detail_margin=0.)
+    policy=dict(version=VERSION,components=COMPONENTS,parent=PARENT,negative_gaps=NEGATIVE_GAPS,detail_threshold=.35,primary_margin=0.,detail_margin=0.)
     runner=Signs(d,faces.FaceVerifier("faces.npz",DINO,"cuda"),edges.EdgeRefiner("edges.npz"),policy)
     data=[]
     for key,im,boxes in load_frames(v,"dev"):
@@ -49,7 +49,7 @@ def choose():
                 if a>b:
                     continue
                 opt=dict(primary_margin=a,detail_margin=b,detail_threshold=t)
-                pairs=[(gt,select(pred,opt)) for k,gt,pred in rows]
+                pairs=[(gt,select([grade(dict(h),dict(opt,negative_gaps=NEGATIVE_GAPS)) for h in pred],opt,include_review=False)) for k,gt,pred in rows]
                 stats=score(pairs)
                 metric=stats["iou50"]
                 # Require development recall to hold where possible, then favor precision.
@@ -63,13 +63,38 @@ def choose():
     print("selected",best)
     Path("tuning.json").write_text(json.dumps(dict(base=base,grid=scored)))
     files=['faces.npz','edges.npz','supervision.json','selected.json','development.json','tuning.json','review.json']
-    policy=dict(version=VERSION,components=COMPONENTS,parent=PARENT,source=SOURCE_PIN,excluded=TEST_PIN,
+    policy=dict(version=VERSION,components=COMPONENTS,parent=PARENT,negative_gaps=NEGATIVE_GAPS,source=SOURCE_PIN,excluded=TEST_PIN,
                 artifacts={name:digest(Path(name)) for name in files},
                 encoder={n:digest(DINO/n) for n in ("model.safetensors","config.json")},**best[1])
     Path("policy.json").write_text(json.dumps(policy,sort_keys=True,indent=2))
 
 
+def inherit(previous):
+    """Freeze RC2 before testing, retaining the actual RC1 classifier and operating point."""
+    import shutil
+    manifest=Path((previous/"candidate.txt").read_text())
+    prior=read(previous/"policy.json")
+    if (prior["version"]!="tsr-global-4.0-rc1" or prior["parent"]!=PARENT
+            or digest(manifest)!=manifest.parent.name
+            or digest(previous/"policy.json")!=read(manifest)["v4"]["policy"]["sha256"]):
+        raise ValueError("previous RC1 snapshot changed")
+    if Path("policy.json").exists():
+        raise FileExistsError("use a new candidate directory")
+    for name,pin in prior["artifacts"].items():
+        if Path(name).name!=name or digest(previous/name)!=pin:
+            raise ValueError("unexpected RC1 artifact")
+        shutil.copyfile(previous/name,name)
+        if digest(Path(name))!=pin:
+            raise ValueError("RC1 artifact changed during copy")
+    prior.update(negative_gaps=NEGATIVE_GAPS,version=VERSION,components=COMPONENTS,
+                 previous_release=manifest.parent.name)
+    Path("policy.json").write_text(json.dumps(prior,sort_keys=True,indent=2))
+
+
 if __name__=="__main__":
+    if sys.argv[1]=="inherit":
+        inherit(Path(sys.argv[2]))
+        sys.exit(0)
     if sys.argv[1]=="predict":
         with training_lease():
             proposals(Path(sys.argv[2]))

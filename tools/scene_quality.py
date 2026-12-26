@@ -68,8 +68,13 @@ def _joint(clip,event,targets,front):
             i=d["frame"]
             if i not in observed or (name!="any" and not lang._is(d,name)):
                 continue
+            if lang._is(d,"traffic sign") and ce.sign_decision(d) not in ("front","review"):
+                continue
             measure=_measure(d,front)
             if measure is not None:
+                if lang._is(d,"traffic sign") and ce.sign_decision(d)=="review":
+                    # Pending observations can locate a candidate, never support a stable run.
+                    measure=(measure[0],False,measure[2])
                 matches[i][tid]=(d,measure)
     frames=[]
     for i,items in sorted(matches.items()):
@@ -130,8 +135,11 @@ def focus(clip,event,plan,weak=None):
                 sources=[d for tid in event["tracks"] for d in clip["tracks"][tid]
                          if d["frame"]==hit["frame"] and lang._is(d,"traffic sign")]
                 info["tsr_sources"]=[d.get("source","unknown") for d in sources]
-                info["signs"]=[{k:d[k] for k in ("country","fine_code","fine_score","tsr_release","needs_review") if k in d} for d in sources]
-                if not sources or any(d.get("needs_review") or (not d.get("tsr_release") and d.get("source")!="tsr_sign.pt") for d in sources):
+                info["signs"]=[{k:d[k] for k in ("country","fine_code","fine_score","tsr_release","needs_review",
+                                               "sign_policy","decision","detail") if k in d} for d in sources]
+                if any(ce.sign_decision(d)=="review" for d in sources):
+                    info.update(priority=False,needs_review=True,reason="标牌正面待人工复核")
+                elif not sources or any(d.get("needs_review") or d.get("source")=="stored_sign" or (not d.get("tsr_release") and d.get("source")!="tsr_sign.pt") for d in sources):
                     info.update(priority=False,reason="标牌补检或历史证据，需人工复核")
         else:
             info["reason"]="未定位连续目标"
@@ -151,7 +159,7 @@ def focus(clip,event,plan,weak=None):
         info["priority"]=False
         info["reason"]+=" · 模型分歧或反对"
     info["grade"]=("priority" if info["priority"] else "uncertain" if
-                   event.get("vote") in ("reject","unclear") or not info["observations"] else "standard")
+                   event.get("vote") in ("reject","unclear") or info.get("needs_review") or not info["observations"] else "standard")
     return info
 
 

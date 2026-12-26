@@ -29,7 +29,8 @@ def run(v,w):
         for sha,_,proposals in dev:
             if source[sha]["country"]!=cc:
                 continue
-            approved=select(proposals,policy)
+            # These are RC1 development fixtures for choosing images, not RC2 decisions.
+            approved=[h for h in proposals if h["face_kind"]=="front" and h["face_margin"]>=.45]
             if approved:
                 examples.append((sum(h.get("detail",False) for h in approved),sha))
         if not examples:

@@ -764,6 +764,67 @@ def check_continuation(cfg, status):
             raise ValueError("减速带算法版本缺失或已变化，请保留原任务并重新全量扫描")
 
 
+def sign_batch(matcher,images,paths,cfg):
+    if hasattr(matcher,"audited"):
+        pairs=matcher.audited(images,paths)
+    elif isinstance(matcher,tsr_mining.SignMiner):
+        pairs=[]
+        for image,path in zip(images,paths):
+            audit=[]
+            cc=tsr_mining.tsr_country.country(path,cfg.get("country",""))
+            hits,=matcher.match([image],cc,audit=audit)
+            pairs.append((hits,audit[0] if audit else []))
+    else:
+        return matcher.match_sources(images,paths),[[] for _ in images]
+    if len(pairs)!=len(images):
+        raise ValueError("标牌分流与帧数量不符")
+    return [p[0] for p in pairs],[p[1] for p in pairs]
+
+
+def stage_backs(folder,cfg,im,meta,evidence):
+    if not any(h.get("decision")=="back" for h in evidence):
+        return
+    if meta.get("raw_video") and not meta.get("sha256"):
+        import bump_stream
+        meta["sha256"]=bump_stream.delivery_digest(im)
+    sha=meta["sha256"]
+    cc=evidence[0]["country"]
+    release=cfg["tsr_route"]["country_pins"][cc]
+    if (not re.fullmatch("[a-f0-9]{64}",sha) or cc not in tsr_mining.tsr_country.COUNTRIES or
+            any(h.get("tsr_release")!=release or h.get("country")!=cc for h in evidence)):
+        raise ValueError("背面证据与任务版本不一致")
+    sub=folder/"sign-backs"/cc
+    sub.mkdir(parents=True,exist_ok=True)
+    dump(sub/(sha+".json"),dict(path=meta["path"],width=im.width,height=im.height,
+         sha256=sha,hits=evidence,country=cc))
+
+
+def finish_backs(folder,cfg,status):
+    if not (folder/"sign-backs").is_dir():
+        return
+    if __package__:
+        from .tsr_v4_backs import build_pool,publish
+    else:
+        from tsr_v4_backs import build_pool,publish
+    pools=[]
+    for sub in sorted((folder/"sign-backs").iterdir()):
+        cc=sub.name
+        pool=build_pool((load(f) for f in sorted(sub.glob("*.json"))),job=folder.name,
+                        country=cc,release=cfg["tsr_route"]["country_pins"][cc],folder=folder)
+        if pool["count"]:
+            publish(pool,ROOT.parent/"clean_pools")
+            pools.append({k:pool[k] for k in ("pool_id","country","frame_count","box_count")})
+    status["sign_back_pools"]=pools
+
+
+def sign_review_pending(row):
+    hits=row.get("hits",())
+    if not any(h.get("decision") in ("review","front") for h in hits):
+        return False
+    return (any(h.get("decision")=="review" and h.get("review") not in ("yes","no") for h in hits)
+            or not any(h.get("review")!="no" and h.get("decision") in ("review","front") for h in hits))
+
+
 def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
     import itertools
     from mining_bridge import _dhash64
@@ -904,6 +965,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         recent=saved["recent"]
         signatures=saved["signatures"]
         for row in rows:
+            if row.get("review_only"):
+                continue
             for label in (counts if single else {h["label"] for h in row["hits"]}):
                 counts[label]+=1
     published=len(rows)
@@ -918,6 +981,7 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         pending = [item for item, prior, need in zip(valid, cached, missing) if not prior or need]
         images=[item[0] for item in pending]
         matches=[]
+        backs=None
         if images:
             if cfg.get("fusion_preview"):
                 ranked=[item[1]["path"] in ranking for item in pending]
@@ -925,7 +989,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
                 status["schedule_stats"]=dict(matcher.fusion.stats)
             else:
                 if cfg.get("tsr_route") and cfg["tsr_route"].get("country_release"):
-                    matches=matcher.match_sources(images,[meta["path"] for _,meta in pending])
+                    matches,evidence=sign_batch(matcher,images,[meta["path"] for _,meta in pending],cfg)
+                    backs=iter(evidence)
                     for group in matches:
                         for hit in group:
                             hit["label"]=hit.get("fine_code",cfg["target"])
@@ -977,7 +1042,10 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
                 continue
             im,meta=item
             hits=next(results)
+            if backs is not None:
+                stage_backs(folder,cfg,im,meta,next(backs))
             if not hits:continue
+            review_only=all(h.get("decision")=="review" for h in hits)
             labels=sorted(set(x["label"] for x in hits))
             if goals and not single:
                 hits=[h for h in hits if counts[h["label"]]<goals[h["label"]]]
@@ -996,12 +1064,13 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
             if not hits or meta["sha256"] in seen or (not goals and any(labels==old and bin(signature^val).count("1")<=3 for old,val in recent)):
                 status["duplicates"]+=1
                 continue
-            recent=(recent+[(labels,signature)])[-20:]
+            if not review_only:
+                recent=(recent+[(labels,signature)])[-20:]
             seen.add(meta["sha256"])
-            for label in (counts.keys() if single else {h["label"] for h in hits}):
+            for label in (() if review_only else counts.keys() if single else {h["label"] for h in hits}):
                 counts[label]+=1
                 if goals:signatures[label].append(signature)
-            rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits),
+            rows.append(dict(meta,hits=hits,**({"review_only":True} if review_only else {}),score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits),
                              **({"rank_score":hits[0]["rank_score"]} if "rank_score" in hits[0] else {})))
             if goal_reached(goals,counts):break
         timing.update(status,time.monotonic())
@@ -1033,6 +1102,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
     if not (folder/"approved.json").exists():dump(folder/"approved.json",[])
+    if not stopped and cfg.get("tsr_route"):
+        finish_backs(folder,cfg,status)
     if indexed and rows:frame_tags.ingest(ROOT,folder.name,cfg,rows)
     if history:
         history.publish()
@@ -1076,6 +1147,8 @@ def stream_package(folder,output):
     rows=approved_rows(folder)
     frame_tags.decorate(ROOT,folder.name,cfg,rows)
     for row in rows:
+        if sign_review_pending(row):
+            raise ValueError("请先逐框复核待定标牌")
         if "hits" in row:row["hits"]=[h for h in row["hits"] if h.get("review")!="no" and h.get("tag_state")!="rejected"]
     archive=zipfile.ZipFile(output,"w",allowZip64=True)
     try:
@@ -1527,6 +1600,9 @@ def command(body):
             if not row:raise ValueError("无效候选")
             verified_source(row)
             frame_tags.review(ROOT,d.name,s["config"],row,body)
+            if row["sha256"] in approved and any(h.get("decision") for h in row["hits"]):
+                approved.discard(row["sha256"])
+                dump(d/"approved.json",sorted(approved))
             return detail(d,page,label)
         if action=="reclassify_hit":
             if s["state"] not in ("review","stopped","paused") or s.get("resumable"):
@@ -1569,6 +1645,8 @@ def command(body):
             pure_other=[]
             for r in rows:
                 if r["sha256"] in rejected or (selected_keys and r["sha256"] not in selected_keys):continue
+                if any(h.get("decision") in ("review","back","reject") or h.get("simulation_only") for h in r["hits"]):
+                    continue
                 hl={x["label"] for x in (r.get("hits") or [])}
                 if hl in ({"OTHER"},{"Other"}):
                     pure_other.append(r)
@@ -1595,7 +1673,7 @@ def command(body):
             return dict(detail(d,page,label),sim_pool=dict(pool_id=pool_id,path=str(pool_path),count=len(pure_other)))
         if action=="approve_page":
             current=detail(d,page,label)
-            keys=[r["sha256"] for r in current["rows"] if not r["decision"]]
+            keys=[r["sha256"] for r in current["rows"] if not r["decision"] and not sign_review_pending(r)]
             if not keys or body.get("pending")!=keys:
                 raise ValueError("本页复核状态已变化，请刷新后重试")
             dump(d/"approved.json",sorted(approved.union(keys)))
@@ -1605,7 +1683,12 @@ def command(body):
         if key not in {r["sha256"] for r in load(d/"rows.json")}:raise ValueError("无效候选")
         excluded=set(load(d/"excluded.json")) if (d/"excluded.json").exists() else set()
         approved.discard(key);excluded.discard(key)
-        if body["decision"]=="yes":approved.add(key)
+        if body["decision"]=="yes":
+            if s["config"].get("tsr_route"):
+                row=next(r for r in load(d/"rows.json") if r["sha256"]==key)
+                frame_tags.decorate(ROOT,d.name,s["config"],[row])
+                if sign_review_pending(row):raise ValueError("请逐框确认或驳回待定标牌，至少保留一个正牌")
+            approved.add(key)
         elif body["decision"]=="no":excluded.add(key)
         elif body["decision"]!="":raise ValueError("无效复核状态")
         dump(d/"approved.json",sorted(approved))

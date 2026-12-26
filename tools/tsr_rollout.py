@@ -79,6 +79,9 @@ def reasons(bundle,cc,data):
     v4=route["detector"]=="v4"
     if v4 and not isinstance(row,dict):
         return ["invalid_metric"]
+    if v4 and bundle.data.get("v4",{}).get("version")=="tsr-global-4.0-rc2":
+        if row.get("scope")!="auto_front" or row.get("graded") is not True:
+            return ["review_not_automatic"]
     if v4 and any(row.get(k) for k in ("diagnostic_only","validation_only","review_only")):
         return ["diagnostic_only"]
     if (row["route"]!=route["detector"] or row.get("addition_floor")!=route.get("addition_floor")

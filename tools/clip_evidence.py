@@ -72,6 +72,14 @@ def detection_models(base, routes):
     return base + [["tsr-v4", cc, pin] for cc, pin in sorted({r for r in routes if r})]
 
 
+def sign_decision(hit):
+    """Only a front decision can feed automatic coarse-class evidence."""
+    if hit.get("simulation_only"):
+        return "back"
+    # Earlier policies did not grade the sign face.
+    return hit.get("decision", "front" if hit.get("sign_policy") != "tsr-global-4.0-rc2" else "review")
+
+
 class ClipSigns:
     def __init__(self):
         self.miner = None
@@ -94,6 +102,11 @@ class ClipSigns:
         for hit in hits:
             if hit.get("expanded") or hit.get("tsr_release") != pin:
                 raise ValueError("unverified Clip TSR result")
+            decision = sign_decision(hit)
+            if decision not in ("front", "review"):
+                continue
+            if decision == "review":
+                hit = dict(hit, decision="review", priority=False, needs_review=True)
             box = [round(x / scale, 5) for x, scale in zip(hit["box"], (w, h, w, h))]
             signs.append(dict(hit, label=hit["tsr_class"], box=box))
         return signs
@@ -427,7 +440,7 @@ def sign_detections(frame):
         return False
 
     for d in frame["signs"]:
-        if not valid_detection(d) or on_vehicle(d):continue
+        if sign_decision(d)!="front" or not valid_detection(d) or on_vehicle(d):continue
         label=d["label"]
         if label=="signal":
             # A generic signal from one detector alone is insufficient.
@@ -455,13 +468,21 @@ def sign_detections(frame):
             continue
         if any(overlap(d["box"],x["box"])>=.25 for x in good):
             continue
-        if any(x["label"] in SIGNS and x["score"]>=.45 and overlap(d["box"],x["box"])>=.25 for x in frame["signs"]):
+        if any(sign_decision(x)=="front" and x["label"] in SIGNS and x["score"]>=.45 and overlap(d["box"],x["box"])>=.25 for x in frame["signs"]):
             continue
         good.append(dict(d,label="红绿灯",single_model=True))
     return [d for d in resolve_overlaps(good,overlap,exclusive=True) if not d.get("ambiguous")]
 
 
 RAW_SIGN_LABEL = dict(SIGNS, crosswalk="人行横道类")
+
+
+def sign_review_candidates(frames):
+    """Keep even a single small sign for review, without creating a confirmed track."""
+    return [dict(d, frame=f["index"], label=RAW_SIGN_LABEL[d["label"]], decision="review",
+                 priority=False, needs_review=True)
+            for f in frames for d in f.get("signs", [])
+            if sign_decision(d)=="review" and d.get("label") in RAW_SIGN_LABEL and valid_detection(d)]
 
 
 def raw_sign_evidence(frames):
@@ -693,12 +714,17 @@ def summarize(evidence, proposed=None, road_verifier=None):
         confirmed[dim]=[]
     proposed=proposed or {}
     pending={dim:sorted(set(proposed.get(dim,[]))-set(confirmed[dim])) for dim in DIMENSIONS}
+    reviews=sign_review_candidates(frames)
+    if reviews:
+        pending["traffic_sign"]=sorted((set(pending["traffic_sign"]) | {r["label"] for r in reviews})
+                                       - set(confirmed["traffic_sign"]))
     return dict(policy=evidence["policy"],fusion_policy="clip-target-fusion-v1",selection_policy="observed-v5",
                 scenario_candidates=candidates(object_tracks, t),
                 speed_bump_candidates=[dict(frame=f["index"], **hit) for f in frames
                                        for hit in f.get("speed_bumps", {}).get("candidates", [])],
                 keyframes=dict(objects=representatives(object_tracks),signs=representatives(tracks(frames,sign_detections))),negative_checks=dict(
-                plausible_sign=sum(d.get("score",0)>=.40 for f in frames for d in f.get("signs",[]))+
+                plausible_sign=sum(sign_decision(d)=="review" or (sign_decision(d)=="front" and d.get("score",0)>=.40)
+                                   for f in frames for d in f.get("signs",[]))+
                     sum(d.get("label")=="traffic light" and d.get("score",0)>=.33 and bool(d.get("lamp")) for f in frames for d in f.get("objects",[]))),
                 object_policy=OBJECT_POLICY,sign_policy=SIGN_POLICY,event_policy=EVENT_POLICY,models=evidence["models"],frames=read_count,unique_frames=len(distinct_frames(frames)),
                 confirmed=confirmed,pending=pending,proof=proof,motion_candidates=motion)
@@ -1146,7 +1172,7 @@ def semantic_box_support(detection,frames,masks,ids,sign_observations=()):
                    "horse":["ground animal"],"sheep":["ground animal"],"cow":["ground animal"]}.get(raw,[])
             if d["score"]>=.60 and names:options.append(("objects",d["label"],d,names))
         for d in frame.get("signs",[]):
-            if d["label"] in RAW_SIGN_LABEL and d["score"]>=.55:
+            if sign_decision(d)=="front" and d["label"] in RAW_SIGN_LABEL and d["score"]>=.55:
                 options.append(("traffic_sign",RAW_SIGN_LABEL[d["label"]],d,["traffic sign (front)"]))
         for obs in (() if frame.get("tsr_v4") else sign_observations or ()):
             for b in obs.get("boxes",[]):

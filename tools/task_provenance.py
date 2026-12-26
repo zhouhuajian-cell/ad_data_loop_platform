@@ -135,6 +135,8 @@ def load_pool_snapshot(pool_id, module, country):
         pool = json.loads(raw)
     except (OSError, ValueError) as exc:
         raise ValueError("清洗池不存在或无法读取") from exc
+    if pool.get("review_only") or mining_bridge.is_back_pool(pool):
+        raise ValueError("复核池不能直接参与仿真生产")
     if pool.get("state", "done") != "done" or str(pool.get("module") or "TSR").upper() != module.upper():
         raise ValueError("请选择已完成且模块匹配的清洗池")
     if str(pool.get("country") or "").upper() != country.upper():

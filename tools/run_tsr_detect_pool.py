@@ -270,6 +270,8 @@ def target_signature(item, boxes):
 
 
 def run_streaming_pipeline(mp, data, conf, batch_size):
+    if data.get("review_only") or data.get("pool_type") == "tsr-back-review":
+        raise ValueError("复核池不能用于正面检测")
     try:
         os.nice(5)
     except Exception:
@@ -815,6 +817,10 @@ def main():
 
     with open(mp, "r", encoding="utf-8") as f:
         data = json.load(f)
+
+    # Reject before entering the error handler, which rewrites failed manifests.
+    if data.get("review_only") or data.get("pool_type") == "tsr-back-review":
+        sys.exit("复核池不能用于正面检测")
 
     try:
         run_streaming_pipeline(mp, data, args.conf, args.batch)
