@@ -66,12 +66,12 @@ def package(out, models, library, baseline, table=DEFAULT, catalog=None, sources
             detectors["v4"]=archive(v3_run/"tsr_sign_global_v3.pt","detectors/v4.pt")
             if detectors["v4"]["sha256"]!=PARENT:
                 raise ValueError("V4 primary changed during packaging")
-            files={"policy":"policy.json","face":"faces.npz","edge":"edges.npz"}
+            files={"policy":"policy.json","face":"faces.npz","edge":"edges.npz","rear":"rear.npz"}
             data["v4"]={k:archive(v4_run/f,"v4/"+f) for k,f in files.items()}
             data["v4"]["version"]=policy["version"]
             if json.loads((root/"v4/policy.json").read_bytes())!=policy:
                 raise ValueError("V4 policy changed during packaging")
-            for k in ("face","edge"):
+            for k in ("face","edge","rear"):
                 if data["v4"][k]["sha256"]!=policy["artifacts"][files[k]]:
                     raise ValueError("V4 weights inconsistent with calibration")
             for filename in ("tsr_v4.py","tsr_v4_faces.py","tsr_v4_edges.py","tsr_v4_detail.py","tsr_v4_triangle.py","tsr_v4_backs.py"):

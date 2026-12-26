@@ -67,15 +67,33 @@ def evidence(features, params):
 
 
 class FaceVerifier:
-    def __init__(self, path, backbone, device="cpu"):
+    def __init__(self, path, backbone, device="cpu", rear=None):
         with np.load(Path(path),allow_pickle=False) as data:
             if str(data["version"])!=VERSION or tuple(data["kinds"])!=KINDS:
                 raise ValueError("TSR verifier version mismatch")
             self.params={k:data[k] for k in ("mean","coef")}
         if self.params["mean"].shape!=(768,) or self.params["coef"].shape!=(769,4):
             raise ValueError("TSR verifier shape mismatch")
+        self.rear=None
+        if rear is not None:
+            with np.load(Path(rear),allow_pickle=False) as parameters:
+                self.rear=parameters["linear"]
+                self.floor=float(parameters["floor"])
+            if self.rear.shape!=(769,) or not np.isfinite(self.rear).all() or not .5<=self.floor<=1:
+                raise ValueError("invalid backplate weights")
         self.encoder=Encoder(backbone, device)
 
     def predict(self, bgr, hits):
         vectors=self.encoder.encode([crop(bgr,h["box"]) for h in hits])
+        if self.rear is not None:
+            scores=vectors@self.rear[:-1]+self.rear[-1]
+            if not np.isfinite(scores).all():
+                raise ValueError("invalid backplate score")
+            for h,value in zip(hits,scores):
+                x,y,r,b=h["box"]
+                region=bgr[y:b,x:r]
+                # Gray road panels need support from a learned post/rail appearance.
+                # A saturated sign face must not be redirected solely by its outline.
+                neutral=float(np.mean(np.ptp(region,axis=2)>48))<.16
+                h.update(metal_score=float(value),metal_support=bool(neutral and value>=self.floor))
         return evidence(vectors,self.params)

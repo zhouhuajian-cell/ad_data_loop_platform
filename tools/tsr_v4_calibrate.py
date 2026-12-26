@@ -24,7 +24,7 @@ def proposals(v):
         raise ValueError("parent changed")
     d=perception_engine.detector(base)
     policy=dict(version=VERSION,components=COMPONENTS,parent=PARENT,negative_gaps=NEGATIVE_GAPS,detail_threshold=.35,primary_margin=0.,detail_margin=0.)
-    runner=Signs(d,faces.FaceVerifier("faces.npz",DINO,"cuda"),edges.EdgeRefiner("edges.npz"),policy)
+    runner=Signs(d,faces.FaceVerifier("faces.npz",DINO,"cuda",rear="rear.npz"),edges.EdgeRefiner("edges.npz"),policy)
     data=[]
     for key,im,boxes in load_frames(v,"dev"):
         if len(data)%25==0 and free()<2000:
@@ -62,7 +62,7 @@ def choose():
     best=max(scored,key=lambda item:item[0])
     print("selected",best)
     Path("tuning.json").write_text(json.dumps(dict(base=base,grid=scored)))
-    files=['faces.npz','edges.npz','supervision.json','selected.json','development.json','tuning.json','review.json']
+    files=['faces.npz','edges.npz','rear.npz','rear-fit.json','supervision.json','selected.json','development.json','tuning.json','review.json']
     policy=dict(version=VERSION,components=COMPONENTS,parent=PARENT,negative_gaps=NEGATIVE_GAPS,source=SOURCE_PIN,excluded=TEST_PIN,
                 artifacts={name:digest(Path(name)) for name in files},
                 encoder={n:digest(DINO/n) for n in ("model.safetensors","config.json")},**best[1])
@@ -86,6 +86,8 @@ def inherit(previous):
         shutil.copyfile(previous/name,name)
         if digest(Path(name))!=pin:
             raise ValueError("RC1 artifact changed during copy")
+    for name in ("rear.npz","rear-fit.json"):
+        prior["artifacts"][name]=digest(Path(name))
     prior.update(negative_gaps=NEGATIVE_GAPS,version=VERSION,components=COMPONENTS,
                  previous_release=manifest.parent.name)
     Path("policy.json").write_text(json.dumps(prior,sort_keys=True,indent=2))

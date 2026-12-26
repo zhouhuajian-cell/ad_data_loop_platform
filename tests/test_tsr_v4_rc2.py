@@ -85,3 +85,42 @@ class Graded(unittest.TestCase):
         for row in [dict(),dict(graded=True,scope="review"),dict(graded=False,scope="auto_front")]:
             self.assertIn("review_not_automatic",reasons(bundle,"DE",
                 dict(country="DE",release="a",frozen_sha256="f",metrics=row)))
+
+    def test_metal_detector_restricts_neutral_boards(self):
+        import numpy as np
+        from tsr_v4_faces import FaceVerifier
+        f=FaceVerifier.__new__(FaceVerifier)
+        f.rear=np.array([0.,.8],dtype=np.float32)
+        f.floor=.5
+        f.encoder=SimpleNamespace(encode=lambda crops:np.ones((2,1)))
+        f.params={"mean":np.array([0.]),"coef":np.ones((2,4))}
+        image=np.full((70,100,3),100,dtype=np.uint8)
+        image[:,50:,:]=[0,0,255]
+        gray=self.hit("front",.8,box=[3,10,40,55])
+        red=self.hit("front",.8,box=[51,10,95,50])
+        f.predict(image,[gray,red])
+        self.assertEqual(grade(gray,self.policy)["decision"],"back")
+        self.assertEqual(grade(red,self.policy)["decision"],"front")
+        self.assertEqual(select([gray,red],self.policy),[red])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"),"Linux job locking")
+    def test_review_is_not_a_page_approval(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fs,"ROOT",Path(tmp)):
+            job=fs.job("f"*32)
+            job.mkdir()
+            cfg=dict(mode="object",target="TSR",labels=["traffic sign"],project="P",
+                     tsr_route=dict(policy="test"))
+            fs.dump(job/"status.json",dict(state="review",config=cfg))
+            key="8"*64
+            fs.dump(job/"rows.json",[dict(sha256=key,path="/DE/1.jpg",hits=[self.hit("front",.13)])])
+            fs.dump(job/"approved.json",[])
+            yes=dict(id=job.name,action="review",sha256=key,decision="yes")
+            with self.assertRaises(ValueError):
+                fs.command(dict(id=job.name,action="approve_page",pending=[key]))
+            with self.assertRaises(ValueError):
+                fs.command(yes)
+            with patch.object(fs,"verified_source",return_value=b"checked"):
+                fs.command(dict(yes,action="tag_hit",revision=0,slot=0))
+                self.assertEqual(fs.command(yes)["confirmed"],1)
+                fs.command(dict(yes,action="tag_hit",revision=1,slot=0,decision=""))
+            self.assertEqual(fs.load(job/"approved.json"),[])

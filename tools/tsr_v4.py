@@ -17,8 +17,8 @@ else:
     from tsr_country import checked, digest
     from tsr_mining import SignMiner, candidates, CLASSES
 
-VERSION="tsr-global-4.0-rc2"
-COMPONENTS=dict(face=faces.VERSION,detail=detail.VERSION,edge=edges.VERSION,triangle=triangle.VERSION)
+VERSION="tsr-global-4.0-rc2.1"
+COMPONENTS=dict(rear="tsr-rear-1.0-rc1",face=faces.VERSION,detail=detail.VERSION,edge=edges.VERSION,triangle=triangle.VERSION)
 # Minimum top-vs-runner-up gap, not a calibrated probability.
 NEGATIVE_GAPS={"ad":.25,"junk":.25,"rear":.50}
 PARENT="255ee489c93c61fdd3f98a3b808873835e41320f2c0360b1fd4076908aeba746"
@@ -45,7 +45,9 @@ def grade(hit,policy):
     if (kind not in faces.KINDS or not math.isfinite(margin) or not math.isfinite(lead)
             or lead<0 or (kind=="front" and margin<0) or (kind!="front" and margin>0)):
         raise ValueError("invalid TSR decision evidence")
-    if kind=="front":
+    if hit.get("metal_support") and kind not in ("ad","junk"):
+        decision="back"
+    elif kind=="front":
         cutoff=policy["detail_margin" if hit.get("detail") else "primary_margin"]
         decision="front" if margin>=cutoff else "review"
     elif lead<policy["negative_gaps"][kind]:
@@ -99,7 +101,8 @@ class Signs:
                 raise ValueError("V4 encoder drift")
         if device!="cpu" and not release.evaluation:
             raise ValueError("GPU face embedding is reserved for isolated evaluations")
-        verifier=faces.FaceVerifier(checked(release.root,config["face"]),backbone,device)
+        verifier=faces.FaceVerifier(checked(release.root,config["face"]),backbone,device,
+                                    rear=checked(release.root,config["rear"]))
         refiner=edges.EdgeRefiner(checked(release.root,config["edge"]))
         return cls(model,verifier,refiner,policy)
 
