@@ -113,7 +113,11 @@ def replay(base, v, code, weight, pin, side, out, mode, panels, gpu=False):
         model=YOLO(str(weight))
         if code in ("early","rc5","rc8"):
             check_model(model.model)
-        if tuple(model.names.values())!=CLASSES:
+        if code=="rc9":
+            import tsr_rc9_detector
+            tsr_rc9_detector.check(model.model)
+            result["detector_version"]=tsr_rc9_detector.VERSION
+        elif tuple(model.names.values())!=CLASSES:
             raise ValueError("unexpected class order")
         for panel in panels:
             count=0
@@ -128,6 +132,8 @@ def replay(base, v, code, weight, pin, side, out, mode, panels, gpu=False):
                             raise RuntimeError("GPU reserve")
                     im=image(path,key,(base,v))
                     hits=infer(model,im,side,0 if gpu else "cpu",mode)
+                    if code=="rc9":
+                        hits["single_front"]=True
                     file.write(encode(dict(sha=key,**hits)))
                     count+=1
                     if count%100==0:

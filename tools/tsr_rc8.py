@@ -27,6 +27,7 @@ def sigmoid(z):
 
 def boxes(data):
     width, height = data["size"]
+    single=data.get("single_front",False)
     def parse(rows, kind, rect):
         l, t, u, b = rect
         if not (0<=l<u<=width and 0<=t<b<=height):
@@ -35,6 +36,8 @@ def boxes(data):
             if (not all(math.isfinite(z) for z in (x,y,r,v,score,k)) or not 0<=score<=1
                     or not 0<=int(k)<len(CLASSES) or k!=int(k)):
                 raise ValueError("bad proposal")
+            if single and k!=0:
+                raise ValueError("unexpected single-foreground category")
             if CLASSES[int(k)]=="signal" or score<MIN_SCORE or min(r-x,v-y)<MIN_SIDE:
                 continue
             if x<-.5 or y<-.5 or r>u-l+.5 or v>b-t+.5:
@@ -44,7 +47,7 @@ def boxes(data):
                                  (u<width and r>u-l-3) or (b<height and v>b-t-3)):
                 continue
             yield dict(box=[round(x+l),round(y+t),round(r+l),round(v+t)],
-                       score=float(score),kind=kind,coarse=CLASSES[int(k)])
+                       score=float(score),kind=kind,coarse=LABEL if single else CLASSES[int(k)])
     for k in ("primary","control"):
         yield from parse(data[k],k,(0,0,width,height))
     for tile in data["tiles"]:

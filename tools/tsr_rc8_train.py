@@ -57,7 +57,17 @@ def pilot(rows, data, dest, cpu):
     return order
 
 
-def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4):
+def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front=False):
+    version=VERSION
+    names=list(CLASSES)
+    verify_network=check_model
+    if single_front:
+        import tsr_rc9_detector as single
+        if resume:
+            raise ValueError("stock resume rebuilds a different classifier")
+        version=single.VERSION
+        names=[single.NAME]
+        verify_network=single.check
     cpu=mode=="cpu"
     probe=mode!="fit"
     if digest(parent)!=model_sha or resume and probe:
@@ -102,6 +112,21 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4):
         class ReplayTrainer(DetectionTrainer):
             seen=0
             initial=0
+            def get_dataset(self):
+                result=super().get_dataset()
+                if single_front:
+                    if result["nc"]!=1:
+                        raise ValueError("single class mapping disabled")
+                    result["names"]={0:names[0]}
+                return result
+
+            def build_dataset(self,*args,**kwargs):
+                ds=super().build_dataset(*args,**kwargs)
+                if single_front:
+                    for path,entry in zip(ds.im_files,ds.labels):
+                        if entry["cls"].any() or len(entry["cls"])!=counts[Path(path).stem]:
+                            raise RuntimeError("single class mapping changed foreground")
+                return ds
             def get_dataloader(self,dataset_path,batch_size=1,rank=0,mode="train"):
                 if mode!="train":
                     loader=super().get_dataloader(dataset_path,1,rank,mode)
@@ -162,8 +187,8 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4):
             write(out/"progress.json",status)
 
         def start(t):
-            check_model(t.model)
-            if (list(t.model.names.values())!=list(CLASSES) or (not cpu and not t.amp)
+            verify_network(t.model)
+            if (list(t.model.names.values())!=names or (not cpu and not t.amp)
                     or t.batch_size!=1 or t.start_epoch!=t.initial or t.epochs!=len(plan)
                     or len(t.train_loader)!=len(plan[0]) or t.model is t.ema.ema):
                 raise RuntimeError("training contract mismatch")
@@ -191,8 +216,13 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4):
                   warmup_bias_lr=0.,box=9.,dfl=2.,fliplr=0.,flipud=0.,mosaic=0.,close_mosaic=0,
                   mixup=0.,degrees=0.,scale=0.,translate=0.,shear=0.,perspective=0.,hsv_v=.28,
                   hsv_h=.008,hsv_s=.35,seed=SEED,patience=0,save=True,save_period=1,plots=False,verbose=False)
-        bound=dict(version=VERSION,mode=mode,parent=model_sha,source=str(parent),data_pin=pin,params=args,
+        if single_front:
+            counts={r["name"]:r["boxes"] for r in records}
+            args.update(single_cls=True)
+        bound=dict(version=version,mode=mode,parent=model_sha,source=str(parent),data_pin=pin,params=args,
                    schedule=stamp["plan"],negative_weight=NEG_WEIGHT,code=digest(SCRIPT),validation_only=True)
+        if single_front:
+            bound.update(transfer=digest(Path(single.__file__)),classes=names)
         last=out/"fit/weights/last.pt"
         if resume:
             if not last.is_file() or json.loads((out/"pin.json").read_bytes())!=bound or (out/"trained.json").exists():
@@ -215,7 +245,8 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4):
             if list(model.names.values())!=list(CLASSES):
                 raise ValueError("parent label drift")
             del ckpt
-            t.model=model.float()
+            t.model=single.transfer(model.float()) if single_front else model.float()
+            del model
             t.model.criterion=None
         t.add_callback("on_train_start",start)
         t.add_callback("on_train_epoch_start",lambda x:setattr(x,"seen",0))
@@ -239,7 +270,7 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4):
                 or digest(parent)!=model_sha or getattr(t,"_oom_retries",0)):
             raise RuntimeError("incomplete fit or model drift")
         progress(t)
-        result=dict(version=VERSION,mode=mode,data=pin,parent=model_sha,pin=digest(out/"pin.json"),
+        result=dict(version=version,mode=mode,data=pin,parent=model_sha,pin=digest(out/"pin.json"),
                     status=status,best=digest(last.with_name("best.pt")),last=digest(last),
                     approved=[],validation_only=True)
         write(out/"trained.json",result)

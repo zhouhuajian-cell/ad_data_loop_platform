@@ -165,7 +165,7 @@ def calibrate(base,detector,features,face_pin,out):
     if len(rows)!=475 or sum(len(g["labels"]["front"]) for g,_ in rows)!=2739:
         raise ValueError("unregistered calibration input")
     signature=json.loads((detector/"ready.json").read_bytes())
-    if signature["code"] in ("rc5","rc8"):
+    if signature["code"] in ("rc5","rc8","rc9"):
         if signature.get("background")!=NEGATIVE or signature["device"]!="gpu":
             raise ValueError("missing background signature")
         rows+=enriched(base,features,"background",detector,face_pin)
@@ -243,7 +243,14 @@ def write_table(results,out):
     return digest(table)
 
 
-def compare(base,panels,controls,detectors,features,policies,face_pin,out):
+def compare(base,panels,controls,detectors,features,policies,face_pin,out,prior=None):
+    target="rc8_front"
+    version=VERSION
+    if prior is not None:
+        from tsr_rc9_detector import VERSION as version
+        target="rc9_front"
+        if set(detectors)!={"rc5","rc8","rc9"} or prior["face"]!=face_pin or prior["approved"]:
+            raise ValueError("missing matched RC8 control")
     registry={}
     for key,(src,pin) in controls.items():
         status=json.loads((src/"ready.json").read_bytes())
@@ -252,13 +259,22 @@ def compare(base,panels,controls,detectors,features,policies,face_pin,out):
         registry[key]=dict(weight=pin,script=status["source"],outputs=digest(src/"ready.json"))
     for key,(src,pin) in detectors.items():
         state=json.loads((policies[key]/"policy.json").read_bytes())
+        method=digest(SCRIPT)
+        if prior is not None and key!="rc9":
+            method=prior["script"]
+            if method!="c0bb8bd31f72a386d1ce23cfc4a0bd8bb2549669f69199a8313aa2aaf8b8470b":
+                raise ValueError("different reference calibration implementation")
+        if key=="rc9" and json.loads((src/"ready.json").read_bytes()).get("detector_version")!=version:
+            raise ValueError("missing single-class detector")
         if (state["features"]!=digest(features[key]/"ready.json") or state["data"]!="calibration"
                 or state["detector"]!=digest(src/"ready.json") or state["face"]!=face_pin
-                or state["panels"]!=PANELS or state["method"]!=digest(SCRIPT)
+                or state["panels"]!=PANELS or state["method"]!=method
                 or state.get("background")!=NEGATIVE or state["choice"]["empty"]!=85):
             raise ValueError("unbound operating point")
         registry[key]=dict(weight=pin,features=state["features"],outputs=state["detector"],
                            policy=digest(policies[key]/"policy.json"),choice=state["choice"])
+    if prior is not None and {k:v for k,v in registry.items() if k!="rc9"}!=prior["registry"]:
+        raise ValueError("reference identities changed")
     results={}
     blockers=defaultdict(list)
     details={}
@@ -301,14 +317,16 @@ def compare(base,panels,controls,detectors,features,policies,face_pin,out):
             if cc=="INT8":
                 continue
             targets={k:measured[k] for k in (*controls,"rc5","rc4","rc5_front")}
-            for msg in regressions(measured["rc8_front"],targets):
+            if prior is not None:
+                targets.update(rc8=measured["rc8"],rc8_front=measured["rc8_front"])
+            for msg in regressions(measured[target],targets):
                 blockers[cc].append(panel+"."+msg)
             for metric_name in ("localized","iou75","iou85"):
                 for col in ("p","r"):
-                    val=measured["rc8_front"][metric_name][col]
+                    val=measured[target][metric_name][col]
                     for code,ref in targets.items():
-                        prior=ref[metric_name][col]
-                        if val is None or prior is None or val<prior:
+                        old_value=ref[metric_name][col]
+                        if val is None or old_value is None or val<old_value:
                             blockers[cc].append(".".join((panel,code,metric_name,col)))
             if panel=="native":
                 blockers[cc].append("native.assistant_visual_requires_human_acceptance")
@@ -321,7 +339,7 @@ def compare(base,panels,controls,detectors,features,policies,face_pin,out):
     required=set(REGIONS)-{"INT8"}
     if set(blockers)!=required or set(panels)!={"site","native","external"}:
         raise ValueError("country status incomplete")
-    report=dict(version=VERSION,registry=registry,face=face_pin,panels=PANELS,policy=POLICY,
+    report=dict(version=version,registry=registry,face=face_pin,panels=PANELS,policy=POLICY,
                 background=NEGATIVE,countries=write_table(results,out),
                 test=results,blockers=blockers,details=details,script=digest(SCRIPT),
                 approved=[],validation_only=True)
