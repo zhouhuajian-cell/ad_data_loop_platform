@@ -110,6 +110,12 @@ def _client(fd,role,pin):
                             h.get("decision")=="back" for h in audit[0]) else []
                     rpc.send(pipe,reply)
                     continue
+                if role=="production" and op=="fusion_patches":
+                    from PIL import Image
+                    if len(arrays)!=1:
+                        raise ValueError("单帧校验请求错误")
+                    rpc.send(pipe,{},[rpc.describe([Image.fromarray(arrays[0])])[0]])
+                    continue
                 if role=="production" and op=="fusion_fast":
                     from perception_fusion import fast_operator
                     from PIL import Image
@@ -194,6 +200,16 @@ class Adapter:
             if name not in self.phrases:
                 self.phrases[name]=phrase if phrase.isascii() else self.call("translate",text=phrase)["value"]
         return self.call("ground",[image],labels={k:self.phrases[k] for k in labels},threshold=.25)["hits"]
+
+    def fusion_features(self,image):
+        vector=self.vectors([image])[0]
+        if self.acquire:
+            self.acquire()
+        self.rpc.send(self.pipe,dict(op="fusion_patches",params={}),[np.asarray(image)])
+        info,arrays=self.rpc.receive(self.pipe)
+        if "error" in info or len(arrays)!=1:
+            raise RuntimeError(info.get("error","缺少局部判别证据"))
+        return vector,arrays[0]
 
     def fusion_fast(self,image,labels):
         return self.call("fusion_fast",[image],labels=self._fusion_prompts(labels))["hits"]

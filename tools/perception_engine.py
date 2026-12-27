@@ -124,6 +124,31 @@ def fusion_contract():
     return contract()
 
 
+def _calibrated_verifier(pin,adapter):
+    if not pin.get("calibration"):
+        return None
+    import os
+    if __package__:
+        from . import fusion_calibration as fc
+        from .tsr_country import digest
+    else:
+        import fusion_calibration as fc
+        from tsr_country import digest
+    model=fc.load(os.environ["PERCEPTION_FUSION_CALIBRATION"],pin["calibration"])
+    if core.SIGLIP!="google/siglip-so400m-patch14-384":
+        raise RuntimeError("unexpected fusion image encoder")
+    weights=[Path(r[0]) for r in core.artifacts_for(core.DINO) if Path(r[0]).name=="model.safetensors"]
+    if len(weights)!=1 or digest(weights[0])!=model["dino"]:
+        raise RuntimeError("unverified fusion patch encoder")
+    if adapter is not None:
+        return fc.Verifier(model,adapter.fusion_features)
+    from perception_objects import ObjectEncoder
+    encoder=ObjectEncoder({})
+    def extract(image):
+        return encoder.features([image])[0].float().cpu().numpy(),rpc.describe([image])[0]
+    return fc.Verifier(model,extract)
+
+
 def shared_fusion(pin,adapter=None):
     """Bind one per-task state machine to the existing, version-checked Hub."""
     if __package__:
@@ -137,7 +162,7 @@ def shared_fusion(pin,adapter=None):
         if (getattr(adapter,"fusion_hub",None)!=pin["hub"] or
                 getattr(adapter,"fusion_fast_pin","")!=pin["fast"]):
             raise RuntimeError("Clip 融合调用缺少匹配的统一感知服务或共享缓存")
-        return Fusion(adapter.fusion_ground,adapter.fusion_fast)
+        return Fusion(adapter.fusion_ground,adapter.fusion_fast,_calibrated_verifier(pin,adapter))
     if not core.service_endpoint():
         raise RuntimeError("通用融合只支持统一感知服务")
     hub=rpc.call("health")[0]["hub"]
@@ -146,7 +171,19 @@ def shared_fusion(pin,adapter=None):
     def supplemental(image,labels):
         import numpy as np
         return rpc.call("ground",[np.asarray(image)],labels=labels,threshold=GROUND_CUT)[0]["hits"]
-    return Fusion(supplemental,lambda im,labels:fast_operator(im,labels,rpc,core.WORLD_SMALL))
+    return Fusion(supplemental,lambda im,labels:fast_operator(im,labels,rpc,core.WORLD_SMALL),
+                  _calibrated_verifier(pin,None))
+
+
+def calibrated_signs(hits,policy):
+    """Version-bound offline proposal routing. Never selected by production defaults."""
+    if __package__:
+        from .tsr_class_calibration import select
+    else:
+        from tsr_class_calibration import select
+    if policy.get("diagnostic_only") is not True or policy.get("approved")!=[]:
+        raise ValueError("expected diagnostic sign policy")
+    return select(hits,policy)
 
 
 def traffic_sign_cascade(small, teacher, version, identity):

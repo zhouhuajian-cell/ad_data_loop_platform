@@ -43,6 +43,7 @@ def frame_context(meta):
 
 
 def frame_review(fusion,cfg,matcher,image,meta,hits):
+    fusion.conflicts=[]
     names=frame_targets(cfg,matcher)
     if not names:
         return []
@@ -80,9 +81,9 @@ def frame_batch(fusion,cfg,matcher,pending,matches,folder,status):
     records=[]
     for (image,meta),primary in zip(pending,matches):
         extra=frame_review(fusion,cfg,matcher,image,meta,primary)
-        if extra:
+        if extra or fusion.conflicts:
             records.append((meta["path"],json.dumps(dict(sha=meta.get("sha256") or
-                            hashlib.sha256(image.tobytes()).hexdigest(),hits=extra,
+                            hashlib.sha256(image.tobytes()).hexdigest(),hits=extra,conflicts=fusion.conflicts,
                             policy=cfg["shared_fusion"],mode=cfg["mode"],
                             reference=cfg.get("reference_sha256")),ensure_ascii=False,allow_nan=False)))
     if records:
@@ -139,6 +140,7 @@ def clip_review(clip,plan,fusion,counts):
                 grouped[d["frame"]].append(dict(d,label=lang._kind(d)))
     times=clip.get("times")
     proposed=0
+    disputes=[]
     fusion.previous=None
     for i,frame in enumerate(clip["frames"]):
         if not frame.get("readable") or not frame.get("source_sha256"):
@@ -148,12 +150,21 @@ def clip_review(clip,plan,fusion,counts):
         scale=im.size*2
         fast=[dict(d,box=[v*s for v,s in zip(d["box"],scale)]) for d in grouped[i]]
         extra=fusion.review(im,labels,fast,source=clip["uid"],seconds=times[i] if times else None)
+        for d in fusion.conflicts:
+            disputes.append(dict(frame=i,label=d["label"],box=[v/s for v,s in zip(d["box"],scale)],
+                                  score=d["score"],verification=d["verification"]))
+        # Only change the temporary counterfactual tracks; stored evidence is immutable.
+        denied={(d["label"],tuple(d["box"])) for d in fusion.conflicts}
+        if denied:
+            grouped[i]=[d for d,p in zip(grouped[i],fast) if (shared.canonical(p["label"]),tuple(p["box"])) not in denied]
         for h in extra:
             grouped[i].append(dict(h,raw_label=h["label"],box=[v/s for v,s in zip(h["box"],scale)]))
         proposed+=len(extra)
     counts["fusion_review_boxes"]+=proposed
+    conflict_only=(dict(uid=clip["uid"],source=clip["source_hash"],version=shared.VERSION,
+                   training_eligible=False,review_only=True,conflicts=disputes,observations=[]) if disputes else None)
     if not proposed:
-        return None
+        return conflict_only
     tracks=ce.tracks(clip["frames"],lambda f:grouped[f["index"]])
     if __package__:
         from . import perception_scenarios as scenarios
@@ -168,10 +179,10 @@ def clip_review(clip,plan,fusion,counts):
     events=[e for e in events if any(d.get("fusion_version")==shared.VERSION
             and d["frame"] in e["observed_frames"] for i in e["tracks"] for d in shadow["tracks"][i])]
     if not events:
-        return None
+        return conflict_only
     best=quality.choose(shadow,events,plan,None)
     return dict(uid=clip["uid"],source=clip["source_hash"],trigger=best["trigger"],keyframe=best["keyframe"],
                 branch=best["branch"],start=best["start"],end=best["end"],version=shared.VERSION,
-                training_eligible=False,review_only=True,observations=[
+                training_eligible=False,review_only=True,conflicts=disputes,observations=[
                     dict(frame=d["frame"],box=d["box"],label=d["label"],score=d["score"])
                     for i in best["tracks"] for d in shadow["tracks"][i] if d.get("fusion_version")==shared.VERSION])

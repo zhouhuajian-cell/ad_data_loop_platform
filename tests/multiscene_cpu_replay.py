@@ -33,6 +33,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("op",choices=["primary","fast","ground","visual"])
     parser.add_argument("--limit",type=int,default=232)
+    parser.add_argument("--dev",action="store_true")
     parser.add_argument("--output",required=True)
     args=parser.parse_args()
     local_root(Path.cwd())
@@ -57,6 +58,11 @@ def main():
     ref=[old["splits"]["list"]["ids"][old["refs"][i][0]] for i in (0,1,3,4)]
     held={idx for part in old["splits"].values() for idx in part["ids"]}
     cases=[(part,k,idx) for part in ("query","boundary") for k,idx in enumerate(test[part]["ids"])]
+    if args.dev:
+        if args.op=="visual":
+            raise ValueError("reference selection is independent of calibration")
+        held={idx for part in ("list","fresh") for idx in old["splits"][part]["ids"]}
+        cases=[("hold",i,k) for i,k in enumerate(old["splits"]["hold"]["ids"])]
     if args.op in ("primary","fast"):
         from ultralytics import YOLO
         net=YOLO("/opt/ad_mining/yolov8s-worldv2.pt" if args.op=="fast" else "/opt/ad_mining/yolov8l-worldv2.pt")

@@ -7,13 +7,13 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from . import tsr_cascade as temporal, perception_fastpath as fastpath
+    from . import tsr_cascade as temporal, perception_fastpath as fastpath, fusion_calibration as calibration
     from .tsr_mining import iou
 else:
-    import tsr_cascade as temporal, perception_fastpath as fastpath
+    import tsr_cascade as temporal, perception_fastpath as fastpath, fusion_calibration as calibration
     from tsr_mining import iou
 
-VERSION="multiscene-fusion-1.0-rc1"
+VERSION="multiscene-fusion-1.0-rc2"
 # One ordered prompt group for commonly co-mined classes across all clients.
 ROAD={"traffic cone":"traffic cone","bollard":"traffic bollard",
       "water filled road barrier":"plastic water filled traffic barrier",
@@ -57,8 +57,8 @@ def contract():
     hub=os.getenv("SCENE_HUB_SHA256","")
     if len(hub)!=64 or any(c not in "0123456789abcdef" for c in hub):
         raise RuntimeError("融合任务必须绑定统一感知服务")
-    files=(Path(__file__),Path(temporal.__file__),Path(fastpath.__file__),Path(__file__).with_name("fusion_clients.py"))
-    return dict(version=VERSION,mode=mode,hub=hub,fast=fastpath.pin(),
+    files=(Path(__file__),Path(calibration.__file__),Path(temporal.__file__),Path(fastpath.__file__),Path(__file__).with_name("fusion_clients.py"))
+    return dict(version=VERSION,mode=mode,hub=hub,fast=fastpath.pin(),calibration=calibration.identity(),
                 code=hashlib.sha256(b"".join(p.read_bytes().replace(b"\r\n",b"\n") for p in files)).hexdigest())
 
 
@@ -84,6 +84,15 @@ def good(hit,w,h):
             and not any(hit.get(k) for k in ("expanded","needs_review","weak_context","region")))
 
 
+def eligible(hit,confidence):
+    evidence=hit.get("verification")
+    if evidence is not None:
+        # Use the learned class operating point instead of a universal proposal floor.
+        # The task confidence and reference similarity remain hard lower bounds.
+        return evidence["state"]=="support" and hit["score"]>=max(GROUND_CUT,confidence)
+    return hit["score"]>=max(.40 if hit.get("corroborated") else .55,confidence)
+
+
 def choose(primary,extra,labels,confidence,similarity=None):
     """Do not let auxiliary evidence evict base matches or become a training label."""
     result=[]
@@ -95,7 +104,7 @@ def choose(primary,extra,labels,confidence,similarity=None):
             continue
         if any(p["label"]==name and iou(h["box"],p["box"])>=.35 for p in primary+result):
             continue
-        if h["score"]<max(.40 if h.get("corroborated") else .55,confidence):
+        if not eligible(h,confidence):
             continue
         if similarity is not None:
             value=h.get("similarity")
@@ -108,7 +117,9 @@ def choose(primary,extra,labels,confidence,similarity=None):
 
 class Fusion:
     """One instance per job or Clip, with canonical Hub primitives and per-source motion state."""
-    def __init__(self,predict,fast_detector=None):
+    def __init__(self,predict,fast_detector=None,verifier=None):
+        self.verifier=verifier
+        self.conflicts=[]
         self.predict=predict
         self.fast_detector=fast_detector
         self.counts=Counter()
@@ -118,6 +129,7 @@ class Fusion:
                similarity=None,visual=None):
         names=sorted({canonical(k) for k in labels}-PROTECTED-{""})
         last,self.previous=self.previous,None
+        self.conflicts=[]
         if not names:
             return []
         w,h=image.size
@@ -134,6 +146,25 @@ class Fusion:
                     and seconds-last[2]<.5 and all(p["score"]>=.50 and not p.get("needs_review") for p in fast)
                     and {p["label"] for p in fast}==set(names)
                     and temporal.tracks(last[3],gray,last[4],current,rgb.shape))
+        descriptor=None
+        def assess(proposals):
+            nonlocal descriptor
+            if self.verifier is not None and proposals:
+                if descriptor is None and any(h["label"] in self.verifier.models for h in proposals):
+                    descriptor=self.verifier.extract(image)
+                decisions=self.verifier.classify(image,proposals,descriptor)
+                if len(decisions)!=len(proposals):
+                    raise ValueError("incomplete verification")
+                for d,hit in zip(decisions,proposals):
+                    if d is not None:
+                        hit["verification"]=d
+                        self.counts["verified_regions"]+=1
+        assess(fast)
+        self.conflicts=[h for h in fast if h.get("verification",{}).get("state")=="conflict"]
+        if self.conflicts:
+            self.counts["disputed_primary"]+=len(self.conflicts)
+            missing.update(p["label"] for p in self.conflicts)
+            stable=False
         if stable:
             self.counts["temporal_reuse"]+=1
             self.previous=(stamp,seconds,last[2],gray,current)
@@ -178,12 +209,13 @@ class Fusion:
                 good(hit,w,h)
                 if hit["label"] in missing:
                     extra.append(dict(hit))
+        assess(extra)
         if similarity is not None:
             if visual is None or not 0<=similarity<=1:
                 raise ValueError("missing reference verifier")
             # Eligibility only. Resolve duplicate reference proposals *after* scoring,
             # since a lower detector score can still match the image more closely.
-            extra=[p for p in extra if p["score"]>=max(.40 if p.get("corroborated") else .55,confidence)]
+            extra=[p for p in extra if eligible(p,confidence)]
             if extra:
                 matches=visual(image,[p["box"] for p in extra])
                 if len(matches)!=len(extra):
@@ -191,7 +223,7 @@ class Fusion:
                 for row,value in zip(extra,matches):
                     row["similarity"]=float(value)
         added=choose(fast,extra,missing,confidence,similarity)
-        if seq and not added:
+        if seq and not added and not self.conflicts:
             self.previous=(stamp,seconds,seconds,gray,current)
         self.counts["review_boxes"]+=len(added)
         return added
