@@ -175,6 +175,15 @@ def shared_fusion(pin,adapter=None):
                   _calibrated_verifier(pin,None))
 
 
+def binary_signs(hits,vectors,params):
+    """First stage for isolated TSR candidates. Neither consumes nor emits a fine class decision."""
+    if __package__:
+        from .tsr_binary import split
+    else:
+        from tsr_binary import split
+    return split(hits,vectors,params)
+
+
 def calibrated_signs(hits,policy):
     """Version-bound offline proposal routing. Never selected by production defaults."""
     if __package__:

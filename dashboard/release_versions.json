@@ -12,6 +12,7 @@
     "tsr_p2_experiment": "tsr-p2-4.0-rc5",
     "shared_fusion_candidate": "multiscene-fusion-1.0-rc2",
     "shared_calibration": "scene-verifier-1",
+    "tsr_binary_candidate": "tsr-front-binary-1.0-rc1",
     "tsr_calibration_candidate": "tsr-conditional-cut-1",
     "tsr_cascade_experiment": "tsr-cascade-4.0-rc6",
     "tsr_distillation_experiment": "tsr-distilled-4.0-rc7",

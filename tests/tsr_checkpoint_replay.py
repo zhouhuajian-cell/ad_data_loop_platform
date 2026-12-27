@@ -24,7 +24,7 @@ from tsr_acceptance import score
 SELECTION="579cd433c9fdaa7a21412762720e3789f8e7649c560b66f034e7490c0c531052"
 
 
-def run(v,rc4,rc5,epoch,out):
+def run(v,rc4,rc5,epoch,out,diagnose=False):
     import torch
     import cv2
     torch.set_num_threads(1)
@@ -41,10 +41,14 @@ def run(v,rc4,rc5,epoch,out):
     if pin["version"]!=VERSION or pin["dataset"]!=DATA or pin["mode"]!="fit":
         raise ValueError("training profile mismatch")
     size=pin["params"]["imgsz"]
-    weight=fit/"fit"/"weights"/("epoch%d.pt"%(epoch-1))
+    weight=fit/"fit"/"weights"/("best.pt" if epoch is None else "epoch%d.pt"%(epoch-1))
+    if epoch is None:
+        from tsr_rc67_chain import ready
+        if ready(rc5)!=digest(weight):
+            raise ValueError("unbound completed checkpoint")
     key=digest(weight)
     model,checkpoint=load_checkpoint(str(weight),device="cpu",fuse=False)
-    if digest(weight)!=key or checkpoint["epoch"]!=epoch-1:
+    if digest(weight)!=key or (epoch is not None and checkpoint["epoch"]!=epoch-1):
         raise ValueError("not a stable epoch checkpoint")
     check_model(model)
     if list(model.names.values())!=list(CLASSES):
@@ -53,13 +57,24 @@ def run(v,rc4,rc5,epoch,out):
     model=model.fuse(verbose=False).float().eval()
     selected=json.loads(checked(rc4,"resolution-test/selection.json",SELECTION))
     held=json.loads(checked(v,"holdout-all/test.json",PINS["holdout-all/test.json"]))
+    selection=SELECTION
+    if epoch is None:
+        selected={cc:[r["sha"] for r in sorted(group,key=lambda t:t["sha"])] for cc,group in held.items()}
+        selection=PINS["holdout-all/test.json"]
+        keys=[k for items in selected.values() for k in items]
+        training=json.loads(checked(v,"sources.json",PINS["sources.json"]))["selected"]
+        if len(keys)!=1468 or len(keys)!=len(set(keys)) or set(keys).intersection(training):
+            raise ValueError("holdout contamination")
     prior=json.loads((rc4/"run-44/external/paired.json").read_bytes())
     if prior["test"]!=PINS["holdout-all/test.json"] or set(selected)!=set(held):
         raise ValueError("external benchmark mismatch")
     prev={r["sha"]:r for r in map(json.loads,(rc4/"run-44/external/paired.jsonl").read_bytes().splitlines())}
-    report=dict(epoch=epoch,weight=key,selection=SELECTION,test=prior["test"],size=size,
+    report=dict(epoch=epoch,weight=key,selection=selection,test=prior["test"],size=size,
                 diagnostic_only=True,approved=[],device="cpu",countries={})
     pool=defaultdict(list)
+    if diagnose:
+        from tsr_mining import iou
+        report["sweep"]=True
     start=time.monotonic()
     with (out/"evidence.jsonl").open("x") as log,torch.inference_mode():
         for cc,ids in selected.items():
@@ -74,15 +89,30 @@ def run(v,rc4,rc5,epoch,out):
                 scores=model(x)[0]
                 if not torch.isfinite(scores).all():
                     raise ValueError("non-finite prediction")
-                pred=nms.non_max_suppression(scores,conf_thres=.35,iou_thres=.70,nc=len(CLASSES))[0]
+                pred=nms.non_max_suppression(scores,conf_thres=.05 if diagnose else .35,iou_thres=.70,nc=len(CLASSES))[0]
                 pred[:,:4]=ops.scale_boxes(x.shape[-2:],pred[:,:4],frame.shape)
-                hits=candidates(pred.tolist(),.35)
+                raw_boxes=pred.tolist()
+                hits=candidates(raw_boxes,.35)
+                if diagnose:
+                    for threshold in (.05,.10,.25,.35):
+                        cut=candidates(raw_boxes,threshold)
+                        data["confidence_"+str(threshold)].append((truth[k],cut))
+                        # Controlled diagnostic: remove only the native 8-pixel cutoff.
+                        no_minimum=[]
+                        for x,y,r,b,s,c in sorted(raw_boxes,key=lambda t:-t[4]):
+                            if s<threshold or CLASSES[int(c)]=="signal":
+                                continue
+                            box=list(map(round,(x,y,r,b)))
+                            if box[0]>=box[2] or box[1]>=box[3] or any(iou(box,h["box"])>=.5 for h in no_minimum):
+                                continue
+                            no_minimum.append(dict(box=box,score=s))
+                        data["no_minimum_"+str(threshold)].append((truth[k],no_minimum))
                 # The same native dimension cutoff is applied before integer rounding by candidates().
                 if prev[k]["cc"]!=cc:
                     raise ValueError("country mismatch")
                 for name,value in (("v3",prev[k]["hits"]["primary"]),("rc4",prev[k]["hits"]["full1152"]),("rc5",hits)):
                     data[name].append((truth[k],value))
-                print(json.dumps(dict(sha=k,country=cc,hits=hits),allow_nan=False),file=log,flush=True)
+                print(json.dumps(dict(sha=k,country=cc,hits=hits,raw=raw_boxes if diagnose else None),allow_nan=False),file=log,flush=True)
             report["countries"][cc]={k:score(values) for k,values in data.items()}
             if cc!="RO":
                 for name,values in data.items():
@@ -97,9 +127,10 @@ if __name__=="__main__":
     for k in ("v3","rc4","rc5","out"):
         cli.add_argument(k,type=Path)
     cli.add_argument("--epoch",type=int,required=True)
+    cli.add_argument("--diagnose",action="store_true")
     p=cli.parse_args()
     if p.epoch<=0 or p.out.name in ("",".",".."):
         raise ValueError("epoch and output required")
     dest=local_root(p.out.parent)/p.out.name
     dest.mkdir()
-    run(local_root(p.v3),local_root(p.rc4),local_root(p.rc5),p.epoch,local_root(dest))
+    run(local_root(p.v3),local_root(p.rc4),local_root(p.rc5),p.epoch,local_root(dest),p.diagnose)
