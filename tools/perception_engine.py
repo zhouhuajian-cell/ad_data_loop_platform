@@ -184,6 +184,24 @@ def binary_signs(hits,vectors,params):
     return split(hits,vectors,params)
 
 
+def sign_front_evidence(frames, encoder, params):
+    """Extract class-independent face evidence for RC8 calibration and replay."""
+    if __package__:
+        from .tsr_rc8 import attach
+    else:
+        from tsr_rc8 import attach
+    return attach(frames, encoder, params)
+
+
+def recover_sign_fronts(hits, policy, identity):
+    """Isolated RC8 decisions. Production model routing is unchanged."""
+    if __package__:
+        from .tsr_rc8 import select
+    else:
+        from tsr_rc8 import select
+    return select(hits, policy, identity)
+
+
 def calibrated_signs(hits,policy):
     """Version-bound offline proposal routing. Never selected by production defaults."""
     if __package__:
