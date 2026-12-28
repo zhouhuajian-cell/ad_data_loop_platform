@@ -459,32 +459,49 @@ def _walk_control(job, stop=False):
         if (meta.get('job') != job or meta.get('module') != 'tsr'
                 or cfg.get('out') != out or cfg.get('progress') != progress):
             return None
-        if tsr_stop.decision(out) == 'stop':
-            return 'stopped'
+        cooperative = meta.get('cooperative_stop') is True
+        requested = cooperative and tsr_stop.decision(out) == 'stop'
+        if stop and requested:
+            return 'stopping'  # Idempotent receipt, not a runner acknowledgement.
         pid = meta.get('pid')
-        if type(pid) is not int or pid <= 1 or _runner_args(pid) != TSR_CMD + [config]:
-            return None
+        try:
+            owned = type(pid) is int and pid > 1 and _runner_args(pid) == TSR_CMD + [config]
+        except OSError:
+            owned = False
+        if not owned:
+            return 'unconfirmed' if requested else ('inactive' if cooperative else None)
         if not stop:
-            return 'running'
+            if not cooperative:
+                return 'legacy'
+            return 'stopping' if requested else 'running'
         with open(progress, encoding='utf8') as f:
             phase = json.load(f).get('phase')
-        if not meta.get('cooperative_stop') or phase not in ('queued', 'scan', 'running'):
+        if not cooperative or phase not in ('queued', 'scan', 'running'):
             return None
         if tsr_stop.claim(out, 'stop') or tsr_stop.decision(out) == 'stop':
-            return 'stopped'
+            return 'stopping'
     except (OSError, ValueError, AttributeError, TypeError):
         return None
 
 
 def stop_tsr(job):
-    return _walk_control(job, stop=True) == 'stopped'
+    return _walk_control(job, stop=True) == 'stopping'
 
 
-def walk_status(job, data):
-    state = _walk_control(job)
-    data['alive'] = state == 'running' and data.get('phase') not in ('done', 'failed', 'stopped')
-    if state == 'stopped':
-        data.update(phase='stopped', error='用户已停止')
+def walk_status(job, data, progress=None):
+    # Only the queued runner uses the root progress file. Nested render_selected
+    # and shared exports own their own liveness, even if a tag happens to match.
+    if data.get('phase') in ('done', 'failed', 'stopped'):
+        data['alive'] = False
+        return
+    canonical = os.path.join(TSR_BASE, 'walk_' + job + '_progress.json')
+    state = _walk_control(job) if progress in (None, canonical) else None
+    if state in (None, 'legacy'):
+        data.setdefault('alive', state == 'legacy')
+        return
+    data['alive'] = state in ('running', 'stopping')
+    if state in ('stopping', 'unconfirmed'):
+        data['phase'] = 'stopping'
 
 
 def start_tsr(body, source_path):
@@ -709,28 +726,29 @@ def list_tsr_tasks():
                     ann_count = sum(1 for x in os.listdir(ann_dir) if x.endswith('.json'))
                 except OSError:
                     ann_count = 0
-            if not has_prog and (sm.get('complete') or ann_count > 0):
+            walk_status(job, v)
+            if not has_prog and v.get('phase') != 'stopping' and (sm.get('complete') or ann_count > 0):
                 frames_val = int(sm.get('frames') or meta.get('frames') or ann_count)
                 state = 'done'
                 done_val = frames_val
                 out_cnt = int(sm.get('targets') or ann_count)
                 error = None
             else:
-                walk_status(job, v)
                 phase = v.get('phase', 'queued')
                 alive = v['alive']
                 ok_val = int(v.get('ok') or ann_count or 0)
                 empty=phase=='done' and ok_val==0
                 state='failed' if phase=='failed' or empty else ('done' if (phase=='done' or (not alive and ann_count > 0)) else ('running' if alive else 'failed'))
                 error=None
-                if state=='failed':
+                if phase in ('stopping', 'stopped'):
+                    state = phase
+                    error = '用户已停止' if phase == 'stopped' else None
+                elif state=='failed':
                     if empty:error='扫描完成但没有生成合成图：无标牌 %s，过小或不匹配 %s，渲染失败 %s'%(v.get('skip_no_sign',0),v.get('skip_small',0),v.get('fail',0))
                     else:error=v.get('error') or _last_error(job_dir)
                 frames_val = v.get('total') or sm.get('frames') or meta.get('frames',0) or ann_count
                 done_val = v.get('done',0) or (frames_val if state == 'done' else 0)
                 out_cnt = ok_val
-            if v.get('phase') == 'stopped' or tsr_stop.decision(job_dir) == 'stop':
-                state, error = 'stopped', '用户已停止'
             result.append({'job':job,'state':state,'frames':frames_val,
               'done':done_val,'created':meta.get('created') or sm.get('created') or os.path.getmtime(job_dir),
               'country':meta.get('country') or sm.get('country') or '',
@@ -767,8 +785,8 @@ def list_tsr_tasks():
             phase = v.get('phase', 'queued')
             empty = phase == 'done' and int(v.get('ok') or 0) == 0
             state = 'failed' if phase == 'failed' or empty else ('done' if phase == 'done' else 'running')
-            if phase == 'stopped' or tsr_stop.decision(wd) == 'stop':
-                state = 'stopped'
+            if phase in ('stopping', 'stopped'):
+                state = phase
             try:
                 created = os.path.getmtime(pp)
             except OSError:
