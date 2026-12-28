@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { useRoute } from "vue-router";
-import { Conflict, decisions, detail, exclusion, manifest, toggleVisible, useRequirements,
+import { computed, ref, shallowRef, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import RoThumbnail from "./RoThumbnail.vue";
+import { canApprove, evidenceFor, handoff, loadEvidence, needsEvidence, pageRows, pageSize, reviewTargets, simStem, type Snapshot, type Candidate, Conflict, decisions, detail, exclusion, manifest, toggleVisible, useRequirements,
   type Detail, type Requirement } from "../requirements";
 
-const query = useRoute().query;
+const router = useRouter();
+const route = useRoute();
+const query = route.query;
 const context: Record<string,string> = {
   warehouse:"数据中心", mining:"挖掘中心", quality:"质量中心", simulation:"仿真中心", delivery:"交付中心"
 };
 const from = context[String(query.from)];
 const { rows, busy, error, load, source } = useRequirements();
-void load();
+
 
 const fields = {
   project:"项目", demand_id:"需求编号", revision:"修订号", line_id:"行号", country:"国家代码",
@@ -23,7 +26,7 @@ const draft = ref<Requirement>({
   deadline:"", quantity:1, min_real_pct:100, max_synthetic_pct:0
 });
 const creating = ref(false);
-const current = ref<Detail>();
+const current = shallowRef<Detail>();
 const line = computed(() => current.value?.requirement);
 const fault = ref("");
 const notice = ref("");
@@ -35,27 +38,74 @@ const note = ref("");
 const search = ref("");
 const origin = ref(query.origin === "synthetic" || from === "仿真中心" ? "synthetic" : query.origin === "real" ? "real" : "");
 const status = ref("");
+const snapshot = shallowRef<Snapshot>();
+const evidenceError = ref("");
+const summary = computed(() => snapshot.value?.summary);
+const verified = computed(() => {
+  const map = new Map<string, Snapshot["items"][string]>();
+  for (const row of current.value?.items || []) {
+    const e = evidenceFor(row,snapshot.value);
+    if (e) map.set(row.id,e);
+  }
+  return map;
+});
+const stats = computed(() => {
+  let boxes = 0, usable = 0;
+  for (const e of verified.value.values()) {
+    boxes += e.boxes.length;
+    for (const hit of e.boxes) if (hit.usable) usable++;
+  }
+  return {boxes,usable};
+});
+const minimum = ref<number|"">("");
+const simOnly = ref(false);
+const page = ref(1);
+const epoch = ref(0);
+const loaded = ref(new Set<string>());
 const filtered = computed(() => {
   const needle = search.value.trim().toLowerCase();
   return (current.value?.items || []).filter(r =>
     (!origin.value || r.origin === origin.value) &&
     (!status.value || (status.value === "selected" ? r.selected : r.decision === status.value)) &&
-    [r.id,r.name,r.source_id,r.camera,r.task_id,r.image_sha256].join(" ").toLowerCase().includes(needle));
+    (minimum.value === "" || (verified.value.get(r.id)?.score ?? -1) >= minimum.value) &&
+    (!simOnly.value || simStem(verified.value.get(r.id))) &&
+    (!needle || [r.id,r.name,r.source_id,r.camera,r.task_id,r.image_sha256].join(" ").toLowerCase().includes(needle)));
 });
 const chosen = computed(() => new Set(selected.value));
 const dirty = computed(() => current.value?.items.some(r => chosen.value.has(r.id) !== r.selected));
-const targets = computed(() => {
-  const ids = new Set(batch.value);
-  return current.value?.items.filter(r => ids.has(r.id)) || [];
-});
-const hidden = computed(() => {
-  const visible = new Set(filtered.value.map(r => r.id));
-  return batch.value.filter(id => !visible.has(id)).length;
-});
+const pages = computed(() => Math.max(1,Math.ceil(filtered.value.length/pageSize)));
+const visible = computed(() => pageRows(filtered.value,page.value));
+watch([search,origin,status,minimum,simOnly], () => { page.value = 1; batch.value = []; });
+watch(pages, max => { page.value = Math.min(page.value,max); });
+watch(page, () => { batch.value = []; });
+const targets = computed(() => reviewTargets(visible.value,batch.value));
 const canReview = computed(() => !dirty.value && targets.value.length && reviewer.value.trim());
-const allowed = computed(() => targets.value.every(r => r.eligible && r.readable));
+const allowed = computed(() => targets.value.every(r => canApprove(r,verified.value.get(r.id),loaded.value.has(r.id))));
+function jump(event:Event) {
+  const input = event.target as HTMLInputElement;
+  if (input.validity.valid && input.value) page.value = input.valueAsNumber;
+  input.value = String(page.value);
+}
+function selectRow(r:Candidate) {
+  selected.value = toggleVisible(selected.value,[r],!chosen.value.has(r.id));
+}
+async function show(data:Detail) {
+  page.value = current.value?.id === data.id ? page.value : 1;
+  loaded.value.clear();
+  snapshot.value = undefined;
+  evidenceError.value = "";
+  if (data.items.some(needsEvidence) || (data.requirement.country === "RO" && data.manifests.length)) {
+    try { snapshot.value = await loadEvidence(); }
+    catch (e) {
+      if (data.items.some(needsEvidence)) evidenceError.value = "证据加载失败，相关图片禁止批准。" + (e as Error).message;
+    }
+  }
+  epoch.value++;
+  accept(data);
+}
 
 function resetFilter() {
+  minimum.value = ""; simOnly.value = false;
   search.value = origin.value = status.value = "";
 }
 function accept(data: Detail) {
@@ -64,8 +114,7 @@ function accept(data: Detail) {
   batch.value = [];
   note.value = "";
   creating.value = conflict.value = false;
-  const others = rows.value.filter(r => r.id !== data.id);
-  rows.value = [data, ...others];
+
 }
 async function run(work: () => Promise<void>, message = "") {
   if (busy.value) return;
@@ -80,36 +129,48 @@ async function run(work: () => Promise<void>, message = "") {
       ? (current.value ? "。版本冲突，请刷新详情后重新选择。" : "。请刷新列表核对需求编号、修订号和行号。") : "");
   } finally { busy.value = false; }
 }
+watch(() => route.query.id, async id => {
+  if (!id && current.value) return back();
+  if (!rows.value.length) await load();
+  if (typeof id === "string" && id && !error.value) {
+    if (rows.value.some(row => row.id === id)) open(id);
+    else fault.value = "未找到指定需求，请从列表选择。";
+  }
+}, {immediate:true});
 function open(id: string) {
-  run(async () => accept(await detail(id)));
+  run(async () => show(await detail(id)));
 }
 function back() {
   current.value = undefined;
+  snapshot.value = undefined;
+  if (route.query.id) void router.replace({query:{...route.query,id:undefined}});
   creating.value = conflict.value = false;
   fault.value = notice.value = "";
   resetFilter();
   void load();
 }
 function create() {
-  run(async () => accept(await detail("", undefined, draft.value)), "已打开需求。");
+  run(async () => show(await detail("", undefined, draft.value)), "已打开需求。");
 }
 function change(action: "select" | "review" | "freeze", decision = "") {
   const d = current.value;
   if (!d || conflict.value) return;
+  if (action === "review" && (!canReview.value || (decision === "approved" && !allowed.value))) return;
   const version = d.version;
   const payload: NonNullable<Parameters<typeof detail>[1]> = action === "select" ? {action, version, ids:selected.value}
-    : action === "review" ? {action, version, decision, ids:batch.value, reviewer:reviewer.value.trim(), note:note.value}
+    : action === "review" ? {action, version, decision, ids:targets.value.map(r => r.id), reviewer:reviewer.value.trim(), note:note.value}
     : {action, version};
-  run(async () => accept(await detail(d.id, payload)),
+  run(async () => show(await detail(d.id, payload)),
     action === "select" ? "已保存选择。" : action === "review" ? "已提交复核。" : "已冻结，相同内容沿用原快照。");
 }
-function download(snapshot: string) {
+function download(id: string, simulation = false) {
   run(async () => {
-    const json = await manifest(current.value!.id, snapshot);
+    let json = await manifest(current.value!.id, id);
+    if (simulation) json = JSON.stringify(handoff(json,snapshot.value!),null,2);
     const url = URL.createObjectURL(new Blob([json], {type:"application/json"}));
     const a = document.createElement("a");
     a.href = url;
-    a.download = "内部复核-" + snapshot + ".json";
+    a.download = (simulation ? "仿真交接-" : "内部复核-") + id + ".json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   });
@@ -165,7 +226,27 @@ function download(snapshot: string) {
         </section>
         <section class="panel">
           <h2>库存选择与人工复核</h2>
-          <p>按国家、目标和场景匹配。先保存库存选择，再勾选复核对象。仅展示登记信息，无法预览原图。</p>
+          <p>按国家、目标和场景匹配。先保存库存选择，再勾选复核对象。翻页或筛选保留库存选择，清空本页复核对象。</p>
+          <p role="alert" v-if="evidenceError">{{ evidenceError }}</p>
+          <template v-if="summary">
+            <h3>罗马尼亚 · RC10M 实采 · {{ summary.state }}</h3>
+            <p>任务 {{ summary.task_id }} · {{ summary.model }} · 阈值 {{ summary.cut }}</p>
+            <progress :value="summary.scanned" :max="summary.planned || 1"></progress>
+            已扫描 {{ summary.scanned }} / {{ summary.planned }} · {{ summary.scanned < summary.planned ? '部分进度' : '扫描达到计划量' }}
+            <div class="metrics">
+              <span>命中 {{ summary.matched }} 张</span><span>候选 {{ summary.available }} 张</span>
+              <span>可仿真 {{ summary.sim_ready }} 张</span><span>排除 {{ summary.excluded }} 张</span>
+            </div>
+            <details><summary>排除原因</summary>
+              <div v-for="(count,reason) in summary.reasons" :key="reason">{{ reason }} · {{ count }}</div>
+            </details>
+            <p>本需求匹配证据 {{ verified.size }} 张 · 检测 {{ stats.boxes }} 框 · 可仿真 {{ stats.usable }} 框。
+              点击缩略图放大，绿色框可仿真。模型候选待人工确认，缩略图加载成功后方可批准。</p>
+            <div class="bar">
+              <label>图片最低分 <input type="number" min="0" max="1" step="0.01" v-model.number="minimum"/></label>
+              <label><input type="checkbox" v-model="simOnly"/> 仅可仿真</label>
+            </div>
+          </template>
           <div class="bar">
             <input type="search" aria-label="搜索库存" placeholder="文件名、来源、相机或编号" v-model="search"/>
             <select aria-label="来源" v-model="origin"><option value="">全部来源</option><option value="real">实采</option><option value="synthetic">合成</option></select>
@@ -176,18 +257,34 @@ function download(snapshot: string) {
           </div>
           <div class="bar">
             <span>{{ filtered.length }} / {{ current.items.length }} 张</span>
-            <button class="btn secondary" @click="selected = toggleVisible(selected, filtered, true)">全选筛选结果</button>
-            <button class="btn secondary" @click="selected = toggleVisible(selected, filtered, false)">取消筛选内选择</button>
-            <button class="btn" :disabled="!dirty" @click="change('select')">保存选择（{{ selected.length }}）</button>
+            <button class="btn secondary" @click="selected = toggleVisible(selected, visible, true)">全选本页</button>
+            <button class="btn secondary" @click="selected = toggleVisible(selected, visible, false)">取消本页选择</button>
+            <button class="btn" :disabled="!dirty" @click="change('select')">保存全部页选择（{{ selected.length }}）</button>
             <span v-if="dirty" class="accent">尚未保存，刷新或返回将丢弃更改</span>
           </div>
           <p v-if="!filtered.length">{{ current.items.length ? '没有符合筛选条件的图片。' : '暂无匹配库存，请核对需求条件或等待登记。' }}</p>
-          <div class="inventory">
-            <article v-for="r in filtered" :key="r.id">
-              <label><input type="checkbox" v-model="selected" :value="r.id"/> 选择 {{ r.id }}</label>
+          <div class="bar" v-if="pages > 1">
+            <button class="btn secondary" :disabled="page <= 1" @click="page--">上一页</button>
+            第 {{ page }} / {{ pages }} 页 · 每页 {{ pageSize }} 张
+            <button class="btn secondary" :disabled="page >= pages" @click="page++">下一页</button>
+            <label>跳至 <input type="number" min="1" :max="pages" :value="page"
+              @change="jump" /></label>
+          </div>
+          <div class="inventory" :key="epoch+'-'+page">
+            <article v-for="r in visible" :key="r.id">
+              <div>
+                <label><input type="checkbox" :checked="chosen.has(r.id)" @change="selectRow(r)"/> 选择 {{ needsEvidence(r) ? '实采图片' : r.id }}</label>
+                <template v-if="verified.has(r.id)">
+                  <RoThumbnail :id="r.id" :evidence="verified.get(r.id)!"
+                    @loaded="ok => ok ? loaded.add(r.id) : loaded.delete(r.id)"/>
+                  最高分 {{ verified.get(r.id)?.score }} · {{ verified.get(r.id)?.boxes.length }} 框
+                  <strong v-if="simStem(verified.get(r.id))" class="counted">可仿真</strong>
+                </template>
+                <span v-else-if="needsEvidence(r)" role="alert">证据缺失或不匹配，禁止批准</span>
+              </div>
               <details>
                 <summary>{{ r.name }} · {{ r.origin === 'real' ? '实采' : r.origin === 'synthetic' ? '合成' : r.origin }}</summary>
-                来源 {{ r.source_id }} / {{ r.asset_key }}<br/>相机 {{ r.camera }} · {{ r.captured_at }}<br/>
+                库存 {{ r.id }}<br/>来源 {{ r.source_id }} / {{ r.asset_key }}<br/>相机 {{ r.camera }} · {{ r.captured_at }}<br/>
                 任务 {{ r.task_id }} · 目标 {{ r.target_id }} · 复核 {{ r.review_id }}<br/>
                 资产摘要 {{ r.asset_sha256 }}<br/>图片摘要 {{ r.image_sha256 }}
               </details>
@@ -197,9 +294,9 @@ function download(snapshot: string) {
             </article>
           </div>
           <div class="bar">
-            <button class="btn secondary" :disabled="dirty" @click="batch = filtered.filter(r => r.selected).map(r => r.id)">仅复核筛选内已选项</button>
+            <button class="btn secondary" :disabled="dirty" @click="batch = visible.filter(r => r.selected).map(r => r.id)">勾选本页已选项复核</button>
             <button class="btn secondary" @click="batch = []">清空复核对象</button>
-            <span>复核 {{ batch.length }} 张（含隐藏 {{ hidden }} 张）</span>
+            <span>仅复核本页 {{ targets.length }} 张</span>
           </div>
           <div class="bar">
             <input v-model="reviewer" placeholder="复核人（必填）" aria-label="复核人"/>
@@ -208,7 +305,7 @@ function download(snapshot: string) {
             <button class="btn secondary" :disabled="!canReview" @click="change('review','rejected')">拒绝</button>
             <button class="btn secondary" :disabled="!canReview" @click="change('review','withdrawn')">撤回</button>
           </div>
-          <p class="accent" v-if="!allowed">含不可读或质量未达标的图片，请从复核对象中移除后再批准。</p>
+          <p class="accent" v-if="!allowed">含不可读、质量未达标、证据无效或缩略图尚未加载的图片，请从复核对象中移除后再批准。</p>
         </section>
         <section class="panel">
           <h2>冻结与历史下载</h2>
@@ -218,7 +315,8 @@ function download(snapshot: string) {
           <div class="bar snapshot" v-for="m in current.manifests" :key="m.manifest_id">
             <span>版本 {{ m.version }} · 实采 {{ m.quota.real }} · 合成 {{ m.quota.synthetic }} · 缺口 {{ m.quota.gap }}</span>
             <small>{{ m.manifest_id }}</small>
-            <button class="btn secondary" @click="download(m.manifest_id)">下载 JSON</button>
+            <button class="btn secondary" @click="download(m.manifest_id)">下载完整内部 JSON</button>
+            <button v-if="snapshot" class="btn secondary" @click="download(m.manifest_id,true)">导出仿真交接 JSON（仅快照内已批准且可仿真，不提交）</button>
           </div>
         </section>
       </template>
