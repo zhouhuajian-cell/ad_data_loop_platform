@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { centers, commonNav } from "./navigation";
 import { warmWarehouse } from "./warehouseCache";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -36,23 +37,13 @@ function onGlobalKey(ev: KeyboardEvent) {
   }
 }
 
-const primaryNav = [
-  { key: "delivery", label: "数据仓库", icon: "delivery", to: "/warehouse" },
-  { key: "cleaning", label: "数据清洗", icon: "filter", to: "/cleaning" },
-  { key: "workbench", label: "仿真工作台", icon: "workbench", to: "/workbench" },
-  { key: "tasks", label: "任务中心", icon: "tasks", to: "/tasks", badge: true },
-];
-
-const assetNav = [
-  { key: "library", label: "素材管理", icon: "library", to: "/library" },
-];
-
 function isNavActive(to: string) {
-  if (to === "/library" && route.path.startsWith("/studio")) return true;
-  if (to === "/tasks" && (route.path.startsWith("/results/") || route.path.startsWith("/quality/"))) {
-    return true;
-  }
-  return route.path.startsWith(to);
+  if (route.name === "quality") return to === "/quality";
+  if (route.name === "result") return to === "/tasks";
+  if (route.path === "/tasks" && route.query.delivery === "1") return to === "/delivery-center";
+  return route.path === to || !!centers.find(c => c.to === to)?.links.some(
+    link => link.to.split("?")[0] === route.path && route.path !== "/tasks"
+  );
 }
 
 const gpuLabel = computed(() => {
@@ -157,13 +148,29 @@ onUnmounted(() => {
     </header>
 
     <div class="body">
-      <aside class="sidebar" :class="{ collapsed: ui.sidebarCollapsed }">
+      <aside class="sidebar" style="overflow-y:auto" :class="{ collapsed: ui.sidebarCollapsed }">
         <nav class="nav-group">
           <router-link
-            v-for="item in primaryNav"
+            v-for="item in centers"
             @pointerenter="item.to === '/warehouse' && warmWarehouse()"
             @focus="item.to === '/warehouse' && warmWarehouse()"
-            :key="item.key"
+            :key="item.to"
+            :to="item.to"
+            class="nav-item"
+            :class="{ active: isNavActive(item.to) }"
+            :title="ui.sidebarCollapsed ? item.label : undefined"
+          >
+            <SvgIcon :name="item.icon" :size="17" />
+            <span v-if="!ui.sidebarCollapsed" class="nav-label">{{ item.label }}</span>
+          </router-link>
+        </nav>
+
+        <div class="nav-divider" />
+
+        <nav class="nav-group">
+          <router-link
+            v-for="item in commonNav"
+            :key="item.to"
             :to="item.to"
             class="nav-item"
             :class="{ active: isNavActive(item.to) }"
@@ -174,22 +181,6 @@ onUnmounted(() => {
             <span v-if="item.badge && tasksStore.activeCount > 0" class="nav-badge">
               {{ tasksStore.activeCount }}
             </span>
-          </router-link>
-        </nav>
-
-        <div class="nav-divider" />
-
-        <nav class="nav-group">
-          <router-link
-            v-for="item in assetNav"
-            :key="item.key"
-            :to="item.to"
-            class="nav-item"
-            :class="{ active: isNavActive(item.to) }"
-            :title="ui.sidebarCollapsed ? item.label : undefined"
-          >
-            <SvgIcon :name="item.icon" :size="17" />
-            <span v-if="!ui.sidebarCollapsed" class="nav-label">{{ item.label }}</span>
           </router-link>
         </nav>
 

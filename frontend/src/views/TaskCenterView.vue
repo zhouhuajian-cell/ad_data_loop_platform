@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stopTsr } from "../stopTsr";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { timingText, type ScreenTiming } from "../screenTiming";
 const liveTiming = ref<Record<string, ScreenTiming>>({});
@@ -105,7 +106,8 @@ function applyRoute(){
   activeCountry.value=String(route.query.country||"ALL");
   outputClass.value=String(route.query.class||"");
   if(outputOnly.value)activeTab.value="ALL";
-  if(route.query.delivery==="1")openDelivery(route.query.job?[String(route.query.job)]:[]);
+  if(route.query.delivery!=="1") deliveryOpen.value=false;
+  else openDelivery(route.query.job?[String(route.query.job)]:[]);
 }
 watch(()=>route.fullPath,applyRoute);
 async function submitDelivery(){
@@ -533,12 +535,8 @@ async function stopBatchTask(t: TaskRow) {
   if (t.module !== "TSR" || t.state !== "running") return;
   if (!window.confirm(`停止任务 ${t.job}？这会终止当前运行的 TSR 批量渲染进程。`)) return;
   try {
-    await fetch("/api/kill", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pattern: "batch_walk" }),
-    });
-    ui.toast("已发送停止批量渲染指令", "info");
+    const killed = await stopTsr(t.job);
+    ui.toast(killed ? "TSR 任务已停止" : "停止请求已受理，请查看任务状态", "info");
     openMenuJob.value = "";
     await store.fetchAll(true);
   } catch (e) {
