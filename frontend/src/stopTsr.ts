@@ -5,7 +5,18 @@
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, module: "TSR" }),
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    const text = (await response.text()).trim();
+    let reason = "";
+    try {
+      const body = JSON.parse(text);
+      reason = [body?.error, body?.message, body?.detail, body?.reason, body]
+        .find(value => typeof value === "string" && value.trim()) || "";
+    } catch {
+      if (!text.startsWith("<")) reason = text.slice(0, 300);
+    }
+    throw new Error(`HTTP ${response.status}${reason ? " · " + reason : ""}，任务已保留`);
+  }
   const data = await response.json();
   if (data?.killed === true) return true;
   if (data?.ok === true && data.accepted === true) return false;

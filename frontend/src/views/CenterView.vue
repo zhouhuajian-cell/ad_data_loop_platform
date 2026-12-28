@@ -21,6 +21,9 @@ const sections = computed(() => center.value && center.value.to !== "/" ? [cente
     <div class="sections">
       <section class="panel" v-for="item in sections" :key="item.to">
         <h2 v-if="route.path === '/'"><router-link :to="item.to">{{ item.label }} →</router-link></h2>
+        <a v-if="item.extension" class="entry" :href="item.extension.href">
+          {{ item.extension.label }} <span aria-hidden="true">›</span>
+        </a>
         <p v-if="item.to === '/quality'">在任务操作菜单中选择「查看数据质量报告」或「查看结果与诊断」。</p>
         <router-link class="entry" v-for="link in item.links" :key="link.to" :to="link.to">
           {{ link.label }} <span aria-hidden="true">›</span>

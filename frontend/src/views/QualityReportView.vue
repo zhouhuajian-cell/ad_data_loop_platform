@@ -1,32 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, watch, ref } from "vue";
+import { ratio, replacementRate, useQualityReport } from "../qualityReport";
 import { useRoute } from "vue-router";
 import SvgIcon from "../components/SvgIcon.vue";
 
 const route = useRoute();
 const job = computed(() => String(route.params.job || ""));
-const detail = ref<any>({});
-const reviews = ref<Record<string, any>>({});
-const counts = ref({ approved: 0, issue: 0, pending: 0 });
-const loading = ref(true);
-const error = ref("");
+const { detail, reviews, counts, loading, error, reviewError } = useQualityReport(job);
 const onlyShortfall = ref(false);
 const reviewFilter = ref<"ALL" | "issue" | "pending">("ALL");
 
-const quotaCompletionRate = computed(() => {
-  const plan = Number(detail.value.targets_planned || 0);
-  const actual = Number(detail.value.targets_actual || 0);
-  if (!plan) return detail.value.complete ? 1 : null;
-  return Math.min(1, actual / plan);
-});
-
-const replacementRate = computed(() => {
-  const ok = Number(detail.value.ok || detail.value.n || 0);
-  const total = Number(detail.value.total || detail.value.frames || 0);
-  if (!total || !ok) return null;
-  return Math.min(1, ok / total);
-});
-
+const quotaCompletionRate = computed(() =>
+  ratio(detail.value.targets_actual ?? detail.value.targets, detail.value.targets_planned)
+);
 const quotaBreakdownRows = computed(() => {
   if (Array.isArray(detail.value.quota_breakdown) && detail.value.quota_breakdown.length) {
     const list = detail.value.quota_breakdown;
@@ -87,11 +73,11 @@ function stateCn(s?: string): string {
 }
 
 function exportIssues() {
-  const rows = Object.values(reviews.value)
-    .filter((r: any) => r.status === "issue" || r.status === "pending")
-    .map((r: any) => ({
+  const rows = Object.entries(reviews.value)
+    .filter(([, r]) => r.status === "issue" || r.status === "pending")
+    .map(([stem, r]) => ({
       job: job.value,
-      stem: r.stem,
+      stem,
       status: r.status,
       issues: r.issues,
       note: r.note,
@@ -105,24 +91,9 @@ function exportIssues() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-onMounted(async () => {
-  try {
-    const [dr, rr] = await Promise.all([
-      fetch(`/api/tsr/job_detail?job=${encodeURIComponent(job.value)}`, { cache: "no-store" }),
-      fetch(`/api/task_review?job=${encodeURIComponent(job.value)}`, { cache: "no-store" }),
-    ]);
-    if (!dr.ok) throw new Error("任务详情不可读或尚未生成报告");
-    detail.value = await dr.json();
-    if (rr.ok) {
-      const rd = await rr.json();
-      reviews.value = rd.reviews || {};
-      counts.value = rd.counts || { approved: 0, issue: 0, pending: 0 };
-    }
-  } catch (e) {
-    error.value = String((e as Error).message || e);
-  } finally {
-    loading.value = false;
-  }
+watch(job, () => {
+  onlyShortfall.value = false;
+  reviewFilter.value = "ALL";
 });
 </script>
 
@@ -156,8 +127,8 @@ onMounted(async () => {
         <div class="stat-card">
           <span>1. 运行状态</span>
           <div>
-            <span class="badge" :class="detail.statuses?.run || 'done'">
-              {{ stateCn(detail.statuses?.run || "done") }}
+            <span class="badge" :class="detail.statuses?.run || 'neutral'">
+              {{ stateCn(detail.statuses?.run) }}
             </span>
           </div>
           <small>生成图片 {{ detail.n ?? detail.frames ?? "—" }} 张</small>
@@ -172,7 +143,7 @@ onMounted(async () => {
           </div>
           <small>
             产出 {{ detail.targets_actual ?? detail.targets ?? "—" }}
-            <template v-if="detail.targets_planned"> / {{ detail.targets_planned }}</template>
+            <template v-if="detail.targets_planned != null"> / {{ detail.targets_planned }}</template>
           </small>
         </div>
 
@@ -220,7 +191,7 @@ onMounted(async () => {
             </div>
             <div class="kv-item">
               <span>底图采纳 / 替换率</span>
-              <b class="mono" style="font-size: 20px">{{ pct(replacementRate) }}</b>
+              <b class="mono" style="font-size: 20px">{{ pct(replacementRate(detail)) }}</b>
               <span class="muted">有效合成帧 ÷ 扫描总帧数</span>
             </div>
           </div>
@@ -228,7 +199,7 @@ onMounted(async () => {
           <div class="kv-grid" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle)">
             <div class="kv-item">
               <span>算法 / 渲染版本</span>
-              <b class="mono">{{ detail.version || detail.renderer || "未记录" }}</b>
+              <b class="mono">{{ detail.version ?? detail.renderer ?? "未记录" }}</b>
             </div>
             <div class="kv-item">
               <span>源数据路径</span>
@@ -243,7 +214,7 @@ onMounted(async () => {
         <section class="panel">
           <div class="panel-head-row">
             <h2>XML 标注完整性</h2>
-            <button v-if="false"
+            <button v-if="counts"
               type="button"
               class="btn sm ghost"
               :disabled="!Object.keys(reviews).length"
@@ -253,6 +224,8 @@ onMounted(async () => {
             </button>
           </div>
 
+          <div v-if="reviewError" class="alert-box danger" role="alert">{{ reviewError }}</div>
+          <p v-else-if="!counts" class="muted">正在加载人工复核记录…</p>
           <div class="kv-grid">
             <template v-for="(v, k) in detail.xml_status || {}" :key="k">
               <div class="kv-item">
@@ -265,11 +238,11 @@ onMounted(async () => {
               <b>当前任务未包含 XML 对照统计</b>
             </div>
 
-            <div v-if="false" class="kv-item">
+            <div v-if="counts" class="kv-item">
               <span>人工复核 · 通过</span>
               <b class="mono" style="color: var(--success)">{{ counts.approved }} 帧</b>
             </div>
-            <div v-if="false" class="kv-item">
+            <div v-if="counts" class="kv-item">
               <span>人工复核 · 存在问题 / 待复核</span>
               <b class="mono" style="color: var(--danger)">{{ counts.issue }} 问题 / {{ counts.pending }} 待查</b>
             </div>
@@ -318,7 +291,7 @@ onMounted(async () => {
                   <strong>{{ r.label_zh }}</strong>
                   <span v-if="r.label_zh !== r.class" class="mono muted" style="margin-left: 8px">{{ r.class }}</span>
                 </td>
-                <td class="mono">{{ r.planned || "—" }}</td>
+                <td class="mono">{{ r.planned ?? "—" }}</td>
                 <td class="mono">{{ r.actual }}</td>
                 <td class="mono" :style="{ color: r.gap > 0 ? 'var(--warn)' : 'var(--success)' }">
                   {{ r.gap > 0 ? `-${r.gap}` : "0" }}
@@ -326,7 +299,7 @@ onMounted(async () => {
                 <td>
                   <div class="inline-progress">
                     <div class="progress-track" :class="r.gap > 0 ? 'warn' : 'done'">
-                      <i :style="{ width: (r.planned ? Math.min(100, Math.round((r.actual / r.planned) * 100)) : 100) + '%' }" />
+                      <i :style="{ width: (Math.round((ratio(r.actual, r.planned) ?? 0) * 100)) + '%' }" />
                     </div>
                   </div>
                 </td>
@@ -337,7 +310,7 @@ onMounted(async () => {
       </section>
 
       <!-- 人工复核与异常样本记录表 -->
-      <section v-if="false" class="panel">
+      <section v-if="counts" class="panel">
         <div class="panel-head-row">
           <h2>人工复核样本记录 ({{ filteredReviews.length }})</h2>
           <div class="seg-mini">
