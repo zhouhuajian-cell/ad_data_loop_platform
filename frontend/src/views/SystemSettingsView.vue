@@ -9,7 +9,7 @@ const loading = ref(false);
 
 const storageMounts = [
   { path: "/data/render/tsr_v3_10", usage: "TSR 标牌合成任务产出与逐帧标注" },
-  { path: "/data/render_hybrid", usage: "OBJ 三维目标与 GND 道路标线任务产出及全局 GPU 队列锁" },
+  { path: "/data/render_hybrid", usage: "OBJ 与 GND 任务产出及全局 GPU 队列锁" },
   { path: "/data/tsr_library_v2", usage: "TSR 全球标牌素材库（86 国 / 34,770+ 素材）" },
   { path: "/data/assets_global/OBJ_3D", usage: "规范化三维车辆、行人及静态障碍物 GLB 库" },
   { path: "/data/delivery/v2", usage: "V2 四模式标准交付包（硬链接 + SHA-256 manifest + 导出台账）" },
@@ -68,12 +68,12 @@ onMounted(() => {
         <small>Qwen2-VL 形状判别 + Pipeline6 渲染</small>
       </div>
       <div class="stat-card">
-        <span>三维目标引擎 (OBJ)</span>
+        <span>OBJ 引擎</span>
         <b>v{{ ui.versions.obj }}</b>
         <small>Blender Cycles/OptiX + 点云遮挡融合</small>
       </div>
       <div class="stat-card">
-        <span>道路标线引擎 (GND)</span>
+        <span>GND 引擎</span>
         <b>v{{ ui.versions.gnd }}</b>
         <small>KISS-ICP 世界系轨迹 + 引擎盖掩码保护</small>
       </div>

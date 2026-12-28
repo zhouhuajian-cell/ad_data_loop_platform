@@ -20,6 +20,7 @@ interface CmdItem {
   id: string;
   group: string;
   title: string;
+  keywords?: string;
   sub?: string;
   badge?: string;
   badgeClass?: string;
@@ -28,8 +29,8 @@ interface CmdItem {
 
 const staticCmds = computed<CmdItem[]>(() => [
   { id: "nav-wb-tsr", group: "工作台", title: "新建交通标牌仿真 (TSR)", sub: "/workbench?module=tsr", badge: "TSR", badgeClass: "tsr", run: () => { ui.setActiveModule("tsr"); router.push("/workbench?module=tsr"); } },
-  { id: "nav-wb-obj", group: "工作台", title: "新建目标障碍物仿真 (OBJ)", sub: "/workbench?module=obj", badge: "OBJ", badgeClass: "obj", run: () => { ui.setActiveModule("obj"); router.push("/workbench?module=obj"); } },
-  { id: "nav-wb-gnd", group: "工作台", title: "新建道路标线仿真 (GND)", sub: "/workbench?module=gnd", badge: "GND", badgeClass: "gnd", run: () => { ui.setActiveModule("gnd"); router.push("/workbench?module=gnd"); } },
+  { id: "nav-wb-obj", group: "工作台", title: "新建 OBJ 仿真", keywords: "目标障碍物 三维目标", sub: "/workbench?module=obj", badge: "OBJ", badgeClass: "obj", run: () => { ui.setActiveModule("obj"); router.push("/workbench?module=obj"); } },
+  { id: "nav-wb-gnd", group: "工作台", title: "新建 GND 仿真", keywords: "建图 道路标线", sub: "/workbench?module=gnd", badge: "GND", badgeClass: "gnd", run: () => { ui.setActiveModule("gnd"); router.push("/workbench?module=gnd"); } },
   { id: "nav-tasks", group: "页面跳转", title: "任务中心", sub: "查看运行队列与全部任务", run: () => router.push("/tasks") },
   { id: "nav-delivery", group: "页面跳转", title: "任务交付", sub: "已产出任务的批量导出与交付记录", run: () => router.push("/delivery") },
   { id: "nav-library", group: "页面跳转", title: "素材库", sub: "TSR / OBJ / GND 资产检索与评级", run: () => router.push("/library") },
@@ -42,7 +43,7 @@ const staticCmds = computed<CmdItem[]>(() => [
 const results = computed<CmdItem[]>(() => {
   const kw = q.value.trim().toLowerCase();
   const matchedStatic = staticCmds.value.filter(
-    (c) => !kw || `${c.title} ${c.sub || ""} ${c.group}`.toLowerCase().includes(kw)
+    (c) => !kw || `${c.title} ${c.keywords || ""} ${c.sub || ""} ${c.group}`.toLowerCase().includes(kw)
   );
   const matchedTasks: CmdItem[] = tasksStore.tasks
     .filter((t) => {

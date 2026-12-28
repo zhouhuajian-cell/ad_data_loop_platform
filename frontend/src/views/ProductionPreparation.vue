@@ -159,7 +159,7 @@ const tsrOnlyBoxes = ref(true);
 const selectedProject = ref("");
 const rawDir = ref("");
 const targetModule = ref<"TSR" | "OBJ" | "GND">("TSR");
-const moduleName = computed(()=>({TSR:"交通标牌",OBJ:"三维目标",GND:"道路标线"}[targetModule.value]));
+
 function chooseModule(module:"TSR"|"OBJ"|"GND") {
   if(targetModule.value===module)return;
   targetModule.value=module;
@@ -589,7 +589,7 @@ onUnmounted(() => {
       </div>
       <div class="clean-module-grid">
         <button v-for="m in (['TSR','OBJ','GND'] as const)" :key="m" type="button" class="clean-module-choice" :class="{active:targetModule===m}" @click="chooseModule(m)">
-          <strong>{{m}} · {{ {TSR:'交通标牌',OBJ:'三维目标',GND:'道路标线'}[m] }}</strong>
+          <strong>{{ m === 'TSR' ? 'TSR · 交通标牌' : m }}</strong>
           <small>{{ {TSR:'筛选可替换标牌帧，建立清洗池',OBJ:'选完整片段，校验相机标定与点云',GND:'选完整片段，校验道路、标定与点云'}[m] }}</small>
         </button>
       </div>
@@ -705,7 +705,7 @@ onUnmounted(() => {
           <span>{{ submitting ? "提交中…" : "创建清洗池" }}</span>
         </button>
       </div>
-      <div v-else class="clean-source-line" style="justify-content:space-between"><span class="muted">{{moduleName}}仿真需完整片段，按原始时间戳校验图像、标定和点云。</span><button v-if="sourceMode==='raw_dir'" class="btn" :disabled="!rawDir.trim()" @click="openSensorPath">进入仿真工作台</button><button v-else class="btn" :disabled="submitting||!candidateCount||!!filterError" @click="submitClean">自动筛选建池</button></div>
+      <div v-else class="clean-source-line" style="justify-content:space-between"><span class="muted">{{ targetModule }} 仿真需完整片段，按原始时间戳校验图像、标定和点云。</span><button v-if="sourceMode==='raw_dir'" class="btn" :disabled="!rawDir.trim()" @click="openSensorPath">进入仿真工作台</button><button v-else class="btn" :disabled="submitting||!candidateCount||!!filterError" @click="submitClean">自动筛选建池</button></div>
     </div>
 
     <!-- 顶部 4 格 KPI 概览卡（与任务中心视觉统一） -->
