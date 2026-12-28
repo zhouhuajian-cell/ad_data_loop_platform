@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 import fcntl,json,os,runpy,sys,traceback
 from task_provenance import verify_source_files
-from perception_engine import prepare_task
+import tsr_stop
 with open(sys.argv[1],encoding='utf8') as f: cfg=json.load(f)
 os.environ['HF_HUB_OFFLINE']='1';os.environ['TRANSFORMERS_OFFLINE']='1'
 # Local model, no Hub access. All outputs are in the local render directory.
 progress=cfg['progress']
 with open('/data/render_hybrid/.objtask.lock','w') as lock:
  print('waiting for render queue',flush=True)
- fcntl.flock(lock,fcntl.LOCK_EX)
+ try:
+  tsr_stop.wait_for_slot(lock, cfg['out'], lambda fd: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB))
+ except SystemExit:
+  tsr_stop.mark_stopped(progress)
+  raise
  print('render started',flush=True)
  # Prevent global incremental index from suppressing this explicit test clip.
  sys.modules['walk_index']=None
@@ -37,7 +41,11 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
    sys.argv+=['--shape-cache',cfg['shape_cache']]
  try:
   verify_source_files(cfg['out'])
+  tsr_stop.checkpoint(cfg['out'])
+  from perception_engine import prepare_task
   prepare_task(cfg['out'])
+  tsr_stop.checkpoint(cfg['out'])
+  os.environ['TSR_COOPERATIVE_OUT'] = cfg['out']
   runpy.run_path(sys.argv[0],run_name='__main__')
  except SystemExit as e:
   if e.code not in (None,0) and not (cfg.get("quotas") and os.path.isfile(os.path.join(cfg["out"],"distribution_stats.json"))):
@@ -54,6 +62,9 @@ with open('/data/render_hybrid/.objtask.lock','w') as lock:
    with open(progress,'w',encoding='utf8') as f:json.dump({'phase':'failed','done':0,'total':cfg['frames'],'error':str(e)},f,ensure_ascii=False)
    raise
   try:
+   if tsr_stop.decision(cfg['out']) == 'stop':
+    tsr_stop.mark_stopped(progress)
+    raise SystemExit(0)
    import clip_flow
    _ph=json.load(open(progress,encoding='utf-8')).get('phase')
    _job=os.path.basename(cfg['out'])

@@ -695,7 +695,7 @@ def start_job(action, params, auto=False):
         logf = open(logp, "w", encoding="utf-8", errors="replace")
         logf.write("$ %s\n[启动 %s]\n" % (" ".join(cmd), time.strftime("%F %T")))
         logf.flush()
-        # Linux 生产：独立进程组，kill 时整组收掉（bash/tmux 子树）；Windows 无 setsid 概念
+        # Linux 生产：独立会话；Windows 无 setsid 概念
         kw = {"cwd": BASE, "env": dict(os.environ, PYTHONIOENCODING="utf-8")}
         if os.name == "posix":
             kw["start_new_session"] = True
@@ -714,7 +714,7 @@ def start_job(action, params, auto=False):
         ret = proc.wait()
         logf.close()  # 子进程结束关日志句柄，避免长跑服务句柄泄漏
         with JOBS_LOCK:
-            rec["status"] = "ok" if ret == 0 else "fail"
+            rec["status"] = "stopped" if rec.get("stop_requested") else ("ok" if ret == 0 else "fail")
             rec["ret"] = ret
             rec["ended"] = time.strftime("%F %T")
             JOB_PROCS.pop(jid, None)
@@ -722,25 +722,49 @@ def start_job(action, params, auto=False):
     return rec, None
 
 def kill_job(jid):
+    import signal
     with JOBS_LOCK:
         rec = JOBS.get(jid)
         proc = JOB_PROCS.get(jid)
-    if not rec or rec["status"] != "running":
-        return False
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(rec["pid"]), 9)  # Linux 生产：杀整个进程组
-        elif proc is not None:
-            proc.terminate()  # Windows 没有 killpg：先温和结束
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()  # 3 秒还不退再强杀
-        else:
+        if (not rec or rec.get("id") != jid or rec.get("status") != "running"
+                or rec.get("stop_requested") or proc is None
+                or proc.pid != rec.get("pid") or proc.pid <= 1):
             return False
-        return True
-    except Exception:
-        return False
+        try:
+            if os.name == "posix":
+                # Pin the process before checking whether our child was reaped.
+                fd = os.pidfd_open(proc.pid)
+                try:
+                    if proc.poll() is not None:
+                        return False
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+                finally:
+                    os.close(fd)
+            elif proc.poll() is None:
+                proc.terminate()
+            else:
+                return False
+            rec["stop_requested"] = True
+            return True
+        except (AttributeError, OSError, ValueError):
+            return False
+
+
+def stop_request(body):
+    if not isinstance(body, dict) or "pattern" in body:
+        return 400, {"error": "仅支持按任务 ID 停止"}
+    jid = body.get("id")
+    if not isinstance(jid, str) or not jid:
+        return 400, {"error": "任务 ID 无效"}
+    if "module" in body:
+        if body["module"] not in ("TSR", "tsr"):
+            return 400, {"error": "不支持该任务类型"}
+        import clip_task_api
+        if clip_task_api.stop_tsr(jid):
+            return 202, {"ok": True, "accepted": True}
+        return 409, {"error": "任务已结束或无法确认运行归属"}
+    return 200, {"killed": kill_job(jid)}
+
 
 def render_session_running():
     try:
@@ -1120,14 +1144,12 @@ _atexit.register(_kill_all_children)
 
 
 def _manual_recover():
-    """重启恢复：running 任务清理残留进程并标记失败；queued 任务重新入队。"""
+    """重启恢复：running 任务标记失败，不向持久化 PID 发信号；queued 任务重新入队。"""
     requeue = []
     for kind in ('obj','gnd','tsr'):
         for rec in _manual_list(kind):
             st = rec.get('state')
             if st == 'running':
-                if rec.get('pid'):
-                    _kill_pid_group(rec['pid'])
                 rec.update(state='failed',err='服务重启导致任务中断，请重新发起',t1=time.time())
                 _manual_save(rec['id'],rec)
             elif st == 'queued' and kind in ('obj','gnd') and rec.get('batch') is not None:
@@ -4315,14 +4337,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
 
         if u.path == "/api/tsr/walk_jobs":
             import glob as _g
-            # 进程存活状态
-            _alive = False
-            try:
-                _r = subprocess.run(["pgrep", "-f", "batch_walk.py"],
-                                    capture_output=True, text=True, timeout=3)
-                _alive = bool((_r.stdout or "").strip())
-            except Exception:
-                _alive = True
+            import clip_task_api
             pat = os.path.join(TSR_OUT_DIR, "walk_*_progress.json")
             jobs = []
             for fp in sorted(_g.glob(pat),
@@ -4335,7 +4350,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                     d = {}
                 d["job"] = tag
                 d["mtime"] = int(os.path.getmtime(fp))
-                d["alive"] = _alive
+                clip_task_api.walk_status(tag, d)
                 jobs.append(d)
             return self._send(200, {"jobs": jobs})
 
@@ -4929,15 +4944,8 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(200, {"phase": "unknown", "alive": False})
             with open(prog, "r", encoding="utf-8") as f:
                 d = json.load(f)
-            # 判断进程是否还活着
-            alive = False
-            try:
-                r = subprocess.run(["pgrep", "-f", "batch_walk.py|render_selected.py"],
-                                   capture_output=True, text=True, timeout=3)
-                alive = bool((r.stdout or "").strip())
-            except Exception:
-                alive = True
-            d["alive"] = alive
+            import clip_task_api
+            clip_task_api.walk_status(tag, d)
             logf = os.path.join(TSR_OUT_DIR, "walk_%s.log" % tag)
             if os.path.isfile(logf):
                 try:
@@ -7685,18 +7693,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
                 return self._send(400, {"error": err})
             return self._send(200, {"id": rec["id"]})
         if u.path == "/api/kill":
-            body = p or {}
-            # 按进程名杀（前端「停止遍历」用）
-            pat = str(body.get("pattern") or "").strip()
-            if pat:
-                try:
-                    r = subprocess.run(["pkill", "-f", pat],
-                                       capture_output=True, text=True, timeout=5)
-                    return self._send(200, {"killed_by_pattern": pat,
-                                            "rc": r.returncode})
-                except Exception as e:
-                    return self._send(500, {"error": str(e)})
-            return self._send(200, {"killed": kill_job(body.get("id", ""))})
+            return self._send(*stop_request(p))
         if u.path == "/api/config":
             return self._send(200, save_config(p))
         return self._send(404, {"error": "not found"})
