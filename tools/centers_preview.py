@@ -1,7 +1,9 @@
 """Loopback-only preview for five-center demand workflows. Never imports dashboard.server."""
 import argparse
+import gzip
 import json
 import mimetypes
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,7 +11,20 @@ from urllib.parse import urlsplit, unquote, parse_qsl
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+from dashboard.ro_evidence import Evidence
+
 MAX_BODY = 2 * 1024 * 1024
+
+
+def accepts_gzip(header):
+    for part in header.lower().split(','):
+        name, sep, quality = part.strip().partition(';')
+        if name.strip() == 'gzip':
+            if not sep:
+                return True
+            match = re.fullmatch(r'q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)', quality.strip())
+            return bool(match and float(match[1]) > 0)
+    return False
 
 
 def demo(root):
@@ -21,13 +36,25 @@ def build_server(root, dist, dispatch, port=18762):
     root, dist = Path(root).resolve(strict=True), Path(dist).resolve(strict=True)
     if not root.is_dir() or not (dist / 'index.html').is_file():
         raise ValueError('需明确指定隔离目录和已构建的前端目录')
-    if root == dist or dist in root.parents or (REPO / 'dashboard') in root.parents or root == REPO:
+    if (root == dist or dist in root.parents or root in dist.parents
+            or (REPO / 'dashboard') in root.parents or root == REPO):
         raise ValueError('业务数据必须与静态资源和服务源码分开存放')
+
+    evidence = Evidence(root)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, data, content_type='application/json; charset=utf-8'):
             raw = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+            is_json = content_type.startswith('application/json')
+            compress = is_json and len(raw) >= 1024 and accepts_gzip(self.headers.get('Accept-Encoding', ''))
+            if compress:
+                raw = gzip.compress(raw, compresslevel=1)
             self.send_response(code)
+            if is_json:
+                self.send_header('Vary', 'Accept-Encoding')
+            if compress:
+                self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(raw)))
             self.send_header('Cache-Control', 'no-store')
@@ -63,6 +90,17 @@ def build_server(root, dist, dispatch, port=18762):
                     return self.error(400, '请提交有效的 JSON 对象')
             if path == '/api/centers/health' and self.command == 'GET':
                 return self.reply(200, dict(ok=True, sandbox=True, demo=demo(root)))
+            if path == '/api/centers/ro-evidence' or path.startswith('/api/centers/ro-images/'):
+                if self.command != 'GET' or self.path != path:
+                    return self.error(400, '仅接受无参数的本地证据查询')
+                if self.headers.get('Sec-Fetch-Site', 'none') not in ('none', 'same-origin'):
+                    return self.error(403, '仅允许本机同源访问')
+                if path == '/api/centers/ro-evidence':
+                    return self.reply(200, evidence.load())
+                image = evidence.image(path[len('/api/centers/ro-images/'):])
+                if image is None:
+                    return self.error(404, '缩略图不存在或未通过核验')
+                return self.reply(200, image, 'image/jpeg')
             if path.startswith('/api/centers/'):
                 code, result = dispatch(root, self.command, path, dict(parse_qsl(u.query)), body)
                 return self.reply(code, result)
