@@ -31,3 +31,41 @@ class ReplayTests(unittest.TestCase):
         with patch.object(Path, "read_bytes", return_value=b'[{"primary":false}]'):
             with self.assertRaises(ValueError):
                 model.local(Path("."))
+
+    def test_platform_uses_jpeg_sha_bgr_and_max_iou(self):
+        import hashlib
+        import io
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from PIL import Image
+
+        with patch.dict(
+            sys.modules,
+            rc10m_infer=rc,
+        ):
+            from tools.rc10m_loop import verify_render
+
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), (240, 0, 0)).save(buf, "JPEG")
+        raw = buf.getvalue()
+
+        def predict(frame, sha):
+            self.assertEqual(sha, hashlib.sha256(raw).hexdigest())
+            self.assertGreater(frame[0, 0, 2], 230)
+            self.assertLess(frame[0, 0, 0], 10)
+            return [dict(box=[51], score=0.99), dict(box=[90], score=0.88)]
+
+        with patch.dict(
+            sys.modules, quality_contract=SimpleNamespace(iou=lambda a, b: b[0] / 100)
+        ), patch.object(
+            model.os, "memfd_create", create=True, return_value=42
+        ), patch.object(
+            model.os, "fdopen", return_value=MagicMock()
+        ), patch.object(
+            Path, "read_bytes", return_value=raw
+        ):
+            result = model.platform_check(raw, [1.1], predict, verify_render)
+        self.assertEqual(result["iou"], 0.90)
+        self.assertEqual(result["conf"], 0.88)
+        self.assertFalse(result["rc10m"])

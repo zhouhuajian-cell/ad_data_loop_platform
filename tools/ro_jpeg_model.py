@@ -22,7 +22,7 @@ def neighbors(row, box):
     return others
 
 
-def trial(image, box, adjacent, shape, asset):
+def trial(image, box, adjacent, shape, asset, platform=False):
     import cv2
     import numpy as np
     from tsr_sign_render import render_sign
@@ -51,12 +51,14 @@ def trial(image, box, adjacent, shape, asset):
     if not ok:
         raise ValueError("JPEG encode")
     final = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    if platform:
+        bbox = [round(float(v), 1) for v in bbox]
     status, records = check_frame(image, final, [dict(bbox=bbox, scene_shape=shape)])
     record = records[0]
     return dict(
         stage="jpeg",
-        final=final,
-        bbox=list(map(int, bbox)),
+        final=encoded.tobytes() if platform else final,
+        bbox=bbox if platform else list(map(int, bbox)),
         pixel=record.get("pixel_check", {}).get("passed"),
         status=status,
         reason=record["reason"],
@@ -79,7 +81,37 @@ POLICY = "acb72cb2299682801dd7c2bb4cdca99b7327ed579dd32b878277e33c0cd7ff2e"
 VERSION = "rc10m-front-v1-" + WEIGHT[:12] + "-" + POLICY[:12]
 
 
-def run(rows):
+def platform_check(raw, bbox, predict, verify):
+    """Give the platform verifier a file path backed entirely by anonymous RAM."""
+    import io
+    import numpy as np
+    from PIL import Image
+
+    class Adapter:
+        def infer(self, path, sha):
+            if sha != hashlib.sha256(raw).hexdigest():
+                raise ValueError("JPEG mismatch")
+            with Image.open(io.BytesIO(raw)) as im:
+                image = np.asarray(im.convert("RGB"))[:, :, ::-1].copy()
+            return (
+                [
+                    dict(bbox=list(map(int, h["box"])), conf=float(h["score"]))
+                    for h in predict(image, sha)
+                ],
+            )
+
+    obj = dict(bbox=bbox)
+    with os.fdopen(os.memfd_create("jpeg"), "wb") as stream:
+        stream.write(raw)
+        stream.flush()
+        sha = verify(Adapter(), f"/proc/self/fd/{stream.fileno()}", [obj], 0.89)
+    check = obj["rc10m_check"]
+    return dict(
+        jpeg_sha=sha, conf=check["confidence"], iou=check["iou"], rc10m=check["matched"]
+    )
+
+
+def run(rows, platform):
     sys.path[:0] = [
         str(ROOT / p)
         for p in (
@@ -143,6 +175,13 @@ def run(rows):
         net = YOLO(str(weights))
         Arm("rc10m").check(net.model)
         enc = encoder("cuda")
+
+        def predict(frame, sha):
+            prediction = infer(net, frame, 1536, 0, "tiles")
+            prediction.update(single_front=True, sha=sha)
+            hits = attach([(frame, prediction)], enc, heads)[0]["hits"]
+            return select(hits, params, WEIGHT)
+
         for row in rows:
             data = Path(row["path"]).read_bytes()
             if hashlib.sha256(data).hexdigest() != row["sha"]:
@@ -151,13 +190,16 @@ def run(rows):
             if image is None:
                 raise ValueError("decode failed")
             box, shape = row["box"], row["shape"]
-            result = trial(image, box, neighbors(row, box), shape, assets[shape])
+            result = trial(
+                image, box, neighbors(row, box), shape, assets[shape], platform
+            )
             final = result.pop("final", None)
-            if final is not None:
-                prediction = infer(net, final, 1536, 0, "tiles")
-                prediction.update(single_front=True, sha=row["sha"])
-                hits = attach([(final, prediction)], enc, heads)[0]["hits"]
-                result.update(match(select(hits, params, WEIGHT), box, iou))
+            if final is not None and platform:
+                result.update(
+                    platform_check(final, result["bbox"], predict, verify_render)
+                )
+            elif final is not None:
+                result.update(match(predict(final, row["sha"]), box, iou))
             else:
                 result.update(
                     pixel=None, status="not_run", rc10m=None, conf=None, iou=None
@@ -177,7 +219,7 @@ def identity(row):
     return {k: row[k] for k in ("index", "sha", "box", "shape")}
 
 
-def remote():
+def remote(platform):
     with tempfile.TemporaryDirectory(prefix="ro-jpeg-model-") as tmp:
         os.chdir(tmp)
         for key in (
@@ -201,10 +243,10 @@ def remote():
             CUDA_CACHE_DISABLE="1",
         )
         with redirect_stdout(sys.stderr):
-            run(json.load(sys.stdin))
+            run(json.load(sys.stdin), platform)
 
 
-def local(directory):
+def local(directory, platform=False):
     rows = [
         x
         for x in json.loads((directory / "replay570.json").read_bytes())
@@ -217,11 +259,16 @@ def local(directory):
     ):
         raise ValueError("wrong cohort")
     src = Path(__file__).read_bytes()
+    if platform:
+        import inspect
+        from rc10m_loop import verify_render
+
+        src += b"\n" + inspect.getsource(verify_render).encode()
     command = (
         "/opt/ad_mining/venv/bin/python -B -c "
-        f"'import sys;exec(sys.stdin.buffer.read({len(src)}));remote()'"
+        f"'import sys;exec(sys.stdin.buffer.read({len(src)}));remote({platform})'"
     )
-    out = directory / "jpeg-model.json"
+    out = directory / ("jpeg-platform.json" if platform else "jpeg-model.json")
     results = []
     with subprocess.Popen(
         ["ssh", "root@10.2.248.34", command],
@@ -245,4 +292,10 @@ def local(directory):
 
 
 if __name__ == "__main__" and "__file__" in globals():
-    local(Path(sys.argv[1]))
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--platform", action="store_true")
+    args = parser.parse_args()
+    local(args.directory, args.platform)
