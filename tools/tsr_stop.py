@@ -40,7 +40,7 @@ def mark_stopped(progress):
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    data.update(phase="stopped", error="用户已停止")
+    data.update(phase="stopped", alive=False, error="用户已停止")
     with open(progress, "w", encoding="utf8") as f:
         json.dump(data, f)
 

@@ -1,6 +1,8 @@
 """Offline tests. Never import server.py: its startup performs process recovery."""
 import ast
 import json
+import os
+import textwrap
 import sys
 import tempfile
 import threading
@@ -22,6 +24,17 @@ def handlers():
     return scope
 
 
+def progress_handler():
+    # Execute only the real GET branch against temporary fixtures.
+    path = Path(__file__).resolve().parents[1] / "dashboard/server.py"
+    source = path.read_text(encoding="utf8")
+    start = source.index('        if u.path == "/api/tsr/walk_progress":')
+    end = source.index('        if u.path == "/api/tsr/prescreen_progress":', start)
+    scope = dict(os=os, json=json, TSR_OUT_DIR=api.TSR_BASE, normalize_net_path=str)
+    exec("def get(self, u, q):\n" + textwrap.indent(textwrap.dedent(source[start:end]), "    "), scope)
+    return scope["get"]
+
+
 class StopTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -34,6 +47,7 @@ class StopTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.server = handlers()
+        self.get = progress_handler()
         self.request = self.server["stop_request"]
         self.a = self.job(101)
         self.b = self.job(102)
@@ -54,17 +68,65 @@ class StopTest(unittest.TestCase):
     def stop(self):
         return self.request(dict(id=self.a.name[5:], module="TSR"))
 
+    def progress(self, job):
+        handler = Mock()
+        handler._send.side_effect = lambda code, data: data
+        return self.get(handler, Mock(path="/api/tsr/walk_progress"),
+                        {"job": [job], "export": [str(self.base)]})
+
+    def test_render_selected_and_export(self):
+        for job, shared in (("20261228_120000", False), ("det_123_sim", False),
+                            ("FI_export", True), ("FI_20261228_120000_abcdef", False)):
+            folder = self.base / (job if shared else "walk_" + job)
+            folder.mkdir()
+            path = folder / ("progress.json" if shared else "walk_" + job + "_progress.json")
+            for phase, alive in (("running", True), ("running", False),
+                                 ("done", False), ("failed", False)):
+                data = dict(phase=phase, alive=alive, done=33, total=40, ok=25)
+                path.write_text(json.dumps(data))
+                self.assertEqual(self.progress(job), data)
+                self.assertEqual(self.request(dict(module="TSR", id=job))[0], 409)
+            self.assertIsNone(tsr_stop.decision(folder))
+
+    def test_unmanaged_root_progress(self):
+        job = "FI_20261228_120000_abcdef"
+        data = dict(phase="running", alive=True, done=44)
+        (self.base / ("walk_" + job + "_progress.json")).write_text(json.dumps(data))
+        self.assertEqual(self.progress(job), data)
+        self.assertEqual(self.request(dict(module="TSR", id=job))[0], 409)
+        data.update(phase="failed", error="legacy")
+        api.walk_status(job, data)
+        self.assertEqual(data, dict(phase="failed", error="legacy", alive=False, done=44))
+
     def test_two_tasks_and_repeat(self):
+        job = self.a.name[5:]
         self.assertEqual(self.stop(), (202, {"ok": True, "accepted": True}))
-        del self.args[101]
         self.assertEqual(self.stop()[0], 202)
+        self.assertEqual(self.progress(job), dict(phase="stopping", alive=True, done=3))
+        states = {r["job"]: r["state"] for r in api.list_tsr_tasks()}
+        self.assertEqual(states, {job: "stopping", self.b.name[5:]: "running"})
         with self.assertRaises(SystemExit):
             tsr_stop.checkpoint(self.a, publish=True)
         tsr_stop.checkpoint(self.b)
         self.assertIsNone(tsr_stop.decision(self.b))
+        tsr_stop.mark_stopped(Path(str(self.a) + "_progress.json"))
+        del self.args[101]
+        self.assertEqual(self.stop()[0], 202)
+        self.assertFalse(self.progress(job)["alive"])
+        self.assertEqual(self.progress(job)["phase"], "stopped")
         states = {r["job"]: r["state"] for r in api.list_tsr_tasks()}
-        self.assertEqual(states, {self.a.name[5:]: "stopped", self.b.name[5:]: "running"})
+        self.assertEqual(states, {job: "stopped", self.b.name[5:]: "running"})
         tsr_stop.checkpoint(self.b, publish=True)
+
+    def test_missing_runner_is_not_acknowledgement(self):
+        self.assertEqual(self.stop()[0], 202)
+        del self.args[101]
+        job = self.a.name[5:]
+        self.assertEqual(self.progress(job), dict(phase="stopping", alive=False, done=3))
+        prog = Path(str(self.a) + "_progress.json")
+        prog.write_text(json.dumps(dict(phase="failed", error="integrity")))
+        self.assertEqual(self.progress(job), dict(phase="failed", alive=False, error="integrity"))
+        self.assertEqual({r["job"]: r["state"] for r in api.list_tsr_tasks()}[job], "failed")
 
     def test_unowned(self):
         self.args[101] = self.args[102]
@@ -85,6 +147,11 @@ class StopTest(unittest.TestCase):
         data.pop("cooperative_stop")
         meta.write_text(json.dumps(data))
         self.assertEqual(self.stop()[0], 409)
+        job = self.a.name[5:]
+        self.assertTrue(self.progress(job)["alive"])
+        status = dict(phase="running", alive=False)
+        api.walk_status(job, status)
+        self.assertFalse(status["alive"])
         data["cooperative_stop"] = True
         meta.write_text(json.dumps(data))
         Path(str(self.a) + "_progress.json").write_text(json.dumps(dict(phase="done")))

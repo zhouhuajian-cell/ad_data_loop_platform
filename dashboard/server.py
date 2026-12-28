@@ -4945,7 +4945,7 @@ h1{font-size:16px;color:#58A6FF;margin:0 0 4px;} .sub{color:#8B949E;font-size:12
             with open(prog, "r", encoding="utf-8") as f:
                 d = json.load(f)
             import clip_task_api
-            clip_task_api.walk_status(tag, d)
+            clip_task_api.walk_status(tag, d, prog)
             logf = os.path.join(TSR_OUT_DIR, "walk_%s.log" % tag)
             if os.path.isfile(logf):
                 try:
