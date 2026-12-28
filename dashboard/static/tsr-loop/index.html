@@ -32,7 +32,8 @@ label,small,p{color:#51677b}select,input,button{color:inherit;background:white;b
 <button id="sim" class="primary">开始仿真</button></div>
 <div id="grid"></div><div class="row"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></section>
 <section id="result" hidden><h2>03　合成结果与回检</h2><div class="bar" id="rstatus" aria-live="polite"></div>
-<p id="reason"></p><small>回检通过要求合成图重新检出标牌，达到本次阈值且与合成框 IoU ≥ 0.50。原有像素及位置质检独立保留。未人工核验类别，不直接用于训练。</small>
+<div id="squareSummary" class="bar" hidden></div>
+<p id="reason"></p><small>RC10M 复检命中要求达到本次阈值且与合成框 IoU ≥ 0.50。宽裁剪仅辅助定位，不代表验收通过。原独立质检与训练资格保持不变，未人工核验类别的结果不直接用于训练。</small>
 <div id="outputs"></div></section>
 </main><script src="country.js"></script><script>
 const $=id=>document.getElementById(id)
@@ -228,11 +229,32 @@ $('detect').onclick=()=>run(async()=>{
  const d=await api('prescreen',{}, {dir,conf:+$('cut').value,min_px:+$('px').value,limit:+$('limit').value,pin_class:'RC10M:'+code+(+$('cut').value===C[code][1]?':DEFAULT':'')})
  resetTask();task=d.task;job='';sync();$('review').hidden=$('result').hidden=true;$('outputs').replaceChildren();await readTask()
 })
+function squareProgress(s){
+ const panel=$('squareSummary')
+ panel.hidden=!s
+ panel.textContent=s?`方牌目标共 ${s.total} 个（其中宽裁剪定位 ${s.wide} 个）　原质检通过 ${s.original_pass}　待复核（已定位 ${s.review_located} · 缺陷 ${s.review_defect} · 未定位 ${s.review_missing}）　阻断 ${s.blocked}`:''
+}
+function qualityDetails(ob){
+ const panel=node('div',null,'meta'),check=ob.rc10m_check,q=ob.square_qc
+ const metrics=c=>'　IoU '+(c.iou??'—')+'　置信度 '+(Number.isFinite(c.confidence)?c.confidence.toFixed(3):'—')
+ panel.append(node('strong',ob.material),node('div','原独立质检（整帧）　'+(ob.frame_qc==='passed'?'通过':ob.frame_qc?'待复核':'无记录')))
+ panel.append(node('div','RC10M 复检　'+(!check?'无记录':check.unavailable?'不可用':(check.matched?'命中':'未达标')+metrics(check))))
+ if(!q)return panel
+ const location=({original:'原质检已定位',wide:'宽裁剪已定位',missing:'未定位',unavailable:'不可用',blocked:'已阻断'})[q.location]
+ const decision=({original_pass:'原质检通过',review_located:'已定位，待复核',review_missing:'未定位，待复核',review_defect:'缺陷待复核',blocked:'已阻断'})[q.decision]
+ panel.append(node('div','方牌定位（非验收）　'+location+'　类别 ID '+(q.class_id??'—')+metrics(q)),
+  node('div','方牌判定　'+decision+'　·　语义'+(q.semantic==='conflict'?'冲突':'未核验')+'，待复核'))
+ const defects=Array.isArray(q.defects)?q.defects:[]
+ panel.append(node('div','缺陷 '+defects.length+' 项'+(defects.length?'（待复核）　'+defects.join(' · '):'')))
+ return panel
+}
 async function result(){
+ squareProgress(null)
  $('result').hidden=false;$('outputs').replaceChildren();$('reason').textContent='';$('result').scrollIntoView()
  for(let i=0;i<1800;i++){
   const r=await api('walk_progress',{job})
-  $('rstatus').textContent='仿真 '+job+'　进度 '+(r.done||0)+' / '+(r.total||0)+'　产出 '+(r.ok||0)+'　回检命中 '+(r.rechecked||0)+'　待复核 '+(r.qc_unchecked||0)+'　跳过或失败 '+(r.fail||0)
+  squareProgress(r.square_summary)
+  $('rstatus').textContent='仿真 '+job+'　进度（帧） '+(r.done||0)+' / '+(r.total||0)+'　产出 '+(r.ok||0)+'　RC10M 复检命中 '+(r.rechecked||0)+'　原质检待复核 '+(r.qc_unchecked||0)+'　跳过或失败 '+(r.fail||0)
   if(r.phase==='done'){
    const reasons={};for(let key of Object.values(r.reasons||{})){const name=({face_geometry_unverified:'牌面几何未通过',face_or_front_unverified:'牌面或朝向未确认'})[key]||key;reasons[name]=(reasons[name]||0)+1}
    $('reason').textContent=Object.entries(reasons).map(([k,v])=>k+' '+v+' 张').join(' · ')
@@ -244,7 +266,7 @@ async function result(){
     const after=endpoint('result',{dir,file:item.composed})
     pair.append(pic(raw(src.path,5000),'原图',raw(src.path,880)),pic(after,'合成图'))
     box.append(node('b',item.source_name+'　原图 → 合成图'),pair)
-    for(let ob of item.objects){let check=ob.rc10m_check||{}
+    for(let ob of item.objects){
      const [x,y,u,v]=ob.bbox,side=Math.min(item.width,item.height,Math.max(100,Math.max(u-x,v-y)*2.5))
      const left=Math.min(item.width-side,Math.max(0,(x+u-side)/2)),top=Math.min(item.height-side,Math.max(0,(y+v-side)/2))
      const zoom=node('div',null,'pair')
@@ -257,8 +279,8 @@ async function result(){
       caption.style.cssText='position:absolute;top:5px;left:5px;padding:2px 8px;background:#102133cc;color:white;font-size:12px'
       image.append(caption);zoom.append(image)
      }
-     box.append(zoom)
-     box.append(node('p',ob.material+'　·　原质检 '+(ob.frame_qc==='passed'?'通过':'待复核')+'　·　'+(check.unavailable?'回检不可用':(check.matched?'回检命中':'回检未达标')+'　IoU '+(check.iou??'—')+'　分数 '+(check.confidence?.toFixed(3)??'—'))))}
+     box.append(zoom,qualityDetails(ob))
+    }
     $('outputs').append(box)
    }return
   }
