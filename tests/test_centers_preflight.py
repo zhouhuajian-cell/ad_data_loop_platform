@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import centers_preflight as qa
 
@@ -32,6 +33,49 @@ class ReleaseChecks(unittest.TestCase):
 
     def errors(self):
         return "\n".join(qa.preflight(self.root)["errors"])
+
+    def candidate_fixture(self):
+        # Pin synthetic revisions before fault injection, independent of local Git history.
+        for group in (qa.CANDIDATE_REPLACEMENTS, qa.CANDIDATE_ADDITIONS):
+            pins = {}
+            for name in group:
+                data = f"fixture revision of {name}".encode()
+                self.write(name, data)
+                pins[name] = qa.digest(data)
+            self.enter_patch(patch.dict(group, pins))
+        self.enter_patch(patch.object(qa, "BASELINE_HASH",
+                                     qa.digest((self.root / qa.BASELINE).read_bytes())))
+
+    def enter_patch(self, mock):
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def test_candidate_is_explicit(self):
+        self.candidate_fixture()
+        self.assertEqual(qa.preflight(self.root, candidate=True)["errors"], [])
+        strict = self.errors()
+        self.assertEqual(strict.count(": drift"), 4)
+        for name in qa.CANDIDATE_REPLACEMENTS:
+            self.assertIn(name + ": drift", strict)
+
+    def test_candidate_rejects_changes_and_missing_additions(self):
+        self.candidate_fixture()
+        for name in [*qa.CANDIDATE_REPLACEMENTS, "tools/frame_screen.py",
+                     "dashboard/center_manifest.py"]:
+            self.write(name, b"unreviewed")
+        (self.root / "tools/tsr_stop.py").unlink()
+        errors = "\n".join(qa.preflight(self.root, candidate=True)["errors"])
+        for name in [*qa.CANDIDATE_REPLACEMENTS, "tools/frame_screen.py",
+                     "dashboard/center_manifest.py"]:
+            self.assertIn(name + ": drift", errors)
+        self.assertIn("tools/tsr_stop.py: missing", errors)
+
+    def test_candidate_rejects_rewritten_baseline(self):
+        self.candidate_fixture()
+        path = self.root / qa.BASELINE
+        path.write_bytes(path.read_bytes() + b" ")
+        self.assertIn(qa.BASELINE + ": candidate baseline drift",
+                      qa.preflight(self.root, candidate=True)["errors"])
 
     def test_cycle(self):
         report = qa.preflight(self.root)
