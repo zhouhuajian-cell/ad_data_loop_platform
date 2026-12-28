@@ -31,13 +31,13 @@ def checks(remaining, peak, retries):
         raise RuntimeError("GPU reserve or retry limit")
 
 
-def pilot(rows, data, dest, cpu):
+def pilot(rows, data, dest, cpu, mixed_views=False):
     chosen=[]
     parts={"train":[],"val":[]}
     for row in rows:
         parts[row["split"]].append(row)
     # Include a dense frame, the largest square input, and actual negative batches.
-    for kind in ("full","mixed","dim","flat","tile","tiny","negative"):
+    for kind in ("full","mixed","dim","flat","tile","tiny","negative","weak"):
         group=[r for r in parts["train"] if r["kind"]==kind]
         if group:
             group.sort(key=lambda r:(-r["boxes"],r["name"]))
@@ -53,11 +53,16 @@ def pilot(rows, data, dest, cpu):
     for r in chosen:
         save(dest,r,*raw_pair(data,r))
     write(dest/"data.yaml",dict(path=str(dest),train="images/train",val="images/val",names=list(CLASSES)))
+    if mixed_views:
+        names=[r["name"] for r in chosen[:12]]
+        if not any(n.startswith("weak_") for n in names):
+            raise ValueError("missing camera sample")
+        return [names[i:i+4] for i in (0,4,8)] if cpu else [names]
     order,_=schedule(chosen[:12],3 if cpu else 1,4 if cpu else 12)
     return order
 
 
-def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front=False):
+def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front=False,variant=None):
     version=VERSION
     names=list(CLASSES)
     verify_network=check_model
@@ -72,11 +77,16 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
     probe=mode!="fit"
     if digest(parent)!=model_sha or resume and probe:
         raise ValueError("unexpected parent or resume")
-    records,plan,stamp=verify(data,pin)
+    if variant:
+        if not single_front or resume:
+            raise ValueError("front-only isolated experiment")
+        version=variant.version
+        verify_network=variant.check
+    records,plan,stamp=(variant.verify if variant else verify)(data,pin)
     expected={r["name"]:r["boxes"] for r in records if r["split"]=="train"}
     if probe:
         subset=new_dir(out/"pilot")
-        plan=pilot(records,data,subset,cpu)
+        plan=pilot(records,data,subset,cpu,bool(variant))
         data=subset
     config(out)
     import torch
@@ -86,7 +96,7 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
     cv2.setNumThreads(1)
     torch.set_num_threads(2 if cpu else 3)
     torch.set_num_interop_threads(1)
-    size=320 if cpu else INPUT
+    size=320 if cpu else (variant.size if variant else INPUT)
     status=dict(peak_mib=0,min_free_mib=None,batches=0,epoch=0,step=0,passes=len(plan),
                 steps=len(plan[0]),size=size,oom=False,negative_steps=0,boxes_seen=0,started=time.time())
     with nullcontext() if cpu else training_lease():
@@ -160,6 +170,8 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
                 status["boxes_seen"]+=len(batch["cls"])
                 self.seen+=1
                 batch=super().preprocess_batch(batch)
+                if variant and (not probe or cpu):
+                    variant.transform(batch,name,self.epoch)
                 if not probe and name.startswith(("flat_","dim_")) and self.seen%2:
                     # Keep original views too. Mild exposure compensation never changes a box.
                     batch["img"]=batch["img"].clamp(0,1).pow(.78)
@@ -170,6 +182,10 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
                 status["negative_steps"]+=1
                 loss,details=output
                 return loss*NEG_WEIGHT,details
+            if (variant and module.training and inputs and isinstance(inputs[0],dict)
+                    and Path(inputs[0]["im_file"][0]).stem.startswith("weak_")):
+                loss,details=output
+                return loss*.25,details
             return output
 
         def guard(t):
@@ -216,6 +232,8 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
                   warmup_bias_lr=0.,box=9.,dfl=2.,fliplr=0.,flipud=0.,mosaic=0.,close_mosaic=0,
                   mixup=0.,degrees=0.,scale=0.,translate=0.,shear=0.,perspective=0.,hsv_v=.28,
                   hsv_h=.008,hsv_s=.35,seed=SEED,patience=0,save=True,save_period=1,plots=False,verbose=False)
+        if variant:
+            args.update(model=variant.arch(),lr0=variant.rate)
         if single_front:
             counts={r["name"]:r["boxes"] for r in records}
             args.update(single_cls=True)
@@ -223,6 +241,8 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
                    schedule=stamp["plan"],negative_weight=NEG_WEIGHT,code=digest(SCRIPT),validation_only=True)
         if single_front:
             bound.update(transfer=digest(Path(single.__file__)),classes=names)
+        if variant:
+            bound.update(experiment=variant.code,weak_weight=.25)
         last=out/"fit/weights/last.pt"
         if resume:
             if not last.is_file() or json.loads((out/"pin.json").read_bytes())!=bound or (out/"trained.json").exists():
@@ -241,11 +261,14 @@ def train(data,pin,parent,model_sha,out,mode,resume=False,workers=4,single_front
             del ckpt
         else:
             model,ckpt=load_checkpoint(str(parent),device="cpu",fuse=False)
-            check_model(model)
-            if list(model.names.values())!=list(CLASSES):
-                raise ValueError("parent label drift")
             del ckpt
-            t.model=single.transfer(model.float()) if single_front else model.float()
+            if variant:
+                t.model=variant.build(model.float())
+            else:
+                check_model(model)
+                if list(model.names.values())!=list(CLASSES):
+                    raise ValueError("parent label drift")
+                t.model=single.transfer(model.float()) if single_front else model.float()
             del model
             t.model.criterion=None
         t.add_callback("on_train_start",start)

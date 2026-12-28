@@ -2,6 +2,7 @@
 * text=auto
 *.sh text eol=lf
 *.py text eol=lf
+tests/tsr_rc10_selected.json text eol=lf
 docs/perception_hub_*.registry.json text eol=lf
 tools/ue5-*.hub.conf text eol=lf
 tools/ue5-perception-check.* text eol=lf

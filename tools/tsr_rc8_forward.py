@@ -113,7 +113,12 @@ def replay(base, v, code, weight, pin, side, out, mode, panels, gpu=False):
         model=YOLO(str(weight))
         if code in ("early","rc5","rc8"):
             check_model(model.model)
-        if code=="rc9":
+        if code in ("rc10m","rc10l"):
+            from tsr_rc10_detector import Arm
+            arm=Arm(code)
+            arm.check(model.model)
+            result["detector_version"]=arm.version
+        elif code=="rc9":
             import tsr_rc9_detector
             tsr_rc9_detector.check(model.model)
             result["detector_version"]=tsr_rc9_detector.VERSION
@@ -132,7 +137,7 @@ def replay(base, v, code, weight, pin, side, out, mode, panels, gpu=False):
                             raise RuntimeError("GPU reserve")
                     im=image(path,key,(base,v))
                     hits=infer(model,im,side,0 if gpu else "cpu",mode)
-                    if code=="rc9":
+                    if code in ("rc9","rc10m","rc10l"):
                         hits["single_front"]=True
                     file.write(encode(dict(sha=key,**hits)))
                     count+=1

@@ -165,7 +165,7 @@ def calibrate(base,detector,features,face_pin,out):
     if len(rows)!=475 or sum(len(g["labels"]["front"]) for g,_ in rows)!=2739:
         raise ValueError("unregistered calibration input")
     signature=json.loads((detector/"ready.json").read_bytes())
-    if signature["code"] in ("rc5","rc8","rc9"):
+    if signature["code"] in ("rc5","rc8","rc9","rc10m","rc10l"):
         if signature.get("background")!=NEGATIVE or signature["device"]!="gpu":
             raise ValueError("missing background signature")
         rows+=enriched(base,features,"background",detector,face_pin)
