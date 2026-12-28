@@ -55,6 +55,8 @@ function stateCn(s?: string): string {
     {
       done: "已完成",
       running: "运行中",
+      stopping: "正在停止",
+      stopped: "已停止",
       failed: "失败",
       queued: "排队中",
       satisfied: "配额已满足",

@@ -108,3 +108,33 @@ test("TSR stop preserves backend reasons on HTTP errors", async t => {
   await assert.rejects(stopTsr("job-a"), /409.*任务不属于此模块.*已保留/);
   await assert.rejects(stopTsr("job-a"), /503.*queue offline.*已保留/);
 });
+
+import { createPinia } from "pinia";
+import { stopLabel, useTasksStore } from "../src/stores/tasks.ts";
+
+test("historical TSR outputs preserve lifecycle and stopping stays in the active queue", async t => {
+  const store = useTasksStore(createPinia());
+  const states = ["running", "queued", "stopping", "stopped", "failed"];
+  const jobs = states.map(state => ({ job: state, n: 15 }));
+  const summary = {
+    manual: { tsr: states.map(state => ({ id: state, state, n: 0 })) },
+    outputs: jobs.map(({job}) => ({ job, module: "TSR", frames: 15 })),
+  };
+  t.mock.method(globalThis, "fetch", async url =>
+    Response.json(url === "/api/tasks/summary" ? summary : { jobs }));
+  await store.fetchAll();
+  assert.equal(store.error, "");
+  for (const state of states) {
+    const row = store.tasks.find(task => task.job === state);
+    assert.equal(row.state, state === "failed" ? "done" : state);
+    assert.equal(row.outputFrames, 15);
+  }
+  assert.deepEqual(store.activeQueue.map(t => t.state), ["running", "stopping", "queued"]);
+  assert.equal(stopLabel("stopping"), "正在停止");
+  assert.equal(stopLabel("stopped"), "已停止");
+  assert.equal(stopLabel("running"), "");
+  summary.manual.tsr[2].state = "stopped";
+  await store.fetchAll();
+  assert.equal(store.tasks.find(task => task.job === "stopping").state, "stopped");
+  assert.equal(store.activeCount, 2);
+});

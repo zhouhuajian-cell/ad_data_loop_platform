@@ -1,6 +1,12 @@
 import { defineStore } from "pinia";
 import type { ScreenTiming } from "../screenTiming";
 
+const activeStates = ["running", "stopping", "queued"];
+
+export function stopLabel(state?: string) {
+  return state === "stopping" ? "正在停止" : state === "stopped" ? "已停止" : "";
+}
+
 export interface TaskRow {
   screen?: ScreenTiming & {resumable?:boolean;legacy_resume?:boolean;stopping?:boolean;mode:string;group:string;target:string;phase?:string;groupName:string;unreadable:number;router?:string;goals?:Record<string,number>;counts?:Record<string,number>;reason?:string;stride:number;per_second?:boolean;policy:string};
   job: string;
@@ -181,9 +187,9 @@ export const useTasksStore = defineStore("tasks", {
   getters: {
     activeQueue(state): TaskRow[] {
       return state.tasks
-        .filter((t) => t.state === "running" || t.state === "queued")
+        .filter((t) => activeStates.includes(t.state))
         .sort((a, b) => {
-          if (a.state !== b.state) return a.state === "running" ? -1 : 1;
+          if (a.state !== b.state) return activeStates.indexOf(a.state) - activeStates.indexOf(b.state);
           return (a.created || 0) - (b.created || 0);
         });
     },
@@ -204,6 +210,7 @@ export const useTasksStore = defineStore("tasks", {
         if (seq !== fetchSeq) return;
         const summary = await summaryRes.json();
         const tsr = await tsrRes.json();
+        if (seq !== fetchSeq) return;
         const metaMap: Record<string, { name?: string; archived?: boolean; paused?: boolean }> = summary?.task_meta || this.taskMeta || {};
         this.clipJobs = summary?.clip_jobs || [];
         this.clipProgress = summary?.clip_progress || [];
@@ -230,7 +237,7 @@ export const useTasksStore = defineStore("tasks", {
           let source = row.source || "";
           let error = row.error || "";
 
-          if (verifiedTsr && (state === "failed" || n === 0)) {
+          if (verifiedTsr && !activeStates.includes(state) && state !== "stopped" && (state === "failed" || n === 0)) {
             state = "done";
             frames = frames || Number(verifiedTsr.n) || 0;
             done = frames;
