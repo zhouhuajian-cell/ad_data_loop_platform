@@ -67,3 +67,57 @@ All 15 RC10M misses met the overlap requirement but missed the score cutoff.
 Agreement on this sample does not make the two matching rules interchangeable.
 The replay checks one target at a time and does not exercise competition for
 a shared detection across multiple rendered targets.
+
+## Multi-material platform replay
+
+Use Python 3.10+ and the same GPU availability check and lease as above.
+The directory must contain replay570.json and multi.json. Existing
+multi-platform.json files are refused. A partial file records completed trials
+if a run stops early. Only a successful run with 621 rows is complete.
+
+```powershell
+python -B tools/ro_jpeg_model.py --multi "$env:LOCALAPPDATA/TSR-PR/shape-1229"
+```
+
+The two manifests must agree on index, source SHA, box and shape in order.
+Each of 421 non-null best indices contributes one trial. The 50 primary square
+targets contribute all five attempts each, including those that failed earlier
+pixel checks. Their 50 overlapping best attempts run once. Attempt is zero-based
+and best in the result is a boolean indicating the preselected trial.
+The other 149 targets with null best have no selected trial.
+
+Assets must be regular direct children of the RO directory, pass the material
+and single-sign checks, match the requested shape and match the SHA-256 of
+the encoded array shape string followed by decoded pixel bytes. OpenCV and
+NumPy seeds reset to 1229 for each protected single-target render.
+The platform JPEG and model checks above apply even when the new pixel
+check fails, with RC10M evaluated separately on every available JPEG.
+
+Fixed means using one named material across all 50 squares. Best follows the
+input choice without looking at the model outputs. Any counts distinct boxes
+with a passing trial for that column. Joint always requires all checks on one
+JPEG. Any is a retrospective upper bound for the tested set of materials.
+
+### Observed results
+
+All 621 trials produced JPEGs. There were 56 pixel failures and 304 unchecked
+trials due to no matching independent detection. The table counts targets
+within each row. Rows overlap.
+
+| Strategy | Targets | Pixel | Independent QC | Unchecked | RC10M | Joint |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All selected | 421 | 421 | 252 | 169 | 312 | 244 |
+| Primary selected | 198 | 198 | 149 | 49 | 162 | 145 |
+| Square fixed F06 | 50 | 50 | 5 | 45 | 36 | 4 |
+| Square fixed P49 | 50 | 36 | 8 | 28 | 6 | 0 |
+| Square fixed P17 | 50 | 33 | 1 | 32 | 18 | 0 |
+| Square fixed F13 | 50 | 46 | 0 | 46 | 0 | 0 |
+| Square fixed F27 | 50 | 29 | 1 | 28 | 36 | 0 |
+| Square selected | 50 | 50 | 6 | 44 | 14 | 2 |
+| Square any | 50 | 50 | 11 | n/a | 43 | 4 |
+
+Only F06 achieved joint passes. The preselection retained two of its four
+passes. The other 46 squares had no joint pass across all five assets.
+Unchecked is a per-trial state, so the any row has no single unchecked count.
+These measurements cover the selected cohort and five named square assets
+only. They do not establish semantic validity or multi-object performance.

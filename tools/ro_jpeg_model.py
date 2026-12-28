@@ -1,4 +1,4 @@
-"""Primary-only JPEG replay over SSH, returning metadata only."""
+"""Single-object JPEG replay over SSH, returning metadata only."""
 
 from contextlib import redirect_stdout
 import subprocess
@@ -151,16 +151,26 @@ def run(rows, platform):
     from pipeline6 import _guess_asset_shape
 
     assets = {}
-    for shape, name in ASSETS.items():
-        path = Path("/data/tsr_library_v2/RO") / name
+    root = Path("/data/tsr_library_v2/RO").resolve(strict=True)
+    for row in rows:
+        shape = row["shape"]
+        name = row.get("asset", ASSETS[shape])
+        key = (shape, name, row.get("digest"))
+        if key in assets:
+            continue
+        path = material_path(root, name)
+        if not allowed_material(path):
+            raise ValueError("disallowed asset")
         a = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-        if not (
-            allowed_material(path)
-            and is_single_sign(a)
-            and _guess_asset_shape(a) == shape
+        if not is_single_sign(a) or _guess_asset_shape(a) != shape:
+            raise ValueError("asset shape")
+        if (
+            "digest" in row
+            and hashlib.sha256(str(a.shape).encode() + a.tobytes()).hexdigest()
+            != row["digest"]
         ):
-            raise ValueError(shape)
-        assets[shape] = a
+            raise ValueError("asset digest")
+        assets[key] = a
     weights = ARM / "fit/fit/weights/best.pt"
     policy = ARM / "policy/policy.json"
     if digest(weights) != WEIGHT or digest(policy) != POLICY:
@@ -190,9 +200,11 @@ def run(rows, platform):
             if image is None:
                 raise ValueError("decode failed")
             box, shape = row["box"], row["shape"]
-            result = trial(
-                image, box, neighbors(row, box), shape, assets[shape], platform
-            )
+            asset = assets[shape, row.get("asset", ASSETS[shape]), row.get("digest")]
+            if "attempt" in row:
+                cv2.setRNGSeed(1229)
+                np.random.seed(1229)
+            result = trial(image, box, neighbors(row, box), shape, asset, platform)
             final = result.pop("final", None)
             if final is not None and platform:
                 result.update(
@@ -216,7 +228,94 @@ def run(rows, platform):
 
 
 def identity(row):
-    return {k: row[k] for k in ("index", "sha", "box", "shape")}
+    keys = ("index", "sha", "box", "shape")
+    if "attempt" in row:
+        keys += ("asset", "attempt", "best")
+    return {k: row[k] for k in keys}
+
+
+def material_path(root, name):
+    path = root / name
+    if (
+        Path(name).name != name
+        or path.is_symlink()
+        or path.resolve(strict=True).parent != root
+        or not path.is_file()
+    ):
+        raise ValueError("invalid RO material")
+    return path
+
+
+def multi_rows(source, plans):
+    jobs = []
+    squares = set()
+    for row, plan in zip(source, plans, strict=True):
+        if identity(row) != identity(plan):
+            raise ValueError("manifest mismatch")
+        trials = plan["attempts"]
+        best = plan["best"]
+        if best is not None and (
+            type(best) is not int
+            or not 0 <= best < len(trials)
+            or trials[best]["stage"] != "pixel"
+        ):
+            raise ValueError("invalid best")
+        square = row["primary"] is True and row["shape"] == "square"
+        if square:
+            names = tuple(t["asset"] for t in trials)
+            if len(names) != 5 or len(set(names)) != 5 or names[0] != ASSETS["square"]:
+                raise ValueError("square assets")
+            squares.add(names)
+        for i, t in enumerate(trials):
+            if square or i == best:
+                jobs.append(
+                    dict(
+                        row,
+                        asset=t["asset"],
+                        digest=t["digest"],
+                        attempt=i,
+                        best=i == best,
+                    )
+                )
+    if (
+        len(source),
+        len({r["index"] for r in source}),
+        len(squares),
+        sum(j["best"] for j in jobs),
+        len(jobs),
+    ) != (570, 570, 1, 421, 621):
+        raise ValueError("multi cohort")
+    return jobs
+
+
+def summarize_multi(results, source):
+    """Count distinct targets, requiring both gates on one trial for joint."""
+    primary = {x["index"] for x in source if x["primary"]}
+    chosen = [x for x in results if x["best"]]
+    squares = [x for x in results if x["index"] in primary and x["shape"] == "square"]
+
+    def counts(rows):
+        return {
+            name: len({x["index"] for x in rows if predicate(x)})
+            for name, predicate in {
+                "targets": lambda x: True,
+                "pixel": lambda x: x["pixel"],
+                "qc": lambda x: x["status"] == "passed",
+                "rc10m": lambda x: x["rc10m"],
+                "joint": lambda x: x["joint"],
+            }.items()
+        }
+
+    return {
+        "best": counts(chosen),
+        "primary_best": counts([x for x in chosen if x["index"] in primary]),
+        "square_best": counts([x for x in squares if x["best"]]),
+        "square_any": counts(squares),
+        "square_fixed": {
+            name: counts([x for x in squares if x["asset"] == name])
+            for name in sorted({x["asset"] for x in squares})
+        },
+    }
 
 
 def remote(platform):
@@ -246,18 +345,18 @@ def remote(platform):
             run(json.load(sys.stdin), platform)
 
 
-def local(directory, platform=False):
-    rows = [
-        x
-        for x in json.loads((directory / "replay570.json").read_bytes())
-        if x["primary"] is True
-    ]
+def local(directory, platform=False, multi=False):
+    platform = platform or multi
+    source = json.loads((directory / "replay570.json").read_bytes())
+    rows = [x for x in source if x["primary"] is True]
     if (len(rows), len({x["sha"] for x in rows}), len({x["index"] for x in rows})) != (
         198,
         190,
         198,
     ):
         raise ValueError("wrong cohort")
+    if multi:
+        rows = multi_rows(source, json.loads((directory / "multi.json").read_bytes()))
     src = Path(__file__).read_bytes()
     if platform:
         import inspect
@@ -269,6 +368,10 @@ def local(directory, platform=False):
         f"'import sys;exec(sys.stdin.buffer.read({len(src)}));remote({platform})'"
     )
     out = directory / ("jpeg-platform.json" if platform else "jpeg-model.json")
+    if multi:
+        out = directory / "multi-platform.json"
+        if out.exists():
+            raise FileExistsError(out)
     results = []
     with subprocess.Popen(
         ["ssh", "root@10.2.248.34", command],
@@ -285,6 +388,8 @@ def local(directory, platform=False):
             out.write_bytes(json.dumps(results, allow_nan=False).encode())
         if proc.wait() or len(results) != len(rows):
             raise RuntimeError(f"incomplete replay {len(results)}")
+    if multi:
+        print(json.dumps(summarize_multi(results, source), indent=2))
     print({k: sum(x[k] is True for x in results) for k in ("pixel", "rc10m", "joint")})
     from collections import Counter
 
@@ -297,5 +402,6 @@ if __name__ == "__main__" and "__file__" in globals():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("--platform", action="store_true")
+    parser.add_argument("--multi", action="store_true")
     args = parser.parse_args()
-    local(args.directory, args.platform)
+    local(args.directory, args.platform, args.multi)

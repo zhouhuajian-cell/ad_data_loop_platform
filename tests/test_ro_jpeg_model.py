@@ -69,3 +69,45 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result["iou"], 0.90)
         self.assertEqual(result["conf"], 0.88)
         self.assertFalse(result["rc10m"])
+
+    def test_multi_plan_keeps_all_square_trials_once(self):
+        rows = [
+            dict(
+                index=i,
+                sha=str(i),
+                box=[1, 2, 3, 4],
+                shape="square" if i < 50 else "circle",
+                primary=i < 198,
+            )
+            for i in range(570)
+        ]
+        trials = [
+            dict(asset=name, digest="fake", stage="pixel")
+            for name in [model.ASSETS["square"], "a", "b", "c", "d"]
+        ]
+        plans = [
+            dict(row, attempts=trials, best=2 if row["index"] < 421 else None)
+            for row in rows
+        ]
+        jobs = model.multi_rows(rows, plans)
+        self.assertEqual(len({(j["index"], j["attempt"]) for j in jobs}), 621)
+        self.assertEqual(sum(j["best"] for j in jobs), 421)
+        self.assertEqual(sum(j["attempt"] == 0 for j in jobs), 50)
+        plans[-1]["sha"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+            model.multi_rows(rows, plans)
+
+    def test_any_requires_joint_on_same_asset(self):
+        row = dict(index=0, primary=True, shape="square", pixel=True, joint=False)
+        results = [
+            dict(row, best=True, asset="a", status="passed", rc10m=False),
+            dict(row, best=False, asset="b", status="unchecked", rc10m=True),
+        ]
+        totals = model.summarize_multi(results, [row])
+        self.assertEqual(totals["square_any"]["joint"], 0)
+        self.assertEqual(totals["square_any"]["targets"], 1)
+        self.assertEqual(totals["square_best"]["rc10m"], 0)
+
+    def test_material_must_be_direct_child(self):
+        with self.assertRaises(ValueError):
+            model.material_path(Path.cwd(), "../outside.png")
