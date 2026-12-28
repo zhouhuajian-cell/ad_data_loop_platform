@@ -83,7 +83,7 @@ def trace(row):
     return approved
 
 
-def inspect_image(row, item):
+def inspect_image(row, item, scanned):
     check(item["image_sha256"] == row["image_sha256"]
           and re.fullmatch("[0-9a-f]{64}", item["thumb_sha256"]), "证据摘要")
     check((item["width"], item["height"]) == (1920, 1080) and item["boxes"], "原图尺寸或缺框")
@@ -97,7 +97,14 @@ def inspect_image(row, item):
         usable += box["usable"]
     check(number(item["score"]) and item["score"] == max(b["score"] for b in item["boxes"]), "最高分")
     stem = item["sim_stem"]
-    check(stem == (row["name"].rsplit(".", 1)[0] if usable else None), "仿真关联")
+    if usable:
+        # The replay loop assigns the index before incrementing scanned.
+        match = isinstance(stem, str) and re.fullmatch(rf"rc10m_{TASK[:10]}_([0-9]{{6}})", stem)
+        check(match and int(match[1]) < scanned, "仿真关联")
+    else:
+        check(stem is None, "无可用框却关联仿真")
+    binding = json.dumps([MODEL, .89, item], sort_keys=True).encode()
+    check(row["target_id"] == hashlib.sha256(binding).hexdigest(), "target_id 证据绑定")
     return usable
 
 
@@ -132,7 +139,7 @@ def accept(base, rid):
         approved += trace(row)
         selected += row["selected"]
         included += row["included"]
-        usable += inspect_image(row, item)
+        usable += inspect_image(row, item, scanned)
         boxes += len(item["boxes"])
         if item["sim_stem"]:
             check(item["sim_stem"] not in stems, "仿真 stem 冲突")

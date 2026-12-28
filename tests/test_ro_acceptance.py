@@ -10,13 +10,18 @@ from tools import ro_acceptance as qa
 BASE = "http://127.0.0.1:18763"
 
 
+def bind(row, item):
+    payload = json.dumps([qa.MODEL, 0.89, item], sort_keys=True).encode()
+    row["target_id"] = hashlib.sha256(payload).hexdigest()
+
+
 class AcceptanceTests(unittest.TestCase):
     def setUp(self):
         sha = hashlib.sha256(b"synthetic source").hexdigest()
         self.key = key = "ro_" + sha
         self.jpeg = b"\xff\xd8placeholder\xff\xd9"
-        stem = "42_1704067200123_0"
-        name = stem + ".jpg"
+        stem = "rc10m_890de4a3a0_000003"
+        name = "42_1704067200123_0.jpg"
         self.row = dict(qa.CONTEXT, id=key, image_sha256=sha, asset_sha256=sha,
                         task_id=qa.TASK, source_id="frame_screen", origin="real",
                         asset_key=name, target_id="box", eligible=True, readable=True,
@@ -27,6 +32,7 @@ class AcceptanceTests(unittest.TestCase):
                          thumb_sha256=hashlib.sha256(self.jpeg).hexdigest(),
                          boxes=[dict(box=[0, 0, 1920, 1080], score=.99, usable=True),
                                 dict(box=[1, 2, 3, 4], score=.9, usable=True)])
+        bind(self.row, self.item)
         self.summary = dict(task_id=qa.TASK, model=qa.MODEL, cut=.89, state="running",
                             planned=8, scanned=4, matched=2, available=1, excluded=1,
                             reasons={"invalid": 1}, sim_ready=1)
@@ -93,7 +99,7 @@ class AcceptanceTests(unittest.TestCase):
             (self.row, "source_id", "demo"), (self.row, "frame", 41),
             (self.row, "path", self.row["path"].replace("0916-2", "../0916-2")),
             (self.row, "asset_sha256", "a"*64), (self.row, "included", True),
-            (self.item, "image_sha256", "a"*64), (self.item, "thumb_sha256", "b"*64),
+            (self.item, "image_sha256", "a"*64), (self.routes, "ro-images/" + self.key, b"wrong"),
             (self.item, "sim_stem", None), (self.item["boxes"][0], "box", [1, 2, 1921, 3]),
             (self.summary, "sim_ready", 2), (self.summary, "reasons", {}),
             (self.summary, "matched", 3), (self.detail["quota"], "real_needed", 4),
@@ -101,6 +107,33 @@ class AcceptanceTests(unittest.TestCase):
         ]:
             with self.subTest(key=key), patch.dict(obj, {key: bad}):
                 self.assertRaises(ValueError, self.run_check)
+
+    def test_stem_and_usable(self):
+        prefix = "rc10m_890de4a3a0_"
+        for stem in (self.row["name"][:-4], "rc10m_890de4a3a1_000001", prefix + "000004",
+                     prefix + "00001", prefix + "0000001", prefix + "00000１", None):
+            with self.subTest(stem=stem):
+                self.item["sim_stem"] = stem
+                bind(self.row, self.item)
+                with self.assertRaisesRegex(ValueError, "仿真关联"):
+                    self.run_check()
+        self.item["sim_stem"] = prefix + "000000"
+        self.item["boxes"][0]["usable"] = False
+        bind(self.row, self.item)
+        self.assertEqual(self.run_check()["usable_boxes"], 1)
+        self.item["boxes"][1]["usable"] = False
+        bind(self.row, self.item)
+        with self.assertRaisesRegex(ValueError, "无可用框"):
+            self.run_check()
+
+    def test_stale_target_binding(self):
+        for obj, field, value in [(self.item, "sim_stem", "rc10m_890de4a3a0_000001"),
+                                  (self.item["boxes"][0], "usable", False),
+                                  (self.item["boxes"][1], "box", [1, 2, 4, 5]),
+                                  (self.item, "thumb_sha256", "f" * 64)]:
+            with self.subTest(field=field), patch.dict(obj, {field: value}):
+                with self.assertRaisesRegex(ValueError, "target_id"):
+                    self.run_check()
 
     def test_sample_limit_and_full_metadata_check(self):
         self.summary.update(planned=20, scanned=18, matched=13, available=12)
@@ -114,7 +147,13 @@ class AcceptanceTests(unittest.TestCase):
                 frame=i, asset_key=name, name=name, path=self.row["path"].replace(self.row["name"], name)))
             items[key] = dict(self.item, image_sha256=digest, sim_stem=None,
                               boxes=[dict(self.item["boxes"][0], usable=False)])
+            bind(self.detail["items"][-1], items[key])
             self.routes["ro-images/" + key] = self.jpeg
+        with patch.dict(items[key], sim_stem=self.item["sim_stem"], boxes=self.item["boxes"]):
+            with patch.dict(self.detail["items"][-1]):
+                bind(self.detail["items"][-1], items[key])
+                with self.assertRaisesRegex(ValueError, "stem 冲突"):
+                    self.run_check()
         samples = self.run_check()["samples"]
         self.assertEqual(len(samples), 10)
         self.detail["items"].reverse()
