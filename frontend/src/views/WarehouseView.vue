@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roads } from "../navigation";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import SvgIcon from "../components/SvgIcon.vue";
@@ -224,6 +225,7 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
     <div class="page-head">
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
         <h1>数据仓库</h1>
+        <a class="btn secondary" :href="roads.href">{{ roads.label }}</a>
         <div class="tabs">
           <button type="button" :class="{ active: tab === 'real' }" @click="tab = 'real'">
             真实数据分布

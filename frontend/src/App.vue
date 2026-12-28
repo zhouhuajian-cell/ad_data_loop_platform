@@ -57,6 +57,7 @@ const vramLabel = computed(() => {
 });
 
 function estimateEta(t: any): string {
+  if (t.state === "stopping") return "等待进程退出";
   if (t.state === "queued") return "排队等待 GPU 锁";
   const done = Number(t.done) || 0;
   const total = Number(t.frames) || 0;
@@ -272,7 +273,7 @@ onUnmounted(() => {
               </div>
             </div>
             <span class="badge" :class="qt.state">
-              {{ qt.state === "running" ? "运行中" : "排队中" }}
+              {{ qt.state === "stopping" ? "正在停止" : qt.state === "running" ? "运行中" : "排队中" }}
             </span>
           </div>
         </div>

@@ -24,6 +24,7 @@ async function refreshTiming(){
 }
 import { useRoute, useRouter } from "vue-router";
 import {
+  stopLabel,
   countryLabel,
   moduleFeatureSummary,
   useTasksStore,
@@ -63,7 +64,7 @@ const clipFallbackTasks = computed<any[]>(() =>
 );
 const sceneTasks=ref<any[]>([]),sceneError=ref("");
 const gpuQueue=ref<any[]>([]);
-const queueRows=computed(()=>gpuQueue.value.map(r=>{
+const queueRows=computed(()=>gpuQueue.value.filter(r => !stopLabel(store.tasks.find(t => t.job === r.job)?.state)).map(r=>{
   const item=store.tasks.find(t=>t.job===r.job);
   return {...r,total:r.total||item?.frames||0};
 }));
@@ -89,7 +90,7 @@ async function refreshScenes(){
 const allTasks = computed<any[]>(() => [...sceneTasks.value,...store.tasks, ...clipFallbackTasks.value].sort((a,b)=>Number(b.created||0)-Number(a.created||0)));
 const ui = useUiStore();
 
-const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "archived">("ALL");
+const activeTab = ref<"ALL" | "running" | "paused" | "queued" | "done" | "shortfall" | "pending_review" | "failed" | "stopped" | "archived">("ALL");
 const activeModule = ref("ALL");
 const activeCountry = ref("ALL");
 const dateRange = ref<"all" | "7d" | "today">("all");
@@ -167,6 +168,10 @@ const pickedOutputs=computed(()=>allTasks.value.filter(t=>pickedDelete.value[t.j
 async function deleteSelectedTasks(jobs?: string[]) {
   const list = jobs || pickedDeleteIds.value;
   if (!list.length || deletingBatch.value) return;
+  if (allTasks.value.some(t => list.includes(t.job) && t.state === "stopping")) {
+    ui.toast("选中任务正在停止，请等待停止完成后再删除", "warn");
+    return;
+  }
   const scenes=list.filter(j=>j.startsWith("scene:"));
   if(scenes.length){
     if(scenes.length!==list.length){
@@ -228,7 +233,7 @@ function isPendingReview(t: TaskRow): boolean {
   return t.state === "done" && t.training_eligible === false;
 }
 function isFailed(t: TaskRow): boolean {
-  return t.state === "failed" || t.state === "stopped";
+  return t.state === "failed";
 }
 
 function inModule(t:any){
@@ -256,6 +261,7 @@ const tabCounts = computed(() => {
   const c = {
     ALL: 0,
     running: 0,
+    stopped: 0,
     paused: 0,
     queued: 0,
     done: 0,
@@ -271,9 +277,10 @@ const tabCounts = computed(() => {
       continue;
     }
     c.ALL++;
-    if (t.state === "running") c.running++;
+    if (t.state === "running" || t.state === "stopping") c.running++;
     else if (t.state === "paused") c.paused++;
     else if (t.state === "queued") c.queued++;
+    else if (t.state === "stopped") c.stopped++;
     else if (isFailed(t)) c.failed++;
     else if (t.state === "done") c.done++;
     if (isShortfall(t)) c.shortfall++;
@@ -301,12 +308,13 @@ const filtered = computed(() => {
     if(outputOnly.value&&!t.outputJob)return false;
     if(outputClass.value&&!t.outputClasses?.includes(outputClass.value))return false;
 
-    if (activeTab.value === "running" && t.state !== "running") return false;
+    if (activeTab.value === "running" && !["running", "stopping"].includes(t.state)) return false;
     if (activeTab.value === "paused" && t.state !== "paused") return false;
     if (activeTab.value === "queued" && t.state !== "queued") return false;
     if (activeTab.value === "done" && t.state !== "done") return false;
     if (activeTab.value === "shortfall" && !isShortfall(t)) return false;
     if (activeTab.value === "pending_review" && !isPendingReview(t)) return false;
+    if (activeTab.value === "stopped" && t.state !== "stopped") return false;
     if (activeTab.value === "failed" && !isFailed(t)) return false;
 
     if(!inModule(t))return false;
@@ -328,12 +336,18 @@ const paged = computed(() => {
 
 const selectedTaskRow = computed(() => store.tasks.find((t) => t.job === selectedJob.value) || null);
 const selectedDetail = computed(() => store.details[selectedJob.value] || null);
+const selectedRun = computed(() => {
+  const state = selectedTaskRow.value?.state;
+  return stopLabel(state) ? state : selectedDetail.value?.statuses?.run || state;
+});
 
 watch([activeTab, activeModule, activeCountry, dateRange, query,outputOnly,outputClass], () => {
   page.value = 1;
 });
 
 function rowBadgeClass(t: TaskRow): string {
+  if (t.state === "stopping") return "warn";
+  if (t.state === "stopped") return "neutral";
   if (t.state === "running" || t.state === "queued") return t.state;
   if (t.state === "paused") return "warn";
   if (isFailed(t)) return "failed";
@@ -344,6 +358,8 @@ function rowBadgeClass(t: TaskRow): string {
 }
 
 function rowBadgeText(t: TaskRow): string {
+  const label = stopLabel(t.state);
+  if (label) return label;
   const slot=gpuQueue.value.find(row=>row.job===t.job);
   if(slot?.reason)return slot.monitor_alert?"监测异常":slot.reason.split(" · ")[0].split("，")[0];
   if(t.state==="queued"&&slot?.position)return "排队第 "+slot.position+" 位";
@@ -355,7 +371,6 @@ function rowBadgeText(t: TaskRow): string {
   if (t.state === "running") return "运行中";
   if (t.state === "paused") return "已暂停";
   if (t.state === "queued") return "排队中";
-  if (t.state === "stopped") return "已停止";
   if (t.state === "failed") return "失败";
   if (isShortfall(t)) return "存在缺额";
   if (isPendingReview(t)) return "待复核";
@@ -408,6 +423,7 @@ function stateCn(s?: string): string {
       running: "运行中",
       queued: "排队中",
       failed: "失败",
+      stopping: "正在停止",
       stopped: "已停止",
       unknown: "未知",
       satisfied: "已满足",
@@ -531,16 +547,21 @@ async function toggleArchive(t: TaskRow) {
   }
 }
 
+const requestingStop = ref(new Set<string>());
 async function stopBatchTask(t: TaskRow) {
+  if (requestingStop.value.has(t.job)) return;
   if (t.module !== "TSR" || t.state !== "running") return;
   if (!window.confirm(`停止任务 ${t.job}？这会终止当前运行的 TSR 批量渲染进程。`)) return;
   try {
+    requestingStop.value.add(t.job);
     const killed = await stopTsr(t.job);
     ui.toast(killed ? "TSR 任务已停止" : "停止请求已受理，请查看任务状态", "info");
     openMenuJob.value = "";
     await store.fetchAll(true);
   } catch (e) {
     ui.toast("停止失败：" + String((e as Error).message || e), "error");
+  } finally {
+    requestingStop.value.delete(t.job);
   }
 }
 
@@ -700,6 +721,10 @@ onUnmounted(() => {
         <button type="button" :class="{ active: activeTab === 'pending_review' }" @click="activeTab = 'pending_review'">
           待复核 <span>{{ tabCounts.pending_review }}</span>
         </button>
+        <button v-if="tabCounts.stopped || activeTab === 'stopped'" type="button"
+          :class="{ active: activeTab === 'stopped' }" @click="activeTab = 'stopped'">
+          已停止 <span>{{ tabCounts.stopped }}</span>
+        </button>
         <button type="button" :class="{ active: activeTab === 'failed' }" @click="activeTab = 'failed'">
           异常 <span>{{ tabCounts.failed }}</span>
         </button>
@@ -769,7 +794,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 :checked="Boolean(pickedDelete[t.job])"
-                :disabled="deletingBatch || t.state === 'running' || (!t.sceneTask && ['paused','queued'].includes(t.state))"
+                :disabled="deletingBatch || t.state === 'stopping' || t.state === 'running' || (!t.sceneTask && ['paused','queued'].includes(t.state))"
                 @change="pickedDelete[t.job] = !pickedDelete[t.job]"
               />
             </td>
@@ -901,7 +926,7 @@ onUnmounted(() => {
                   >
                     截停并归档已产出帧
                   </button>
-                  <button v-if="t.module === 'TSR' && t.state === 'running'" type="button" @click="stopBatchTask(t)">
+                  <button v-if="t.module === 'TSR' && t.state === 'running'" type="button" :disabled="requestingStop.has(t.job)" @click="stopBatchTask(t)">
                     停止批量渲染
                   </button>
                   <div class="menu-sep" />
@@ -909,7 +934,7 @@ onUnmounted(() => {
                       {{ t.archived ? "取消归档" : "归档" }}
                     </button>
                     <button
-                      v-if="t.state !== 'running' && t.state !== 'queued' && (t.module !== 'CLIP' || t.state === 'paused' || t.state === 'done' || t.state === 'failed')"
+                      v-if="t.state !== 'stopping' && t.state !== 'running' && t.state !== 'queued' && (t.module !== 'CLIP' || t.state === 'paused' || t.state === 'done' || t.state === 'failed')"
                       type="button"
                       style="color: var(--danger)"
                       @click="deleteSelectedTasks([t.job])"
@@ -959,7 +984,7 @@ onUnmounted(() => {
           <dt>模块</dt><dd>{{taskModule(overview)}}</dd>
           <dt>创建时间</dt><dd>{{formatTime(overview.created)}}</dd>
           <dt>耗时</dt><dd>{{durationText(overview)}}</dd>
-          <dt>状态</dt><dd>{{activeSlot?.reason||rowBadgeText(overview)}}</dd>
+          <dt>状态</dt><dd>{{stopLabel(overview.state) || activeSlot?.reason || rowBadgeText(overview)}}</dd>
           <dt>进度</dt><dd>{{progressText(overview)}} · {{taskOutput(overview)}}</dd>
           <template v-if="overview.screen">
             <dt>清洗项目</dt><dd>{{overview.screen.groupName}}</dd>
@@ -1036,8 +1061,8 @@ onUnmounted(() => {
           <div class="kv-item">
             <span>1. 运行状态</span>
             <div>
-              <span class="badge" :class="selectedDetail?.statuses?.run || selectedTaskRow?.state || 'neutral'">
-                {{ stateCn(selectedDetail?.statuses?.run || selectedTaskRow?.state) }}
+              <span class="badge" :class="selectedRun || 'neutral'">
+                {{ stateCn(selectedRun) }}
               </span>
             </div>
           </div>
