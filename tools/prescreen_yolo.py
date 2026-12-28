@@ -46,6 +46,9 @@ def main():
     ap.add_argument("--thumb-dir", default="", help="缩略图输出目录")
     ap.add_argument("--pin-class", default="", help="只保留这一类")
     a = ap.parse_args()
+    if a.pin_class.startswith("RC10M:"):
+        from rc10m_loop import screen
+        return screen(a)
 
     if not os.path.isdir(a.dir):
         print(json.dumps({"ok": False, "error": "目录不存在: %s" % a.dir},

@@ -186,6 +186,9 @@ const indexHtml = `<!doctype html>
   </head>
   <body>
     <div id="app"></div>
+    <script defer src="/static/tsr-loop/entry.js"></script>
+    <script defer src="/static/eu-cz-gps/entry.js"></script>
+    <script defer src="/static/bump-quality.js"></script>
   </body>
 </html>
 `;

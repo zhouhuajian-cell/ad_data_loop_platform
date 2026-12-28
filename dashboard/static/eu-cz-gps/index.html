@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>五国道路场景 · EU-CZ-GPS</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.6 "Microsoft YaHei",sans-serif;color:#162e44;background:#f4f7f9;margin:0}main{max-width:1120px;padding:28px 20px;margin:auto}header,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}a{color:#096b74;text-decoration:none}a:hover{text-decoration:underline}h1{font-size:29px;margin:9px 0}h2{font-size:18px}small,p,#status{color:#516981}section{background:white;border:1px solid #dce6ea;border-radius:12px;padding:20px;margin-top:18px}select,button{padding:9px 15px;border:1px solid #b8ccd3;border-radius:7px;font:inherit;background:white;color:inherit}button{background:#095f64;color:white;cursor:pointer}#chart{display:flex;height:20px;overflow:hidden;border-radius:5px;margin:15px 0}b{font-size:19px}#metrics{justify-content:space-between}.scroll{overflow:auto}table{width:100%;white-space:nowrap;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:11px 9px;border-bottom:1px solid #e5ecef;text-align:right}th:first-child,td:first-child{text-align:left}th{font-weight:500;color:#516981}#photos{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}img{width:100%;border-radius:6px;display:block}button:disabled{opacity:.4;cursor:default}#preview{margin-left:auto}progress{accent-color:#098675;width:100%}
+</style>
+<main><header><a href="/v2/tasks">← 任务中心</a><small>数据闭环平台　/　EU-CZ-GPS　/　2026.12.28</small></header>
+<h1>五国道路场景</h1>
+<div id="status">正在读取平台索引…</div><progress id="bar" value="0" max="88804"></progress>
+<section><div class="row"><select id="country" aria-label="国家"><option value="">全部国家</option></select>
+<select id="light" aria-label="昼夜"><option value="">全部时段</option><option>白天</option><option>黑夜</option></select>
+<label><input type="checkbox" id="valid">仅里程状态可用</label>
+<button id="export">导出当前统计 CSV</button></div>
+<div id="chart"></div><div class="row" id="metrics"></div>
+<p>每段按时间排序，每 20 张前视 JPG 取 1 张。图表为首次全量抽样的图片占比，不能直接换算成道路里程。晨昏计入白天，太阳高度低于 −6° 计入黑夜。</p>
+<div class="scroll"><table><thead><tr><th>国家</th><th>时段</th><th>样本</th><th>高速</th><th>城市</th><th>乡村</th><th>整组复核</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p>德国 6 月 29 日四段缺少已抽取 JPG，未纳入。捷克含 10,509 张相机偏移补选图，仅供路线分析。「仅里程状态可用」只筛统计和导出，复核页保留整组。模型标签均为候选，整幅图为检索范围。</p></section>
+<section><div class="row"><h2>原图抽查</h2><select id="road" aria-label="场景"><option value="">全部场景</option><option>高速公路</option><option>城市道路</option><option>乡村道路</option></select><button id="preview">换一组</button></div>
+<p id="caption"></p><div id="photos"></div></section>
+<section><h2>增量扫描</h2>
+<div id="cacheStatus"></div>
+<small>同一项目、模型和抽样规则下，已登记且未变化的原图可复用。新增或有变化的图片仍需识别。人工驳回的结果不作有效标签。</small>
+</section>
+</main><script>
+const $=id=>document.getElementById(id), names=['高速','城市','乡村'], colors=['#176d93','#13856f','#b77814']
+let data=[],jobs=[],current=[],request=0,seq=0
+const fmt=n=>n.toLocaleString('zh-CN'),sum=a=>a.reduce((x,y)=>x+y,0),pct=(v,n)=>n?(100*v/n).toFixed(2)+'%':'—'
+const link=j=>'/v2/cleaning?tab=objects&mode=object&group=EU-CZ-GPS&screenJob='+j.id
+function render(){
+ current=data.filter(x=>(!$('country').value||x[0]===$('country').value)&&(!$('light').value||x[1]===$('light').value)&&(!$('valid').checked||x[2]))
+ let map=new Map(),tot=[0,0,0]
+ for(const [c,l,ok,...v] of current){let k=c+l,r=map.get(k)||[c,l,0,0,0];v.forEach((x,i)=>{tot[i]+=x;r[i+2]+=x});map.set(k,r)}
+ let n=sum(tot)
+ $('metrics').innerHTML='<b>'+fmt(n)+' 张</b>'+tot.map((v,i)=>'<span style="color:'+colors[i]+'">'+names[i]+' <b>'+pct(v,n)+'</b>　'+fmt(v)+'</span>').join('')
+ $('chart').innerHTML=tot.map((v,i)=>'<div style="width:'+pct(v,n)+';background:'+colors[i]+'"></div>').join('')
+ $('rows').innerHTML=Array.from(map.values()).map(([c,l,...v])=>{
+ let j=jobs.find(j=>j.country===c&&j.light===l),n=sum(v)
+ return '<tr><td>'+c+'</td><td>'+l+'</td><td>'+fmt(n)+'</td>'+v.map(x=>'<td>'+pct(x,n)+'</td>').join('')+'<td>'+(j?'<a href="'+link(j)+'">查看 '+fmt(j.n)+' 张 ↗</a>':'核对中')+'</td></tr>'}).join('')
+}
+async function preview(){
+ const id=++request, all=jobs.filter(j=>current.some(x=>x[0]===j.country&&x[1]===j.light))
+ $('photos').replaceChildren()
+ if(!all.length){$('caption').textContent='尚无符合条件的完整分组可预览';return}
+ const j=all[seq++%all.length]
+ const query=new URLSearchParams({id:j.id,page:'1',filter_label:$('road').value})
+ $('caption').textContent=j.country+' · '+j.light+'　点击缩略图查看原图'
+ try{
+ let r=await (await fetch('/api/frame-screen?'+query)).json()
+ if(id!==request)return
+ if(!r.ok)throw Error(r.error)
+ const valid=row=>!$('valid').checked||![14,15,16,19].includes(row.segment)
+ if(r.job.filtered>15){query.set('page',String(1+Math.floor(Math.random()*Math.floor(r.job.filtered/15)))); const next=await (await fetch('/api/frame-screen?'+query)).json();if(id!==request)return;if(next.ok&&next.job.rows.some(valid))r=next}
+ if(!r.job.rows.some(valid)){$('caption').textContent+=' · 此组没有匹配画面';return}
+ for(const row of r.job.rows.filter(valid).slice(0,6)){
+ const a=document.createElement('a'),img=document.createElement('img')
+ a.href='/api/frame-screen?id='+j.id+'&image='+row.sha256;a.target='_blank';a.rel='noopener'
+ img.src=a.href+'&thumb=1';img.alt=row.hits[0].label;img.loading='lazy'
+ a.append(img,row.hits[0].label);$('photos').append(a)}
+ }catch(e){$('caption').textContent='读取失败 '+e.message}
+}
+$('export').onclick=()=>{
+ const body=[['国家','时段','里程状态','高速张数','城市张数','乡村张数','高速占比','城市占比','乡村占比'],...current.map(([c,l,ok,...v])=>[c,l,ok?'可用':'补选',...v,...v.map(x=>pct(x,sum(v)))])].map(r=>r.join(',')).join('\r\n')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+body],{type:'text/csv'}));a.download='EU-CZ-GPS-道路场景.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+async function refresh(){
+ const p=await (await fetch('progress.json',{cache:'no-store'})).json()
+ jobs=p.jobs;$('bar').value=p.published
+ $('status').textContent='抽样完成 '+fmt(p.total)+' 张　·　逐图索引 '+fmt(p.scanned)+' 张　·　平台可复核 '+fmt(p.published)+' 张（'+jobs.length+'/10 组）'
+ render()
+ const cache=$('cacheStatus')
+ cache.textContent='可复用索引 '+fmt(p.published)+' 张 · 原图已校验 '+fmt(p.verified)+' 张 · 更新于 '+new Date(p.updated*1000).toLocaleString('zh-CN')
+ if(p.published===p.total){
+   const check=await fetch('verified.json',{cache:'no-store'})
+   if(check.ok){
+     const v=await check.json()
+     cache.textContent='已登记 '+fmt(v.scan_tokens)+' 张 · '+v.groups+' 组均已核验 · 重扫抽检 '+v.tested_reuse+' 张全部命中'
+     return
+   }
+ }else if(Date.now()/1000-p.updated>600)cache.textContent+=' · 进度超过十分钟未更新，请核查'
+ setTimeout(()=>refresh().catch(fail),60000)
+}
+function fail(e){$('status').textContent='平台数据加载失败，请刷新。'+e.message}
+fetch('summary.json').then(r=>r.json()).then(async a=>{
+ data=a;for(const c of new Set(a.map(x=>x[0])))$('country').add(new Option(c,c))
+ for(const k of ['country','light','valid','road'])$(k).onchange=()=>{seq=0;render();preview()}
+ $('preview').onclick=preview;await refresh();preview()
+}).catch(fail)
+</script></html>

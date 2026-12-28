@@ -1,0 +1,31 @@
+{
+  "generic": 0.89,
+  "thresholds": {
+    "BR": 0.85,
+    "DE": 0.85,
+    "AT": 0.92,
+    "CZ": 0.9,
+    "RU": 0.47,
+    "SK": 0.74,
+    "TH": 0.92
+  },
+  "existing": [
+    "BR",
+    "DE",
+    "AT",
+    "CZ",
+    "RU",
+    "SK",
+    "TH",
+    "ID",
+    "RO"
+  ],
+  "aliases": {
+    "UK": "GB",
+    "印尼": "ID",
+    "捷克": "CZ",
+    "俄罗斯": "RU",
+    "USA": "US"
+  },
+  "directories": {}
+}

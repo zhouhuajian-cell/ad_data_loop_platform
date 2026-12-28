@@ -33,13 +33,21 @@ def main():
     from tsr_shape_guard import asset_geometry
 
 
-    table = list_signs(a.signs_dir, a.country)
-    print("素材表 %d 项" % len(table), flush=True)
 
     total = len(items)
     ok = fail = 0
     qc_unchecked = 0
     t0 = time.time()
+    verification = None
+    verified = 0
+    import re
+    def is_loop(name):
+        return bool(re.fullmatch(r"rc10m_[a-f0-9]{10}_[0-9]{6}",str(name)))
+    loop = any(is_loop(x.get("stem","")) for x in items)
+    reasons = {}
+    if loop:
+        from rc10m_loop import Inference, verify_render, save
+        verification = Inference()
 
     def wp(cur, extra=None):
         if not a.jobs_progress:
@@ -49,12 +57,31 @@ def main():
              "elapsed": round(time.time() - t0, 1), "alive": True}
         if extra:
             d.update(extra)
+        if loop:
+            d.update(model="RC10M",rechecked=verified,reasons=reasons)
+            save(a.jobs_progress,d)
+            return
         try:
             json.dump(d, open(a.jobs_progress, "w", encoding="utf-8"),
                       ensure_ascii=False)
         except Exception:
             pass
 
+    if loop:
+        from rc10m_countries import assets, normalize, check_review
+        try:
+            if not all(is_loop(it.get("stem","")) for it in items):
+                raise ValueError("禁止混用不同检测来源")
+            a.country=normalize(a.country)
+            table=assets(a.signs_dir,a.country)
+            if a.pin_class and a.pin_class not in table:
+                raise ValueError("所选素材不可用，请重新选择本国素材")
+        except Exception as exc:
+            wp(0,{"phase":"failed","alive":False,"error":str(exc)[:150]})
+            return 2
+    else:
+        table=list_signs(a.signs_dir,a.country)
+    print("素材表 %d 项" % len(table), flush=True)
     wp(0)
 
     for i, it in enumerate(items):
@@ -64,34 +91,57 @@ def main():
             fail += 1
             wp(i + 1); continue
 
-        im = cv2.imread(p)
+        record = None
+        if is_loop(stem):
+            import numpy as np
+            from rc10m_loop import restore, materials
+            try:
+                with open(p, "rb") as image:
+                    raw = image.read()
+                im = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+                record = restore(stem, p, a.country, raw, im)
+                check_review(record)
+            except Exception as exc:
+                print("RC10M input rejected:", exc, flush=True)
+                reasons[stem]=str(exc)[:100] if isinstance(exc, ValueError) else "源图、检测记录或国家校验失败"
+                fail += 1
+                wp(i+1); continue
+        else:
+            im = cv2.imread(p)
         if im is None:
             fail += 1
             wp(i + 1); continue
         H, W = im.shape[:2]
 
         try:
-            dets = detect_signs(p, conf=0.25)
+            dets = record["dets"] if record else detect_signs(p, conf=0.25)
         except Exception as e:
             print("  detect fail %s: %s" % (stem[:30], e), flush=True)
             fail += 1
             wp(i + 1); continue
 
         objects = []
+        reason = "无同形素材"
         out_im = im
 
         for d in dets:
+            if record and not d["usable"]: continue
             cls = d.get("class") or d.get("cls") or ""
             sh = std_shape(im,d["bbox"])
-            candidates=[(nm,p) for nm,p in table.items()
+            if record and sh != d["shape"]: continue
+            candidates=materials(table,sh,a.pin_class,record["sha"]) if record else [(nm,p) for nm,p in table.items()
                         if (nm==a.pin_class or nm.rsplit(".",1)[0]==a.pin_class
                             if a.pin_class else nm==cls or nm.startswith(cls+"_"))
                         and asset_geometry(p)[0]==sh]
             if not candidates: continue
-            cls_name,path=candidates[0]
             try:
-                asset = load_sign(path)
-                candidate, info = render_sign(out_im,d["bbox"],asset,sh,neighbors=[z["bbox"] for z in dets if z is not d])
+                for attempt,(cls_name,path) in enumerate(candidates):
+                    if attempt >= 5: break
+                    asset = load_sign(path)
+                    candidate, info = render_sign(out_im,d["bbox"],asset,sh,neighbors=[z["bbox"] for z in dets if z is not d])
+                    if info.get("ok"): break
+                    reason = info.get("reason") or "渲染检查未通过"
+                else: continue
                 if not info.get("ok"): continue
                 out_im,bb46=candidate,info["bbox"]
                 objects.append({
@@ -112,6 +162,7 @@ def main():
                 continue
 
         if not objects:
+            if record: reasons[stem]=reason
             fail += 1
             wp(i + 1); continue
 
@@ -130,6 +181,7 @@ def main():
         qstatus, quality_records = check_frame(im, delivered, objects)
 
         if qstatus == "failed":
+            if record: reasons[stem]="合成后像素或位置检查未通过"
             fail += 1
             print(json.dumps({"source": p,
                               "quality_reject": quality_records},
@@ -145,11 +197,24 @@ def main():
         if qstatus == "unchecked":
             qc_unchecked += 1
 
+        if record:
+            try:
+                record["output_sha"]=verify_render(verification,os.path.abspath(out_jpg),objects,record["cut"])
+                verified += int(all(obj["rc10m_check"]["matched"] for obj in objects))
+            except Exception as exc:
+                print("RC10M verification unavailable:",exc,flush=True)
+                for obj in objects:
+                    obj["rc10m_check"]={"matched":False,"unavailable":True}
+                record["output_sha"]=None
+            for obj in objects:
+                obj["frame_qc"]=qstatus
+                obj["detection_task"]=record["task"]
         json.dump({
             "image": stem + "_composed.jpg",
             "source_image": os.path.basename(p),
             "source_dir": it.get("seq") or "",
             "source_path": p, "country":a.country,
+            **({"detection": {k:record[k] for k in ("task","model","sha","cut","min_px","stem","output_sha")}} if record else {}),
             "width": W, "height": H,
             "objects": objects,
             "label_completeness": "synthetic_targets_only",
@@ -175,6 +240,11 @@ def main():
               flush=True)
         wp(i + 1)
 
+    if verification:
+        verification.close()
+        save(os.path.join(a.out,"summary.json"),dict(module="TSR",country=a.country,
+            type="render",model="RC10M",from_detect=items[0]["stem"].split("_")[1],count=total,
+            ok=ok,fail=fail,verified=verified,training_eligible=False))
     wp(total, {"phase": "done", "alive": False})
     print("完成 产出 %d / %d（未检查 %d）" % (ok, total, qc_unchecked), flush=True)
 
