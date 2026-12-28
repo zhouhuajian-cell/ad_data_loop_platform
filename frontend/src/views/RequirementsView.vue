@@ -212,7 +212,8 @@ function download(id: string, simulation = false) {
       <template v-else-if="current && line">
         <section class="panel">
           <h2>{{ line.project }} / {{ line.demand_id }} · 修订 {{ line.revision }} · 行 {{ line.line_id }}</h2>
-          <p>{{ line.country }} · {{ line.target }} · {{ line.scene }} ｜ {{ line.owner }} · {{ line.deadline }} 截止</p>
+          <p>{{ line.country }} · {{ line.target }} · {{ line.scene }} ｜ {{ line.owner }} · {{ line.deadline }} {{ line.demand_id==='RO-RC10M-890DE4A3' ? '盘点' : '截止' }}</p>
+          <p v-if="line.demand_id==='RO-RC10M-890DE4A3'">内部盘点单。目标数是本批待核验的图片总数，缺口表示尚未计入的数量，不代表客户订单或补采要求。</p>
           <p>验收 {{ line.acceptance }} ｜ 格式 {{ line.output_format }} ｜ 最低实采 {{ line.min_real_pct }}% · 最高合成 {{ line.max_synthetic_pct }}%</p>
           <h3>当前估算 · 版本 {{ current.version }} · 目标 {{ line.quantity }} 张</h3>
           <div class="metrics">
@@ -229,7 +230,7 @@ function download(id: string, simulation = false) {
           <p>按国家、目标和场景匹配。先保存库存选择，再勾选复核对象。翻页或筛选保留库存选择，清空本页复核对象。</p>
           <p role="alert" v-if="evidenceError">{{ evidenceError }}</p>
           <template v-if="summary">
-            <h3>罗马尼亚 · RC10M 实采 · {{ summary.state }}</h3>
+            <h3>罗马尼亚 · RC10M 实采 · {{ summary.state === 'review' ? '扫描完成，待复核' : summary.state }}</h3>
             <p>任务 {{ summary.task_id }} · {{ summary.model }} · 阈值 {{ summary.cut }}</p>
             <progress :value="summary.scanned" :max="summary.planned || 1"></progress>
             已扫描 {{ summary.scanned }} / {{ summary.planned }} · {{ summary.scanned < summary.planned ? '部分进度' : '扫描达到计划量' }}
@@ -238,7 +239,7 @@ function download(id: string, simulation = false) {
               <span>可仿真 {{ summary.sim_ready }} 张</span><span>排除 {{ summary.excluded }} 张</span>
             </div>
             <details><summary>排除原因</summary>
-              <div v-for="(count,reason) in summary.reasons" :key="reason">{{ reason }} · {{ count }}</div>
+              <div v-for="(count,reason) in summary.reasons" :key="reason">{{ reason === 'path' ? '采集路径不符合范围（含无用数据目录）' : reason }} · {{ count }}</div>
             </details>
             <p>本需求匹配证据 {{ verified.size }} 张 · 检测 {{ stats.boxes }} 框 · 可仿真 {{ stats.usable }} 框。
               点击缩略图放大，绿色框可仿真。模型候选待人工确认，缩略图加载成功后方可批准。</p>
@@ -277,7 +278,7 @@ function download(id: string, simulation = false) {
                 <template v-if="verified.has(r.id)">
                   <RoThumbnail :id="r.id" :evidence="verified.get(r.id)!"
                     @loaded="ok => ok ? loaded.add(r.id) : loaded.delete(r.id)"/>
-                  最高分 {{ verified.get(r.id)?.score }} · {{ verified.get(r.id)?.boxes.length }} 框
+                  最高分 {{ verified.get(r.id)?.score.toFixed(3) }} · {{ verified.get(r.id)?.boxes.length }} 框
                   <strong v-if="simStem(verified.get(r.id))" class="counted">可仿真</strong>
                 </template>
                 <span v-else-if="needsEvidence(r)" role="alert">证据缺失或不匹配，禁止批准</span>

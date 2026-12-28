@@ -33,10 +33,12 @@ function report(ok:boolean) {
   <span role="alert" v-if="failed">缩略图缺失或校验失败，禁止批准。请刷新详情。</span>
   <dialog ref="dialog" @close="enlarged=false" @click.self="dialog?.close()">
     <button class="btn secondary" @click="dialog?.close()">关闭放大</button>
+    <a class="btn secondary" target="_blank" rel="noopener noreferrer"
+       :href="'http://10.2.248.34:8010/api/frame-screen?id=890de4a3a0d44535826c9caf53492da4&image='+encodeURIComponent(evidence.image_sha256)">查看原图（需内网）</a>
     缩略图 · 原图 {{ evidence.width }} × {{ evidence.height }} · 绿色框可仿真，黄色框未关联
     <div ref="large" class="large"></div>
     <div v-for="(hit,i) in evidence.boxes" :key="i">
-      框 {{ i+1 }} · {{ hit.box.join(', ') }} · {{ hit.score }} · {{ hit.usable ? '可仿真' : '未关联' }}
+      框 {{ i+1 }} · {{ hit.box.join(', ') }} · {{ hit.score.toFixed(3) }} · {{ hit.usable ? '可仿真' : '未关联' }}
     </div>
   </dialog>
 </template>

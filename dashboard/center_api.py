@@ -256,7 +256,7 @@ def dispatch(root: Path, method: str, path: str, query: dict[str, str], body: di
                 try:
                     return 200, _handle(db, root, method, route, body)
                 except StaleVersion:
-                    return 409, dict(ok=False, error="?????????????????")
+                    return 409, dict(ok=False, error="库存已变化，请刷新详情后重新选择。")
     except Error as exc:
         return exc.status, dict(ok=False, error=str(exc))
     except ValueError:
