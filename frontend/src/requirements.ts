@@ -116,3 +116,71 @@ export function exclusion(row: Candidate) {
   if (row.included) return "计入配额";
   return row.reason ? reasons[row.reason] || row.reason : "未计入";
 }
+
+export interface Evidence {
+  width:number; height:number; score:number; image_sha256:string; thumb_sha256:string;
+  boxes:{box:number[]; score:number; usable:boolean}[];
+  sim_stem:string|null;
+}
+export interface Snapshot {
+  summary:{
+    task_id:string; state:string; scanned:number; planned:number; matched:number;
+    available:number; excluded:number; sim_ready:number; model:string; cut:number;
+    reasons:Record<string,number>;
+  };
+  items:Record<string,Evidence>;
+}
+export const needsEvidence = (r:Candidate) => r.id.startsWith("ro_") || r.task_id === "890de4a3a0d44535826c9caf53492da4";
+const digest = /^[0-9a-f]{64}$/;
+const scoreValid = (n:number) => Number.isFinite(n) && n >= 0 && n <= 1;
+
+export async function loadEvidence():Promise<Snapshot> {
+  const data = await request("/ro-evidence");
+  if (!data.summary?.task_id || !scoreValid(data.summary.cut) || !data.items || Array.isArray(data.items))
+    throw new Error("缺少有效的库存证据。");
+  return data;
+}
+
+export function evidenceFor(r:Candidate, snapshot?:Snapshot) {
+  const e = snapshot?.items[r.id];
+  if (!snapshot || !e || r.origin !== "real" || r.source_id !== "frame_screen" ||
+      r.task_id !== snapshot.summary.task_id || r.id !== "ro_"+r.image_sha256 ||
+      !digest.test(r.image_sha256) || e.image_sha256 !== r.image_sha256 || !digest.test(e.thumb_sha256) ||
+      !Number.isInteger(e.width) || !Number.isInteger(e.height) || !scoreValid(e.score) ||
+      !Array.isArray(e.boxes) || !e.boxes.length || !e.boxes.every(hit => {
+        if (!Array.isArray(hit?.box) || hit.box.length !== 4 || !hit.box.every(Number.isFinite)) return false;
+        const [x,y,u,v] = hit.box;
+        return x >= 0 && y >= 0 && u > x && v > y && u <= e.width && v <= e.height &&
+          scoreValid(hit.score) && hit.score >= snapshot.summary.cut && typeof hit.usable === "boolean";
+      })) return;
+  return e;
+}
+export function simStem(e?:Evidence) {
+  return typeof e?.sim_stem === "string" && e.sim_stem.trim() && e.boxes.some(b => b.usable)
+    ? e.sim_stem : undefined;
+}
+export function canApprove(r:Candidate, evidence:Evidence|undefined, loaded:boolean) {
+  return r.eligible === true && r.readable === true && (!needsEvidence(r) || (!!evidence && loaded));
+}
+export function handoff(json:string, snapshot:Snapshot) {
+  const frozen = JSON.parse(json);
+  const stems = new Set<string>();
+  if (frozen.requirement?.country !== "RO" || !frozen.manifest_id || frozen.training_eligible !== false)
+    throw new Error("清单来源异常，无法导出。");
+  for (const row of frozen.items) {
+    if (row.decision !== "approved" || !row.eligible || !row.readable || row.country !== "RO") continue;
+    const stem = simStem(evidenceFor(row,snapshot));
+    if (stem) stems.add(stem);
+  }
+  if (!stems.size) throw new Error("该快照暂无已批准且证据匹配的可仿真图片。");
+  return {task:snapshot.summary.task_id.slice(0,10), country:"RO", manifest_id:frozen.manifest_id, stems:[...stems]};
+}
+
+export const pageSize = 24;
+export function pageRows(rows:Candidate[], page:number) {
+  return rows.slice((page-1)*pageSize,page*pageSize);
+}
+export function reviewTargets(visible:Candidate[], batch:string[]) {
+  const ids = new Set(batch);
+  return visible.filter(r => r.selected && ids.has(r.id));
+}
