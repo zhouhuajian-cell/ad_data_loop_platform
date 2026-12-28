@@ -1,5 +1,7 @@
 # RC10M 检测与仿真交接｜2026-12-29
 
+> 本文保留抽样时的历史快照。后续已完成盲审工具集成，最新任务和阻塞见 [.project-memory/runtime/HANDOFF.md](../.project-memory/runtime/HANDOFF.md)。跨分支可运行 git ad-loop-memory 读取已提交的交接和项目索引。
+
 ## 当前优先级
 
 用户暂停五中心改造。当前优先精准挖掘交通标牌，改善 RC10M 的图片和框级 P/R，并排查 TSR 仿真候选率低。保持原模型和线上阈值不变，未经确认不推送主分支、不部署生产、不修改生产数据库、不删除重要数据。用户只与总控沟通，使用 Orca orchestration 独立 Worker，代码用独立 Git worktree。此轮只做离线评估，无线上写入。
