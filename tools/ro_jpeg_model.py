@@ -1,0 +1,248 @@
+"""Primary-only JPEG replay over SSH, returning metadata only."""
+
+from contextlib import redirect_stdout
+import subprocess
+import tempfile
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+ASSETS = dict(
+    circle="speed_limit_50.png",
+    square="ro_road_sign_f06.png",
+    triangle="warning_slippery.png",
+)
+
+
+def neighbors(row, box):
+    others = row["all_boxes"].copy()
+    others.remove(box)
+    return others
+
+
+def trial(image, box, adjacent, shape, asset):
+    import cv2
+    import numpy as np
+    from tsr_sign_render import render_sign
+    from tsr_shape_guard import protect_neighbors
+    from tsr_engine import check_frame
+
+    candidate, info = render_sign(image, box, asset, shape, neighbors=adjacent)
+    if not info["ok"]:
+        return dict(stage="source", reason=info["reason"])
+    bbox = info["bbox"]
+    roi = list(map(int, info.get("blend_bbox", bbox)))
+    x, y, r, b = roi
+    layer = candidate[y:b, x:r]
+    changed = np.any(layer != image[y:b, x:r], axis=2)
+    safe = protect_neighbors(changed, roi, box, adjacent)
+    if safe is not None and info.get("face_hull") and (changed & ~safe).any():
+        face = np.zeros_like(changed, dtype=np.uint8)
+        cv2.fillConvexPoly(face, np.int32(info["face_hull"]), 1)
+        if (changed & ~safe & (face > 0)).any():
+            safe = None
+    if safe is None or not safe.any():
+        return dict(stage="render", reason="neighbor_or_empty")
+    delivered = image.copy()
+    delivered[y:b, x:r][safe] = layer[safe]
+    ok, encoded = cv2.imencode(".jpg", delivered, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    if not ok:
+        raise ValueError("JPEG encode")
+    final = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    status, records = check_frame(image, final, [dict(bbox=bbox, scene_shape=shape)])
+    record = records[0]
+    return dict(
+        stage="jpeg",
+        final=final,
+        bbox=list(map(int, bbox)),
+        pixel=record.get("pixel_check", {}).get("passed"),
+        status=status,
+        reason=record["reason"],
+    )
+
+
+def match(hits, target, iou):
+    pairs = [
+        (float(h["score"]), float(iou(target, list(map(int, h["box"]))))) for h in hits
+    ]
+    score, overlap = max(pairs, key=lambda p: (p[1] >= 0.5, *p), default=(0.0, 0.0))
+    return dict(conf=score, iou=overlap, rc10m=score >= 0.89 and overlap >= 0.5)
+
+
+ROOT = Path("/data/models/tsr_sign_global/runs")
+HOME = ROOT / "rc10_1228"
+ARM = HOME / "serial1/rc10m"
+WEIGHT = "4178ea42ca6b7bb0a6ccbf054671657936e05f974269181a368fe3f059c81bb7"
+POLICY = "acb72cb2299682801dd7c2bb4cdca99b7327ed579dd32b878277e33c0cd7ff2e"
+VERSION = "rc10m-front-v1-" + WEIGHT[:12] + "-" + POLICY[:12]
+
+
+def run(rows):
+    sys.path[:0] = [
+        str(ROOT / p)
+        for p in (
+            "rc10_1228/src",
+            "tsr-recovery-rc8-20261227/pkg01",
+            "tsr-single-rc9-20261227/src",
+            "v4-rc5-20261227",
+            "v4-rc3-20261226/rc4",
+            "v4-rc3-20261226",
+            "tsr-first-stage-20261227",
+            "v3-ro-20261226",
+        )
+    ]
+    from tsr_rc8_forward import infer
+    from tsr_rc8_eval import attach, select
+    from tsr_rc8_features import encoder
+    from tsr_rc8_face import checked_heads
+    from tsr_rc10_detector import Arm
+    from tsr_training_guard import training_lease
+    from tsr_country import digest
+    from ultralytics import YOLO
+    import torch, cv2, numpy as np
+
+    sys.path.insert(0, "/opt/ue5_synth/tools")
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    cv2.setNumThreads(1)
+    cv2.ocl.setUseOpenCL(False)
+    cv2.setRNGSeed(1229)
+    np.random.seed(1229)
+    from quality_contract import iou
+    from perception_pipeline import service_endpoint
+
+    if service_endpoint():
+        raise RuntimeError("offline only")
+    from tsr_shape_guard import allowed_material, is_single_sign
+    from pipeline6 import _guess_asset_shape
+
+    assets = {}
+    for shape, name in ASSETS.items():
+        path = Path("/data/tsr_library_v2/RO") / name
+        a = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        if not (
+            allowed_material(path)
+            and is_single_sign(a)
+            and _guess_asset_shape(a) == shape
+        ):
+            raise ValueError(shape)
+        assets[shape] = a
+    weights = ARM / "fit/fit/weights/best.pt"
+    policy = ARM / "policy/policy.json"
+    if digest(weights) != WEIGHT or digest(policy) != POLICY:
+        raise ValueError("RC10M 模型或策略已变化，需要复核版本")
+    state = json.loads(policy.read_bytes())
+    params = dict(state["choice"]["params"], cut=0.001)
+    heads = checked_heads(HOME / "heads1", state["face"])
+    if not torch.cuda.is_available():
+        raise RuntimeError("GPU unavailable")
+    with training_lease(), torch.inference_mode():
+        torch.cuda.set_per_process_memory_fraction(0.64)
+        net = YOLO(str(weights))
+        Arm("rc10m").check(net.model)
+        enc = encoder("cuda")
+        for row in rows:
+            data = Path(row["path"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != row["sha"]:
+                raise ValueError("SHA mismatch")
+            image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            if image is None:
+                raise ValueError("decode failed")
+            box, shape = row["box"], row["shape"]
+            result = trial(image, box, neighbors(row, box), shape, assets[shape])
+            final = result.pop("final", None)
+            if final is not None:
+                prediction = infer(net, final, 1536, 0, "tiles")
+                prediction.update(single_front=True, sha=row["sha"])
+                hits = attach([(final, prediction)], enc, heads)[0]["hits"]
+                result.update(match(select(hits, params, WEIGHT), box, iou))
+            else:
+                result.update(
+                    pixel=None, status="not_run", rc10m=None, conf=None, iou=None
+                )
+            result["joint"] = bool(
+                result["pixel"] and result["status"] == "passed" and result["rc10m"]
+            )
+            result.update(identity(row))
+            print(
+                json.dumps(result, allow_nan=False, default=lambda v: v.item()),
+                file=sys.__stdout__,
+                flush=True,
+            )
+
+
+def identity(row):
+    return {k: row[k] for k in ("index", "sha", "box", "shape")}
+
+
+def remote():
+    with tempfile.TemporaryDirectory(prefix="ro-jpeg-model-") as tmp:
+        os.chdir(tmp)
+        for key in (
+            "HOME",
+            "TMPDIR",
+            "YOLO_CONFIG_DIR",
+            "MPLCONFIGDIR",
+            "XDG_CACHE_HOME",
+            "HF_HOME",
+            "TORCH_HOME",
+            "CUDA_CACHE_PATH",
+        ):
+            os.environ[key] = tmp
+        for key in ("OMP", "OPENBLAS", "MKL", "NUMEXPR", "BLIS"):
+            os.environ[key + "_NUM_THREADS"] = "1"
+        os.environ.update(
+            HF_HUB_OFFLINE="1",
+            YOLO_OFFLINE="true",
+            YOLO_AUTOINSTALL="false",
+            OPENCV_OPENCL_RUNTIME="disabled",
+            CUDA_CACHE_DISABLE="1",
+        )
+        with redirect_stdout(sys.stderr):
+            run(json.load(sys.stdin))
+
+
+def local(directory):
+    rows = [
+        x
+        for x in json.loads((directory / "replay570.json").read_bytes())
+        if x["primary"] is True
+    ]
+    if (len(rows), len({x["sha"] for x in rows}), len({x["index"] for x in rows})) != (
+        198,
+        190,
+        198,
+    ):
+        raise ValueError("wrong cohort")
+    src = Path(__file__).read_bytes()
+    command = (
+        "/opt/ad_mining/venv/bin/python -B -c "
+        f"'import sys;exec(sys.stdin.buffer.read({len(src)}));remote()'"
+    )
+    out = directory / "jpeg-model.json"
+    results = []
+    with subprocess.Popen(
+        ["ssh", "root@10.2.248.34", command],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as proc:
+        proc.stdin.write(src + json.dumps(rows).encode())
+        proc.stdin.close()
+        for line in proc.stdout:
+            result = json.loads(line)
+            if identity(result) != identity(rows[len(results)]):
+                raise ValueError("identity mismatch")
+            results.append(result)
+            out.write_bytes(json.dumps(results, allow_nan=False).encode())
+        if proc.wait() or len(results) != len(rows):
+            raise RuntimeError(f"incomplete replay {len(results)}")
+    print({k: sum(x[k] is True for x in results) for k in ("pixel", "rc10m", "joint")})
+    from collections import Counter
+
+    print(Counter(x["status"] for x in results), Counter(x["reason"] for x in results))
+
+
+if __name__ == "__main__" and "__file__" in globals():
+    local(Path(sys.argv[1]))
