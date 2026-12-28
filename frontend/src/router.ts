@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter, createWebHistory } from "vue-router"
 const router=createRouter({
   history: typeof window === "undefined" ? createMemoryHistory("/v2/") : createWebHistory("/v2/"),
   routes: [
+    { path: "/requirements", name: "requirements", component: () => import("./views/RequirementsView.vue") },
     {
       path: "/", name: "home",
       component: () => import("./views/CenterView.vue"),

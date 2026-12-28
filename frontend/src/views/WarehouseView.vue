@@ -225,6 +225,10 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
     <div class="page-head">
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
         <h1>数据仓库</h1>
+        <router-link class="btn secondary" :to="{ path:'/requirements', query:{
+          from:'warehouse', project:tab==='real'?clipProject:undefined,
+          country:tab==='sim'?simCountry:route.query.country, origin:tab==='sim'?'synthetic':'real'
+        }}">需求工作台</router-link>
         <a class="btn secondary" :href="roads.href">{{ roads.label }}</a>
         <div class="tabs">
           <button type="button" :class="{ active: tab === 'real' }" @click="tab = 'real'">

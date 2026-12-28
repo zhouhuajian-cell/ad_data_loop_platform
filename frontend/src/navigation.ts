@@ -26,6 +26,7 @@ export const centers = [
     { label: "全部任务与诊断", to: "/tasks" },
   ] },
   { label: "交付中心", icon: "delivery", to: "/delivery-center", links: [
+    { label: "需求工作台", to: "/requirements?from=delivery" },
     { label: "筛选产出并批量交付", to: "/tasks?output=1" },
     { label: "交付任务记录", to: "/delivery" },
   ] },
