@@ -143,7 +143,11 @@ def build_server(root, dist, dispatch, port=18762):
 
         do_POST = do_GET
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    class PreviewServer(ThreadingHTTPServer):
+        # SO_REUSEADDR on Windows can let a second launcher share the same port.
+        allow_reuse_address = False
+
+    return PreviewServer(('127.0.0.1', port), Handler)
 
 
 if __name__ == '__main__':
