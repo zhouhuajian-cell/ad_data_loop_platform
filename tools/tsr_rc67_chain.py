@@ -67,7 +67,7 @@ def environment(root):
     return {str(f.resolve()):digest(f) for f in files}
 
 
-def run(root,v,rc4,rc5,unit):
+def run(root,v,rc4,rc5,unit,resume_pin=None):
     start=time.time()
     state=dict(rc6=RC6,rc7=RC7,trt=TRT,created=start,approved=[],validation_only=True,finished=[])
     def status(stage,**kw):
@@ -140,20 +140,35 @@ def run(root,v,rc4,rc5,unit):
             raise RuntimeError("student smoke verification missing")
         queue=dict(code=code,source=DATA,test=PINS["holdout-all/test.json"],unit=unit,policy=POLICY,
                    fast=PARENT,parent=digest(rc5/"queue.json"),validation_only=True)
-        with (root/"queue.json").open("x") as f:
-            json.dump(queue,f,indent=2)
+        if resume_pin is None:
+            with (root/"queue.json").open("x") as f:
+                json.dump(queue,f,indent=2)
+        else:
+            if (read(root/"queue.json")!=queue or digest(root/"queue.json")!=resume_pin["queue"]
+                    or digest(root/"student/pin.json")!=resume_pin["pin"]
+                    or digest(root/"student/fit/weights/last.pt")!=resume_pin["last"]
+                    or digest(root/"rc6/report.json")!=resume_pin["rc6"]
+                    or digest(root/"kd-probe/trained.json")!=resume_pin["probe"]):
+                raise ValueError("paused RC7 inputs changed")
+            state.update(resume_pin["state"])
+            if state["stage"]!="distill" or state["teacher"]!=ready(rc5):
+                raise ValueError("invalid distillation state")
         while active(unit):
             status("waiting_rc5",parent=read(rc5/"status.json")["stage"])
             time.sleep(45)
         if digest(rc5/"queue.json")!=queue["parent"]:
             raise RuntimeError("RC5 job identity changed")
         state["teacher"]=ready(rc5)
-        replay("rc6")
-        task("kd-probe","tsr_rc7_kd.py",["probe",v,rc4/"full-gt",rc5/"train",root/"kd-probe"])
+        if resume_pin is None:
+            replay("rc6")
+            task("kd-probe","tsr_rc7_kd.py",["probe",v,rc4/"full-gt",rc5/"train",root/"kd-probe"])
         probe=read(root/"kd-probe/trained.json")
         if probe["status"]["peak_mib"]>5000 or probe["status"]["min_free_mib"]<3200:
             raise RuntimeError("distillation probe too close to GPU reserve")
-        task("distill","tsr_rc7_kd.py",["fit",v,rc4/"full-gt",rc5/"train",root/"student"])
+        args=["fit",v,rc4/"full-gt",rc5/"train",root/"student"]
+        if resume_pin is not None:
+            args.append("--resume")
+        task("distill-resumed" if resume_pin else "distill","tsr_rc7_kd.py",args)
         data=read(root/"student/trained.json")
         if data["teacher"]!=state["teacher"] or data["mode"]!="fit" or not data["status"]["informative"]:
             raise RuntimeError("unverified distillation")
