@@ -18,7 +18,10 @@ defineProps<{
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    <template v-if="name === 'workbench'">
+    <template v-if="name === 'home'">
+      <path d="M3 10L12 3L21 10V21H15V14H9V21H3Z" />
+    </template>
+    <template v-else-if="name === 'workbench'">
       <rect x="3" y="3" width="18" height="14" rx="2" />
       <path d="M8 21h8M12 17v4M7 10l3-3 3 3 4-4" />
     </template>

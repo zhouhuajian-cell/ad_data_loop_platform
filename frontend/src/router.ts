@@ -1,9 +1,15 @@
-import { createRouter, createWebHistory } from "vue-router";
+import { createMemoryHistory, createRouter, createWebHistory } from "vue-router";
 
 const router=createRouter({
-  history: createWebHistory("/v2/"),
+  history: typeof window === "undefined" ? createMemoryHistory("/v2/") : createWebHistory("/v2/"),
   routes: [
-    { path: "/", redirect: "/warehouse" },
+    {
+      path: "/", name: "home",
+      component: () => import("./views/CenterView.vue"),
+    },
+    ...["/mining", "/simulation", "/quality", "/delivery-center"].map(path => ({
+      path, component: () => import("./views/CenterView.vue"),
+    })),
     {
       path: "/cleaning",
       name: "cleaning",
@@ -50,12 +56,14 @@ const router=createRouter({
   ],
 });
 
-router.beforeEach(({path,query})=>{
-  if(path==="/warehouse" && query.tab==="clips")return {path:"/cleaning",query};
+router.beforeEach(({path,query,hash})=>{
+  if(path === "/" && (Object.keys(query).length || hash)) return {path:"/warehouse", query, hash};
+  if(path === "/warehouse" && query.tab === "datasets") return {path:"/tasks", query:{...query, output:"1"}, hash};
+  if(path==="/warehouse" && query.tab==="clips")return {path:"/cleaning",query,hash};
   if(path==="/cleaning"){
-    if(query.tab==="analytics")return {path:"/warehouse",query:{...query,tab:"real"}};
+    if(query.tab==="analytics")return {path:"/warehouse",hash,query:{...query,tab:"real"}};
     if(query.pool_id || query.selection || query.create || (query.project && !query.tab))
-      return {path:"/workbench/prepare",query};
+      return {path:"/workbench/prepare",query,hash};
   }
 });
 export default router;

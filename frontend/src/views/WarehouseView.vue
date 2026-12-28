@@ -208,12 +208,10 @@ function openFacet(dim: string, val: string) {
 }
 watch(tab, () => void load());
 watch(()=>route.query.tab,(value)=>{
-  if(value==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
   if(value==="real"||value==="tags"||value==="sim")tab.value=value;
 });
 onMounted(() => {
   const qt = String(route.query.tab || "");
-  if(qt==="datasets"){router.replace({path:"/tasks",query:{output:"1"}});return;}
   if(qt==="sim"||qt==="tags"){tab.value=qt;return;}
   load();
 });
