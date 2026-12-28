@@ -12,6 +12,18 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "docs/centers/phase1-baseline.json"
+# Reviewed Git blobs at 52cb0d6. See docs/centers/candidate.md.
+BASELINE_HASH = "f7b69be2a0e7adc613148be55e3e53f39e2e0cfa56eaeab9a12d684553751def"
+CANDIDATE_REPLACEMENTS = {
+    "dashboard/server.py": "082054771781dab577c875bc6e82f744f95e741b0f45c6cdbff3099478cb0f49",
+    "dashboard/clip_task_api.py": "e535d7dca16ac4bde7ee3e5c43cebba92a1c5886e6ec5a95461d15baaf6f2443",
+    "tools/batch_walk.py": "937ea4bfeefebf61ea0b433d5889f69a79b5a510199b671b3dec8a932292eb73",
+    "tools/tsr_queued_runner.py": "da33fb9877507aad1ef121d26bfb4f47557188ba2ccfc3239080d50d548ebdb8",
+}
+CANDIDATE_ADDITIONS = {
+    "tools/tsr_stop.py": "c62864df291112c91f3c0c971f14874c0481bfa4593ab1163a41a33539565c72",
+    "dashboard/center_manifest.py": "89855be8bf73fe34a1858b53931227829850a60360d08123a8090723c9bfbaa7",
+}
 EXPECTED = {
     "dashboard/server.py",
     "dashboard/clip_task_api.py",
@@ -60,7 +72,7 @@ class IndexParser(HTMLParser):
             self.styles.append(attr.get("href", "").split("?")[0])
 
 
-def preflight(root):
+def preflight(root, *, candidate=False):
     errors, eol = [], []
     cache = {}
 
@@ -98,8 +110,14 @@ def preflight(root):
     except (ValueError, KeyError, TypeError) as exc:
         errors.append(f"{BASELINE}: {exc}")
         hashes = {}
+    baseline_count = len(hashes)
+    if candidate:
+        if digest(read(BASELINE).replace(b"\r\n", b"\n")) != BASELINE_HASH:
+            errors.append(f"{BASELINE}: candidate baseline drift")
+        hashes.update(CANDIDATE_REPLACEMENTS)
+        hashes.update(CANDIDATE_ADDITIONS)
     hashes[BUMP] = BUMP_HASH
-    for name in sorted(EXPECTED | {BUMP}):
+    for name in sorted(EXPECTED.union(hashes)):
         data = read(name)
         if data and name in hashes and digest(data) != hashes[name]:
             if digest(data.replace(b"\r\n", b"\n")) == hashes[name]:
@@ -142,7 +160,7 @@ def preflight(root):
         seen.add(asset)
         pending.update(set(CHUNK.findall(read(ASSETS + asset).decode())) - seen)
     return dict(errors=sorted(errors), normalized_crlf=eol, assets=len(seen),
-                baseline_files=len(hashes) - 1)
+                baseline_files=baseline_count)
 
 
 PAYLOAD = ("tasks.sqlite", "state.json")
@@ -227,8 +245,14 @@ def rehearsal():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "rehearse"])
+    parser.add_argument("action", choices=["check", "candidate", "rehearse"])
     args = parser.parse_args()
-    report = preflight(ROOT) if args.action == "check" else rehearsal()
+    if args.action == "rehearse":
+        report = rehearsal()
+    else:
+        report = preflight(ROOT, candidate=args.action == "candidate")
+        if args.action == "candidate":
+            report["candidate"] = "52cb0d6"
+            report["additional_files"] = sorted(CANDIDATE_ADDITIONS)
     print(json.dumps(report, indent=2))
     raise SystemExit(int(bool(report.get("errors"))))
