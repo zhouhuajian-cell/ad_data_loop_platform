@@ -106,9 +106,7 @@ onUnmounted(() => {
       </div>
 
       <div class="top-actions">
-        <span v-if="preview" class="sys-pill">本地预览 · 未连接生产服务</span>
         <button
-          v-else
           type="button"
           class="sys-pill"
           title="全局快捷搜索与跳转 (Ctrl+K)"
@@ -119,7 +117,9 @@ onUnmounted(() => {
           <kbd class="cmdk-kbd">Ctrl K</kbd>
         </button>
 
+        <span v-if="preview" class="sys-pill">本地预览 · 未连接生产服务</span>
         <button
+          v-else
           type="button"
           class="sys-pill"
           title="查看 GPU 资源与渲染任务队列"
