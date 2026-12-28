@@ -1,0 +1,107 @@
+﻿import sqlite3
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from dashboard.center_api import dispatch
+
+
+class CentersTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.line = dict(project="demo", demand_id="d", revision="1", line_id="l",
+                         country="RO", target="交通标牌", scene="前视", quantity=4,
+                         min_real_pct=75, max_synthetic_pct=25, acceptance="manual",
+                         output_format="jpg", owner="abc", deadline="2027-01-01")
+        self.ids = ["real-1", "real-2", "real-3", "real-copy", "sim-1", "sim-2"]
+        self.rows = [dict(id=k, name=k, path=k, camera="cam", captured_at="now",
+                          source_id=k, asset_key=k, frame=0, asset_sha256=str(n)*64,
+                          image_sha256=str(1 if n == 4 else n)*64,
+                          country="DE" if k == "other" else "RO", scene="前视", target="交通标牌",
+                          origin="synthetic" if k.startswith("sim") else "real",
+                          target_id="t", task_id="job", review_id="none", decision="pending",
+                          readable=k != "bad", eligible=k != "blocked")
+                     for n, k in enumerate(self.ids + ["blocked", "bad", "other"], 1)]
+        loader = patch("dashboard.center_api._inventory", return_value=self.rows)
+        self.loader = loader.start()
+        self.addCleanup(loader.stop)
+        self.base = "/api/centers/requirements"
+        self.path = "/" + self.call("", requirement=self.line)["id"]
+        self.review = dict(reviewer="人", note="复核", decision="approved")
+
+    def call(self, suffix, status=200, **body):
+        code, result = dispatch(self.root, "POST" if body else "GET", self.base + suffix, {}, body)
+        self.assertEqual(code, status, result)
+        self.assertEqual(result["ok"], code == 200)
+        if code != 200:
+            self.assertTrue(result["error"])
+        return result
+
+    def test_creation(self):
+        self.assertEqual(self.path, "/" + self.call("", requirement=self.line)["id"])
+        self.call("", 409, requirement=dict(self.line, quantity=1))
+        for change in [dict(deadline="2027-02-29"), dict(quantity=True), dict(revision=2),
+                       dict(path="x"), dict(min_real_pct=101)]:
+            self.call("", 400, requirement=dict(self.line, **change))
+        self.assertEqual(len(self.call("")["items"]), 1)
+        self.assertEqual(len(self.call(self.path)["items"]), 8)
+
+    def test_freeze(self):
+        p = self.path
+        self.call(p+"/freeze", 400, version=1)
+        self.call(p+"/select", version=1, ids=self.ids)
+        current = self.call(p+"/review", version=2, ids=self.ids, **self.review)
+        self.assertEqual(current["approved_count"], 6)
+        self.assertEqual(current["quota"], dict(real=3, synthetic=1, gap=0, real_needed=0,
+                                                synthetic_remaining=0))
+        self.assertIn("duplicate_image", [i["reason"] for i in current["items"]])
+        frozen = self.call(p+"/freeze", version=3)
+        url = "/manifests/" + frozen["manifest_id"]
+        original = self.call(p+url)
+        self.assertFalse(original["training_eligible"])
+        self.assertEqual(len(original["items"]), 4)
+        again = self.call(p+"/freeze", version=frozen["version"])
+        self.assertEqual(again["manifests"], frozen["manifests"])
+        withdrawn = self.call(p+"/review", version=again["version"], ids=["real-2"],
+                              **dict(self.review, decision="withdrawn"))
+        self.assertEqual(withdrawn["quota"], dict(real=2, synthetic=1, gap=1, real_needed=1,
+                                                  synthetic_remaining=0))
+        self.assertEqual(len(self.call(p+"/freeze", version=withdrawn["version"])["manifests"]), 2)
+        new = self.call("", requirement=dict(self.line, revision="2"))
+        self.assertEqual(new["selected_count"], 0)
+        self.assertTrue(all(i["decision"] == "pending" for i in new["items"]))
+        self.call("/"+new["id"]+url, 404)
+        self.loader.side_effect = ValueError()
+        self.assertEqual(self.call(p+url), original)
+        self.call(p, 400)
+
+    def test_atomic(self):
+        p = self.path
+        for key in ("other", "unknown"):
+            self.call(p+"/select", 400, version=1, ids=["real-1", key])
+        self.call(p+"/select", version=1, ids=["real-1", "blocked", "bad"])
+        self.call(p+"/review", 409, version=1, ids=["real-1"], **self.review)
+        for key in ("blocked", "bad", "real-2"):
+            self.call(p+"/review", 400, version=2, ids=["real-1", key], **self.review)
+        self.assertEqual(self.call(p)["approved_count"], 0)
+        self.call(p+"/review", version=2, ids=["real-1"]*2, **self.review)
+        self.rows[0]["image_sha256"] = "a"*64
+        self.assertEqual(self.call("")["items"][0]["approved_count"], 0)
+        self.call(p+"/review", version=3, ids=["real-1"], **dict(self.review, decision="rejected"))
+        self.assertEqual(self.call(p+"/select", version=4, ids=[])["selected_count"], 0)
+        db = sqlite3.connect(self.root/"centers.sqlite3")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT decision,note FROM reviews ORDER BY seq").fetchall(),
+                         [("approved", "复核"), ("rejected", "复核")])
+
+    def test_concurrent(self):
+        def write(key):
+            return dispatch(self.root, "POST", self.base+self.path+"/select", {},
+                            dict(version=1, ids=[key]))[0]
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(write, self.ids[:2])), [200, 409])
+        self.assertEqual(self.call(self.path)["selected_count"], 1)
