@@ -429,6 +429,64 @@ def _start_gnd(body,source):
     _write_json(os.path.join(out,'task.json'),meta)
     return {'ok':True,'job':job,'frames':source['frames'],'out':out,'batch':batch,'clip':clip,'module':('gnd' if str(body.get('module') or '').lower()=='gnd' else 'obj')}
 
+try:
+    from tools import tsr_stop
+except ImportError:
+    import tsr_stop
+
+TSR_BASE = '/data/render/tsr_v3_10'
+TSR_CMD = ['/opt/ad_mining/venv/bin/python', '-u', '/opt/ue5_synth/tools/tsr_queued_runner.py']
+
+
+def _runner_args(pid):
+    with open('/proc/%d/cmdline' % pid, 'rb') as f:
+        return [os.fsdecode(arg) for arg in f.read().rstrip(b'\0').split(b'\0')]
+
+
+def _walk_control(job, stop=False):
+    if not re.fullmatch(r'[A-Z]{2}_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}', job):
+        return None
+    out = os.path.join(TSR_BASE, 'walk_' + job)
+    config = os.path.join(out, 'config.json')
+    progress = out + '_progress.json'
+    try:
+        if os.path.realpath(out) != os.path.abspath(out):
+            return None
+        with open(os.path.join(out, 'task.json'), encoding='utf8') as f:
+            meta = json.load(f)
+        with open(config, encoding='utf8') as f:
+            cfg = json.load(f)
+        if (meta.get('job') != job or meta.get('module') != 'tsr'
+                or cfg.get('out') != out or cfg.get('progress') != progress):
+            return None
+        if tsr_stop.decision(out) == 'stop':
+            return 'stopped'
+        pid = meta.get('pid')
+        if type(pid) is not int or pid <= 1 or _runner_args(pid) != TSR_CMD + [config]:
+            return None
+        if not stop:
+            return 'running'
+        with open(progress, encoding='utf8') as f:
+            phase = json.load(f).get('phase')
+        if not meta.get('cooperative_stop') or phase not in ('queued', 'scan', 'running'):
+            return None
+        if tsr_stop.claim(out, 'stop') or tsr_stop.decision(out) == 'stop':
+            return 'stopped'
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def stop_tsr(job):
+    return _walk_control(job, stop=True) == 'stopped'
+
+
+def walk_status(job, data):
+    state = _walk_control(job)
+    data['alive'] = state == 'running' and data.get('phase') not in ('done', 'failed', 'stopped')
+    if state == 'stopped':
+        data.update(phase='stopped', error='用户已停止')
+
+
 def start_tsr(body, source_path):
     """TSR preview output is always local; input paths are read-only."""
     country=country_code(body.get('country'))
@@ -465,7 +523,7 @@ def start_tsr(body, source_path):
     cameras=[os.path.join(source_path,c) for c in CAMS if os.path.isdir(os.path.join(source_path,c))] if pool is None else []
     if len(cameras)>1:raise ValueError('片段存在多个前向相机目录，请明确输入相机目录')
     images=cameras[0] if cameras else (source_path if pool is None else os.path.dirname(pool['frames'][0]['path']))
-    base='/data/render/tsr_v3_10';os.makedirs(base,exist_ok=True)
+    base=TSR_BASE;os.makedirs(base,exist_ok=True)
     job=country+'_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]
     out=os.path.join(base,'walk_'+job);os.makedirs(out)
     progress=os.path.join(base,'walk_'+job+'_progress.json')
@@ -518,14 +576,14 @@ def start_tsr(body, source_path):
                                   companion_paths=[path for path in labels if os.path.isfile(path)])
     config=os.path.join(out,'config.json');_write_json(config,cfg)
     json.dump({'phase':'queued','done':0,'total':_pf,'ok':0},open(progress,'w'))
-    meta={'job':job,'module':'tsr','country':country,'source':source_path,'created':time.time(),
+    meta={'job':job,'cooperative_stop':True,'module':'tsr','country':country,'source':source_path,'created':time.time(),
           'frames':0,'quotas':quotas,'renderer':'tsr_engine','signs_dir':library,'versions':versions()}
     if pool_bytes is not None:
         meta.update(source_pool_id=pool_id, source_pool_sha256=provenance['source_pool_sha256'])
     mp=os.path.join(out,'task.json');_write_json(mp,meta)
     log=open(os.path.join(out,'run.log'),'w')
     try:
-        proc=subprocess.Popen(['/opt/ad_mining/venv/bin/python','-u','/opt/ue5_synth/tools/tsr_queued_runner.py',config],
+        proc=subprocess.Popen(TSR_CMD + [config],
             stdout=log,stderr=subprocess.STDOUT,start_new_session=True,
             env=dict(os.environ,HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1'))
     finally:log.close()
@@ -628,7 +686,7 @@ def list_gnd_tasks(module='gnd'):
 
 def list_tsr_tasks():
     import glob
-    base='/data/render/tsr_v3_10'; result=[]
+    base=TSR_BASE; result=[]
     for mp in glob.glob(os.path.join(base,'walk_*','task.json')):
         try:
             job_dir = os.path.dirname(mp)
@@ -658,12 +716,9 @@ def list_tsr_tasks():
                 out_cnt = int(sm.get('targets') or ann_count)
                 error = None
             else:
-                phase=v.get('phase','queued');pid=int(meta.get('pid') or 0)
-                alive=False
-                if pid:
-                    try:
-                        with open('/proc/%d/stat'%pid) as f: alive=f.read().split(') ',1)[1][:1]!='Z'
-                    except OSError: pass
+                walk_status(job, v)
+                phase = v.get('phase', 'queued')
+                alive = v['alive']
                 ok_val = int(v.get('ok') or ann_count or 0)
                 empty=phase=='done' and ok_val==0
                 state='failed' if phase=='failed' or empty else ('done' if (phase=='done' or (not alive and ann_count > 0)) else ('running' if alive else 'failed'))
@@ -674,6 +729,8 @@ def list_tsr_tasks():
                 frames_val = v.get('total') or sm.get('frames') or meta.get('frames',0) or ann_count
                 done_val = v.get('done',0) or (frames_val if state == 'done' else 0)
                 out_cnt = ok_val
+            if v.get('phase') == 'stopped' or tsr_stop.decision(job_dir) == 'stop':
+                state, error = 'stopped', '用户已停止'
             result.append({'job':job,'state':state,'frames':frames_val,
               'done':done_val,'created':meta.get('created') or sm.get('created') or os.path.getmtime(job_dir),
               'country':meta.get('country') or sm.get('country') or '',
@@ -710,6 +767,8 @@ def list_tsr_tasks():
             phase = v.get('phase', 'queued')
             empty = phase == 'done' and int(v.get('ok') or 0) == 0
             state = 'failed' if phase == 'failed' or empty else ('done' if phase == 'done' else 'running')
+            if phase == 'stopped' or tsr_stop.decision(wd) == 'stop':
+                state = 'stopped'
             try:
                 created = os.path.getmtime(pp)
             except OSError:

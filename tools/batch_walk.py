@@ -301,6 +301,12 @@ def main():
     from tsr_semantics import compatible, compatible_explicit, semantic_name, valid_box, candidate_shape, resolve_visual_shape
     from tsr_shape_guard import asset_geometry, source_triangle_orientation, correct_asset_semantics
 
+    def check_stop(publish=False):
+        if os.environ.get('TSR_COOPERATIVE_OUT') == a.out:
+            import tsr_stop
+            tsr_stop.checkpoint(a.out, publish)
+
+    check_stop()
     build = tsr_build()
     t0 = time.time()
     print("[1/3] 扫描目录…", flush=True)
@@ -320,6 +326,7 @@ def main():
 
     # 扫描阶段也要写进度，避免前端一直显示 "unknown"
     def _scan_progress(nfile, ndir, cur):
+        check_stop()
         try:
             write_progress_scan(nfile, ndir, cur)
         except Exception:
@@ -521,6 +528,7 @@ def main():
     print("[2/3] 逐帧检测与合成…", flush=True)
     skip_done = 0
     for i, p in enumerate(files):
+        check_stop()
         if quotas and fulfilled==quotas: break
         if a.limit and ok >= a.limit:
             break
@@ -1208,6 +1216,7 @@ def main():
             if fail <= 3:
                 print("    [ERR] %s: %s" % (os.path.basename(p), str(e)[:70]), flush=True)
 
+    check_stop(publish=True)
     dt = time.time() - t0
     print("[3/3] 汇总…", flush=True)
     cls_count = {}
