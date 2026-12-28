@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交通标牌 · 逐帧盲审</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151e;color:#e6edf7;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;height:100dvh;display:grid;grid-template-rows:auto 1fr auto;min-height:520px}
+header,footer,nav,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer,nav{padding:10px 16px;background:#192231}
+nav{background:#131b27}
+strong{font-size:17px;margin-right:14px}
+button,select,input{color:inherit;background:#232f41;border:1px solid #405069;border-radius:6px;font:inherit;padding:6px 10px;cursor:pointer}
+button:hover:enabled,button[aria-pressed=true]{border-color:#72e5dd;color:#85fff0;background:#163d42}
+button:disabled,input:disabled,select:disabled{opacity:.46;cursor:default}
+#save,#advance{background:#64e6d0;color:#092824;font-weight:700}
+#ignore[aria-pressed=true]{color:#ffd178;border-color:#ffd178;background:#493822}
+input{width:76px;cursor:text}
+small,#message{color:#b8c8dd;font-size:13px}
+#message.error{color:#ffab97}
+.push{margin-left:auto}
+progress{accent-color:#64e6d0;width:110px}
+main{min-height:0;display:grid;grid-template-rows:auto 1fr}
+section{position:relative;background:#070b10;overflow:hidden}
+svg{display:block;width:100%;height:100%;position:absolute;touch-action:none;user-select:none;cursor:crosshair}
+#loading{position:absolute;inset:45% 0 auto;text-align:center;pointer-events:none}
+#list{max-width:32vw;display:flex;gap:4px;overflow:auto;white-space:nowrap}
+footer{border-top:1px solid #334155}
+footer small{width:100%}
+</style>
+<header>
+<strong>交通标牌 · 盲审</strong>
+<progress id="progress"></progress><span id="count"></span>
+<select id="filter" aria-label="筛选状态">
+<option value="all">全部帧</option><option value="open">未完成</option>
+<option value="pending">待审</option><option value="uncertain">存疑</option>
+<option value="positive">有牌</option><option value="empty">空帧</option>
+</select>
+<button id="prev">←</button><label>第 <input id="jump" type="number" min="1"> 帧</label>
+<button id="next">→</button>
+<span class="push" id="message" role="status"></span>
+<button id="freeze">冻结结果</button>
+</header>
+<main>
+<nav>
+<button id="boxes">正面牌 B</button><button id="ignore">忽略区 I</button>
+<button id="edit">选择 / 修改 V</button><button id="pan">平移 H</button>
+<button id="remove">删除 Del</button><button id="undo">撤销 Z</button>
+<div id="list"></div>
+<button class="push" id="minus">−</button><span id="zoom"></span><button id="plus">＋</button><button id="fit">适应 0</button>
+</nav>
+<section>
+<svg id="stage" aria-label="原图标注区"><g id="world"><image id="photo" width="1920" height="1080"/><g id="marks"></g></g></svg>
+<div id="loading"></div>
+</section>
+</main>
+<footer>
+本帧判定
+<button id="positive">有牌 1</button><button id="empty">空帧 2</button>
+<button id="uncertain">存疑 3</button><button id="pending">待审 4</button>
+<span id="summary"></span>
+<button class="push" id="discard">放弃修改</button>
+<button id="save">保存 S</button><button id="advance">保存并下一帧 Enter</button>
+<small>框出全部有效正面牌，忽略区用虚线标记。滚轮缩放 · 按住空格拖动平移 · 修改模式拖框移动、拖角缩放 · Esc 取消 · ← → 按筛选循环切换，跳转输入全局帧号后回车</small>
+</footer>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const stage = $('stage'), W = 1920, H = 1080
+const statuses = ['positive','empty','uncertain','pending']
+const modes = ['boxes','ignore','edit','pan']
+const complete = r => ['positive','empty'].includes(r.status)
+const copy = r => structuredClone(r)
+const original = id => state.annotations[id] ?? {status:'pending', boxes:[], ignore:[]}
+let state, id, record, busy = false, ready = false, conflict = false
+let mode = 'boxes', selected, drag, space = false, historyStack = []
+let scale = 1, tx = 0, ty = 0, generation = 0
+const dirty = () => !!id && JSON.stringify(record) !== JSON.stringify(original(id))
+const writable = () => ready && !busy && !state.frozen && !conflict
+const matches = key => {
+  const r = original(key), filter = $('filter').value
+  return filter === 'all' || (filter === 'open' ? !complete(r) : filter === r.status)
+}
+function neighbor(direction) {
+  const ids = state.ids, start = ids.indexOf(id)
+  for(let i=1;i<ids.length;i++){
+    const key = ids[(start+direction*i+ids.length)%ids.length]
+    if(matches(key)) return key
+  }
+}
+function message(value, error=false){
+  $('message').textContent = value
+  $('message').className = error ? 'error' : ''
+}
+function refresh(){
+  const ids = state?.ids ?? [], done = ids.filter(k=>complete(original(k))).length
+  $('progress').max = ids.length || 1
+  $('progress').value = done
+  $('count').textContent = '已完成 '+done+' / '+ids.length+' · 筛选 '+ids.filter(matches).length
+  $('jump').max = ids.length
+  $('jump').value = id ? ids.indexOf(id)+1 : ''
+  for(const key of ['jump','filter','next','prev']) $(key).disabled = busy || !id
+  $('freeze').disabled = !writable() || dirty() || done !== ids.length
+  $('freeze').textContent = state?.frozen ? '已冻结 · 只读' : '冻结结果'
+  for(const key of [...statuses,'boxes','ignore','save','advance','undo','remove','discard']) $(key).disabled = !writable()
+  $('undo').disabled ||= !historyStack.length
+  $('remove').disabled ||= !selected
+  $('discard').disabled = busy || !dirty()
+  $('save').disabled ||= !dirty()
+  for(const key of modes) $(key).setAttribute('aria-pressed',key===mode)
+  for(const key of statuses) $(key).setAttribute('aria-pressed',key===record?.status)
+  $('summary').textContent = record ? '正面牌 '+record.boxes.length+' · 忽略 '+record.ignore.length+(dirty()?' · 未保存':'') : ''
+  stage.style.cursor = space || mode==='pan' ? 'grab' : mode==='edit' ? 'default' : 'crosshair'
+  paint(true)
+}
+function openFrame(key){
+  const token = ++generation
+  id = key
+  record = copy(original(id))
+  historyStack = []
+  selected = drag = null
+  ready = false
+  $('photo').removeAttribute('href')
+  $('loading').textContent = '加载原图…'
+  message('')
+  refresh()
+  const img = new Image()
+  img.onerror = ()=>{
+    if(token===generation) $('loading').textContent = '原图不可用或尺寸错误，请重新跳转本帧重试'
+  }
+  img.onload = ()=>{
+    if(token!==generation) return
+    if(img.naturalWidth!==W || img.naturalHeight!==H) return img.onerror()
+    $('photo').setAttribute('href',img.src)
+    $('loading').textContent = ''
+    ready = true
+    if(state.frozen) mode = 'edit'
+    fit()
+    refresh()
+  }
+  img.src = '/frames/'+id+'.jpg'
+}
+function navigate(key){
+  if(busy || drag || !id) return
+  if(!key) return message('没有其他符合筛选的帧')
+  if(dirty() && !confirm('本帧尚未保存，放弃修改并切换？')) return false
+  openFrame(key)
+  return true
+}
+async function request(path, body){
+  const response = await fetch('/api/'+path,body ? {
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+  } : {cache:'no-store'})
+  if(response.status===409) conflict = true
+  const data = await response.json()
+  if(!response.ok) throw Error(data.error || '请求失败')
+  if(!Array.isArray(data.ids) || !data.ids.every(k=>/^[a-f0-9]{64}$/.test(k)) ||
+    !data.annotations || !Number.isInteger(data.revision) || typeof data.frozen!=='boolean')
+    throw Error('状态格式错误')
+  return data
+}
+async function submit(action){
+  if(!writable() || drag) return
+  const freeze = action==='freeze'
+  if(freeze && ($('freeze').disabled || !confirm('确认冻结全部标注？冻结后无法继续修改。'))) return
+  if(!freeze && !dirty()) {
+    if(action==='advance') navigate(neighbor(1))
+    return
+  }
+  busy = true
+  refresh()
+  message(freeze?'冻结中…':'保存中…')
+  try{
+    const revision = state.revision
+    state = await request(freeze?'freeze':'save',freeze?{revision}:{id,record,revision})
+    record = copy(original(id))
+    historyStack = []
+    selected = null
+    if(state.frozen) mode = 'edit'
+    const next = action==='advance' && neighbor(1)
+    if(next) openFrame(next)
+    message(freeze?'冻结成功':action==='advance'&&!next?'已保存，无其他匹配帧':'已保存')
+  }catch(e){
+    message(conflict?'版本冲突，请核对本页修改后刷新':(e.message || '请求失败')+'，请检查后重试',true)
+  }finally{
+    busy = false
+    refresh()
+  }
+}
+const clamp = (x,a,b)=>Math.max(a,Math.min(b,x))
+const base = ()=>Math.min(stage.clientWidth/W,stage.clientHeight/H)
+function fit(){
+  scale = base() || 1
+  tx = (stage.clientWidth-W*scale)/2
+  ty = (stage.clientHeight-H*scale)/2
+  paint()
+}
+function zoom(f,x=stage.clientWidth/2,y=stage.clientHeight/2){
+  if(drag || !ready) return
+  const s = clamp(scale*f,base(),Math.max(16,base()))
+  tx = x-(x-tx)*s/scale
+  ty = y-(y-ty)*s/scale
+  scale = s
+  paint()
+}
+function paint(list=false){
+  tx = clamp(tx,Math.min(0,stage.clientWidth-W*scale),Math.max(0,stage.clientWidth-W*scale))
+  ty = clamp(ty,Math.min(0,stage.clientHeight-H*scale),Math.max(0,stage.clientHeight-H*scale))
+  $('zoom').textContent = Math.round(scale*100)+'%'
+  $('world').setAttribute('transform','translate('+tx+' '+ty+') scale('+scale+')')
+  $('marks').replaceChildren()
+  if(list) $('list').replaceChildren()
+  if(!ready) return
+  function shape(tag,attrs){
+    const node = document.createElementNS('http://www.w3.org/2000/svg',tag)
+    for(const [k,v] of Object.entries(attrs)) node.setAttribute(k,v)
+    $('marks').append(node)
+  }
+  for(const group of ['ignore','boxes']) record[group].forEach(([x,y,r,b],i)=>{
+    const active = selected?.group===group && selected.i===i
+    const positive = group==='boxes', color = positive?'#00ffcb':'#ffbd40'
+    const attrs = {x,y,width:r-x,height:b-y,fill:'none','stroke-dasharray':positive?'none':6/scale}
+    shape('rect',{...attrs,stroke:'#101219','stroke-width':3/scale})
+    shape('rect',{...attrs,stroke:color,'stroke-width':1.6/scale})
+    if(active) for(const cx of [x,r]) for(const cy of [y,b])
+      shape('circle',{cx,cy,r:4/scale,fill:'white',stroke:'black','stroke-width':1/scale})
+    if(list){
+      const btn = document.createElement('button')
+      btn.textContent = (positive?'牌':'忽略')+(i+1)+' · '+(r-x)+'×'+(b-y)
+      btn.setAttribute('aria-pressed',active)
+      btn.onclick = ()=>{
+        if(drag || busy) return
+        mode = 'edit'
+        selected = {group,i}
+        refresh()
+      }
+      $('list').append(btn)
+    }
+  })
+}
+function change(before){
+  if(JSON.stringify(record)!==JSON.stringify(before)){
+    historyStack.push(before)
+    message('')
+  }
+  refresh()
+}
+function setStatus(value){
+  if(!writable() || drag) return
+  if(value==='positive' && !record.boxes.length) return message('请先画出正面牌',true)
+  if(value==='empty' && record.boxes.length) return message('请先删除正面牌框',true)
+  const before = copy(record)
+  record.status = value
+  change(before)
+}
+function remove(){
+  if(!writable() || drag || !selected) return
+  const before = copy(record)
+  record[selected.group].splice(selected.i,1)
+  if(!record.boxes.length && record.status==='positive') record.status='pending'
+  selected = null
+  change(before)
+}
+function undo(){
+  if(!writable() || drag || !historyStack.length) return
+  record = historyStack.pop()
+  selected = null
+  message('')
+  refresh()
+}
+function local(e){
+  const bounds = stage.getBoundingClientRect()
+  return [e.clientX-bounds.left,e.clientY-bounds.top]
+}
+function point(e){
+  const [x,y] = local(e)
+  return [Math.round((x-tx)/scale),Math.round((y-ty)/scale)]
+}
+function hit(x,y){
+  if(selected){
+    const rect = record[selected.group][selected.i]
+    const a = Math.abs(rect[0]-x)<Math.abs(rect[2]-x)?0:2
+    const b = Math.abs(rect[1]-y)<Math.abs(rect[3]-y)?1:3
+    if(Math.hypot(rect[a]-x,rect[b]-y)*scale<9) return {...selected,corner:[a,b]}
+  }
+  for(const group of ['boxes','ignore']){
+    const i = record[group].findLastIndex(([l,t,r,b])=>l<=x && x<=r && t<=y && y<=b)
+    if(i>=0) return {group,i}
+  }
+}
+stage.onpointerdown = e=>{
+  if(drag || !ready || busy || e.button>1) return
+  const [x,y] = point(e)
+  const start = {pointer:e.pointerId,x,y,before:copy(record)}
+  if(space || mode==='pan' || e.button===1){
+    drag = {...start,pan:true,left:e.clientX-tx,top:e.clientY-ty}
+  }else if(mode==='edit'){
+    const target = hit(x,y)
+    selected = target && {group:target.group,i:target.i}
+    refresh()
+    if(!target || !writable()) return
+    drag = {...start,corner:target.corner}
+  }else{
+    if(!writable() || x<0 || x>W || y<0 || y>H) return
+    selected = {group:mode,i:record[mode].length}
+    record[mode].push([x,y,x,y])
+    drag = {...start,draw:true}
+  }
+  stage.setPointerCapture(e.pointerId)
+}
+stage.onpointermove = e=>{
+  if(drag?.pointer!==e.pointerId) return
+  if(drag.pan){
+    tx = e.clientX-drag.left
+    ty = e.clientY-drag.top
+  }else{
+    const [px,py] = point(e), x = clamp(px,0,W), y = clamp(py,0,H)
+    const {group,i} = selected
+    if(drag.draw){
+      record[group][i] = [Math.min(x,drag.x),Math.min(y,drag.y),Math.max(x,drag.x),Math.max(y,drag.y)]
+    }else{
+      const [l,t,r,b] = drag.before[group][i]
+      if(drag.corner){
+        const [a,c] = drag.corner
+        const rect = record[group][i]
+        rect[a] = a===0?Math.min(x,r-1):Math.max(x,l+1)
+        rect[c] = c===1?Math.min(y,b-1):Math.max(y,t+1)
+      }else{
+        const dx = clamp(px-drag.x,-l,W-r), dy = clamp(py-drag.y,-t,H-b)
+        record[group][i] = [l+dx,t+dy,r+dx,b+dy]
+      }
+    }
+  }
+  paint()
+}
+function cancel(){
+  if(drag) record = drag.before
+  selected = drag = null
+  refresh()
+}
+stage.onpointercancel = stage.onlostpointercapture = e=>{
+  if(drag?.pointer===e.pointerId) cancel()
+}
+stage.onpointerup = e=>{
+  if(drag?.pointer!==e.pointerId) return
+  stage.onpointermove(e)
+  if(drag.draw){
+    const [l,t,r,b] = record[selected.group][selected.i]
+    if(l===r || t===b) return cancel()
+    if(selected.group==='boxes' && record.status!=='uncertain') record.status='positive'
+  }
+  const before = drag.before
+  drag = null
+  change(before)
+}
+stage.addEventListener('wheel',e=>{
+  e.preventDefault()
+  zoom(Math.exp(-e.deltaY*.002),...local(e))
+},{passive:false})
+new ResizeObserver(fit).observe(stage)
+for(const key of modes) $(key).onclick = ()=>{
+  if(drag) return
+  mode = key
+  refresh()
+}
+for(const key of statuses) $(key).onclick = ()=>setStatus(key)
+for(const key of ['save','advance','freeze']) $(key).onclick = ()=>submit(key)
+$('remove').onclick = remove
+$('undo').onclick = undo
+$('fit').onclick = fit
+$('plus').onclick = ()=>zoom(1.4)
+$('minus').onclick = ()=>zoom(1/1.4)
+$('prev').onclick = ()=>navigate(neighbor(-1))
+$('next').onclick = ()=>navigate(neighbor(1))
+$('discard').onclick = ()=>navigate(id)
+$('jump').onchange = e=>{
+  const target = state.ids[Number(e.target.value)-1]
+  if(!target || !navigate(target)) refresh()
+}
+$('jump').onkeydown = e=>{ if(e.key==='Enter') e.target.blur() }
+let filter = 'all'
+$('filter').onchange = e=>{
+  if(!matches(id) && navigate(state.ids.find(matches))===false) e.target.value = filter
+  filter = e.target.value
+  refresh()
+}
+const shortcuts = {b:'boxes',i:'ignore',v:'edit',h:'pan',delete:'remove',z:'undo',
+  1:'positive',2:'empty',3:'uncertain',4:'pending',s:'save',enter:'advance',
+  arrowleft:'prev',arrowright:'next',0:'fit','+':'plus','-':'minus'}
+window.onkeydown = e=>{
+  if(e.target.matches('input,select') || e.altKey || e.metaKey || (e.ctrlKey && !['s','z'].includes(e.key))) return
+  const key = e.key.toLowerCase()
+  if(key==='escape') return cancel()
+  if(key===' '){
+    e.preventDefault()
+    space = true
+    stage.style.cursor='grab'
+  }else if(shortcuts[key]){
+    e.preventDefault()
+    if(!drag && !e.repeat) $(shortcuts[key]).click()
+  }
+}
+window.onkeyup = e=>{ if(e.key===' ') {space=false; if(!drag) refresh()} }
+window.onblur = ()=>{ space=false; if(drag) cancel() }
+window.onbeforeunload = e=>{
+  if(dirty() || busy){
+    e.preventDefault()
+    e.returnValue = true
+  }
+}
+refresh()
+request('state').then(data=>{
+  state = data
+  if(!state.ids.length) return message('暂无待审帧')
+  openFrame(state.ids.find(k=>!complete(original(k))) ?? state.ids[0])
+}).catch(()=>message('无法加载状态，请刷新重试',true))
+</script>
+</html>
