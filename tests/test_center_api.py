@@ -1,4 +1,4 @@
-﻿import sqlite3
+import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -90,13 +90,81 @@ class CentersTest(unittest.TestCase):
         self.assertEqual(self.call(p)["approved_count"], 0)
         self.call(p+"/review", version=2, ids=["real-1"]*2, **self.review)
         self.rows[0]["image_sha256"] = "a"*64
-        self.assertEqual(self.call("")["items"][0]["approved_count"], 0)
-        self.call(p+"/review", version=3, ids=["real-1"], **dict(self.review, decision="rejected"))
-        self.assertEqual(self.call(p+"/select", version=4, ids=[])["selected_count"], 0)
+        summary = self.call("")["items"][0]
+        self.assertEqual(summary["approved_count"], 0)
+        selected = self.call(p+"/select", version=summary["version"], ids=["real-1"])
+        rejected = self.call(p+"/review", version=selected["version"], ids=["real-1"],
+                             **dict(self.review, decision="rejected"))
+        self.assertEqual(self.call(p+"/select", version=rejected["version"], ids=[])["selected_count"], 0)
         db = sqlite3.connect(self.root/"centers.sqlite3")
         self.addCleanup(db.close)
         self.assertEqual(db.execute("SELECT decision,note FROM reviews ORDER BY seq").fetchall(),
                          [("approved", "复核"), ("rejected", "复核")])
+
+    def test_inventory_guard(self):
+        p = self.path
+        current = self.call(p)
+        for n, (field, value) in enumerate([("image_sha256", "a"*64), ("asset_sha256", "b"*64),
+                                            ("eligible", False), ("readable", False)]):
+            selected = self.call(p+"/select", version=current["version"], ids=["real-1"])
+            approved = self.call(p+"/review", version=selected["version"], ids=["real-1"], **self.review)
+            frozen = self.call(p+"/freeze", version=approved["version"])
+            url = p+"/manifests/"+frozen["manifest_id"]
+            original = self.call(url)
+            version = frozen["version"]
+            self.rows[0][field] = value
+            if n % 2:
+                self.assertEqual(self.call(p)["version"], version + 1)
+            self.call(p+"/review", 409, version=version, ids=["real-1"], **self.review)
+            self.call(p+"/select", 409, version=version, ids=[])
+            self.call(p+"/freeze", 409, version=version)
+            current = self.call(p)
+            self.assertEqual(current["version"], version + 1)
+            self.assertEqual(self.call("")["items"][0]["version"], current["version"])
+            self.assertEqual(current["quota"]["real"], 0)
+            self.assertEqual(self.call(url), original)
+            if n < 2:
+                self.assertFalse(current["items"][0]["selected"])
+                self.assertEqual(current["items"][0]["decision"], "pending")
+                self.call(p+"/review", 400, version=current["version"], ids=["real-1"], **self.review)
+            else:
+                self.assertTrue(current["items"][0]["selected"])
+                self.call(p+"/review", 400, version=current["version"], ids=["real-1"], **self.review)
+                self.rows[0][field] = True
+                current = self.call(p)
+
+    def test_order_and_unrelated_inventory(self):
+        self.rows.reverse()
+        self.rows[0]["eligible"] = False  # other country
+        self.rows[1] = dict(reversed(list(self.rows[1].items())))
+        self.assertEqual(self.call(self.path)["version"], 1)
+        self.call(self.path+"/select", version=1, ids=["real-1"])
+
+    def test_legacy_selection(self):
+        p = self.path
+        self.call(p+"/select", version=1, ids=["real-1"])
+        self.call(p+"/review", version=2, ids=["real-1"], **self.review)
+        frozen = self.call(p+"/freeze", version=3)
+        url = p+"/manifests/"+frozen["manifest_id"]
+        original = self.call(url)
+        db = sqlite3.connect(self.root/"centers.sqlite3")
+        try:
+            db.executescript("""
+                DROP TABLE inventory_state;
+                ALTER TABLE selections RENAME TO bound;
+                CREATE TABLE selections(rid TEXT, item TEXT, PRIMARY KEY(rid,item));
+                INSERT INTO selections SELECT rid,item FROM bound;
+                DROP TABLE bound;
+            """)
+        finally:
+            db.close()
+        self.assertEqual(self.call(url), original)
+        self.call(p+"/review", 409, version=frozen["version"], ids=["real-1"], **self.review)
+        refreshed = self.call(p)
+        self.assertEqual(refreshed["version"], frozen["version"] + 1)
+        self.assertEqual(refreshed["selected_count"], 0)
+        self.assertEqual(refreshed["items"][0]["decision"], "approved")
+        self.assertEqual(self.call(p), refreshed)
 
     def test_concurrent(self):
         def write(key):

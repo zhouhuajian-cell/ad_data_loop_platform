@@ -1,4 +1,4 @@
-﻿"""Local centers API. Only the host supplies the isolated storage root."""
+"""Local centers API. Only the host supplies the isolated storage root."""
 import json
 import re
 import sqlite3
@@ -21,8 +21,10 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS requirements(
     id TEXT PRIMARY KEY, business_key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 1, manifest_id TEXT);
+CREATE TABLE IF NOT EXISTS inventory_state(
+    rid TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS selections(
-    rid TEXT, item TEXT, PRIMARY KEY(rid,item));
+    rid TEXT, item TEXT, object_id TEXT, PRIMARY KEY(rid,item));
 CREATE TABLE IF NOT EXISTS reviews(
     seq INTEGER PRIMARY KEY, rid TEXT, item TEXT, object_id TEXT,
     review_id TEXT UNIQUE, version INTEGER, decision TEXT, reviewer TEXT, note TEXT,
@@ -34,6 +36,10 @@ CREATE TABLE IF NOT EXISTS manifests(
 """
 _ROUTE = re.compile(r"/api/centers/requirements(?:/([\w-]+)(?:/(select|review|freeze|manifests/([\w-]+)))?)?")
 _FIELDS = tuple(f.name for f in fields(Candidate))
+
+
+class StaleVersion(Exception):
+    pass
 
 
 class Error(Exception):
@@ -66,7 +72,7 @@ def _create(db, body):
             raise Error(409, "同一业务键的需求内容冲突")
         return row["id"]
     rid = uuid4().hex
-    db.execute("INSERT INTO requirements(id,business_key,payload) VALUES(?,?,?)",
+    db.execute("INSERT INTO requirements(id,business_key,payload,version) VALUES(?,?,?,0)",
                (rid, key, payload))
     return rid
 
@@ -75,15 +81,33 @@ def _candidate(item):
     return Candidate(**{key: item[key] for key in _FIELDS})
 
 
-def _items(db, rid, line, inventory):
+def _sync_inventory(db, row, line, inventory):
+    """Record one inventory observation under the same lock as the version check."""
+    rid = row["id"]
+    matched = {i["id"]: i for i in inventory
+               if all(i[k] == getattr(line, k) for k in ("country", "target", "scene"))}
+    fingerprint = sha256(_json(matched).encode()).hexdigest()
+    state = db.execute("SELECT fingerprint FROM inventory_state WHERE rid=?", (rid,)).fetchone()
+    if state and state[0] == fingerprint:
+        return row["version"], matched
+
+    # Legacy selections lack a content binding. Never infer one from today's inventory.
+    stale = [(rid, key) for key, oid in db.execute(
+        "SELECT item,object_id FROM selections WHERE rid=?", (rid,))
+        if key not in matched or oid != _candidate(matched[key]).object_id]
+    db.executemany("DELETE FROM selections WHERE rid=? AND item=?", stale)
+    db.execute("INSERT OR REPLACE INTO inventory_state VALUES(?,?)", (rid, fingerprint))
+    # New requirements start at zero inside the creation transaction only.
+    db.execute("UPDATE requirements SET version=version+1 WHERE id=?", (rid,))
+    return row["version"] + 1, matched
+
+
+def _items(db, rid, matched):
     selected = {r[0] for r in db.execute("SELECT item FROM selections WHERE rid=?", (rid,))}
     history = {(r["item"], r["object_id"]): r for r in db.execute(
         "SELECT * FROM reviews WHERE rid=? ORDER BY seq", (rid,))}
     items = {}
-    for raw in inventory:
-        if any(raw[k] != getattr(line, k) for k in ("country", "target", "scene")):
-            continue
-        key = raw["id"]
+    for key, raw in matched.items():
         review = history.get((key, _candidate(raw).object_id))
         items[key] = dict(raw, selected=key in selected,
                           decision=review["decision"] if review else "pending",
@@ -122,7 +146,8 @@ def _change(db, rid, version, action, body, items):
     ids = list(dict.fromkeys(body["ids"]))
     if action == "select":
         db.execute("DELETE FROM selections WHERE rid=?", (rid,))
-        db.executemany("INSERT INTO selections VALUES(?,?)", ((rid, k) for k in ids))
+        db.executemany("INSERT INTO selections(rid,item,object_id) VALUES(?,?,?)",
+                       ((rid, k, _candidate(items[k]).object_id) for k in ids))
         selected = set(ids)
         for key, item in items.items():
             item["selected"] = key in selected
@@ -158,9 +183,13 @@ def _snapshot(db, rid, version, line, quota, included):
 
 
 def _view(db, row, inventory, action=None, body=None, summary=False):
-    rid, version, mid = row["id"], row["version"], row["manifest_id"]
+    rid, mid = row["id"], row["manifest_id"]
     line = Requirement(**json.loads(row["payload"]))
-    items = _items(db, rid, line, inventory)
+    version, matched = _sync_inventory(db, row, line, inventory)
+    if action and body["version"] != version:
+        # Persist the observed change even when the submitted operation is stale.
+        raise StaleVersion()
+    items = _items(db, rid, matched)
     if action in ("select", "review"):
         _change(db, rid, version + 1, action, body, items)
     quota, included = _estimate(line, items)
@@ -194,7 +223,7 @@ def _handle(db, root, method, route, body):
         if method == "GET":
             inventory = _inventory(root)
             return dict(ok=True, items=[_view(db, r, inventory, summary=True) for r in
-                                        db.execute("SELECT * FROM requirements ORDER BY rowid DESC")])
+                                        db.execute("SELECT * FROM requirements ORDER BY rowid DESC").fetchall()])
         rid = _create(db, body)
     row = db.execute("SELECT * FROM requirements WHERE id=?", (rid,)).fetchone()
     if not row:
@@ -220,9 +249,14 @@ def dispatch(root: Path, method: str, path: str, query: dict[str, str], body: di
             db.row_factory = sqlite3.Row
             db.executescript(_SCHEMA)
             with db:
-                # Serialize writers before checking the version. Reads share one consistent view.
-                db.execute("BEGIN IMMEDIATE" if method == "POST" else "BEGIN")
-                return 200, _handle(db, root, method, route, body)
+                # GET may advance the inventory version too.
+                db.execute("BEGIN IMMEDIATE")
+                if "object_id" not in {r["name"] for r in db.execute("PRAGMA table_info(selections)")}:
+                    db.execute("ALTER TABLE selections ADD COLUMN object_id TEXT")
+                try:
+                    return 200, _handle(db, root, method, route, body)
+                except StaleVersion:
+                    return 409, dict(ok=False, error="?????????????????")
     except Error as exc:
         return exc.status, dict(ok=False, error=str(exc))
     except ValueError:
