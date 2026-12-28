@@ -32,6 +32,11 @@ def demo(root):
     return marker.is_file() and marker.read_text(encoding='utf-8').strip() == 'centers-demo-v1'
 
 
+class PreviewServer(ThreadingHTTPServer):
+    # SO_REUSEADDR on Windows can let a second launcher share the same port.
+    allow_reuse_address = False
+
+
 def build_server(root, dist, dispatch, port=18762):
     root, dist = Path(root).resolve(strict=True), Path(dist).resolve(strict=True)
     if not root.is_dir() or not (dist / 'index.html').is_file():
@@ -142,10 +147,6 @@ def build_server(root, dist, dispatch, port=18762):
                 self.error(500,'隔离服务读取失败，请检查数据和配置')
 
         do_POST = do_GET
-
-    class PreviewServer(ThreadingHTTPServer):
-        # SO_REUSEADDR on Windows can let a second launcher share the same port.
-        allow_reuse_address = False
 
     return PreviewServer(('127.0.0.1', port), Handler)
 

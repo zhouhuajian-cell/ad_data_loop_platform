@@ -36,7 +36,7 @@ class EvidenceTests(unittest.TestCase):
         self.data = dict(summary=dict(task_id=ro.TASK, available=1), items={KEY: self.item})
         self.save()
         self.dispatch = Mock(return_value=(200, dict(ok=True, items=['a' * 2048])))
-        with patch('tools.centers_preview.ThreadingHTTPServer') as server:
+        with patch('tools.centers_preview.PreviewServer') as server:
             build_server(self.root, dist, self.dispatch)
             address, self.handler = server.call_args.args
             self.assertEqual(address[0], '127.0.0.1')
@@ -68,7 +68,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_thumbnails_cannot_be_static_assets(self):
         (self.thumb.parent / 'index.html').touch()
-        with self.assertRaises(ValueError), patch('tools.centers_preview.ThreadingHTTPServer'):
+        with self.assertRaises(ValueError), patch('tools.centers_preview.PreviewServer'):
             build_server(self.root, self.thumb.parent, self.dispatch)
 
     def test_cache_and_reverification(self):
