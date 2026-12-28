@@ -1,6 +1,7 @@
 """Print the small project handoff or validate its local links, offline."""
 import argparse
 import re
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -29,6 +30,7 @@ def check():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     if parser.parse_args().check:
