@@ -11,7 +11,8 @@ import ToastHost from "./components/ToastHost.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 
 const route = useRoute();
-if(route.path==="/warehouse" && !route.query.tab && !route.query.project)warmWarehouse();
+const preview = document.documentElement.hasAttribute("data-centers-preview");
+if(!preview && route.path==="/warehouse" && !route.query.tab && !route.query.project)warmWarehouse();
 const router = useRouter();
 const ui = useUiStore();
 const tasksStore = useTasksStore();
@@ -47,7 +48,7 @@ function isNavActive(to: string) {
 }
 
 const gpuLabel = computed(() => {
-  if (!ui.gpu) return "GPU 就绪";
+  if (!ui.gpu) return "GPU 状态未知";
   return `GPU ${Math.round(ui.gpu.utilization)}%`;
 });
 
@@ -73,6 +74,7 @@ let sysTimer: number | null = null;
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKey);
+  if (preview) return;
   ui.fetchSysInfo().then(() => {
     if (ui.gpu) gpuHistory.value = [...gpuHistory.value.slice(-15), Math.round(ui.gpu.utilization)];
   });
@@ -104,7 +106,9 @@ onUnmounted(() => {
       </div>
 
       <div class="top-actions">
+        <span v-if="preview" class="sys-pill">本地预览 · 未连接生产服务</span>
         <button
+          v-else
           type="button"
           class="sys-pill"
           title="全局快捷搜索与跳转 (Ctrl+K)"
@@ -153,8 +157,8 @@ onUnmounted(() => {
         <nav class="nav-group">
           <router-link
             v-for="item in centers"
-            @pointerenter="item.to === '/warehouse' && warmWarehouse()"
-            @focus="item.to === '/warehouse' && warmWarehouse()"
+            @pointerenter="!preview && item.to === '/warehouse' && warmWarehouse()"
+            @focus="!preview && item.to === '/warehouse' && warmWarehouse()"
             :key="item.to"
             :to="item.to"
             class="nav-item"

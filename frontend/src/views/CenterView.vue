@@ -6,6 +6,7 @@ import { centers } from "../navigation";
 import { useTasksStore } from "../stores/tasks";
 
 const route = useRoute();
+const preview = document.documentElement.hasAttribute("data-centers-preview");
 const tasks = useTasksStore();
 const { rows, source, busy, error, load, gap } = useRequirements();
 watch(() => route.path, path => { if (path === "/") void load(); }, {immediate:true});
@@ -17,7 +18,7 @@ const sections = computed(() => center.value && center.value.to !== "/" ? [cente
   <div class="page hub">
     <div class="page-head">
       <h1>{{ center?.label }}</h1>
-      <router-link class="btn secondary" to="/tasks">
+      <router-link v-if="!preview" class="btn secondary" to="/tasks">
         全局任务 · {{ tasks.error ? "加载失败" : tasks.initialized ? "队列 " + tasks.activeCount : "加载中" }}
       </router-link>
     </div>
@@ -47,7 +48,7 @@ const sections = computed(() => center.value && center.value.to !== "/" ? [cente
         </router-link>
       </section>
     </div>
-    <section v-if="route.path === '/quality'" class="panel">
+    <section v-if="!preview && route.path === '/quality'" class="panel">
       <h2>近期任务 · 查看质量报告</h2>
       <p v-if="tasks.error">任务加载失败，请到全局任务重试。</p>
       <p v-else-if="!tasks.initialized">正在加载任务…</p>

@@ -89,7 +89,10 @@ def build_server(root, dist, dispatch, port=18762):
                 return self.error(404,'找不到预览资源')
             mime = {'.js':'text/javascript', '.css':'text/css', '.html':'text/html'}.get(
                 file.suffix, mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
-            return self.reply(200, file.read_bytes(), mime)
+            data = file.read_bytes()
+            if file == dist / 'index.html':
+                data = data.replace(b'<html ', b'<html data-centers-preview ', 1)
+            return self.reply(200, data, mime)
 
         def do_GET(self):
             try:
