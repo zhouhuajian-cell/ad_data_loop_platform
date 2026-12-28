@@ -345,7 +345,8 @@ def remote(platform):
             run(json.load(sys.stdin), platform)
 
 
-def local(directory, platform=False, multi=False):
+def local(directory, platform=False, multi=False, paired=False):
+    multi = multi or paired
     platform = platform or multi
     source = json.loads((directory / "replay570.json").read_bytes())
     rows = [x for x in source if x["primary"] is True]
@@ -357,6 +358,18 @@ def local(directory, platform=False, multi=False):
         raise ValueError("wrong cohort")
     if multi:
         rows = multi_rows(source, json.loads((directory / "multi.json").read_bytes()))
+    if paired:
+        existing = json.loads((directory / "multi-platform.json").read_bytes())
+        if [identity(r) for r in existing] != [identity(r) for r in rows]:
+            raise ValueError("multi-platform replay incomplete")
+        known = {r["index"] for r in existing if r["attempt"] == 0}
+        rows = []
+        for row, plan in zip(source, json.loads((directory / "multi.json").read_bytes()), strict=True):
+            first = plan["attempts"][0]
+            if first["asset"] != ASSETS[row["shape"]]:
+                raise ValueError("unexpected baseline material")
+            if first["stage"] == "pixel" and row["index"] not in known:
+                rows.append(dict(row, asset=first["asset"], digest=first["digest"], attempt=0, best=False))
     src = Path(__file__).read_bytes()
     if platform:
         import inspect
@@ -369,7 +382,7 @@ def local(directory, platform=False, multi=False):
     )
     out = directory / ("jpeg-platform.json" if platform else "jpeg-model.json")
     if multi:
-        out = directory / "multi-platform.json"
+        out = directory / ("paired-fixed.json" if paired else "multi-platform.json")
         if out.exists():
             raise FileExistsError(out)
     results = []
@@ -388,7 +401,7 @@ def local(directory, platform=False, multi=False):
             out.write_bytes(json.dumps(results, allow_nan=False).encode())
         if proc.wait() or len(results) != len(rows):
             raise RuntimeError(f"incomplete replay {len(results)}")
-    if multi:
+    if multi and not paired:
         print(json.dumps(summarize_multi(results, source), indent=2))
     print({k: sum(x[k] is True for x in results) for k in ("pixel", "rc10m", "joint")})
     from collections import Counter
@@ -403,5 +416,6 @@ if __name__ == "__main__" and "__file__" in globals():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--platform", action="store_true")
     parser.add_argument("--multi", action="store_true")
+    parser.add_argument("--paired", action="store_true")
     args = parser.parse_args()
-    local(args.directory, args.platform, args.multi)
+    local(args.directory, args.platform, args.multi, args.paired)
