@@ -153,3 +153,85 @@ class ImportTest(unittest.TestCase):
         rec["model"] = "legacy-v2"
         with self.assertRaises(ValueError):
             self.run_import()
+
+    def sk_fixture(self):
+        imp.countries.countries.return_value["SK"] = "Slovakia"
+        imp.countries.rules.return_value["existing"].append("SK")
+        self.root = self.base / "Europe" / "SK"
+        image = self.root / "cam_front" / self.path.name
+        image.parent.mkdir(parents=True)
+        image.write_bytes(self.path.read_bytes())
+        self.meta.update(path=str(image))
+        self.job = "abcdef12" + "0" * 24
+        self.options.update(root=self.root, country="SK", source_job=self.job, model="sk-tsr-v3")
+        self.cfg = dict(directory=str(self.root), source_root=str(self.root), policy="sk-tsr-v3",
+                        confidence=.8, labels=["OTHER", "speed"])
+        self.hit.update(source="sk-tsr-v3", detection=.83)
+        self.neighbor = dict(self.hit, box=[50, 50, 79, 79], detection=.82, score=.94)
+        self.item = dict(self.meta, box=self.box, det=.83, shape="circle")
+        self.pool.update(source_job=self.job, items=[self.item])
+        self.rows = [dict(self.meta, hits=[self.hit, self.neighbor])]
+
+    def run_sk(self):
+        self.write(self.file, self.pool)
+        self.write(self.folder / "status.json", dict(id=self.job, state="review", config=self.cfg))
+        self.write(self.folder / "rows.json", self.rows)
+        return imp.import_frames(self.file, **self.options)
+
+    def test_sk_selection(self):
+        self.sk_fixture()
+        self.pool.update(count=2, items=[self.item, dict(self.item)])
+        frames, info = self.run_sk()
+        self.assertEqual((len(frames), info["scanned"], info["boxes"]), (1, 1, 2))
+        self.assertEqual([(t["score"], t["usable"]) for t in frames[0]["targets"]],
+                         [(.9, True), (.94, False)])
+        frozen = imp.manifest.freeze_pool(frames, self.base / "frozen")
+        self.assertFalse(json.loads(frozen.read_bytes())["frames"][0]["targets"][1]["usable"])
+        self.pool.update(pool_id=self.pool["pool_id"] + "_clean", count=3)
+        self.pool["items"].append(dict(self.item, box=self.neighbor["box"], det=.82))
+        self.assertTrue(all(t["usable"] for t in self.run_sk()[0][0]["targets"]))
+
+    def test_sk_no_fallback(self):
+        self.sk_fixture()
+        self.options["std_shape"] = lambda im, box: "unknown" if box == self.box else "circle"
+        with self.assertRaisesRegex(ValueError, "no executable"):
+            self.run_sk()
+
+    def test_sk_reject(self):
+        self.sk_fixture()
+        other = self.job[:8] + "1" * 24
+        for obj, key, value in [(self.item, "det", .84), (self.item, "box", [2, 3, 40, 40]),
+                                (self.item, "score", .98), (self.item, "sha256", "0"*64),
+                                (self.item, "boxes", []), (self.hit, "detection", None),
+                                (self.hit, "label", "speed"), (self.hit, "source", imp.VERSION),
+                                (self.cfg, "source_root", str(self.base)), (self.cfg, "country", "BR"),
+                                (self.cfg, "detector", imp.VERSION), (self.cfg, "policy", "other"),
+                                (self.options, "country", "BR"), (self.pool, "source_job", other),
+                                (self.neighbor, "box", self.box)]:
+            with self.subTest(key=key), patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                self.run_sk()
+        with patch.dict(self.pool, source_job=other), patch.dict(self.options, source_job=other):
+            with self.assertRaises(ValueError):
+                self.run_sk()
+        self.pool.update(count=2, items=[self.item, dict(self.item, shape="triangle")])
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            self.run_sk()
+
+    def test_sk_root_requires_country_evidence(self):
+        self.sk_fixture()
+        self.options["root"] = self.base
+        self.cfg.update(directory=str(self.base), source_root=str(self.base))
+        with self.assertRaisesRegex(ValueError, "SK task scope"):
+            self.run_sk()
+
+    def test_sk_excluded(self):
+        self.sk_fixture()
+        unused = self.root / "无用数据" / "cam_front" / self.path.name
+        unused.parent.mkdir(parents=True)
+        unused.write_bytes(b"unused")
+        metadata = dict(path=str(unused), sha256=imp.sha(unused.read_bytes()))
+        self.rows.append(dict(self.rows[0], **metadata))
+        self.pool.update(count=2, items=[self.item, dict(self.item, **metadata)])
+        frames, info = self.run_sk()
+        self.assertEqual((len(frames), info["scanned"], info["valid"], info["excluded"]),
+                         (1, 2, 1, 1))

@@ -110,14 +110,54 @@ def prescreen(inputs, path, binding, root, minimum, reviews, required):
     return rows
 
 
-def screen(inputs, folder, binding, root, required):
+def single_boxes(items, binding):
+    """Group the early SK export without treating a path as a whole-frame selection."""
+    groups = {}
+    for item in items:
+        manifest._check(item, dict(binding, task=binding["source_job"], source="sk-tsr-v3",
+                                   label="OTHER"))
+        box = item.get("box")
+        require(not {"boxes", "targets", "hits"}.intersection(item)
+                and isinstance(box, list) and len(box) == 4 and all(type(x) is int for x in box)
+                and manifest._prob(item.get("det")), "invalid SK single box")
+        name = item["path"]
+        group = groups.setdefault(name, {})
+        key = tuple(box)
+        if key in group:
+            require(manifest._encoded(group[key]) == manifest._encoded(item),
+                    "conflicting SK duplicate")
+        group[key] = item
+    return groups
+
+
+def match_single_boxes(group, frame, hits):
+    by_box = {tuple(h["box"]): h for h in hits}
+    require(len(by_box) == len(hits), "ambiguous SK evidence")
+    for box, item in group.items():
+        hit = by_box.get(box)
+        require(hit and hit["label"] == "OTHER" and manifest._prob(hit.get("detection"))
+                and item["det"] == hit["detection"], "unmatched SK detection")
+        manifest._check(item, dict(score=hit["score"], detection=hit["detection"],
+                                   **{k: frame[k] for k in ("sha256", "width", "height",
+                                                            "camera", "timestamp_ms", "frame_id")}))
+        require("sha256" in item and all(type(item.get(k)) is int for k in ("width", "height")),
+                "missing SK image evidence")
+
+
+def screen(inputs, folder, binding, root, required, single=False):
     folder = Path(folder)
     status = inputs.read(folder / "status.json")
     cfg = status["config"]
     require(status["id"] == binding["source_job"] and status["state"] in ("done", "review")
-            and cfg["country"] == binding["country"] and cfg["directory"] == str(root)
-            and cfg["detector"] == cfg["policy"] == binding["model"]
+            and cfg["directory"] == str(root) and cfg["policy"] == binding["model"]
             and cfg["confidence"] == binding["cut"], "frame_screen binding")
+    if single:
+        require(cfg.get("source_root") == str(root), "SK source root")
+        manifest._check(cfg, {"detector": binding["model"]})
+        manifest._check(status, binding)
+    else:
+        require(cfg.get("country") == binding["country"] and cfg.get("detector") == binding["model"],
+                "frame_screen country/detector")
     manifest._check(cfg, dict(binding, task=binding["source_job"]))
     if binding["model"] == VERSION and cfg.get("parent_job"):
         raise ValueError("RC10M replay requires prescreen and its task reviews")
@@ -153,18 +193,33 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
     doc = inputs.read(source)
     manifest._check(doc, dict(binding, module="TSR", state="done", task=source_job))
     legacy = False
+    groups = {}
+    skipped = set()
     if "pool_id" in doc:
         pid = doc["pool_id"]
         require(re.fullmatch("(SK_OTHER_SIM_|CLEAN_)[A-Za-z0-9_]+", pid)
                 and "results" not in doc, "pool identity")
         legacy = pid.startswith("SK_OTHER_SIM_")
         if legacy:
-            require(pid == "SK_OTHER_SIM_" + source_job[:8] and doc["source_job"] == source_job
+            prefix = "SK_OTHER_SIM_" + source_job[:8]
+            items = doc.get("items")
+            require(isinstance(items, list) and items, "empty legacy pool")
+            if any("box" in item for item in items):
+                require(model == "sk-tsr-v3" and country == "SK"
+                        and re.fullmatch("[0-9a-f]{32}", source_job)
+                        and countries.path_codes(root, config) == {"SK"}, "SK task scope")
+                groups = single_boxes(items, binding)
+            require((pid == prefix or (groups and pid == prefix + "_clean"))
+                    and doc["source_job"] == source_job
                     and screen_dir and "frames" not in doc, "legacy evidence required")
         else:
             require(doc["country"] == country and "items" not in doc, "CLEAN country")
-        selected = index(doc["items" if legacy else "frames"])
-        manifest._check(doc, dict(count=len(selected), frame_count=len(selected)))
+        if groups:
+            selected = {name: next(iter(group.values())) for name, group in groups.items()}
+            manifest._check(doc, dict(count=len(items), frame_count=len(selected)))
+        else:
+            selected = index(doc["items" if legacy else "frames"])
+            manifest._check(doc, dict(count=len(selected), frame_count=len(selected)))
         require(bool(screen_dir) != bool(prescreen_file), "choose one trusted detector export")
     else:
         require(not screen_dir and not prescreen_file and "frames" not in doc and "items" not in doc,
@@ -174,7 +229,7 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
 
     if screen_dir:
         require(not reviews, "use prescreen-file for RC10M task reviews")
-        evidence = screen(inputs, screen_dir, binding, root, required)
+        evidence = screen(inputs, screen_dir, binding, root, required, bool(groups))
     else:
         require(reviews, "reviews required")
         evidence = prescreen(inputs, prescreen_file, binding, root, min_px, reviews, required)
@@ -184,7 +239,7 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
     for name, item in selected.items():
         path = Path(name)
         require(path.is_absolute() and root in path.parents and ".." not in path.parts
-                and "无用数据" not in path.parts and path.suffix.lower() in (".jpg", ".jpeg", ".png")
+                and (groups or "无用数据" not in path.parts) and path.suffix.lower() in (".jpg", ".jpeg", ".png")
                 and path.resolve(strict=True) == path and path.is_file()
                 and countries.choose(country, path.parent, config) == country, "source scope")
         row = evidence[name]
@@ -196,7 +251,7 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
             require(all(t.get("source") == model for t in item["targets"]), "target source")
         hits = row["hits"]
         require(hits and all(h["source"] == model and not h.get("manual_reclassified")
-                             and (not legacy or h["label"] == "OTHER") for h in hits),
+                             and (not legacy or bool(groups) or h["label"] == "OTHER") for h in hits),
                 "detector source or label")
         merged = dict(row)
         for key in ("camera", "timestamp_ms", "frame_id"):
@@ -204,9 +259,12 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
                 manifest._check(row, {key: item[key]})
                 merged[key] = item[key]
         frame = manifest.make_frame(merged, **binding, verify_files=False)
-        require(frame["sha256"] not in seen, "duplicate content")
-        seen.add(frame["sha256"])
-        if legacy or "targets" in item:
+        if groups:
+            match_single_boxes(groups[name], frame, hits)
+            if "无用数据" in path.parts:
+                skipped.add(name)
+                continue
+        elif legacy or "targets" in item:
             key = "boxes" if legacy else "targets"
             original = manifest.make_frame(dict(item, hits=item[key], camera=frame["camera"],
                                                  timestamp_ms=frame["timestamp_ms"]), **binding,
@@ -217,6 +275,8 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
             if legacy:
                 det = {tuple(h["box"]): h.get("detection", .5) for h in hits}
                 require(all(b["det"] == det[tuple(b["box"])] for b in item[key]), "det mismatch")
+        require(frame["sha256"] not in seen, "duplicate content")
+        seen.add(frame["sha256"])
         raw = path.read_bytes()
         require(sha(raw) == frame["sha256"], "image changed")
         image = cv2.imdecode(np.frombuffer(raw, np.uint8),
@@ -236,7 +296,8 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
             usable = shape != "unknown" and min(r-x, b-y) >= min_px
             manifest._check(hit, {"shape": shape})
             require(hit.get("usable", usable) is usable, "usable mismatch")
-            target.update(shape=shape, usable=usable)
+            selected_box = not groups or tuple(target["box"]) in groups[name]
+            target.update(shape=shape, usable=usable and selected_box)
         if "targets" in item:
             require(original == frame, "CLEAN targets changed")
         boxes += len(hits)
@@ -245,7 +306,7 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
     require(frames, "no executable frames")
     if doc.get("pool_id", "").startswith("CLEAN_P0_"):
         require(manifest.normalize_pool(doc, **binding) == frames, "snapshot mismatch")
-    for name in selected:
+    for name in selected.keys() - skipped:
         path = Path(name)
         require(path.resolve(strict=True) == path, "source path changed")
         manifest._verify(path, evidence[name]["sha256"])
@@ -253,9 +314,11 @@ def import_frames(source, *, root, country, source_job, model, cut, min_px=24,
     snapshot = manifest._digest([binding, str(root), min_px, config, inputs.hashes, frames])
     require(expected_snapshot is None or snapshot == expected_snapshot, "source snapshot changed")
     n = len(selected)
-    return frames, dict(binding, snapshot=snapshot, scanned=n, excluded=0, valid=n, detected=n,
+    valid = n - len(skipped)
+    return frames, dict(binding, snapshot=snapshot, scanned=n, excluded=len(skipped),
+                        valid=valid, detected=valid,
                         boxes=boxes, candidates=len(frames), stages=dict(candidate=len(frames),
-                        unusable=n-len(frames)), inputs=inputs.hashes, min_px=min_px)
+                        unusable=valid-len(frames)), inputs=inputs.hashes, min_px=min_px)
 
 
 def main():
