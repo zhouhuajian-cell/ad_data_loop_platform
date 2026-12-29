@@ -55,7 +55,7 @@ body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.65 system-ui,
 <div class="spread"><div><div class="caps">补充验证　/　固定相同画面</div><h2>只换牌面区域，实采检测会改善吗</h2></div><a href="同画面牌面干预.csv" class="download">同画面干预 ↓</a></div>
 <p class="note">固定主种子，在 419 张位置吻合的样本上把仿真牌面及其紧邻区域换回原图，其余 641 张和训练框全部保持不变。E 是 C 的原牌对照，F 是 D 的原牌对照。正值表示仿真版本更高，单位为百分点。</p>
 <div class="scroll" id="appearanceTable"></div>
-<p class="note">筛选样本有 328 个圆牌、55 个三角牌、36 个方牌。原牌控制沿用相同框作为弱监督，可能含少量几何偏差。该局部干预只描述这 419 张对当前训练方案的作用，不能外推到其他形状或按比例放大。</p>
+<p class="note">筛选样本有 328 个圆牌、55 个三角牌、36 个方牌。其中 211 张有语义风险，245 张触发外观提示，二者可能重叠。原牌控制沿用相同框作为弱监督，可能含几何偏差。该局部干预只描述这 419 张对当前训练方案的作用，不能外推到其他形状或按比例放大。</p>
 </section>
 <section>
 <div class="spread"><div><div class="caps" id="diagIndex">03　/　误检与漏检</div><h2>哪些目标最容易出错</h2></div><div class="filter"><label>查看国家 <select id="country"></select></label></div></div>
@@ -64,13 +64,13 @@ body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.65 system-ui,
 <p class="note">仅供诊断。使用本面板全部分数枚举，无法保证换一批数据还能达到 95%。没有达到要求的阈值时显示空缺，预测数很少时结果可能不稳定。</p><div class="scroll" id="p95"></div></details>
 </section>
 <section>
-<div class="spread"><div><div class="caps" id="truthIndex">04　/　罗马尼亚 · 训练输入</div><h2>1,060 张图的标注边界</h2></div><div class="links"><a id="truth" class="download">逐图看证据 ↗</a><a id="p1">P1 交付原页</a><a id="evidence">逐图核对表</a></div></div>
+<div class="spread"><div><div class="caps" id="truthIndex">04　/　罗马尼亚 · 训练输入</div><h2>1,060 张图的标注边界</h2></div><div class="links"><a id="distortion" class="download">失真核查 ↗</a><a id="truth" class="download">逐图看证据 ↗</a><a id="p1">P1 交付原页</a><a id="evidence">逐图核对表</a></div></div>
 <div class="facts">
 <div><b>1,060 个目标</b><span>每张有 1 个替换框，来自 37 个素材。圆形 587、方形 325、三角形 148。</span></div>
 <div><b>1,955 个其他候选</b><span>分布于 731 张图片。只计算已知目标的正锚损失，其他位置不计背景损失。</span></div>
 <div><b>0 张完整原标</b><span>没有原始全帧人工标注回流。保留预标注状态，没有签发正式训练资格。</span></div>
 </div>
-<div class="notice">仿真对照估计的是用这批罗马尼亚仿真图替换尺寸相近的实采目标的效果，包含国家、背景和采集设备差异。单靠这一实验无法分离渲染算法本身的贡献。</div>
+<div class="notice">C、D 保留原始 P1 包。615 张有后置语义风险，643 张触发色区亮度或反差提示，二者重叠 377 张。提示不能当废片率。四组差值反映带有这些风险的样本替换等量实采目标后的作用，含国家、背景与采集差异。</div>
 <div class="twocol">
 <div class="text"><h3>如何读四组实验</h3>
 <p>每组从相同 RC10M 权重开始，训练 104,736 次输入，3,273 次参数更新。每轮 980 个实采正例、80 个弱负例用于难例或同国随机对照。A、B 使用按投影短边匹配的实采对照目标。C、D 各使用 1,060 个仿真目标，每个学习三次。</p><p>A 与 RC10M 的差值来自普通续训。仿真平均贡献取 C 减 A 与 D 减 B 的均值。交互量是 D 减 B 再减去 C 与 A 的差值。</p></div>

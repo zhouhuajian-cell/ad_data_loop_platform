@@ -139,8 +139,9 @@ def generate(private,out,specs,stamp=None,repeats=None,appearance=None):
         'truth':private/'truth/final/index.html',
         'evidence':private/'truth/final/review.csv',
         'protocol':private.parent/'platform/docs/rc11-study.md',
+        'distortion':private.parent/'platform/数据交付/RC11-RO/失真核查/index.html',
         'p1':private.parent/'platform/数据交付/RO-890de4a3-P1/report.html'}.items() if p.is_file()}
-    check(set(links)=={'truth','protocol','p1','evidence'},'missing local references')
+    check(set(links)=={'truth','protocol','p1','evidence','distortion'},'missing local references')
     stamp = stamp or datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M')
     view = dict(asof=stamp,cc=CC,panels=PANELS,arms=ARMS,links=links,runs=runs)
     extra_files = []
