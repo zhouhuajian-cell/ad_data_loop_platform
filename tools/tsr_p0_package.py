@@ -1,4 +1,4 @@
-"""Offline RO single-camera TSR delivery. See docs/tsr-p0-package.md."""
+"""Offline single-camera TSR delivery. See docs/tsr-p0-package.md."""
 import hashlib
 import json
 import os
@@ -86,13 +86,15 @@ def _label(obj, frame, formal):
 def _merge(record, truth, mode):
     f = record["frame"]
     fid = _digest(f["frame_id"])
-    _check(fid == f["sha256"] and f["country"] == "RO", "source digest or country")
+    _check(fid == f["sha256"] and bool(re.fullmatch(r"[A-Z]{2}", f["country"])), "source digest or country")
     for field in ("width", "height"):
         _check(type(f[field]) is int and f[field] > 0, field)
     _check(type(f["timestamp_ms"]) is int, "timestamp_ms")
     for field in ("camera", "source_job", "model", "cut"):
         _check(f.get(field) is not None and f[field] != "", "missing " + field)
     _string(f["camera"], "camera")
+    _check(type(f["cut"]) in (int,float) and 0 <= f["cut"] <= 1, "invalid cut")
+    _check(type(f["timestamp_ms"]) is int and f["timestamp_ms"]>=0, "invalid timestamp")
     for path in (f["path"], record["image"]):
         _check(isinstance(path, str) and (path.startswith("/") or PureWindowsPath(path).is_absolute()),
                "absolute paths required")
@@ -142,6 +144,7 @@ def _merge(record, truth, mode):
                and key not in used, "missing, duplicate or mismatched source target")
         used.add(key)
         _check(type(obj.get("semantic_verified")) is bool, "semantic_verified")
+        _check(_shape(obj["shape"]) == _shape(target["shape"]), "inconsistent target shape")
         if formal:
             _check(obj["semantic_verified"], "unverified replacement")
             _check(key in original, "no exact truth match")
@@ -160,6 +163,7 @@ def _xml(annotation):
                       labelStatus=annotation["label_status"],
                       trainingEligible=str(annotation["training_eligible"]).lower())
     group = ET.SubElement(ET.SubElement(root, "LabelInfo"), "TrafficSign")
+    group.set("Amount", str(len(annotation["objects"])))
     for i, obj in enumerate(annotation["objects"], 1):
         cls = obj["class"]
         family = {"warning": "WARNING", "mandatory": "INDICATION",
@@ -175,17 +179,31 @@ def _xml(annotation):
             attrs.update(firstAttribute="LIMIT", LimitType="SPEED", fValue=str(value))
         for field, value in zip(("00X", "00Y", "01X", "01Y"), obj["bbox"]):
             attrs["edgePts" + field] = str(value) + ".00"
+        if not obj["synthetic"] and obj.get("xml_attributes"):
+            # Preserve original precision and semantic attributes for untouched signs.
+            original = obj["xml_attributes"]
+            for axis, v in zip(("00X","00Y","01X","01Y"), obj["bbox"]):
+                coord = float(original["edgePts"+axis])
+                _check(0 <= (coord-v if axis.startswith("00") else v-coord) < 1,
+                       "original XML geometry drift")
+            _check(int(float(original["fValue"]))==int(attrs["fValue"]), "speed mismatch")
+            attrs.update(sorted(original.items()))
+            attrs.update(ID=str(i), sourceID=original["ID"], isVirtualScene="false")
+        elif speed:
+            attrs["type"]="MAXSPEED"
         ET.SubElement(group, "Object", attrs)
     return root
 
 
 def _summary(mode, rows):
     _check(rows, "empty package")
+    countries = {r["country"] for r in rows}
+    _check(len(countries) == 1, "country mismatch")
     cameras = {r["camera"] for r in rows}
     _check(mode != "formal" or len(cameras) == 1, "formal requires one camera")
     _check(len({r["frame_id"] for r in rows}) == len(rows), "duplicate frame")
     _check(len({r["image_sha256"] for r in rows}) == len(rows), "duplicate JPEG")
-    return dict(schema=1, country="RO", frames=rows, frame_count=len(rows),
+    return dict(schema=1, country=rows[0]["country"], frames=rows, frame_count=len(rows),
                 object_count=sum(r["object_count"] for r in rows),
                 qc_passed=len(rows), auto_qc_rate=1.0, **_policy(mode))
 
@@ -195,7 +213,7 @@ def _row(annotation, data, xml, image):
     digest = _sha(image)
     _check(digest == annotation["record"]["image_sha256"], "JPEG digest mismatch")
     _decode(image, f, True)
-    return dict(frame_id=f["frame_id"], camera=f["camera"], image_sha256=digest,
+    return dict(frame_id=f["frame_id"], country=f["country"], camera=f["camera"], image_sha256=digest,
                 json_sha256=_sha(data), xml_sha256=_sha(xml),
                 object_count=len(annotation["objects"]))
 

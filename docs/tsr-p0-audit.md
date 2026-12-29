@@ -12,5 +12,5 @@ PATH 指以清单 SHA256 命名的交付目录。单行 JSON 的 ok 为 true 且
 
 - counts.first_passed、qc_passed、recovered 分别是生产首轮成功帧、最终成功帧、重试新增成功帧。first_objects、objects、recovered_objects 为相应的成功替换目标数。分母为 candidates，重试不重复累计。worker_failures 单列队列异常。batches 按 seq 和冻结批大小重算。
 - routes 按帧终态统计，qc3 按所有完成复检的尝试中的补检对象统计。候选不能自动转为成功。逐轮重排同形素材及多目标单独回退，核验首个成功即停止。独立检测使用裁剪或全帧证据，RC10M 使用记录的 IoU、置信度和阈值。像素关失败分支未落盘 JPEG，不能重算其图像摘要。未记录检测框 ID 时无法从分数独立证明跨对象检测框唯一性。
-- 复用 normalize_pool 校验冻结来源和文件摘要，复用 readback 校验整包目录、清单、JPEG、XML 和合并标签。另按帧集合和完整 record 对账。explicit_batches 是带显式批号的帧数，基线包无此字段时按帧 ID 关联队列批号。国家由任务和池绑定，支持范围取决于配套 readback，基线仅支持 RO 包。
+- 复用 normalize_pool 校验冻结来源和文件摘要，复用 readback 校验整包目录、清单、JPEG、XML 和合并标签。另按帧集合和完整 record 对账。explicit_batches 是带显式批号的帧数，基线包无此字段时按帧 ID 关联队列批号。国家由任务和池绑定，支持范围取决于配套 readback，本次已验证 RO 预标注包与 DE 单相机对照包。
 - 一致性审计不能证明上游真值真实性、未冻结的外部扫描明细或预测精度。合成测试覆盖带 WAL 的队列、首轮和回退、多目标缺证、QC3 错分、运行中、源图及素材替换、错误批号、漏包、失败混入和 XML 篡改。

@@ -22,9 +22,13 @@ def snapshot(scan):
     frames=[]
     if not complete["parts"]:
         raise ValueError("empty scan")
-    import rc10m_countries
     from rc10m_loop import BASE
-    from rc10m_countries import check_review
+    from rc10m_countries import check_review, rules
+    if meta["country"] not in rules()["existing"]:
+        raise ValueError("country review required")
+    for filename, expected_sha in meta["files"].items():
+        if digest(Path(filename).read_bytes())!=expected_sha:
+            raise ValueError("upstream snapshot changed")
     for part,sha in sorted(complete["parts"].items()):
         data=(scan/part).read_bytes()
         if digest(data)!=sha:
@@ -73,6 +77,8 @@ def prepare(root,frames,info,size=100):
              pool_id=pool["pool_id"],pool_sha256=digest(path.read_bytes()),material_digest=digest(encoded))
     if (root/"job.json").exists() and read(root/"job.json")!=job:
         raise ValueError("immutable job already exists with different inputs")
+    if (root/"materials.json").exists() and read(root/"materials.json")!=materials:
+        raise ValueError("inconsistent material evidence")
     if not (root/"materials.json").exists():
         atomic(root/"materials.json",materials)
     atomic(root/"job.json",job)
@@ -116,7 +122,10 @@ def process_job(root,limit=0):
         count=errors=0
         owner="runner-%d"%os.getpid()
         while True:
+            while q.db.execute("SELECT stopped FROM jobs WHERE job=?",(job,)).fetchone()[0]:
+                time.sleep(2)
             with session() as engine:
+                progress(root,q,info,"running")
                 while True:
                     entry=q.claim(job,owner,lease_seconds=180)
                     if entry is None:
@@ -136,7 +145,7 @@ def process_job(root,limit=0):
                         traceback.print_exc()
                         q.fail(job,token,str(exc)[:200])
                         errors+=1
-                        if errors>=3 or not count:
+                        if errors>=3:
                             progress(root,q,info,"error")
                             raise
                     count+=1
@@ -145,6 +154,7 @@ def process_job(root,limit=0):
                     if limit and count>=limit:
                         progress(root,q,info,"paused")
                         return
+            del engine
             stats=q.stats(job)
             if stats["pending"]+stats["running"]==0:
                 progress(root,q,info,"processed")
@@ -169,9 +179,33 @@ if __name__=="__main__":
     if args.scan:
         prepare(root,*snapshot(args.scan))
     elif args.truth_input:
-        frames=read(args.truth_input)["frames"]
+        from tsr_p0_truth import ROOT, _parse, _bytes
+        from rc10m_countries import threshold,rules
+        raw=args.truth_input.read_bytes()
+        document=json.loads(raw)
+        frames=document["frames"]
+        origin="xml-"+digest(raw)
+        for f in frames:
+            t=document["truth"][f["sha256"]]
+            xml=ROOT/t["source"]
+            if f["path"]!=str(xml.with_suffix(".jpg")) or f["country"]!="DE":
+                raise ValueError("XML association")
+            labels,targets=_parse(_bytes(ROOT,xml,t["xml_sha256"]),f["sha256"])
+            _bytes(ROOT,Path(f["path"]),f["sha256"])
+            if (labels!=t["objects"] or f["targets"]!=targets or not t["trusted"] or not t["complete"]):
+                raise ValueError("truth mismatch")
+            f["source_job"]=origin
+            f["cut"]=threshold("DE",rules())
+            # Include all untouched truth as protected neighbors.
+            for existing in labels:
+                if not any(existing["bbox"]==t["box"] for t in f["targets"]):
+                    f["targets"].append(dict(target_id=digest(json.dumps([f["sha256"],existing["bbox"]]).encode()),
+                        box=existing["bbox"],shape=existing["shape"],score=1.0,usable=False))
+            for t in f["targets"]:
+                t["target_id"]=digest(json.dumps([f["sha256"],t["box"]],separators=(",",":")).encode())
+                t["source"]="original_tsr_xml"
         prepare(root,frames,dict(scanned=len(frames),excluded=0,valid=len(frames),detected=len(frames),
-                                 boxes=sum(len(f["targets"]) for f in frames),
-                                 country=frames[0]["country"],source_job=frames[0]["source_job"]),10)
+                                 boxes=sum(len(f["targets"]) for f in frames),snapshot=digest(raw),
+                                 country=frames[0]["country"],source_job=origin),10)
     if not args.prepare_only:
         process_job(root,args.limit)

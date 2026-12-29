@@ -79,7 +79,11 @@ def inputs(root, job):
     check(job["batch_size"] and job["scanned"] == job["valid"] + job["excluded"]
           and job["valid"] >= job["detected"] >= job["candidates"] == len(frames)
           and job["boxes"] >= len(targets) and pool["frame_count"] == len(frames), "coverage")
-    if "stages" in job:
+    if "stages" in job and "unusable" in job["stages"]:
+        s = Counter(job["stages"])
+        check(s["candidate"]==len(frames) and s["unusable"]+len(frames)==job["detected"],
+              "imported candidate totals")
+    elif "stages" in job:
         s = Counter(job["stages"])
         check(s["candidate"] == len(frames) and s["excluded"] == job["excluded"]
               and s["boxes"] == job["boxes"] and not s["invalid"]
@@ -243,8 +247,12 @@ def outcome(a, plan, frame, folder, qc3):
     check(str(path) == a["image"] and path.resolve() == path and output != frame["frame_id"], "output")
     image(path, output, frame)
     squares = Counter()
+    cut=frame["cut"]
+    if frame["model"]=="sk-tsr-v3":
+        from rc10m_countries import rules,threshold
+        cut=threshold(frame["country"],rules())
     for o, r in zip(objects, records):
-        secondary(o, r, frame["cut"], squares)
+        secondary(o, r, cut, squares)
     check(all(a["squares"].get(k) == v for k, v in squares.items()) and
           all(squares[k] == v for k, v in a["squares"].items()), "square_counts")
     qc3.update({k: squares["qc3_" + k] for k in ("candidate", "hold", "exception")})
@@ -252,7 +260,7 @@ def outcome(a, plan, frame, folder, qc3):
     rc = all(o["rc10m_check"]["matched"] for o in objects)
     q = a["quality"]
     check(q["passed"] is passed and q["status"] == ("passed" if passed else "unchecked")
-          and q["rc10m"] is rc and q["cut"] == frame["cut"] and q["min_iou"] == .5
+          and q["rc10m"] is rc and q["cut"] == cut and q["min_iou"] == .5
           and q["detector"] == "4fe725a134cbfd4812912fc4a788a4b803527b4b8c245c0d1ef728e5b25258cd",
           "quality")
     if any(o.get("square_qc", {}).get("defects") for o in objects):

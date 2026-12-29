@@ -51,7 +51,7 @@ def _summary(root):
     job_id, stopped = _control(root)
     if job_id is not None and report["job_id"] != job_id:
         raise ValueError("stale report")
-    report["controls"] = stopped is not None
+    report["controls"] = stopped is not None and report.get("state") not in ("done","completed","processed","delivered")
     if stopped:
         report["state"] = "stopped"
     elif stopped is False and report.get("state") in ("paused", "stopped"):
@@ -121,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             root = self.server.root
             job_id, stopped = _control(root)
-            if stopped is None or job_id != body["job_id"]:
+            if stopped is None or job_id != body["job_id"] or not _summary(root)["controls"]:
                 return self._send(403, {"error": "control denied"})
             stop = self.path == "/api/stop"
             with closing(Queue(_file(root, "queue.db"))) as queue:

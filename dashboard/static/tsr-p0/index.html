@@ -54,21 +54,23 @@ img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#ee
 <nav id="controls" hidden style="display:none"><button id="stop" class="warn">停止</button><button id="resume">恢复</button></nav>
 </div>
 <p id="source"></p><p id="result" role="status"></p>
-<section id="delivery"></section>
+<nav id="downloads" hidden style="display:none;margin-top:16px"></nav>
 <div class="grid" id="cards"></div>
+<section id="yield" hidden></section>
+<section id="delivery"></section>
 <div class="split">
 <section>
 <h2>阶段转化</h2>
 <table><thead><tr><th>阶段</th><th>输入帧</th><th>产出帧</th><th>转化率</th><th>差额</th></tr></thead><tbody id="flow"></tbody></table>
-<p>差额含在途帧。自动仿真以已完成帧为分母，复检以渲染产出为分母。</p>
+<p>各阶段按原图去重，差额含在途帧。生成 JPEG 后还需独立质检和 RC10M 复检。</p><div id="mining"></div>
 </section>
-<section><h2>异常与损耗</h2><div id="issues"></div><h2 style="margin-top:16px">原因分布 · 帧</h2><div id="causes"></div></section>
+<section><h2>异常与损耗</h2><div id="issues"></div><h2 style="margin-top:16px">最终未通过原因 · 帧</h2><div id="causes"></div></section>
 </div>
 <section>
 <div class="row"><h2>批次进度</h2><nav id="pages"></nav></div>
 <table><thead><tr><th>批次</th><th>总帧</th><th>完成</th><th>通过</th><th>失败</th></tr></thead><tbody id="batches"></tbody></table>
 </section>
-<section><div class="row"><h2>样本对照</h2><nav id="selector"></nav></div><div id="sample"></div></section>
+<section><div class="row"><h2>样本对照 · 局部放大</h2><nav id="selector"></nav></div><div id="sample"></div></section>
 </div>
 </main>
 <script>
@@ -155,13 +157,29 @@ function render(report){
   data=report
   const states=new Map(Object.entries({running:'运行中',queued:'排队中',stopped:'已停止',done:'已完成',failed:'失败',paused:'暂停',completed:'已完成'}))
   $('job').textContent=[report.country,states.get(report.state)||report.state,report.job_id].join(' · ')
-  $('source').textContent='来源任务 '+(report.source_job||'—')+'　更新于 '+(report.updated_at||'—')
+  const ts=Date.parse(report.updated_at)
+  $('source').textContent='来源任务 '+(report.source_job||'—')+'　更新于 '+(Number.isFinite(ts)?new Date(ts).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 北京时间':(report.updated_at||'—'))
+  const downloads=$('downloads')
+  downloads.replaceChildren()
+  const local=offline && report.local_bundle && ['RO','DE'].includes(report.country)
+  downloads.hidden=!local
+  downloads.style.display=local?'flex':'none'
+  if(local){
+    const ro=report.country==='RO'
+    const link=(title,href)=>{const a=el('a',title);a.href=href;a.style.cssText='padding:7px 13px;border:1px solid #d1def2;border-radius:7px;color:#2055b5;background:white;text-decoration:none;font-weight:600';downloads.append(a)}
+    link(ro?'罗马尼亚预标注包 ↓':'德国对照包 ↓',ro?'../RO-prelabel.zip':'../DE-formal.zip')
+    link('逐帧台账 ↓','frames.csv')
+    link('异常明细 ↓','exceptions.csv')
+    link('审计证据','audit.json')
+    link(ro?'查看德国对照 →':'返回罗马尼亚 →',ro?'../DE/report.html':'../RO/report.html')
+  }
   const mode=new Map(Object.entries({preview:'预览',prelabel:'预标注',pre_annotation:'预标注',pre_label:'预标注',formal:'正式交付',training:'训练'}))
   const read=d.readback===true
   $('delivery').replaceChildren()
   row($('delivery'),el('b','交付用途 · '+(mode.get(d.mode)||d.mode||'未声明')),
     el('b',read?'已回读':'未确认回读',''+(read?'good':'warn')),
     el('b',d.training_eligible===true?'具备训练资格':'未获训练资格',d.training_eligible===true?'good':'warn'))
+  if(local)$('delivery').append(el('p',report.country==='DE'?'德国原标注对照 · 仅验证单相机合并与回读，不计入罗马尼亚产量。未发布至生产。':'罗马尼亚 · RC10M 实际回放 · 仅含替换目标，未向外部交付。'))
   $('delivery').append(el('p','交付包 '+(d.package_name||'—')))
   for(const msg of d.blockers||[]) $('delivery').append(el('div','阻断 · '+msg,'warn'))
   if(count(report.target)){
@@ -197,9 +215,30 @@ function render(report){
   $('issues').replaceChildren()
   row($('issues'),el('b','异常 '+fmt(c.exceptions),'warn'),el('b','失败 '+fmt(c.failed),'warn'))
   $('issues').append(el('p','尝试 '+fmt(c.attempts)+' 次 · 恢复 '+fmt(c.recovered)+' 帧'))
+  const evidence=report.evidence, panel=$('yield')
+  panel.hidden=!evidence
+  $('mining').replaceChildren()
+  if(evidence){
+    const k=evidence.steps, a=evidence.rework, m=evidence.mining
+    panel.replaceChildren(el('h2','自动返工与最终产出'))
+    row(panel,el('b','首轮通过 '+fmt(k.first_pass)+' 帧'),el('b','返工找回 '+fmt(c.recovered)+' 帧','good'),
+        el('b','合计 '+fmt(c.qc_passed)+' 帧 · 替换 '+fmt(k.edits)+' 个目标'))
+    panel.append(el('p','自动返工 '+fmt(a.auto_rework)+' 帧 · 返工成功率 '+rate(c.recovered,a.auto_rework)+
+        ' · 同帧多目标通过 '+fmt(k.multi_pass)+' 帧 · 每千有效帧回读 '+(c.valid?(c.delivered*1000/c.valid).toFixed(2):'—')+' 帧'))
+    panel.append(el('p','QC3 补检 '+fmt(k.qc3_checked)+' 次 · 命中 '+fmt(k.qc3_hits)+' 次 · 不可用 '+fmt(k.qc3_unavailable)+' 次（含重复尝试）'))
+    if(m?.negative!=null) $('mining').append(el('p','未命中 '+fmt(m.negative)+' 帧。检测后短边不足 '+fmt(m.small)+' 帧，宽高比不符 '+fmt(m.aspect)+' 帧，形状未确认 '+fmt(m.shape)+' 帧。'))
+  }
+  const labels=new Map(Object.entries({
+    face_geometry_unverified:'牌面几何未确认',face_or_front_unverified:'牌面朝向未确认',
+    residual_bright_rim:'残留亮边',pixel_check_failed:'像素检查失败',defect_hint:'合成缺陷提示',
+    independent_unmatched:'独立质检未确认',rc10m_unmatched:'RC10M 未匹配',neighbor_or_empty:'邻牌保护或无有效编辑',
+    triangle_orientation_mismatch:'三角牌方向不符',triangle_orientation_unverified:'三角牌方向未确认',
+    refined_bbox_overgrowth:'拟合区域过大',refined_bbox_undercoverage:'拟合覆盖不足',semantic_conflict:'类别冲突',
+    neighbor_overlap:'邻牌重叠',speed_check_failed:'限速类别未通过',no_asset:'无许可素材'
+  }))
   const reasons=Object.entries(report.reasons||{}).sort((a,b)=>b[1]-a[1])
   $('causes').replaceChildren(reasons.length?'':'暂无原因记录')
-  for(const [key,n] of reasons) row($('causes'),el('span',key),el('b',fmt(n)))
+  for(const [key,n] of reasons) row($('causes'),el('span',labels.get(key)||key),el('b',fmt(n)))
   showBatches(page)
   showSample(sample)
   $('report').hidden=false

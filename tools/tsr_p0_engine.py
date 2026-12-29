@@ -279,7 +279,12 @@ class Engine:
         if not file.exists():
             with file.open("xb") as stream:
                 stream.write(raw)
-        if self.verify(self.rc,str(file),objects,frame["cut"])!=sha:
+        # Historical SK OTHER scores are classifier scores, not the RC10M detector cut.
+        rc_cut=frame["cut"]
+        if frame["model"] not in (MODEL,"original_tsr_xml"):
+            from rc10m_countries import rules,threshold
+            rc_cut=threshold(frame["country"],rules())
+        if self.verify(self.rc,str(file),objects,rc_cut)!=sha:
             raise ValueError("verification JPEG mismatch")
         counts=square_counts()
         annotate_squares(original,delivered,objects,records,counts,lambda:self.detector)
@@ -288,7 +293,7 @@ class Engine:
         info["squares"]=counts
         rc=all(o["rc10m_check"]["matched"] for o in objects)
         info["quality"]=dict(status=status,passed=status=="passed",rc10m=rc,
-                             detector=BASE_SHA,cut=frame["cut"],min_iou=.50)
+                             detector=BASE_SHA,cut=rc_cut,min_iou=.50)
         if any(o.get("square_qc",{}).get("defects") for o in objects):
             return dict(info,reason="defect_hint")
         if status!="passed":
