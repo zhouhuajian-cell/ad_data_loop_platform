@@ -53,6 +53,8 @@ def build(src, dest):
                     rows.append([cc, label, mode, title, k, item['cn_name'], state]+[
                         (v or {}).get(f) for f in ('gt','pred','tp','tg','missed','wrong','p','r')])
                 compact['data']['/'.join([mode,cc,band])] = block
+                if 'WARN' in raw:
+                    block['WARN']=metrics(raw['WARN'])
     payload = json.dumps(compact, ensure_ascii=False, allow_nan=False, separators=(',',':')).replace('<',r'\u003c')
     dest.mkdir(parents=True)
     with (dest/'classes.csv').open('x', encoding='utf-8-sig', newline='') as f:
@@ -61,6 +63,22 @@ def build(src, dest):
                          '漏定位','已定位错类','P (%)','R (%)'])
         writer.writerows(map(safe, row) for row in rows)
     (dest/'index.html').write_text(HTML.replace('__DATA__',payload), encoding='utf-8')
+    if 'P' in d['modes']:
+        with (dest/'comparison.csv').open('x',encoding='utf-8-sig',newline='') as f:
+            w=csv.writer(f)
+            w.writerow(['国家','代码','牌义','状态','中近景原标','RC10M P%','RC10M R%','RC13原分类 P%','RC13原分类 R%',
+                        '推荐 P%','推荐 R%','精度变化(百分点)','召回变化(百分点)','原漏定位','候选漏定位','原错类','候选错类'])
+            for cc in d['countries']:
+                for t in cats:
+                    code=t['code']
+                    a,j,b=[compact['data'][m+'/'+cc+'/combined'][code] for m in ('M','J','P')]
+                    def rate(x,key):
+                        return None if not x or x[key] is None else round(x[key],4)
+                    def change(key):
+                        return None if not a or not b or None in (a[key],b[key]) else round(b[key]-a[key],4)
+                    w.writerow([safe(cc),safe(code),safe(t['cn_name']),'未测' if not b else '无原标' if not b['gt'] else '已测',
+                                b['gt'] if b else None]+[rate(x,k) for x in (a,j,b) for k in ['p','r']]+
+                               [change('p'),change('r')]+[rate(x,k) for k in ['missed','wrong'] for x in [a,b]])
     print('CSV', len(rows), 'rows including business totals')
 
 
@@ -82,12 +100,17 @@ tr{background:white}tr:hover{background:#eaf6fc}tr.warn{background:#fff8e7}tr.wa
 </style>
 <header><a href="classes.csv" download>下载全部 CSV ↓</a>ADLoop　/　TSR　·　离线研究
 <h1>交通牌定位与语义联合评估</h1>历史有牌图像 6,666 帧 · 36 项逐类对照 · 已用于分析，非独立盲测</header>
+<p>三角牌按三顶点外接框重新计分，两组使用相同原标。仅奥地利和捷克换用 RC13 检测。警告分歧方案只在新旧分类涉及警告牌时切换，低于阈值归入 Other 暂存。结果仅供离线评估。</p>
 <main>
 <label>候选方案<select id="mode"></select></label><label>国家<select id="cc"></select></label>
 <label>原图尺寸<select id="band"></select></label><label>显示<select id="filter"><option>全部类别</option><option>警告牌</option><option>召回下降</option><option>精确率下降</option><option>有原标零命中</option></select></label>
 <label>排序<select id="sort"><option>需求表顺序</option><option>漏定位最多</option><option>错类最多</option><option>召回提升最多</option><option>精度下降最多</option><option>原标最多</option></select></label>
 <label>查找牌义<input id="search" type="search" placeholder="中文或类别代码"></label></main>
 <aside id="cards"></aside>
+<p id="warnline"></p>
+<details><summary>展开各国对比 · 点击国家查看 36 项</summary>
+<section><table><thead><tr><th>地区</th><th>原 P</th><th>原 R</th><th>候选 P</th><th>候选 R</th><th>警告牌 P</th><th>警告牌 R</th><th>警告牌原标</th></tr></thead>
+<tbody id="country"></tbody></table></section></details>
 <p id="caption"></p>
 <section><table><thead><tr><th>牌义</th><th>原标</th><th>预测</th><th>原 P</th><th>候选 P</th><th>ΔP</th><th>原 R</th><th>候选 R</th><th>ΔR</th><th>漏定位</th><th>错类</th></tr></thead><tbody id="rows"></tbody></table></section>
 <p>上方汇总始终覆盖 34 个业务类。琥珀色标记警告牌。表中计数为候选方案，错类只统计已定位目标。变化单位为百分点。</p>
@@ -100,7 +123,7 @@ const names={all:'全部已测国家',AT:'奥地利',CZ:'捷克',DE:'德国',BR:
 function options(id,list){for(const [k,v] of list) el(id).add(new Option(v,k))}
 options('mode',Object.entries(D.modes).filter(([k])=>k!='M'));
 options('band',Object.entries(D.bands));options('cc',D.countries.map(k=>[k,names[k]||k]));
-if(D.modes.J)el('mode').value='J';
+if(D.modes.J)el('mode').value=D.modes.P?'P':'J';
 const pct=x=>x==null?'—':x.toFixed(2)+'%', diff=(x,y)=>x==null||y==null?null:y-x;
 const change=x=>x==null?'—':(x>0?'+':'')+x.toFixed(2);
 function node(parent,type,label,style=''){
@@ -113,6 +136,18 @@ function render(){
  for(const [key,label] of [['p','精确率 P'],['r','召回率 R'],['missed','漏定位'],['wrong','已定位错类']]){
    const f=v=>!v?'未测':key.length===1?pct(v[key]):v[key];
    const card=node(cards,'article',label);node(card,'strong',f(b));node(card,'small','基线　'+f(a))
+ }
+ const warnLine=el('warnline'),country=el('country');
+ const wx=A.WARN,wy=B.WARN;
+ warnLine.textContent=wy?'六类警告牌　P '+pct(wx.p)+' → '+pct(wy.p)+'　　R '+pct(wx.r)+' → '+pct(wy.r)+'　　正确找回 '+wy.tg+' / '+wy.gt:'警告牌未测';
+ country.replaceChildren();
+ for(const cc of D.countries){
+  const v=m=>D.data[[m,cc,el('band').value].join('/')],base=v('M').BUSINESS,q=v(el('mode').value),z=q.BUSINESS,w=q.WARN;
+  const tr=node(country,'tr','');tr.style.cursor='pointer';
+  tr.onclick=()=>{el('cc').value=cc;render()};
+  node(tr,'td',names[cc]||cc);
+  for(const t of [base,z,w])for(const k of ['p','r'])node(tr,'td',t?pct(t[k]):'未测');
+  node(tr,'td',w?w.gt:'未测')
  }
  const query=el('search').value.trim().toLowerCase(), list=[];
  for (const t of D.taxonomy){

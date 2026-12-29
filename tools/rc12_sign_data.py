@@ -130,6 +130,20 @@ def reading(attrs, code):
     return int(float(value)) if re.fullmatch(r"[1-9][0-9]{0,2}(?:\.0+)?", value) else None
 
 
+def sign_bounds(a):
+    """Triangles encode three vertices. Other shapes retain the two-corner contract."""
+    if a.get("shape", "").upper() != "TRIANGLE":
+        return tuple(float(a[f"edgePts0{p}{axis}"]) for p in (0, 1) for axis in "XY")
+    pts = [(float(a[f"edgePts0{p}X"]), float(a[f"edgePts0{p}Y"])) for p in range(3)]
+    if not all(math.isfinite(v) for pt in pts for v in pt):
+        raise ValueError("nonfinite triangle")
+    (a0,b0),(a1,b1),(a2,b2) = pts
+    if (a1-a0)*(b2-b0)==(a2-a0)*(b1-b0):
+        raise ValueError("degenerate triangle")
+    xs,ys=zip(*pts)
+    return min(xs),min(ys),max(xs),max(ys)
+
+
 def parse_objects(xml, size, codes):
     width, height = size
     rows, excluded, seen = [], Counter(), set()
@@ -142,7 +156,11 @@ def parse_objects(xml, size, codes):
         if a.get("isVirtualScene") != "false":
             excluded["virtual_or_unspecified"] += 1
             continue
-        box = tuple(float(a[f"edgePts0{p}{axis}"]) for p in (0, 1) for axis in "XY")
+        try:
+            box = sign_bounds(a)
+        except (ValueError, KeyError):
+            excluded["invalid_box"] += 1
+            continue
         x, y, u, v = box
         if not (all(math.isfinite(t) for t in box) and 0 <= x < u <= width and 0 <= y < v <= height):
             excluded["invalid_box"] += 1

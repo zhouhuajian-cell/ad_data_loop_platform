@@ -8,9 +8,9 @@ from collections import Counter
 from pathlib import Path
 
 if __package__:
-    from .rc12_sign_data import LEDGER, OUTPUT, RAW, checked, reading, select
+    from .rc12_sign_data import LEDGER, OUTPUT, RAW, checked, reading, select, sign_bounds
 else:
-    from rc12_sign_data import LEDGER, OUTPUT, RAW, checked, reading, select
+    from rc12_sign_data import LEDGER, OUTPUT, RAW, checked, reading, select, sign_bounds
 
 
 def classify(a, number):
@@ -34,7 +34,10 @@ def review(rows, xml):
     for o in ET.fromstring(xml).findall(".//TrafficSign/Object"):
         a = o.attrib
         if a.get("labelType") == "POS" and a.get("isVirtualScene") == "false":
-            key = tuple(float(a[f"edgePts0{q}{axis}"]) for q in (0, 1) for axis in "XY")
+            try:
+                key = sign_bounds(a)
+            except (KeyError, ValueError):
+                continue
             targets.setdefault(key, []).append(a)
     for row in rows:
         found = targets.get(tuple(row["box"]), [])

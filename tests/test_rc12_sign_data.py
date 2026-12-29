@@ -37,6 +37,16 @@ class SignDataTest(unittest.TestCase):
             definition = ast.get_source_segment(source, node)
             self.assertEqual(hashlib.sha256(definition.encode()).hexdigest(), data.MAPPER_HASH)
 
+    def test_triangle_uses_all_vertices(self):
+        triangle=sign(shape="TRIANGLE",edgePts00X="25",edgePts00Y="5",
+                      edgePts01X="44",edgePts01Y="31",edgePts02X="6",edgePts02Y="32")
+        self.assertEqual(parsed(triangle)[0][0][0],(6,5,44,32))
+        self.assertEqual(parsed(dict(triangle,edgePts00Y="34",edgePts01Y="5"))[0][0][0],(6,5,44,34))
+        for value in ["nan","-1","bad","101"]:
+            self.assertEqual(parsed(dict(triangle,edgePts02X=value))[0],[])
+        del triangle["edgePts02Y"]
+        self.assertEqual(parsed(triangle)[0],[])
+
     def test_pixel_box_and_code(self):
         self.assertEqual(parsed(sign())[0], [((1.5, 2., 15., 17.), "max_speed", 80)])
         self.assertEqual(parsed(sign(type="RELEASE"))[0][0][1:], ("non_speed", 80))
