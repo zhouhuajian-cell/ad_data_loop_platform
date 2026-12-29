@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>罗马尼亚 · 仿真失真核查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f6;color:#163440;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}header{padding:18px 3%;background:#102f3c;color:#fff}h1,h2,h3,p{margin:0}h1{font-size:22px}h2{font-size:17px}header span{color:#bdd6e3;font-size:13px}a{color:#0c618a;text-underline-offset:3px}header a{color:#d0f4ff}main{width:min(1260px,96%);margin:16px auto}.line,.controls,nav{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.line{justify-content:space-between}button,select,input{font:inherit;padding:6px 11px;border:1px solid #cbd9e0;border-radius:7px;background:#fff;color:inherit}label{font-size:13px;color:#496878}input{width:85px}button,select{cursor:pointer}button:hover,select:hover{border-color:#15749c}button[aria-pressed=true]{border-color:#165d7b;background:#165d7b;color:white}button:disabled{opacity:.4}section,nav,.photo{border-radius:11px;border:1px solid #dae3e8;background:white;padding:14px 17px}nav,section,#photos{margin-bottom:13px}nav{justify-content:space-between}#headline{border-left:4px solid #bc6e25;padding:11px 15px;background:#fffbf1}#headline b{color:#8c4619}#photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#photos.triple{grid-template-columns:repeat(3,minmax(0,1fr))}.photo{padding:12px}.photo svg{width:100%;display:block;background:#152833;border-radius:6px;margin:7px 0}.photo h3{font-size:15px}.photo .sub{font-size:13px;color:#516f7b;min-height:21px}.pill{padding:3px 8px;display:inline-block;color:#345c75;background:#eaf3f8;border-radius:5px;font-size:12px;margin:3px 4px 0 0}.risk{color:#994524;background:#ffece2}.sub{font-size:13px;color:#527182}#warnings{margin-top:7px}.explain{font-size:13px;color:#425f6d;margin-top:8px}.scroll{overflow:auto;margin-top:10px}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:13px}td,th{padding:7px 12px;border-bottom:1px solid #e5ecef}td:first-child,th:first-child{text-align:left}th{color:#496a7a;background:#f4f8fa}td b{color:#a34120}.four{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:12px 0}.four div{background:#f2f6f8;border-radius:9px;padding:11px 14px}.four b{font-size:22px;display:block}.four span{font-size:13px;color:#476373}.hint{font-size:13px;background:#eef6f7;color:#2c5e68;padding:12px;border-radius:7px;line-height:1.8}details{margin-top:10px}summary{cursor:pointer;font-weight:600}kbd{border:1px solid #cbd9e0;background:white;font:inherit;padding:0 4px;border-radius:4px}footer{font-size:12px;color:#537080;margin:15px 0}
+@media(max-width:800px){.four{grid-template-columns:repeat(2,1fr)}#photos,#photos.triple{grid-template-columns:1fr}.photo{padding:10px}button,select,input{font-size:13px;padding:6px 8px}select{max-width:100%}nav{padding:10px}th,td{padding:6px 9px}}
+</style>
+</head>
+<body>
+<header class="line"><div><h1>罗马尼亚 · 仿真失真核查</h1><span>同帧原图与 P1 合成版本　／　1,060 张　／　离线诊断</span></div><a href="逐图诊断.csv" download>下载逐图明细 ↓</a></header>
+<main>
+<nav>
+<div class="controls">
+<select id="pick" aria-label="筛选"></select>
+<button id="prev">← 上一张</button><button id="next">下一张 →</button>
+<label>原页 <input id="page" type="number" min="1" max="1060" value="86"></label><span id="position" class="sub"></span>
+</div>
+<div class="controls"><button id="crop">放大牌面</button><button id="context">周围环境</button><button id="full">整帧</button></div>
+</nav>
+<section id="headline"></section>
+<div id="photos"></div>
+<section>
+<div class="line"><h2>牌面亮度与反差</h2><a id="detail">打开原证据页 ↗</a></div>
+<div class="scroll"><table id="measure"></table></div>
+<div id="warnings"></div><p class="explain" id="technical"></p>
+<p class="explain">数值来自相同坐标下可比较色区的亮度中位数，量程 0 至 255。高亮占比按白色区域中亮度达到 245 的像素计算。缺少足够同色像素的项目标为“—”。</p>
+</section>
+<section>
+<h2>整批扫描结果</h2>
+<div class="four" id="counts"></div>
+<div class="hint" id="summary"></div>
+<details><summary>查看口径、限制和自动处置建议</summary>
+<p class="explain">P1 按轮廓和形状选素材，核对像素、图案、替换框及模型检出。后置道路语义另行检查，发现原过街、导向或限速提示被移除等风险。相机条件下同类颜色的反射与背景光照常常不同，仅检查模板相似、边缘和检测分数不足以确认真实感。</p>
+<p class="explain">方牌向内各缩 5%，圆牌取归一化半径 0.45，三角牌取中心半径 0.25。OpenCV HSV 中白色 S 小于 50 且 V 大于 155，蓝色 H 在 90 到 140 且 S 至少 60、V 至少 30，红色 H 不高于 12 或至少 168 且 S 至少 75、V 至少 35。色区在原图及合成图各需满足至少 30 个像素且占内部区域 6%。</p>
+<p class="explain">白色或红蓝色区的亮度中位数绝对变化达到 24、白区高亮占比增加至少 30 个百分点、蓝白反差变化达到 30，任一项触发提示。这些是排查阈值，无法分离图案本身、材料和照明的影响，也没有覆盖全部边缘、透视、噪声及场景问题。没有提示不能自动判合格。</p>
+<p class="explain">建议先约束原牌功能，再核对白区、底色、纹理和模糊程度。先从原图重新渲染，不在合成图上连续修改。无法保留道路含义或反复不通过时保留真实图，转到其他目标。</p>
+</details>
+</section>
+<footer>本页不改变 P1 原始交付、模型输入或正式资格。后置语义及颜色提示均需结合画面解释。用键盘左右键翻页。</footer>
+</main>
+<script type="application/json" id="audit">@@INPUT@@</script>
+<script>
+'use strict';
+const $=x=>document.getElementById(x),D=JSON.parse($('audit').textContent),all=D.records,stats=D.summary;
+const words={hold:'语义风险拦截',review:'语义证据不足',supported:'有同类依据'};
+const groups={failed:'专项返工未通过',pending:'未进入专项返工',held:'专项保留待查',selected:'有专项版本'};
+const filters=[['all','全部',r=>true],['lost','原过街提示被移除',r=>r.crossing],['white','方牌白区偏亮',r=>r.shape==='square'&&r.main.flags.includes('white_up')],['contrast','蓝白反差变化',r=>r.main.flags.includes('blue_contrast')],['bright','高亮占比上升',r=>r.main.flags.includes('bright_area')],['photo','任一外观提示',r=>r.main.flags.length>0],['scene','后置语义风险',r=>r.status==='hold'],['alt','有专项版本',r=>r.alt!=null]];
+$('pick').replaceChildren(...filters.map(([id,n,fn])=>new Option(n+' · '+all.filter(fn).length,id)));
+let visible=all,cur=all[85],mode='crop';
+const pct=x=>x==null?'—':(100*x).toFixed(1)+'%';
+const fmt=x=>x==null?'—':String(x);
+const diff=(a,b)=>a==null||b==null?'—':(b>a?'+':'')+(b-a).toFixed(1);
+function viewbox(r){
+ if(mode==='full')return '0 0 1920 1080';
+ const [x,y,u,v]=r.box;
+ let h=Math.min(1080,Math.max(92,Math.max(u-x,v-y)*(mode==='crop'?1.72:5.2)));
+ let w=Math.min(1920,h*1.75);
+ return [Math.min(1920-w,Math.max(0,(x+u-w)/2)),Math.min(1080-h,Math.max(0,(y+v-h)/2)),w,h].join(' ');
+}
+function card(root,title,desc){
+ const url=D.roots[root]+'/'+cur.source+'.jpg';
+ return '<article class="photo"><div class="line"><h3>'+title+'</h3><a href="'+url+'" target="_blank" rel="noopener">查看原尺寸 ↗</a></div><svg xmlns="http://www.w3.org/2000/svg" viewBox="'+viewbox(cur)+'" role="img" aria-label="'+title+'"><image href="'+url+'" width="1920" height="1080"/></svg><div class="sub">'+desc+'</div></article>';
+}
+function draw(){
+ const i=visible.indexOf(cur),r=cur;
+ for(const k of ['crop','context','full']) $(k).setAttribute('aria-pressed',String(mode===k));
+ $('page').value=r.page;$('position').textContent=(i+1)+' / '+visible.length;
+ $('prev').disabled=i<1;$('next').disabled=i===visible.length-1;
+ $('detail').href=D.roots.truth+'#'+r.page;
+ $('headline').innerHTML='<b>'+words[r.status]+'　·　'+r.issue+'</b><span>　'+groups[r.category]+'。'+r.note+'</span>'+(r.page===86?'<p>第 86 张的斑马线仍在，原人行横道提示被蓝底“60”取代。P1 定位通过，后置复核未选用。建议保留原牌或只用同功能素材。</p>':'');
+ $('photos').className=r.alt?'triple':'';
+ $('photos').innerHTML=card('source','同帧原图','原始采集　·　不叠加检测框')+card('main','P1 合成图',r.material+'　·　定位分数 '+r.score.toFixed(3))+
+ (r.alt?card('alt',r.alt.same?'专项沿用':'专项返工',r.alt.material+'　·　仍为预标注'):'');
+ const alt=r.alt?.result,mc=r.main.common;
+ let rows=[];
+ function line(name,a,b,c,percentage=false){
+   const f=percentage?pct:fmt;
+   let d=percentage?diff(a==null?null:a*100,b==null?null:b*100):diff(a,b);
+   if(percentage&&d!=='—')d+=' 个百分点';
+   rows.push('<tr><td>'+name+'</td><td>'+f(a)+'</td><td>'+f(b)+'</td><td><b>'+d+'</b></td>'+(alt?'<td>'+f(c)+'</td>':'')+'</tr>');
+ }
+ for(const [c,n] of [['white','白色亮度'],['blue','蓝色亮度'],['red','红色亮度'],['black','暗部亮度']]){
+   if(mc[c]||alt?.common[c])line(n,mc[c]?.[0].y,mc[c]?.[1].y,alt?.common[c]?.[1].y);
+ }
+ if(mc.white||alt?.common.white)line('白区高亮占比',mc.white?.[0].high,mc.white?.[1].high,alt?.common.white?.[1].high,true);
+ if(r.main.blue_white||alt?.blue_white)line('白色与蓝底反差',r.main.blue_white?.[0],r.main.blue_white?.[1],alt?.blue_white?.[1]);
+ $('measure').innerHTML='<thead><tr><th>指标</th><th>同帧原图</th><th>P1 合成</th><th>P1 变化</th>'+(alt?'<th>专项版</th>':'')+'</tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="5">无足够同色像素，无法比较亮度。</td></tr>')+'</tbody>';
+ $('warnings').innerHTML=(r.main.flags.length?r.main.flags.map(k=>'<span class="pill risk">'+D.labels[k]+'</span>').join(''):'<span class="pill">未触发本页阈值，仍需核对真实感</span>')+
+ '<span class="pill">JPEG95 对照后仍有 '+r.control.length+' 项提示</span>';
+ $('technical').textContent='P1 渲染器 '+r.renderer+'。'+(r.alt?'专项版按自身目标区域计算，可比较色区可能与 P1 不同。':'')+'原始框、邻牌与变更记录可在逐图证据页查看。';
+ history.replaceState(null,'','#'+r.page);
+}
+function step(d){cur=visible[Math.max(0,Math.min(visible.length-1,visible.indexOf(cur)+d))];draw()}
+$('pick').onchange=()=>{visible=all.filter(filters.find(x=>x[0]===$('pick').value)[2]);if(!visible.includes(cur))cur=visible[0];draw()};
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('page').onchange=()=>{const n=Number($('page').value);if(Number.isInteger(n)&&all[n-1]){cur=all[n-1];if(!visible.includes(cur)){visible=all;$('pick').value='all'}}draw()};
+for(const k of ['crop','context','full'])$(k).onclick=()=>{mode=k;draw()};
+document.onkeydown=e=>{if(e.target.closest('input,select'))return;if(e.key==='ArrowLeft')step(-1);if(e.key==='ArrowRight')step(1)};
+const m=stats.conditions.main,sql=stats.by_shape.square;
+$('counts').innerHTML=[[stats.status.hold+' / '+stats.n,'后置语义风险'],[stats.crossing+' 张','过街提示被移除风险'],[sql.flags.white_up+' / '+sql.white,'可比较方牌白区偏亮'],[m.flags.blue_contrast+' / '+m.blue_white,'可比较蓝白反差变化']].map(([k,v])=>'<div><b>'+k+'</b><span>'+v+'</span></div>').join('');
+$('summary').textContent=m.any_flag+' 张至少有一项外观提示，其中 '+stats.flagged_and_hold+' 张另有语义风险。'+stats.photometric_confirmed_by_both+' 张在与原图、与 JPEG95 重编码原图两次比较中都触发了至少一项相同提示。只重编码原图触发 '+stats.conditions.neutral.any_flag+' 张。专项包 '+stats.alternate.n+' 张中仍有 '+stats.alternate.any_flag+' 张触发提示。风险提示可能重叠，不能据此估算废片率。';
+const page=Number(location.hash.slice(1));if(all[page-1])cur=all[page-1];draw();
+</script>
+</body></html>
