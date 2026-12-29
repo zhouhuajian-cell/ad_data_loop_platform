@@ -39,13 +39,18 @@ def detector(seed,arm,smoke):
     return root/'predictions', root/'final.pt', meta['weight']
 
 
+def images(pool,batch):
+    for i in range(0,len(batch),16):
+        yield from pool.map(decode,batch[i:i+16])
+
+
 def infer_chunk(batch, model, enc, heads, params, wsha):
     from tsr_rc8_forward import infer
     from tsr_rc8_eval import attach, select
     pending = []
     orders = []
     with ThreadPoolExecutor(3) as pool:
-        for (sid,_), im in zip(batch,pool.map(decode,batch)):
+        for (sid,_), im in zip(batch,images(pool,batch)):
             outputs = infer(model,im,1536,0,'tiles')
             outputs.update(sha=sid, single_front=True)
             pending.append((im,outputs))
@@ -59,6 +64,8 @@ def infer_chunk(batch, model, enc, heads, params, wsha):
 
 
 def convert(hits):
+    check(all(len(h['box'])==4 and all(int(x)==x for x in h['box']) for h in hits),
+          'noninteger box outside frozen coordinate contract')
     return [dict(box=list(map(int,h['box'])), score=float(h['score'])) for h in hits]
 
 

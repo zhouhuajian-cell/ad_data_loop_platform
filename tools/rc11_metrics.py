@@ -320,7 +320,9 @@ def write_lines(path, rows):
             stream.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
 
 
-def run(panels, countries, predictions, out, rc10m=None):
+def run(panels, countries, predictions, out, rc10m=None, selected_panels=None):
+    active = PANELS if selected_panels is None else tuple(selected_panels)
+    require(active and len(active) == len(set(active)) and set(active) <= set(PANELS), "unknown/duplicate panel")
     require((predictions is None) != (rc10m is None), "choose either predictions or rc10m")
     metadata = pinned(panels / "panels.json", PANEL_SHA)
     config = pinned(countries, COUNTRY_SHA)
@@ -330,7 +332,7 @@ def run(panels, countries, predictions, out, rc10m=None):
     out.mkdir(parents=True, exist_ok=False)
     if rc10m:
         (out / "predictions").mkdir()
-    for panel in PANELS:
+    for panel in active:
         data, truth_sha = checked(panels / (panel+".jsonl"), metadata["panels"][panel])
         labels = indexed(data, panel)
         require(not (seen & labels.keys()), f"{panel}: shared sha across panels")
@@ -373,6 +375,7 @@ def main():
     source.add_argument("--predictions", type=Path)
     source.add_argument("--rc10m", type=Path, help="RC10M features, policy and comparison parent")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--selected-panels", nargs="+", choices=PANELS)
     result = run(**vars(parser.parse_args()))
     for panel, data in result["panels"].items():
         group = data["micro"]
