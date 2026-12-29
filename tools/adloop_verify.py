@@ -12,6 +12,7 @@ def run(full):
     py = [sys.executable, '-B']
     suites = ['test_rc11*.py', 'test_tsr_rc10m_loop.py'] if full else [
         'test_rc11_report.py', 'test_rc11_effects.py', 'test_rc11_gallery.py']
+    suites += ['test_adloop_evidence.py']
     commands = [py+['tools/project_memory.py','--check'],
                 py+['tools/project_context_usage.py','--warn-only'],
                 ['git','diff','--check'],['git','diff','--cached','--check']]
