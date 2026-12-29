@@ -66,6 +66,13 @@ class Summary(unittest.TestCase):
               $('arm').value=a;
               draw();
               if(!$('countrytable').innerHTML.includes('罗马尼亚')) throw Error('country');
+              const advice=$('evidenceNote').textContent;
+              if(!advice.includes('25 张') || !advice.includes('小样本')) throw Error('country evidence');
+              if(split==='native' && !advice.includes('AI')) throw Error('reference type');
+              if(split==='external' && !advice.includes('外部')) throw Error('external scope');
+              if(split==='site' && !advice.includes('旧验证')) throw Error('site scope');
+              if(final && a==='B' && !advice.includes('召回率提高，精确率下降')) throw Error('trade-off');
+              if(a==='M' && advice.includes('相对原版')) throw Error('stale comparison');
               if(!$('diag').innerHTML.includes('误检')) throw Error('diagnostics');
               if(final && !$('effecttable').innerHTML.includes('仿真平均贡献')) throw Error('effect');
               if(final && !$('repeatTable').innerHTML.includes('正向次数')) throw Error('repeats');
@@ -77,6 +84,9 @@ class Summary(unittest.TestCase):
         for only_base in (True,False):
             data = dict(asof='test',cc=CC,arms=ARMS,panels=PANELS,links={},runs=[trial(only_base)])
             if not only_base:
+                for pane in data['runs'][0]['data']['B'].values():
+                    for field in ('image','box'):
+                        pane['countries']['RO'][field]['r']=.99
                 metrics = {k:{'pp':0.,'lo':0.,'hi':0.,'wins':0} for k in ('image_p','image_r','box_p','box_r')}
                 extra = {name:metrics for name in ('C−E','D−F','局部替换平均贡献')}
                 panel = {k:dict(contrasts=extra) for k in ('micro','macro','RO')}

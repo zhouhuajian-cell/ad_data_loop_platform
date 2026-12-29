@@ -32,6 +32,7 @@ body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.65 system-ui,
 <section>
 <div class="spread"><div><div class="caps">01　/　固定国家阈值</div><h2 id="mainTitle"></h2></div><div class="links"><a class="download" href="gallery.html">逐帧看实采检测 ↗</a><a class="download" href="逐国指标.csv" download>导出逐国指标 ↓</a></div></div>
 <p class="note" id="intro"></p>
+<div class="hint" id="evidenceNote" aria-live="polite"></div>
 <div class="scroll" id="countrytable"></div>
 <div id="allGroups"></div>
 </section>
@@ -116,7 +117,7 @@ const effect=(cc,key,stat)=>run().effects[active][cc].effects[key][level()+'_'+s
 const card=(title,value,desc)=>'<div class="card"><div class="k">'+title+'</div><b>'+value+'</b><div class="detail">'+desc+'</div></div>';
 const lead=(val,base)=>mark(delta(val,base))+' 个百分点';
 const sourceNotes={
- native:'572 张实采，含 279 张空帧。用于比较当前挖掘精确率与召回率。罗马尼亚有 120 张，来自同车其他日期。',
+ native:'572 张实采，含 279 张空帧。标注来自 AI 视觉复核。用于比较当前挖掘精确率与召回率。罗马尼亚有 120 张，来自同车其他日期。',
  external:'1,468 张外部图片，仅 14 张空帧。含 38 张罗马尼亚正例图。背景误报风险在这套数据上容易被低估。',
  site:'原训练项目的旧验证子集，6,666 张全是正例，覆盖七国，不含罗马尼亚、印度尼西亚。只作历史复测，不宜据此判断线上精确率。'
 };
@@ -218,7 +219,24 @@ function supplements(){
      }));
  }
 }
+function explainEvidence(){
+ const cc=$('country').value, current=stat(model(),cc), z=current[level()], ref=stat('M',cc)[level()];
+ const source={native:'实采 · AI 视觉参考，未经人工核准',external:'外部标注 · 采集分组未知',site:'旧验证集 · 只有正例'}[active];
+ const total=z.tp+z.fn, predicted=z.tp+z.fp;
+ const messages=[name(cc)+' · '+source+'。',current.n+' 张图片，含 '+current.positive+' 张正例和 '+current.empty+' 张空帧。'];
+ if(current.n<50||total<30||predicted<30)messages.push('小样本提示（图片少于 50 张，或应检、检出任一少于 30）。');
+ if(!current.empty)messages.push('无法据此判断空帧误报。');
+ messages.push(levelName(level())+'应检 '+total+'，检出 '+predicted+'。');
+ if(total)messages.push('多命中 1 个，召回率变化 '+(100/total).toFixed(2)+' 个百分点。');
+ if(!predicted)messages.push('没有检出，精确率无定义。');
+ if(final&&model()!=='M'&&[z.p,z.r,ref.p,ref.r].every(Number.isFinite)){
+   const p=z.p-ref.p,r=z.r-ref.r;
+   if(p*r<0)messages.push('相对原版，'+(p>0?'精确率提高，召回率下降。':'召回率提高，精确率下降。'));
+ }
+ $('evidenceNote').textContent=messages.join(' ');
+}
 function diagnostic(){
+ explainEvidence();
  const cc=$('country').value, lv=level();
  let x=stat(model(),cc);
  $('diag').innerHTML='<div class="hint">'+name(cc)+'使用阈值 '+x.threshold.toFixed(2)+'。共 '+int(x.n)+' 张图片，'+int(x.positive)+' 张含正面牌，'+int(x.empty)+' 张空帧。短边小于 24 像素的标注框共 '+int(x.small24.n)+' 个。</div><div class="scroll">'+table(
