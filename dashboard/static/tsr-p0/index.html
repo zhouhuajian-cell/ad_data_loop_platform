@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>TSR · 仿真交付看板</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fa;color:#192e46;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:1240px;margin:auto;padding:32px 4%}
+header,.row,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+h1,h2,p,figure{margin:0}
+h1{font-size:25px}h2{font-size:17px;margin-bottom:12px}
+small,p,th,figcaption{color:#576c83;font-size:13px;font-weight:400}
+mark,button{border-radius:7px;padding:5px 11px;font:inherit}
+mark{background:#e3edff;color:#2055b5;font-weight:650}
+button{background:white;border:1px solid #cdd8e6;color:#2359b6;cursor:pointer}
+button:hover:enabled{background:#edf4ff}button:disabled{opacity:.45;cursor:default}
+section,article{background:white;border:1px solid #dee6ef;border-radius:15px;padding:21px;box-shadow:0 3px 10px #17325404;min-width:0}
+section,.grid,#meta{margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.split{display:grid;grid-template-columns:1.85fr 1fr;gap:16px}
+strong{display:block;font-size:29px;letter-spacing:-.6px}
+.good{color:#027669}.warn{color:#b0441e}
+#delivery{border-left:4px solid #2874db;background:linear-gradient(105deg,#edf5ff,white)}
+#delivery b{font-size:16px}
+table{width:100%;border-collapse:collapse;text-align:right;table-layout:fixed}
+th,td{padding:10px 2px;border-bottom:1px solid #edf1f6}
+th:first-child,td:first-child{text-align:left;width:26%}
+tr:last-child td{border:0}
+meter{display:block;width:100%;height:9px;appearance:none;background:#edf2fc;border:0;border-radius:5px}
+meter::-webkit-meter-bar{background:#edf2fc;border:0}
+meter::-webkit-meter-optimum-value{background:#3978d8}
+meter::-moz-meter-bar{background:#3978d8}
+#causes{max-height:295px;overflow:auto}
+#causes div{padding:8px 0;border-bottom:1px solid #edf1f6}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#eef2f7;border-radius:9px}
+@media(max-width:850px){.split{display:block}.grid{grid-template-columns:1fr 1fr}}
+@media(max-width:540px){main{padding:18px 10px}section,article{padding:13px}.grid{gap:9px}.pair{display:block}table{font-size:12px}strong{font-size:24px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1><mark>TSR</mark> 仿真交付看板</h1>
+<nav><small id="sync" role="status">正在读取任务…</small><button id="refresh">刷新</button></nav>
+</header>
+<div id="report" hidden>
+<div class="row" id="meta">
+<b id="job"></b>
+<nav id="controls" hidden style="display:none"><button id="stop" class="warn">停止</button><button id="resume">恢复</button></nav>
+</div>
+<p id="source"></p><p id="result" role="status"></p>
+<section id="delivery"></section>
+<div class="grid" id="cards"></div>
+<div class="split">
+<section>
+<h2>阶段转化</h2>
+<table><thead><tr><th>阶段</th><th>输入帧</th><th>产出帧</th><th>转化率</th><th>差额</th></tr></thead><tbody id="flow"></tbody></table>
+<p>差额含在途帧。自动仿真以已完成帧为分母，复检以渲染产出为分母。</p>
+</section>
+<section><h2>异常与损耗</h2><div id="issues"></div><h2 style="margin-top:16px">原因分布 · 帧</h2><div id="causes"></div></section>
+</div>
+<section>
+<div class="row"><h2>批次进度</h2><nav id="pages"></nav></div>
+<table><thead><tr><th>批次</th><th>总帧</th><th>完成</th><th>通过</th><th>失败</th></tr></thead><tbody id="batches"></tbody></table>
+</section>
+<section><div class="row"><h2>样本对照</h2><nav id="selector"></nav></div><div id="sample"></div></section>
+</div>
+</main>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const offline = location.protocol === 'file:'
+const count = n => Number.isSafeInteger(n) && n >= 0
+const fmt = n => count(n) ? n.toLocaleString('zh-CN') : '—'
+const rate = (n,d) => count(n) && count(d) && d ? (100*n/d).toFixed(1)+'%' : '—'
+function el(tag,text,cls=''){
+  const node = document.createElement(tag)
+  node.className = cls
+  if(text != null) node.textContent = text
+  return node
+}
+function row(parent,...items){
+  const line = el('div',null,'row')
+  line.append(...items)
+  parent.append(line)
+}
+let data, page=0, sample=0, busy=false, fresh=false
+function pager(id,index,total,change){
+  const prev=el('button','上一页'), next=el('button','下一页')
+  prev.disabled=index===0
+  next.disabled=index+1>=total
+  prev.onclick=()=>change(index-1)
+  next.onclick=()=>change(index+1)
+  $(id).replaceChildren(prev,el('small',total ? (index+1)+' / '+total : '暂无数据'),next)
+}
+function showBatches(index){
+  const list=data.batches || [], pages=Math.ceil(list.length/8)
+  page=Math.max(0,Math.min(index,pages-1))
+  pager('pages',page,pages,showBatches)
+  $('batches').replaceChildren()
+  for(const b of list.slice(page*8,page*8+8)){
+    const tr=el('tr')
+    tr.append(el('td',b.id),el('td',fmt(b.total)),el('td',fmt(b.done)),
+      el('td',fmt(b.passed),'good'),el('td',fmt(b.failed),b.failed?'warn':''))
+    $('batches').append(tr)
+  }
+}
+function safeImage(src){
+  if(typeof src!=='string' || !src.trim()) return ''
+  if(/^data:image\/(png|jpeg|jpg|gif|webp|avif);base64,/i.test(src)) return src
+  if(!offline){
+    try{
+      const url=new URL(src,location.href)
+      if(url.protocol===location.protocol && url.origin===location.origin && !url.username && !url.password) return url.href
+    }catch{}
+  }
+  return ''
+}
+function showSample(index){
+  const list=data.samples || []
+  sample=Math.max(0,Math.min(index,list.length-1))
+  pager('selector',sample,list.length,showSample)
+  const item=list[sample], box=$('sample')
+  box.replaceChildren()
+  if(!item) return
+  const pair=el('div',null,'pair')
+  for(const [label,src] of [['原图',item.before],['仿真',item.after]]){
+    const fig=el('figure'), url=safeImage(src)
+    fig.append(el('figcaption',label))
+    if(url){
+      const img=el('img')
+      img.alt=label+'加载失败'
+      img.src=url
+      fig.append(img)
+    }else fig.append(el('p','图片缺失或来源受限'))
+    pair.append(fig)
+  }
+  box.append(pair,el('p',[item.id,item.note].filter(Boolean).join(' · ')))
+}
+function render(report){
+  if(!report?.job_id || !report.counts || !count(report.counts.scanned)) throw Error()
+  const c=report.counts, d=report.delivery || {}
+  for(const list of [report.samples,report.batches,d.blockers]){
+    if(list!=null && (!Array.isArray(list) || list.includes(null))) throw Error()
+  }
+  if(data?.job_id!==report.job_id){
+    page=sample=0
+    $('result').textContent=''
+  }
+  data=report
+  const states=new Map(Object.entries({running:'运行中',queued:'排队中',stopped:'已停止',done:'已完成',failed:'失败',paused:'暂停',completed:'已完成'}))
+  $('job').textContent=[report.country,states.get(report.state)||report.state,report.job_id].join(' · ')
+  $('source').textContent='来源任务 '+(report.source_job||'—')+'　更新于 '+(report.updated_at||'—')
+  const mode=new Map(Object.entries({preview:'预览',prelabel:'预标注',pre_annotation:'预标注',pre_label:'预标注',formal:'正式交付',training:'训练'}))
+  const read=d.readback===true
+  $('delivery').replaceChildren()
+  row($('delivery'),el('b','交付用途 · '+(mode.get(d.mode)||d.mode||'未声明')),
+    el('b',read?'已回读':'未确认回读',''+(read?'good':'warn')),
+    el('b',d.training_eligible===true?'具备训练资格':'未获训练资格',d.training_eligible===true?'good':'warn'))
+  $('delivery').append(el('p','交付包 '+(d.package_name||'—')))
+  for(const msg of d.blockers||[]) $('delivery').append(el('div','阻断 · '+msg,'warn'))
+  if(count(report.target)){
+    $('delivery').append(el('p','目标 '+fmt(report.target)+' 帧　回读缺口 '+fmt(read && count(c.delivered)?Math.max(0,report.target-c.delivered):null)))
+  }
+  $('cards').replaceChildren()
+  for(const [name,n,detail] of [
+    ['有效原图',c.valid,'扫描 '+fmt(c.scanned)+' · 排除 '+fmt(c.excluded)],
+    ['检测命中',c.detected,'目标框 '+fmt(c.boxes)+' 个'],
+    ['初筛候选',c.candidates,'排队 '+fmt(c.queued)+' · 运行 '+fmt(c.running)],
+    ['已交付',c.delivered,read?'回读通过':'回读待确认']]){
+    const card=el('article')
+    card.append(el('small',name+' / 帧'),el('strong',fmt(n)),el('p',detail))
+    $('cards').append(card)
+  }
+  $('flow').replaceChildren()
+  for(const [name,input,out] of [
+    ['原图有效',c.scanned,c.valid],['检测命中',c.valid,c.detected],['初筛',c.detected,c.candidates],
+    ['处理完成',c.candidates,c.done],['自动仿真',c.done,c.rendered],['复检通过',c.rendered,c.qc_passed],
+    ['交付',c.qc_passed,c.delivered],['已回读',c.delivered,read?c.delivered:null]]){
+    const tr=el('tr'), ratio=el('td',rate(out,input))
+    if(count(out)&&count(input)&&input){
+      const bar=el('meter')
+      bar.max=input
+      bar.value=out
+      ratio.append(bar)
+    }
+    const delta=count(input)&&count(out)?input-out:null
+    tr.append(el('td',name),el('td',fmt(input)),el('td',fmt(out)),ratio,
+      el('td',delta<0?'数量异常':fmt(delta),delta<0?'warn':''))
+    $('flow').append(tr)
+  }
+  $('issues').replaceChildren()
+  row($('issues'),el('b','异常 '+fmt(c.exceptions),'warn'),el('b','失败 '+fmt(c.failed),'warn'))
+  $('issues').append(el('p','尝试 '+fmt(c.attempts)+' 次 · 恢复 '+fmt(c.recovered)+' 帧'))
+  const reasons=Object.entries(report.reasons||{}).sort((a,b)=>b[1]-a[1])
+  $('causes').replaceChildren(reasons.length?'':'暂无原因记录')
+  for(const [key,n] of reasons) row($('causes'),el('span',key),el('b',fmt(n)))
+  showBatches(page)
+  showSample(sample)
+  $('report').hidden=false
+}
+async function request(action){
+  if(busy) return
+  if(action && (!fresh || offline || data?.controls!==true ||
+    !confirm('确认'+(action==='stop'?'停止':'恢复')+'任务 '+data.job_id+'？'))) return
+  busy=true
+  $('refresh').disabled=true
+  $('controls').style.display='none'
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),12000)
+  const options={signal:controller.signal,cache:'no-store',redirect:'error',mode:'same-origin'}
+  try{
+    if(action){
+      const result=await fetch('/api/'+action,{...options,method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({job_id:data.job_id})})
+      if(!result.ok) throw Error()
+      $('result').textContent='操作已提交'
+      action=null
+    }
+    if(offline) render(window.TSR_REPORT)
+    else{
+      const response=await fetch('/api/summary',options)
+      if(!response.ok) throw Error()
+      render(await response.json())
+    }
+    fresh=true
+    $('sync').className=''
+    $('sync').textContent=offline?'离线快照':'每 15 秒刷新'
+  }catch{
+    fresh=false
+    if(action) $('result').textContent='操作结果未确认，请刷新核对'
+    $('sync').className='warn'
+    $('sync').textContent=offline?'缺少有效的离线报告':data?'刷新失败，保留上次数据':'读取失败，等待重试'
+  }finally{
+    clearTimeout(timer)
+    busy=false
+    $('refresh').disabled=false
+    $('controls').hidden=offline || !fresh || data?.controls!==true
+    $('controls').style.display=$('controls').hidden?'none':'flex'
+  }
+}
+$('refresh').hidden=offline
+$('refresh').onclick=()=>request()
+$('stop').onclick=()=>request('stop')
+$('resume').onclick=()=>request('resume')
+request()
+if(!offline) setInterval(()=>request(),15000)
+</script>
+</body>
+</html>
