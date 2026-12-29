@@ -1,0 +1,280 @@
+{
+  "version": "rc12-36-v1",
+  "provenance": {
+    "as_of": "2026-12-29",
+    "source": "05_tlts/TLTS_overseas/tool",
+    "source_sha256": {
+      "step1_parse_xml_crop_ts.py": "7ff7cea4ba9098acea1fb42f0e96fce9c9143b1ce861e8473c4a7fd4b55b6f04",
+      "simulation_pre-label.py": "b712b09707f3ab42a2c5496cdfe2bbf6bc8b696949001821e5429ee857510b96"
+    },
+    "source_dict": "class_name",
+    "source_lines": [
+      16,
+      93
+    ],
+    "excluded_check_ids": [
+      58,
+      59,
+      60,
+      61
+    ],
+    "source_pairs_sha256": "3149786ccf7f38bb8fd854860015c16d27fb77f9acd8791c75de4b178d58dac5",
+    "model_taxonomy": "taxonomy_35.json",
+    "model_sha256_lf": "117c09e97a5f46eb0f19f2448f27e926c151b4b28b4decf34a84f9c162f0ff06",
+    "original_requirements_verified": false
+  },
+  "classes": [
+    {
+      "source_id": 0,
+      "model_id": 0,
+      "code": "Other",
+      "cn_name": "其他类",
+      "type": "other"
+    },
+    {
+      "source_id": 2,
+      "model_id": 1,
+      "code": "max_speed",
+      "cn_name": "最大限速",
+      "type": "business"
+    },
+    {
+      "source_id": 3,
+      "model_id": 2,
+      "code": "non_speed",
+      "cn_name": "解除限速",
+      "type": "business"
+    },
+    {
+      "source_id": 18,
+      "model_id": 3,
+      "code": "E_SIGN_GUIDE_UNNUMBERED_HIGHWAY_START",
+      "cn_name": "快速路限速",
+      "type": "business"
+    },
+    {
+      "source_id": 19,
+      "model_id": 4,
+      "code": "E_SIGN_GUIDE_UNNUMBERED_HIGHWAY_END",
+      "cn_name": "解除快速路限速",
+      "type": "business"
+    },
+    {
+      "source_id": 26,
+      "model_id": 5,
+      "code": "E_SIGN_PROHIBITION_SPEED_LIMIT_ZONE",
+      "cn_name": "区域限速",
+      "type": "business"
+    },
+    {
+      "source_id": 27,
+      "model_id": 6,
+      "code": "E_SIGN_PROHIBITION_SPEED_LIMIT_ZONE_CANCEL",
+      "cn_name": "解除区域限速",
+      "type": "business"
+    },
+    {
+      "source_id": 28,
+      "model_id": 7,
+      "code": "E_SIGN_GUIDE_HIGHWAY_START",
+      "cn_name": "高速限速",
+      "type": "business"
+    },
+    {
+      "source_id": 29,
+      "model_id": 8,
+      "code": "E_SIGN_GUIDE_HIGHWAY_END",
+      "cn_name": "解除高速限速",
+      "type": "business"
+    },
+    {
+      "source_id": 30,
+      "model_id": 9,
+      "code": "Ban_Overtaking",
+      "cn_name": "禁止超车",
+      "type": "business"
+    },
+    {
+      "source_id": 31,
+      "model_id": 10,
+      "code": "Ban_Cancel_Overtaking",
+      "cn_name": "解除禁止超车",
+      "type": "business"
+    },
+    {
+      "source_id": 32,
+      "model_id": 11,
+      "code": "Ban_NoEntry",
+      "cn_name": "禁止驶入",
+      "type": "business"
+    },
+    {
+      "source_id": 33,
+      "model_id": 12,
+      "code": "Ban_NoPass",
+      "cn_name": "禁止通行",
+      "type": "business"
+    },
+    {
+      "source_id": 34,
+      "model_id": 13,
+      "code": "Ban_TurnLeft",
+      "cn_name": "禁止左转",
+      "type": "business"
+    },
+    {
+      "source_id": 35,
+      "model_id": 14,
+      "code": "Ban_TurnRight",
+      "cn_name": "禁止右转",
+      "type": "business"
+    },
+    {
+      "source_id": 36,
+      "model_id": 15,
+      "code": "Ban_Straight",
+      "cn_name": "禁止直行",
+      "type": "business"
+    },
+    {
+      "source_id": 37,
+      "model_id": 16,
+      "code": "Ban_Turn",
+      "cn_name": "禁止掉头",
+      "type": "business"
+    },
+    {
+      "source_id": 38,
+      "model_id": 17,
+      "code": "E_SIGN_RESIDENTIAL_ZONE_START",
+      "cn_name": "降速(住宅区)",
+      "type": "business"
+    },
+    {
+      "source_id": 39,
+      "model_id": 18,
+      "code": "E_SIGN_RESIDENTIAL_ZONE_END",
+      "cn_name": "解除降速(住宅区)",
+      "type": "business"
+    },
+    {
+      "source_id": 40,
+      "model_id": 19,
+      "code": "Warning_SideWalk",
+      "cn_name": "注意人行道",
+      "type": "business"
+    },
+    {
+      "source_id": 41,
+      "model_id": 20,
+      "code": "Warning_Child",
+      "cn_name": "注意儿童",
+      "type": "business"
+    },
+    {
+      "source_id": 42,
+      "model_id": 21,
+      "code": "Warning_ConstructionSign",
+      "cn_name": "注意施工",
+      "type": "business"
+    },
+    {
+      "source_id": 49,
+      "model_id": 22,
+      "code": "E_SIGN_PEDESTRIAN_ZONE_START",
+      "cn_name": "降速(行人)",
+      "type": "business"
+    },
+    {
+      "source_id": 50,
+      "model_id": 23,
+      "code": "E_SIGN_PEDESTRIAN_ZONE_END",
+      "cn_name": "解除降速(行人)",
+      "type": "business"
+    },
+    {
+      "source_id": 51,
+      "model_id": 24,
+      "code": "E_SIGN_BICYCLE_STREET_START",
+      "cn_name": "降速(非机动车)",
+      "type": "business"
+    },
+    {
+      "source_id": 52,
+      "model_id": 25,
+      "code": "E_SIGN_BICYCLE_STREET_END",
+      "cn_name": "解除降速(非机动车)",
+      "type": "business"
+    },
+    {
+      "source_id": 53,
+      "model_id": 26,
+      "code": "E_SIGN_REGULATED_ZONE_START",
+      "cn_name": "降速(其他)",
+      "type": "business"
+    },
+    {
+      "source_id": 54,
+      "model_id": 27,
+      "code": "E_SIGN_REGULATED_ZONE_END",
+      "cn_name": "解除降速(其他)",
+      "type": "business"
+    },
+    {
+      "source_id": 55,
+      "model_id": 28,
+      "code": "E_SIGN_CITY_LIMIT",
+      "cn_name": "城市限速",
+      "type": "business"
+    },
+    {
+      "source_id": 56,
+      "model_id": 29,
+      "code": "E_SIGN_CITY_LIMIT_CANCEL",
+      "cn_name": "解除城市限速",
+      "type": "business"
+    },
+    {
+      "source_id": 57,
+      "model_id": 30,
+      "code": "Ban_Stop",
+      "cn_name": "停车让行",
+      "type": "business"
+    },
+    {
+      "source_id": 17,
+      "model_id": 31,
+      "code": "E_SIGN_ALL_RESTRICTIONS_END",
+      "cn_name": "所有限制解除",
+      "type": "business"
+    },
+    {
+      "source_id": 44,
+      "model_id": 32,
+      "code": "WARNING_TURNLEFT",
+      "cn_name": "注意左转",
+      "type": "business"
+    },
+    {
+      "source_id": 45,
+      "model_id": 33,
+      "code": "WARNING_TURNRIGHT",
+      "cn_name": "注意右转",
+      "type": "business"
+    },
+    {
+      "source_id": 46,
+      "model_id": 34,
+      "code": "WARNING_WINDINGROAD",
+      "cn_name": "注意连续急转",
+      "type": "business"
+    },
+    {
+      "source_id": 8,
+      "model_id": null,
+      "code": "Hard_recog",
+      "cn_name": "遮挡严重或者模糊的数字牌",
+      "type": "hard_recog"
+    }
+  ]
+}
