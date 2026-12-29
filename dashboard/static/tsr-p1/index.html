@@ -1,0 +1,161 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'">
+<title>RO · P1 交通标牌仿真报告</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:26px 4vw 60px;max-width:1380px;background:#f1f5f6;color:#152e41;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header,nav,.line,footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header,.line{justify-content:space-between}
+h1,h2,p,figure{margin:0}
+h1{font-size:24px}h2{font-size:18px;margin-bottom:10px}
+small,p,footer{font-size:14px;color:#567083}
+a,button,select,input{font:inherit;color:#066b67;background:white;border:1px solid #cadbdd;padding:6px 12px;border-radius:8px;text-decoration:none;max-width:100%}
+button,a{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+a:hover,button:enabled:hover{background:#dcf7ef}
+.grid,.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+section,article{background:white;border:1px solid #dfe8eb;border-radius:16px;padding:22px;min-width:0}
+section,.grid,footer{margin-top:16px}
+.hero{background:linear-gradient(115deg,#102a41,#104b53);color:white;padding:28px;border:none}
+.hero p,.hero small{color:#c2dce3}
+strong{font-size:clamp(44px,6vw,72px);line-height:1.35;letter-spacing:-2px}
+em{font-style:normal;color:#75efcc;font-weight:bold}
+.track{height:7px;border-radius:9px;background:#eaf1f3;overflow:hidden;margin:5px 0 10px}
+.track div{height:100%;background:#148c85;border-radius:9px}
+.hero .track{background:#ffffff29;height:12px}.hero .track div{background:#63e4bd}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:10px;margin-top:12px}
+.metrics b{display:block;font-size:22px}
+.bad{color:#a74615}.good{color:#007369}
+.scroll{max-height:320px;overflow:auto;padding-right:6px}
+.pair{gap:6px;margin-top:8px}
+img,.empty{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;background:#102639;color:white;border-radius:8px}
+.empty{display:grid;place-items:center}
+figure{min-width:0}
+#cards article{padding:12px}
+#pager{justify-content:center;margin-top:16px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}section,article,.hero{padding:16px}h1{font-size:20px}body{padding:16px 3vw}input{width:100%}}
+@media(max-width:480px){.pair{grid-template-columns:1fr}}
+</style>
+<header><div><h1>交通标牌仿真 · P1</h1><p id="job"></p></div>
+<nav><a href="RO-P1-prelabel.zip" download>预标注包 ↓</a><a href="frames.csv">逐帧表</a><a href="exceptions.csv">异常表</a><a href="audit.json">审计记录</a></nav></header>
+<main>
+<section class="hero grid">
+<div><div class="line">已交付目标 <em id="rate"></em></div>
+<strong id="delivered"></strong> <span id="goal"></span><div id="progress"></div><p id="gap"></p></div>
+<div><h2>与 P0 对照</h2><p id="delta"></p><div id="compare" class="metrics"></div></div>
+</section>
+<div class="grid">
+<article><h2>几何筛选 · 帧</h2><p>各关显示输出 / 输入及损失，条长按总帧数计算</p><div id="flow"></div></article>
+<article><h2>交付与训练资格</h2><b id="eligible"></b><p id="delivery"></p><div class="bad" id="blocks"></div>
+<div class="metrics" id="tracks"></div><hr style="border:0;border-top:1px solid #dde7ea;margin:18px 0">
+<h2>首轮与补产</h2><div id="rounds" class="metrics"></div><p>首轮交付按已交付减补产挽回估算</p></article>
+</div>
+<section><h2>任务计数</h2><div id="counts" class="metrics"></div></section>
+<div class="grid" id="distributions"></div>
+<section><div class="line"><h2>原图与仿真对照</h2><nav><select id="group" aria-label="样本分组"><option value="">全部分组</option></select><input id="query" type="search" aria-label="搜索样本" placeholder="搜索编号或备注"></nav></div>
+<div id="cards" class="grid"></div><nav id="pager"><button id="prev">上一页</button><span aria-live="polite" id="page"></span><button id="next">下一页</button></nav></section>
+</main>
+<footer id="source"></footer>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+function add(parent,tag,value='',cls=''){
+  const el=document.createElement(tag)
+  el.textContent=value
+  el.className=cls
+  parent.append(el)
+  return el
+}
+const num=x=>Number.isSafeInteger(x)&&x>=0
+const fmt=x=>num(x)?String(x):'—'
+const diff=(a,b)=>num(a)&&num(b)?a-b:null
+function bar(parent,value,total){
+  const fill=add(add(parent,'div','','track'),'div')
+  fill.style.width=(num(value)&&num(total)&&total?Math.min(100,value/total*100):0)+'%'
+}
+function metrics(id,items){
+  for(const [label,value] of Object.entries(items)){
+    const cell=add($(id),'div')
+    add(cell,'small',label)
+    add(cell,'b',fmt(value))
+  }
+}
+const r=window.TSR_REPORT||{}, c=r.counts||{}, d=r.delivery||{}, g=r.geometry||{}, b=r.comparison||{}
+const n=c.delivered, target=b.target??500, base=b.baseline??239, delta=diff(n,base)
+$('job').textContent=r.job_id?[r.country,r.job_id,r.state].join(' · '):'等待注入实跑报告'
+$('source').textContent='来源任务 · '+(r.source_job||'—')
+$('delivered').textContent=fmt(n)
+$('goal').textContent='/ '+fmt(target)+' 个'
+$('rate').textContent=num(n)&&num(target)&&target?'达成 '+(100*n/target).toFixed(1)+'%':''
+bar($('progress'),n,target)
+$('gap').textContent=diff(target,n)===null?'暂无交付数据':n>=target?'已达标 · 超出 '+(n-target)+' 个':'距目标还差 '+(target-n)+' 个'
+$('delta').textContent='P0 交付 '+fmt(base)+' 个 · 净变化 '+(delta===null?'—':(delta>0?'+':'')+delta)
+metrics('compare',{保留:b.retained,新增:b.added,流失:b.lost})
+metrics('tracks',{交付目标轨迹:b.distinct_tracks,重复帧:b.duplicate_frames})
+metrics('rounds',{首轮交付:diff(n,c.recovered),补产挽回:c.recovered,尝试次数:c.attempts,失败:c.failed})
+metrics('counts',{有效帧:c.valid,检出帧:c.detected,检测框:c.boxes,候选:c.candidates,完成:c.done,渲染:c.rendered,质检通过:c.qc_passed})
+$('eligible').textContent=d.training_eligible===true?'具备训练资格':d.training_eligible===false?'不具备训练资格':'训练资格待确认'
+$('eligible').className=d.training_eligible===true?'good':'bad'
+$('delivery').textContent=[d.mode,d.package_name,d.readback===true?'回读通过':d.readback===false?'回读未通过':'回读未知'].filter(Boolean).join(' · ')
+for(const msg of d.blockers||[])add($('blocks'),'div',msg)
+let input=g.total
+add($('flow'),'h2','输入 '+fmt(input)+' 帧')
+for(const [label,out] of [['提案',g.proposed],['渲染',g.rendered],['通过',g.passed],['入选',g.selected]]){
+  const row=add($('flow'),'div','','line')
+  add(row,'b',label+' '+fmt(out)+' / '+fmt(input))
+  add(row,'span',num(out)&&num(input)&&out>input?'计数增加，请核对':'损失 '+fmt(diff(input,out)),'bad')
+  bar($('flow'),out,g.total)
+  input=out
+}
+for(const [title,data] of [['形状 · 目标数',r.shapes],['素材 · 目标数',r.materials],['几何损失原因 · 帧',g.reasons],['异常原因 · 帧',r.reasons]]){
+  const panel=add($('distributions'),'article')
+  add(panel,'h2',title)
+  const list=add(panel,'div','','scroll')
+  const entries=Object.entries(data||{}).sort((a,b)=>b[1]-a[1])
+  if(!entries.length)add(list,'p','暂无记录')
+  for(const [label,count] of entries){
+    const row=add(list,'div','','line')
+    add(row,'span',label)
+    add(row,'b',fmt(count))
+    bar(list,count,entries[0][1])
+  }
+}
+function picture(parent,label,src){
+  const fig=add(parent,'figure')
+  add(fig,'small',label)
+  const missing=()=>add(fig,'div','图片不可用','empty')
+  if(typeof src!=='string'||!(/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[a-z0-9+/]+=*$/i.test(src)||
+    /^(?:\.\/)?(?:[\w\u3400-\u9fff .-]+\/)*[\w\u3400-\u9fff .-]+\.(?:png|jpe?g|gif|webp|avif)$/i.test(src)&&!src.split('/').some(x=>x.trim()==='..'||!x.trim())))return missing()
+  const img=add(fig,'img')
+  img.alt=label
+  img.onerror=()=>{img.remove();missing()}
+  img.src=src
+}
+const samples=r.samples||[], group=$('group'), query=$('query'), size=6
+for(const name of new Set(samples.map(s=>s.group).filter(Boolean)))add(group,'option',name).value=name
+let page=0
+function draw(){
+  const q=query.value.trim().toLowerCase()
+  const matches=samples.filter(s=>(!group.value||s.group===group.value)&&[s.id,s.note].join(' ').toLowerCase().includes(q))
+  const pages=Math.ceil(matches.length/size)
+  $('cards').replaceChildren()
+  for(const s of matches.slice(page*size,(page+1)*size)){
+    const card=add($('cards'),'article')
+    add(card,'b',[s.group,s.id].filter(x=>x!=null).join(' · '))
+    const pair=add(card,'div','','pair')
+    picture(pair,'原图',s.before)
+    picture(pair,'仿真',s.after)
+    add(card,'p',s.note)
+  }
+  $('page').textContent=pages?matches.length+' 组 · '+(page+1)+' / '+pages:'暂无匹配样本'
+  $('prev').disabled=!page
+  $('next').disabled=page+1>=pages
+}
+group.onchange=query.oninput=()=>{page=0;draw()}
+$('prev').onclick=()=>{if(page>0){page--;draw()}}
+$('next').onclick=()=>{if(!$('next').disabled){page++;draw()}}
+draw()
+</script>
+</html>
