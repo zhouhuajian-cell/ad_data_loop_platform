@@ -232,7 +232,7 @@ $('detect').onclick=()=>run(async()=>{
 function squareProgress(s){
  const panel=$('squareSummary')
  panel.hidden=!s
- panel.textContent=s?`方牌目标共 ${s.total} 个（其中宽裁剪定位 ${s.wide} 个）　原质检通过 ${s.original_pass}　待复核（已定位 ${s.review_located} · 缺陷 ${s.review_defect} · 未定位 ${s.review_missing}）　阻断 ${s.blocked}`:''
+ panel.textContent=s?`方牌目标共 ${s.total} 个（其中宽裁剪定位 ${s.wide} 个）　原质检通过 ${s.original_pass}　待复核（已定位 ${s.review_located} · 缺陷 ${s.review_defect} · 未双重匹配 ${s.review_missing}）　阻断 ${s.blocked}`:''
 }
 function qualityDetails(ob){
  const panel=node('div',null,'meta'),check=ob.rc10m_check,q=ob.square_qc
@@ -241,11 +241,12 @@ function qualityDetails(ob){
  panel.append(node('div','RC10M 复检　'+(!check?'无记录':check.unavailable?'不可用':(check.matched?'命中':'未达标')+metrics(check))))
  if(!q)return panel
  const location=({original:'原质检已定位',wide:'宽裁剪已定位',missing:'未定位',unavailable:'不可用',blocked:'已阻断'})[q.location]
- const decision=({original_pass:'原质检通过',review_located:'已定位，待复核',review_missing:'未定位，待复核',review_defect:'缺陷待复核',blocked:'已阻断'})[q.decision]
+ const decision=({original_pass:'原质检通过',review_located:'已定位，待复核',review_missing:(q.location==='wide'||q.location==='original')?'RC10M 未确认，待复核':q.location==='unavailable'?'补检不可用，待复核':'未定位，待复核',review_defect:'缺陷待复核',blocked:'已阻断'})[q.decision]
  panel.append(node('div','方牌定位（非验收）　'+location+'　类别 ID '+(q.class_id??'—')+metrics(q)),
   node('div','方牌判定　'+decision+'　·　语义'+(q.semantic==='conflict'?'冲突':'未核验')+'，待复核'))
- const defects=Array.isArray(q.defects)?q.defects:[]
- panel.append(node('div','缺陷 '+defects.length+' 项'+(defects.length?'（待复核）　'+defects.join(' · '):'')))
+ const codes=new Map([['yellow_edge_residue','疑似黄边残留'],['contour_distortion','疑似轮廓变形'],['fragmentation_risk','疑似局部破碎'],['review_unavailable','补检异常']])
+ const defects=Array.isArray(q.defects)?q.defects.map(x=>codes.get(x)??x):[]
+ panel.append(node('div','缺陷提示 '+defects.length+' 项'+(defects.length?'（待复核）　'+defects.join(' · '):'')))
  return panel
 }
 async function result(){

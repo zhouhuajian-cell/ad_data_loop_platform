@@ -63,7 +63,7 @@ def evaluate(image, obj, record, model, defects):
     matched = isinstance(rc, dict) and rc.get("matched") is True
     square = obj.get("scene_shape") == "square"
     if record.get("status") == "passed":
-        check = record.get("model_check")
+        check = record.get("full_frame_check") or record.get("model_check")
         if not isinstance(check, dict):
             return out
         try:

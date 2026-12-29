@@ -11,6 +11,40 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
+def square_counts():
+    return dict(total=0, wide=0, original_pass=0, review_located=0,
+                review_missing=0, review_defect=0, blocked=0)
+
+
+def annotate_squares(original, delivered, objects, records, counts, model_getter):
+    """Attach secondary review evidence without changing the independent QC."""
+    from tsr_square_qc import evaluate
+    from tsr_square_defects import detect_defects
+    by_index = {r["object_index"]: r for r in records}
+    for index, obj in enumerate(objects):
+        if obj.get("scene_shape") != "square":
+            continue
+        rec = by_index.get(index, {})
+        model = None
+        if rec.get("status") == "unchecked" and rec.get("reason") == "no_matching_detection":
+            try:
+                model = model_getter()
+            except Exception:
+                model = None
+        try:
+            hints = detect_defects(original, delivered, obj)
+            info = evaluate(delivered, obj, rec, model, hints)
+        except Exception as exc:
+            print("Square review unavailable:", type(exc).__name__, flush=True)
+            info = dict(location="unavailable", semantic="unverified",
+                        decision="review_defect", defects=["review_unavailable"],
+                        class_id=None, iou=None, confidence=None)
+        obj["square_qc"] = info
+        counts["total"] += 1
+        counts["wide"] += int(info["location"] == "wide")
+        counts[info["decision"]] += 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", required=True)
@@ -40,6 +74,7 @@ def main():
     t0 = time.time()
     verification = None
     verified = 0
+    squares = square_counts()
     import re
     def is_loop(name):
         return bool(re.fullmatch(r"rc10m_[a-f0-9]{10}_[0-9]{6}",str(name)))
@@ -58,7 +93,7 @@ def main():
         if extra:
             d.update(extra)
         if loop:
-            d.update(model="RC10M",rechecked=verified,reasons=reasons)
+            d.update(model="RC10M",rechecked=verified,reasons=reasons,square_summary=squares)
             save(a.jobs_progress,d)
             return
         try:
@@ -181,7 +216,11 @@ def main():
         qstatus, quality_records = check_frame(im, delivered, objects)
 
         if qstatus == "failed":
-            if record: reasons[stem]="合成后像素或位置检查未通过"
+            if record:
+                reasons[stem]="合成后像素或位置检查未通过"
+                blocked = sum(obj["scene_shape"] == "square" for obj in objects)
+                squares["total"] += blocked
+                squares["blocked"] += blocked
             fail += 1
             print(json.dumps({"source": p,
                               "quality_reject": quality_records},
@@ -209,6 +248,9 @@ def main():
             for obj in objects:
                 obj["frame_qc"]=qstatus
                 obj["detection_task"]=record["task"]
+            if any(obj["scene_shape"] == "square" for obj in objects):
+                from auto_qc import _get_model
+                annotate_squares(im, delivered, objects, quality_records, squares, _get_model)
         json.dump({
             "image": stem + "_composed.jpg",
             "source_image": os.path.basename(p),
@@ -244,7 +286,7 @@ def main():
         verification.close()
         save(os.path.join(a.out,"summary.json"),dict(module="TSR",country=a.country,
             type="render",model="RC10M",from_detect=items[0]["stem"].split("_")[1],count=total,
-            ok=ok,fail=fail,verified=verified,training_eligible=False))
+            ok=ok,fail=fail,verified=verified,square_summary=squares,training_eligible=False))
     wp(total, {"phase": "done", "alive": False})
     print("完成 产出 %d / %d（未检查 %d）" % (ok, total, qc_unchecked), flush=True)
 

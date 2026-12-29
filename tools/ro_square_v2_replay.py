@@ -142,13 +142,15 @@ def validate(row, ref):
         raise ValueError("square_qc contract")
 
 
-def main(directory):
+def main(directory, output_name="square-v2.json"):
     if __package__:
         from .ro_square_qc import cohort
     else:
         from ro_square_qc import cohort
 
-    out = directory / "square-v2.json"
+    if Path(output_name).name != output_name or not output_name.endswith(".json"):
+        raise ValueError("expected a local JSON filename")
+    out = directory / output_name
     if out.exists():
         raise FileExistsError(out)
     jobs = cohort(
@@ -191,4 +193,6 @@ if __name__ == "__main__" and "__file__" in globals():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
-    main(parser.parse_args().directory)
+    parser.add_argument("--output-name", default="square-v2.json")
+    args = parser.parse_args()
+    main(args.directory, args.output_name)

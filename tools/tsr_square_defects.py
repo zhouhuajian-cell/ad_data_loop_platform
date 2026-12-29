@@ -26,6 +26,32 @@ def _substantial(mask, area):
     return [s for s in stats if s[cv2.CC_STAT_AREA] >= area]
 
 
+def _indented(delta):
+    """Require a broad inward step in two independently thresholded outlines."""
+    h, w = delta.shape
+    size = min(w, h)
+    votes = 0
+    for threshold in (24, 42, 60):
+        binary = np.uint8(delta >= threshold)
+        # Pad before closing so a notch touching the crop edge is not filled.
+        mask = cv2.morphologyEx(np.pad(binary, 2), cv2.MORPH_CLOSE,
+                                np.ones((3, 3), np.uint8))
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            continue
+        c = max(contours, key=cv2.contourArea)
+        if cv2.contourArea(c) < .45 * w*h:
+            continue
+        hull = np.zeros_like(mask)
+        cv2.fillConvexPoly(hull, cv2.convexHull(c), 1)
+        cv2.drawContours(hull, [c], -1, 0, -1)
+        # Enclosed text and holes do not affect the external contour.
+        if any(min(rw,rh) >= max(3, .075*size) and area >= max(9, .012*w*h)
+               for _,_,rw,rh,area in _substantial(hull, 8)):
+            votes += 1
+    return votes >= 2
+
+
 def _inspect(before, after, source, target):
     x, y, r, b = target
     w, h = r - x, b - y
@@ -35,8 +61,9 @@ def _inspect(before, after, source, target):
     sx, sy, sr, sb = source
     if min(r, sr) <= max(x, sx) or min(b, sb) <= max(y, sy):
         return []
-    left, top = min(x, sx), min(y, sy)
-    roi = np.s_[top : max(b, sb), left : max(r, sr)]
+    pad = max(2, round(.10 * size))
+    left, top = max(0, min(x, sx)-pad), max(0, min(y, sy)-pad)
+    roi = np.s_[top : max(b, sb)+pad, left : max(r, sr)+pad]
     old, new = before[roi], after[roi]
     delta = cv2.absdiff(old, new).max(axis=2)
     dst = np.s_[y - top : b - top, x - left : r - left]
@@ -66,6 +93,23 @@ def _inspect(before, after, source, target):
     ):
         reasons.append("yellow_edge_residue")
 
+    # Restrict residual color evidence to the original sign and the edited rim.
+    # JPEG antialiasing mixes edge pixels, so look for consistent hue across
+    # several pixels near the changed area, not exact color equality.
+    if not reasons:
+        def warm(im):
+            blue, green, red = cv2.split(im.astype(np.int16))
+            return (red-blue > 32) & (green-blue > 24) & (abs(red-green) < 80)
+        new_warm = warm(new)
+        core = new_warm[dst][band:-band, band:-band]
+        if core.size and core.mean() < .08:
+            strip = np.uint8(warm(old) & new_warm & (rim > 0) & (delta < 65)
+                             & (cv2.dilate(changed, np.ones((5,5),np.uint8)) > 0))
+            strip[y-top+band:b-top-band, x-left+band:r-left-band] = 0
+            if any(max(rw,rh) >= .18*size and min(rw,rh) <= .30*size
+                   for _,_,rw,rh,_ in _substantial(strip, max(6, .004*w*h))):
+                reasons.append("yellow_edge_residue")
+
     # Close small gaps from similar colors. Ignore enclosed glyphs and holes.
     radius = max(1, round(0.025 * size))
     kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
@@ -84,7 +128,9 @@ def _inspect(before, after, source, target):
                     ):
                         return reasons + ["fragmentation_risk"]
         return reasons
-    if len(parts) == 1:
+    if len(parts) == 1 and _indented(delta[dst]):
+        reasons.append("contour_distortion")
+    elif len(parts) == 1:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         contour = max(contours, key=cv2.contourArea)
         _, _, cw, ch = cv2.boundingRect(contour)
@@ -99,7 +145,7 @@ def _inspect(before, after, source, target):
     return reasons
 
 
-def detect_defects(original, delivered, obj) -> list[str]:
+def detect_defects(original, delivered, obj) -> "list[str]":
     """Return review reasons only. Empty evidence never implies acceptance."""
     if not isinstance(obj, Mapping) or not isinstance(obj.get("scene_shape"), str):
         return ["invalid_object"]

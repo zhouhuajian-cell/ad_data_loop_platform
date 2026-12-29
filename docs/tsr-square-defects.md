@@ -20,3 +20,5 @@
 在仓库根目录运行：
 
     python -B -m unittest discover -s tests -p test_tsr_square_defects.py -v
+
+集成版补充 24、42、60 三档像素差分，至少两档都有面积和深度足够的外轮廓凹陷才追加变形提示。色带检测增加原框边缘近邻的暖色残留检查。实测限制见 [回放结果](ro-square-v2-results.md)。

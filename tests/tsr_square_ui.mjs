@@ -60,7 +60,7 @@ cases.forEach(([, ,location,decision],i) => {
 })
 assert.match(panels[0].text,/整帧）　待复核.*RC10M 复检　命中.*类别 ID 0.*置信度 0\.000.*语义未核验/)
 assert.match(panels[1].text,/RC10M 复检　不可用/)
-assert.ok(panels[3].text.includes('缺陷 2 项（待复核）　'+attack+' · 边缘'))
+assert.ok(panels[3].text.includes('缺陷提示 2 项（待复核）　'+attack+' · 边缘'))
 assert.match(panels[3].text,/语义冲突/)
 
 delete progress.square_summary
