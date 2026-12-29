@@ -48,7 +48,7 @@ def checked_summary(folder, required):
 
 def study(private,seed,scope):
     root = private/('seed'+str(seed))
-    panels = list(PANELS)[:2 if scope=='primary' else 3]
+    panels = list(PANELS)[:{'native-only':1,'primary':2,'all':3}[scope]]
     folder = root/scope
     effects = load(root/('analysis-'+scope)/'effects.json')
     check(set(effects['panels'])==set(panels),'effect panels')
@@ -184,13 +184,13 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('private',type=Path)
     parser.add_argument('out',type=Path)
-    parser.add_argument('runs',nargs='*',help='seed:primary or seed:all')
+    parser.add_argument('runs',nargs='*',help='seed:native-only, seed:primary or seed:all')
     parser.add_argument('--repeats',type=Path)
     parser.add_argument('--appearance',type=Path)
     args = parser.parse_args()
     spec = []
     for run in args.runs:
         seed,scope = run.split(':')
-        check(scope in ('primary','all'),'unknown scope')
+        check(scope in ('native-only','primary','all'),'unknown scope')
         spec.append((int(seed),scope))
     print(generate(args.private,args.out,spec,repeats=args.repeats,appearance=args.appearance))
