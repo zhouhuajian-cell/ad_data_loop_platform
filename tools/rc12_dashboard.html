@@ -159,6 +159,8 @@ function compare(id,r,special=false){
    const s=r[orig?'original':'rendered'], match=r[side+'_matched'];
    add(info,'b',readout(s));
    add(info,'small','语义置信度 '+fmt(s.confidence));
+   const vote=r[side==='source'?'original':'rendered']?.signnet
+   if(vote)add(info,'div','SignNet 候选 · '+vote.code+(vote.number==null?'':' '+vote.number)+' · 置信度 '+fmt(vote.score))
    add(info,'div',(match?'匹配':'未匹配')+' · 检测分 '+fmt(r[side+'_score'])+' · IoU '+fmt(r[side+'_iou']),match?'':'reject');
   }
   const im=new Image();

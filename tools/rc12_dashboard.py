@@ -93,7 +93,7 @@ def pair(row, source, rendered, version):
     return result
 
 
-def collect(root):
+def collect(root,semantic_file=None):
     private = root / 'rc11-private'
     delivery = root / 'platform' / '数据交付'
     reviewed = delivery / 'RO-890de4a3-语义复核'
@@ -106,7 +106,7 @@ def collect(root):
     frames = index(json.loads(line) for line in evidence.read_bytes().splitlines())
     selected = {key for key, row in frames.items() if row['alternate'] is not None}
     det = index(load(private / 'rc12/detection.json')['rows'])
-    sem = index(load(private / 'rc12/semantics.json')['rows'])
+    sem = index(load(local(semantic_file) if semantic_file else private / 'rc12/semantics.json')['rows'])
     check(len(frames) == summary['p1'] and len(selected) == summary['review']['selected'] == 30
           and selected == set(det) == set(sem), '专项帧集合不匹配')
     rows = []
@@ -137,13 +137,13 @@ def collect(root):
                 attempts=summary['trial']['attempts'], trials=summary['trial']['trials'])
 
 
-def build(root, output, archive):
+def build(root, output, archive,semantic_file=None):
     root = local(root)
     output = local(output, new=True)
     archive = local(archive)
     check(output.suffix.lower() == '.html' and archive.suffix.lower() == '.zip'
           and zipfile.is_zipfile(archive), '请提供 HTML 新路径和有效 ZIP')
-    data = collect(root)
+    data = collect(root,semantic_file)
     data['zip'] = quote(os.path.relpath(archive, output.parent).replace(chr(92), '/'), safe='/')
     data['zip_bytes'] = archive.stat().st_size
     template = local(Path(__file__).with_suffix('.html')).read_text(encoding='utf-8')
@@ -160,4 +160,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ('root', 'output', 'archive'):
         parser.add_argument(field, type=Path)
+    parser.add_argument('--semantic-file',type=Path)
     print(dict(build(**vars(parser.parse_args()))))
