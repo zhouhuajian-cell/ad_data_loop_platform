@@ -279,7 +279,56 @@ def exclusions(directory):
     return training, {sha(key) for key in records}
 
 
-def run(candidate):
+def score_curve(net, jobs):
+    """Sweep post-NMS location evidence. Keep full and crop distinct from wide."""
+    rows = []
+    for group, path, key, targets, empty in jobs:
+        data = path.read_bytes()
+        if digest(data) != key:
+            raise ValueError("source changed")
+        image = decode(data)
+        full = predict(net, image)
+        if empty:
+            rows.append([group,"empty",False,max((h[1] for h in full),default=0.)])
+        for kind, box, cid in targets:
+            if not eligible(box) or cid is not None:
+                continue
+            crop = predict(net,image,box,.35)
+            score = max((c for rect,c,_ in crop+full if iou(rect,box)>=.5),default=0.)
+            rows.append([group,kind,square(box),score])
+    return rows
+
+
+def paired_curve(old, new):
+    events = []
+    for a,b in zip(old,new):
+        if a[:3] != b[:3]:
+            raise ValueError("cohort changed")
+        group,kind,near = a[:3]
+        labels = [kind]
+        if near:
+            labels.append(kind+"_near")
+        if group.endswith("/RO"):
+            labels += ["RO_"+k for k in labels]
+        events.append((labels,a[3],b[3]))
+    if len(old)!=len(new):
+        raise ValueError("row count changed")
+    results = {}
+    for cut in range(35,101):
+        stats = defaultdict(Counter)
+        for labels,base,score in events:
+            for label in labels:
+                s = stats[label]
+                s["n"] += 1
+                s["base"] += base>=.35
+                s["qc3"] += score>=cut/100
+                s["added"] += base<.35 and score>=cut/100
+                s["lost"] += base>=.35 and score<cut/100
+        results[str(cut)] = stats
+    return results
+
+
+def run(candidate, sweep=False):
     import gc
     import cv2
 
@@ -326,14 +375,16 @@ def run(candidate):
             net = YOLO(str(local))
             if net.task != "detect" or net.names != dict(enumerate(NAMES)):
                 raise ValueError("detector class mismatch")
-            report[arm] = evaluate(net, jobs)
+            report[arm] = (score_curve if sweep else evaluate)(net, jobs)
             del net
             gc.collect()
             torch.cuda.empty_cache()
+    if sweep:
+        report["curve"] = paired_curve(report.pop("baseline"),report.pop("candidate"))
     return report
 
 
-def remote(candidate):
+def remote(candidate, sweep=False):
     with tempfile.TemporaryDirectory(prefix="qc3-holdout-") as tmp, redirect_stdout(
         sys.stderr
     ):
@@ -351,7 +402,7 @@ def remote(candidate):
             OPENCV_OPENCL_RUNTIME="disabled",
             CUDA_CACHE_DISABLE="1",
         )
-        return run(candidate)
+        return run(candidate,sweep)
 
 
 def main():
@@ -362,6 +413,7 @@ def main():
     )
     parser.add_argument("--sha256", required=True, type=sha)
     parser.add_argument("--output", default="qc3-holdout.json")
+    parser.add_argument("--sweep", action="store_true")
     args = parser.parse_args()
     if not args.directory.is_dir() or not re.fullmatch(
         r"[A-Za-z0-9_-]+\.json", args.output
@@ -371,7 +423,7 @@ def main():
     if out.exists():
         raise FileExistsError(out)
     source = Path(__file__).read_text(encoding="utf8")
-    code = source + f"\nprint(json.dumps(remote({args.sha256!r}),allow_nan=False))"
+    code = source + f"\nprint(json.dumps(remote({args.sha256!r},{args.sweep!r}),allow_nan=False))"
     result = subprocess.run(
         ["ssh", "-T", "root@10.2.248.34", "/opt/ad_mining/venv/bin/python -B -"],
         input=code.encode(),
@@ -382,8 +434,7 @@ def main():
     if (
         report["candidate_sha256"] != args.sha256
         or report["baseline_sha256"] != BASE_SHA
-        or not report["baseline"]
-        or not report["candidate"]
+        or not (report["curve"] if args.sweep else report["baseline"] and report["candidate"])
     ):
         raise ValueError("unexpected response")
     data = json.dumps(report, indent=2, allow_nan=False)
