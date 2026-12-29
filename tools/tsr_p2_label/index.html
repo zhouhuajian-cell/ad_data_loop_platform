@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>RO · TSR 全帧原标</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 "Microsoft YaHei",sans-serif;color:#dae4ee;background:#101620;min-width:900px}
+header,nav,footer,.row{display:flex;align-items:center;gap:8px}
+header,nav,footer,aside{background:#192330;padding:12px 16px}
+header{border-bottom:1px solid #344252}
+b{color:#6ae3c7} strong{font-size:17px}
+small,footer,p{color:#adbdce;font-size:13px}
+.push{margin-left:auto}
+main{display:grid;grid-template-columns:1fr 320px;height:max(530px,calc(100vh - 160px))}
+section{position:relative;overflow:hidden;background:#080d14}
+canvas{position:absolute;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#msg{position:absolute;left:50%;top:46%;transform:translateX(-50%);color:#ffcc83;pointer-events:none}
+aside{overflow:auto}
+fieldset{border:none;padding:0;margin:12px 0;min-width:0}
+button,input,select{background:#253346;color:inherit;font:inherit;border:1px solid #45556a;border-radius:6px;padding:6px 9px;min-width:0}
+button{cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled),.active{border-color:#6ae3c7;background:#214746}
+button:disabled,fieldset:disabled{opacity:.46;cursor:default}
+.primary{background:#6ae3c7;color:#102731;font-weight:bold}
+.primary:hover:not(:disabled){background:#99f6df}
+#jump{width:72px}
+#list{height:136px;overflow:auto;margin:8px 0;background:#101925}
+#list button{display:block;width:100%;text-align:left;font-size:13px}
+#list small{display:block}
+select,#sign,#finish,#speed{width:100%;margin:6px 0}
+#notice,#state{color:#ffcc83;overflow-wrap:anywhere}
+#notice{min-height:42px;margin-top:8px}
+hr{border:0;border-top:1px solid #344252;margin:15px 0}
+</style>
+<header><strong><b>RO / TSR</b>　全帧原标</strong><small>待独立复核 · 不可直接训练</small>
+<span class="push" id="save"></span><button id="backup">备份草稿</button><button id="restore">恢复草稿</button>
+<input hidden type="file" id="file" accept=".json"><button class="primary" id="export" disabled>导出已完成</button></header>
+<nav><button id="prev">←</button><input id="jump" aria-label="帧序号" type="number" min="1"><span id="total"></span><button id="next">→</button>
+<button id="todo">下一待标</button><button id="maybe">下一存疑</button><small id="info"></small>
+<button class="push" id="minus">−</button><span id="zoom"></span><button id="plus">＋</button><button id="fit">适屏</button></nav>
+<main><section><canvas id="view"></canvas><div id="msg">请使用已注入批次的离线页面</div></section>
+<aside>
+<div class="row"><strong id="count"></strong><b class="push" id="state"></b></div>
+<fieldset id="edit" disabled>
+<div class="row"><button id="draw">画框 D</button><button id="move">调整 V</button><button id="undo">撤销</button><button id="del">删除</button></div>
+<div id="list"></div>
+<label>选中框类别<select id="category"><option value="">请选择正式类别</option></select></label>
+<input hidden id="speed" inputmode="numeric" placeholder="最大限速数字 · km/h" list="values"><datalist id="values"></datalist>
+<hr>
+<label>本次署名 · review_id<input id="sign" autocomplete="off" placeholder="输入标注员编号"></label>
+<div class="row"><button id="pending">退回待标</button><button id="doubt">标为存疑</button></div>
+<button class="primary" id="finish"></button>
+<small id="signed"></small><div id="notice" role="status"></div>
+</fieldset>
+</aside></main>
+<footer>左键拖框　调整模式拖框体或角点　滚轮缩放　右键平移　Ctrl Z 撤销　← → 换帧 <span class="push" id="progress"></span></footer>
+<script type="application/json" id="input">__TSR_P2_INPUT__</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+async function start(){
+  const raw = $('input').textContent;
+  const {frames,taxonomy} = JSON.parse(raw);
+  const ids = new Set();
+  const fields = 'camera,frame_id,height,path_sha256,source_job,timestamp_ms,width';
+  for(const f of frames){
+    if(Object.keys(f).sort().join()!==fields || !/^[a-f0-9]{64}$/.test(f.frame_id) ||
+       ids.has(f.frame_id) || ![f.width,f.height].every(n=>Number.isSafeInteger(n)&&n>0))
+      throw Error('帧清单异常');
+    ids.add(f.frame_id);
+  }
+  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
+  const batch = 'tsr-p2-v1-'+Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+  const names = new Map([['','未分类']]);
+  for(const {code,cn_name,id} of taxonomy.classes){
+    names.set(code,cn_name);
+    $('category').add(new Option(id+' · '+cn_name+(code==='Other'?'（待细分）':''),code));
+  }
+  for(const n of taxonomy.speed_values) $('values').append(new Option(n,n));
+  const canvas=$('view'), ctx=canvas.getContext('2d');
+  const empty=()=>({state:'待标',sign:'',boxes:[]});
+  let rows=frames.map(empty), index=0, selected=-1, history=[], img=null, drag=null;
+  let generation=0, scale=1, left=0, top=0, drawing=true, dirty=false;
+  const row=()=>rows[index], frame=()=>frames[index], box=()=>row().boxes[selected];
+  const done=r=>['确认空帧','已标全'].includes(r.state);
+  const inside=([x,y,u,v],f)=>x>=0&&y>=0&&x<u&&y<v&&u<=f.width&&v<=f.height;
+  function issue(r){
+    if(r.boxes.some(b=>!b.code||b.code==='Other')) return '请逐框分类，其他类须先细分。';
+    if(r.boxes.some(b=>b.code==='max_speed'&&!/^[1-9]\d{0,2}$/.test(b.speed))) return '请填写最大限速（1–999 的整数）。';
+    if(new Set(r.boxes.map(b=>b.bbox.join())).size!==r.boxes.length) return '存在重复框，请调整或删除。';
+    return '';
+  }
+  function restore(raw){
+    const d=JSON.parse(raw);
+    if(d.batch!==batch||!Number.isInteger(d.index)||!frames[d.index]||
+       !Array.isArray(d.rows)||d.rows.length!==frames.length) throw Error();
+    d.rows.forEach((r,i)=>{
+      if(!Array.isArray(r.boxes)||typeof r.sign!=='string'||r.boxes.some(b=>
+        !names.has(b.code)||typeof b.speed!=='string'||!Array.isArray(b.bbox)||
+        b.bbox.length!==4||!b.bbox.every(Number.isInteger)||!inside(b.bbox,frames[i]))) throw Error();
+      if(done(r)){
+        if(issue(r)||!r.sign.trim()||r.state!==(r.boxes.length?'已标全':'确认空帧')) throw Error();
+      }else if(!['待标','存疑'].includes(r.state)||r.sign) throw Error();
+    });
+    return d;
+  }
+  const snapshot=()=>JSON.stringify({batch,index,rows});
+  function save(){
+    try{
+      localStorage.setItem(batch,snapshot());
+      dirty=false;
+      $('save').textContent='草稿已存本机';
+    }catch{
+      dirty=true;
+      $('save').textContent='保存失败，请备份！';
+    }
+  }
+  window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue='';}};
+  function download(name,data){
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+    a.download=name;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }
+  $('backup').onclick=()=>download('draft-'+batch.slice(-10)+'.json',snapshot());
+  $('restore').onclick=()=>$('file').click();
+  $('file').onchange=async e=>{
+    const file=e.target.files[0];
+    e.target.value='';
+    if(!file)return;
+    try{
+      const d=restore(await file.text());
+      if(confirm('覆盖本批次全部草稿？请先备份当前进度。')){
+        rows=d.rows;
+        $('sign').value='';
+        openFrame(d.index);
+      }
+    }catch{alert('批次不符或草稿无效，未恢复。');}
+  };
+  $('export').onclick=()=>{
+    const result=[];
+    rows.forEach((r,i)=>{
+      if(done(r)) result.push({...frames[i],origin:'human_original_tsr',complete:true,review_id:r.sign,
+        objects:r.boxes.map(b=>({category:b.code==='max_speed'?'speed_limit_'+b.speed:b.code,bbox:b.bbox}))});
+    });
+    if(result.length)download('returns.json',JSON.stringify(result,null,2));
+  };
+  function paint(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(!img)return;
+    ctx.drawImage(img,left,top,img.width*scale,img.height*scale);
+    function outline(bounds,i){
+      const [x,y,u,v]=bounds.map((n,j)=>n*scale+(j%2?top:left));
+      const color=i===selected||i<0?'#ffcb56':'#33ffe0';
+      ctx.strokeStyle=color;
+      ctx.fillStyle=color;
+      ctx.lineWidth=2;
+      ctx.strokeRect(x,y,u-x,v-y);
+      if(i<0)return;
+      if(!drawing&&selected===i)for(const a of [x,u])for(const b of [y,v])ctx.fillRect(a-4,b-4,8,8);
+      ctx.fillRect(x,Math.max(0,y-18),25,17);
+      ctx.font='bold 13px sans-serif';
+      ctx.fillStyle='#101925';
+      ctx.fillText(i+1,x+4,Math.max(14,y-5));
+    }
+    row().boxes.forEach((b,i)=>outline(drag?.i===i?drag.preview:b.bbox,i));
+    if(drag?.i===-1)outline(drag.preview,-1);
+    $('zoom').textContent=Math.round(scale*100)+'%';
+  }
+  function refresh(){
+    const r=row(), n=rows.filter(done).length;
+    $('progress').textContent='完成 '+n+' / '+rows.length+'　存疑 '+rows.filter(r=>r.state==='存疑').length;
+    $('export').disabled=!n;
+    $('count').textContent='目标 · '+r.boxes.length;
+    $('state').textContent=r.state;
+    $('signed').textContent=r.sign?'已署名 · '+r.sign:'';
+    $('notice').textContent=issue(r);
+    $('finish').textContent=r.boxes.length?'确认全帧已标全':'确认全帧无标牌';
+    $('finish').disabled=done(r);
+    $('undo').disabled=!history.length;
+    $('draw').classList.toggle('active',drawing);
+    $('move').classList.toggle('active',!drawing);
+    canvas.style.cursor=drawing?'crosshair':'move';
+    $('category').disabled=$('del').disabled=!box();
+    $('category').value=box()?.code||'';
+    $('speed').hidden=box()?.code!=='max_speed';
+    $('speed').value=box()?.speed||'';
+    $('list').replaceChildren();
+    r.boxes.forEach((b,i)=>{
+      const el=document.createElement('button'), coords=document.createElement('small');
+      el.textContent=(i+1)+'　'+names.get(b.code)+' '+b.speed;
+      coords.textContent=b.bbox.join(' , ');
+      el.append(coords);
+      if(i===selected)el.className='active';
+      el.onclick=()=>{selected=i;drawing=false;refresh();};
+      $('list').append(el);
+      if(i===selected)$('list').scrollTop=el.offsetTop-$('list').firstChild.offsetTop;
+    });
+    paint();
+  }
+  function fit(){
+    if(!img)return;
+    scale=Math.min(canvas.width/img.width,canvas.height/img.height);
+    left=(canvas.width-img.width*scale)/2;
+    top=(canvas.height-img.height*scale)/2;
+    paint();
+  }
+  new ResizeObserver(()=>{
+    canvas.width=canvas.clientWidth;
+    canvas.height=canvas.clientHeight;
+    drag=null;
+    fit();
+  }).observe(canvas);
+  function openFrame(i){
+    if(!frames[i])return;
+    const ticket=++generation;
+    index=i;
+    img=drag=null;
+    history=[];
+    selected=-1;
+    drawing=true;
+    const f=frame(), next=new Image();
+    $('edit').disabled=true;
+    $('jump').value=i+1;
+    $('total').textContent='/ '+frames.length;
+    $('prev').disabled=i===0;
+    $('next').disabled=i===frames.length-1;
+    $('info').textContent=f.camera+' · '+f.width+' × '+f.height+' · '+f.frame_id.slice(0,10);
+    $('info').title=f.frame_id;
+    $('msg').textContent='读取原图…';
+    refresh();
+    save();
+    next.onerror=()=>{if(ticket===generation)$('msg').textContent='原图缺失或损坏，已锁定编辑';};
+    next.onload=()=>{
+      if(ticket!==generation)return;
+      if(next.naturalWidth!==f.width||next.naturalHeight!==f.height){
+        $('msg').textContent='尺寸不符，已锁定编辑';
+        return;
+      }
+      img=next;
+      $('msg').textContent='';
+      $('edit').disabled=false;
+      fit();
+    };
+    next.src='images/'+f.frame_id+'.jpg';
+  }
+  $('prev').onclick=()=>openFrame(index-1);
+  $('next').onclick=()=>openFrame(index+1);
+  $('jump').onchange=e=>{
+    const i=Number(e.target.value)-1;
+    e.target.value=index+1;
+    openFrame(i);
+  };
+  function seek(state){
+    for(let j=1;j<=rows.length;j++){
+      const i=(index+j)%rows.length;
+      if(rows[i].state===state)return openFrame(i);
+    }
+    $('notice').textContent='没有'+state+'帧';
+  }
+  $('todo').onclick=()=>seek('待标');
+  $('maybe').onclick=()=>seek('存疑');
+  function change(fn,state='待标',sign=''){
+    if(!img||drag)return;
+    history.push(structuredClone(row()));
+    if(history.length>100)history.shift();
+    fn();
+    Object.assign(row(),{state,sign});
+    refresh();
+    save();
+  }
+  $('undo').onclick=()=>{
+    if(!history.length||drag)return;
+    const prior=history.pop();
+    rows[index]=done(prior)?{...empty(),boxes:prior.boxes}:prior;
+    selected=-1;
+    refresh();
+    save();
+  };
+  $('pending').onclick=()=>change(()=>{});
+  $('doubt').onclick=()=>change(()=>{},'存疑');
+  $('finish').onclick=()=>{
+    const sign=$('sign').value.trim();
+    if(issue(row())||!sign){
+      $('notice').textContent=issue(row())||'请先输入本次署名。';
+      return;
+    }
+    change(()=>{},row().boxes.length?'已标全':'确认空帧',sign);
+  };
+  $('category').onchange=e=>change(()=>{box().code=e.target.value;box().speed='';});
+  $('speed').oninput=e=>change(()=>{box().speed=e.target.value;});
+  $('del').onclick=()=>change(()=>{row().boxes.splice(selected,1);selected=-1;});
+  $('draw').onclick=()=>{drawing=true;refresh();};
+  $('move').onclick=()=>{drawing=false;refresh();};
+  const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
+  function zoom(k,x=canvas.width/2,y=canvas.height/2){
+    if(!img||drag)return;
+    const next=clamp(scale*k,0.01,64);
+    left=x-(x-left)*next/scale;
+    top=y-(y-top)*next/scale;
+    scale=next;
+    paint();
+  }
+  $('fit').onclick=fit;
+  $('minus').onclick=()=>zoom(.8);
+  $('plus').onclick=()=>zoom(1.25);
+  canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?.8:1.25,e.offsetX,e.offsetY);};
+  canvas.oncontextmenu=e=>e.preventDefault();
+  const point=e=>[Math.round((e.offsetX-left)/scale),Math.round((e.offsetY-top)/scale)];
+  canvas.onpointerdown=e=>{
+    if(!img||drag)return;
+    canvas.setPointerCapture(e.pointerId);
+    if(e.button!==0){
+      drag={pan:true,x:e.offsetX-left,y:e.offsetY-top};
+      return;
+    }
+    const [x,y]=point(e);
+    if(drawing){
+      if(x>=0&&y>=0&&x<=img.width&&y<=img.height)drag={x,y,i:-1,preview:[x,y,x,y]};
+      return;
+    }
+    if(box()){
+      const [a,b,c,d]=box().bbox;
+      for(const u of [a,c])for(const v of [b,d]){
+        if(Math.hypot(e.offsetX-left-u*scale,e.offsetY-top-v*scale)<=8){
+          drag={x:u===a?c:a,y:v===b?d:b,i:selected,preview:box().bbox};
+          return;
+        }
+      }
+    }
+    selected=row().boxes.findLastIndex(({bbox:[a,b,c,d]})=>x>=a&&x<=c&&y>=b&&y<=d);
+    if(box())drag={x,y,i:selected,move:true,preview:box().bbox};
+    refresh();
+  };
+  canvas.onpointermove=e=>{
+    if(!drag)return;
+    if(drag.pan){
+      left=e.offsetX-drag.x;
+      top=e.offsetY-drag.y;
+    }else{
+      const [x,y]=point(e);
+      if(drag.move){
+        const [a,b,c,d]=box().bbox;
+        const dx=clamp(x-drag.x,-a,img.width-c),dy=clamp(y-drag.y,-b,img.height-d);
+        drag.preview=[a+dx,b+dy,c+dx,d+dy];
+      }else{
+        const u=clamp(x,0,img.width),v=clamp(y,0,img.height);
+        drag.preview=[Math.min(u,drag.x),Math.min(v,drag.y),Math.max(u,drag.x),Math.max(v,drag.y)];
+      }
+    }
+    paint();
+  };
+  canvas.onpointerup=e=>{
+    if(!drag)return;
+    canvas.onpointermove(e);
+    const {preview:bbox,i}=drag;
+    drag=null;
+    if(!bbox||!inside(bbox,frame())||(i>=0&&bbox.join()===box().bbox.join()))return paint();
+    change(()=>{
+      if(i<0)selected=row().boxes.push({bbox,code:'',speed:''})-1;
+      else box().bbox=bbox;
+    });
+  };
+  canvas.onlostpointercapture=()=>{drag=null;paint();};
+  document.onkeydown=e=>{
+    if(e.target.matches('input,select')||e.altKey||e.metaKey)return;
+    if(e.key==='Escape'){drag=null;paint();return;}
+    const id=e.ctrlKey?(e.key.toLowerCase()==='z'?'undo':null):
+      ({arrowleft:'prev',arrowright:'next',delete:'del',d:'draw',v:'move'})[e.key.toLowerCase()];
+    if(id){e.preventDefault();$(id).click();}
+  };
+  let cached;
+  try{cached=localStorage.getItem(batch);}catch{}
+  if(cached){
+    try{({rows,index}=restore(cached));}
+    catch{if(!confirm('本机草稿损坏。确定覆盖并重新开始？'))return;}
+  }
+  openFrame(index);
+}
+start().catch(()=>{$('msg').textContent='批次初始化失败，请检查离线包和浏览器版本';});
+</script>
+</html>
