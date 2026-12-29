@@ -87,7 +87,7 @@ async function start(){
   const inside=([x,y,u,v],f)=>x>=0&&y>=0&&x<u&&y<v&&u<=f.width&&v<=f.height;
   function issue(r){
     if(r.boxes.some(b=>!b.code||b.code==='Other')) return '请逐框分类，其他类须先细分。';
-    if(r.boxes.some(b=>b.code==='max_speed'&&!/^[1-9]\d{0,2}$/.test(b.speed))) return '请填写最大限速（1–999 的整数）。';
+    if(r.boxes.some(b=>b.code==='max_speed'&&(!/^[1-9]\d{0,2}$/.test(b.speed)||Number(b.speed)>300))) return '请填写最大限速（1–300 的整数）。';
     if(new Set(r.boxes.map(b=>b.bbox.join())).size!==r.boxes.length) return '存在重复框，请调整或删除。';
     return '';
   }
