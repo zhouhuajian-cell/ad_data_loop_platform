@@ -8,7 +8,8 @@ import sys
 import time
 
 from rc11_common import R, check, digest, isolate, key, save
-from rc11_schedule import ARMS, SEEDS
+from rc11_schedule import SEEDS
+from rc11_pair import ARMS
 
 CODE = Path(__file__).resolve().parent
 STAGES = ('primary', 'site', 'all')
@@ -61,7 +62,7 @@ def run(seed,stage,arms):
     root = R/('seed%d'%seed)
     with serial():
         if stage in ('primary','all'):
-            invoke('rc11_schedule.py',str(seed)+'-schedule',seed)
+            invoke('rc11_pair.py',str(seed)+'-schedule',seed)
             for arm in arms:
                 if not (root/arm/'done.json').is_file():
                     invoke('rc11_train.py','%d-%s-fit'%(seed,arm),seed,arm,'fit')
@@ -73,4 +74,4 @@ def run(seed,stage,arms):
 
 
 if __name__=='__main__':
-    run(int(sys.argv[1]),sys.argv[2],sys.argv[3] if len(sys.argv)>3 else 'ACBD')
+    run(int(sys.argv[1]),sys.argv[2],sys.argv[3] if len(sys.argv)>3 else 'EF')

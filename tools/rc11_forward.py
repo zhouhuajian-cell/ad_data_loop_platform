@@ -8,7 +8,8 @@ import sys
 import time
 from rc11_common import (R, D, ARM, BASE, WEIGHTS_SHA, PANEL_SHA, POLICY_SHA, POLICY, check,
                          digest, key, verified, isolate, lease, guard, read_panel, save)
-from rc11_schedule import SEEDS, ARMS
+from rc11_schedule import SEEDS
+from rc11_pair import ARMS
 
 SOURCE = Path(__file__).resolve()
 PANELS = ('native','external','site')

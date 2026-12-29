@@ -8,7 +8,7 @@ import re
 import sys
 
 M = Path('/data/models/tsr_sign_global/runs')
-R = M / 'rc11_ro_20261229'
+R = M / 'rc11_ro_20261229' / 'pair'
 D = M / 'rc10_1228'
 P = Path('/data/tsr_p0_runs/ro-p1-890de4a3-20261229/RO-890de4a3-P1/delivery')
 DATA = D / 'data1'

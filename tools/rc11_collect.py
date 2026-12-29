@@ -36,7 +36,10 @@ def verify(folder, seed, arm, panels, model):
     check(train['parent']==WEIGHTS_SHA and train['seed']==seed and train['mode']=='fit' and
           train['arm']==arm and done['stamp']==key(train) and stats['samples']==stats['total']==104736
           and stats['updates']==3273 and stats['counts']['partial']==3180
-          and stats['counts']['sim']==(3180 if arm in 'CD' else 0) and stats['counts']['unassigned']==0,
+          and stats['counts']['sim']==1923 and stats['counts']['restored']==1257 and
+          train['weak_control'] and train['restored_per_pass']==419 and
+          train['patches']=='5ceefa633e2db7d4d915919c91b588b4d076b751566c5200bdf6a62009dd405e' and
+          stats['counts']['unassigned']==0,
           'fit mismatch')
     pred = folder/'predictions'
     identity = load(pred/'identity.json')
@@ -53,15 +56,12 @@ def verify(folder, seed, arm, panels, model):
 
 
 def score_one(private,seed,arm,scope,host=None,model=False):
-    check(seed in SEEDS and arm in 'MABCD' and len(arm)==1 and scope in ('primary','all'),'invalid arguments')
+    check(seed in SEEDS and arm in 'EF' and len(arm)==1 and scope in ('primary','all'),'invalid arguments')
     panels = ['native','external'] + (['site'] if scope=='all' else [])
-    output = private/('seed%d'%seed)
+    output = private/'counterfactual'/('seed%d'%seed)
     metrics = private/'metrics'
     dest = output/scope/arm
-    if arm=='M':
-        folder = metrics/'ref-v2'
-        weight = WEIGHTS_SHA
-    else:
+    if arm in ('E','F'):
         folder = output/'evidence'/arm
         if host:
             remote = R/('seed%d'%seed)/arm
@@ -93,7 +93,7 @@ if __name__=='__main__':
     parser.add_argument('private',type=Path)
     parser.add_argument('seed',type=int,choices=SEEDS)
     parser.add_argument('scope',choices=['primary','all'])
-    parser.add_argument('arms',nargs='?',default='MABCD')
+    parser.add_argument('arms',nargs='?',default='EF')
     parser.add_argument('--host',help='existing SSH destination, only when fetching evidence')
     parser.add_argument('--model',action='store_true',help='verify the local candidate weights too')
     args = parser.parse_args()

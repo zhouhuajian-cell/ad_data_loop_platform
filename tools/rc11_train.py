@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 from rc11_common import (R, BASE, PACKAGE, WEIGHTS_SHA, check, digest, guard, isolate, key, lease,
                          read_real, read_ro, read_train, save, verified)
-from rc11_schedule import ARMS, PER_PASS, SEEDS, STEPS
+from rc11_schedule import PER_PASS, SEEDS, STEPS
+from rc11_pair import ARMS, register, apply_patch
 
 ACCUM = 32
 LR = 3.0e-5
@@ -46,7 +47,7 @@ class PartialBCE:
 
 
 def read(row, idx, slot):
-    if row['kind']=='sim':
+    if row['kind'] in ('sim','restored'):
         check(idx==0 and slot=='target', 'synthetic context cannot be background supervision')
         return verified(PACKAGE/(row['sha']+'.jpg'),row['image_sha']),[row['bbox']]
     raw,labels = read_real(row)
@@ -58,10 +59,14 @@ def read(row, idx, slot):
     return raw, labels
 
 
-def augment(raw, targets, seed, size):
+def augment(raw, targets, seed, size, control=None):
     import cv2
     import numpy as np
     image = cv2.imdecode(np.frombuffer(raw,np.uint8),cv2.IMREAD_COLOR)
+    if control is not None:
+        name = control['name'][4:]
+        patch = verified(R/'patches'/(name+'.png'),control['digest'])
+        apply_patch(image,patch,control['region'])
     h,w = image.shape[:2]
     rng = np.random.RandomState(seed)
     nh,nw = [min(size,math.ceil(i*size/max(w,h))) for i in (h,w)]
@@ -95,7 +100,8 @@ class Images:
         index = self.start+n
         name,idx,slot = self.order[index]
         raw,targets = read(self.rows[name],idx,slot)
-        tensor,boxes = augment(raw, targets, (self.seed+100003*self.epoch+index) % (2**32), self.size)
+        tensor,boxes = augment(raw, targets, (self.seed+100003*self.epoch+index) % (2**32), self.size,
+                                self.rows[name].get('control'))
         return index,torch.from_numpy(tensor),torch.from_numpy(boxes)
 
 
@@ -164,8 +170,8 @@ def make_pilot(rows):
     by_kind = {}
     for name,x in rows.items():
         by_kind.setdefault(x['kind'],name)
-    core = [[v,-1,'core'] for k,v in by_kind.items() if k!='sim']
-    core += [[by_kind['full'],0,'target'],[by_kind['sim'],0,'target']]
+    core = [[v,-1,'core'] for k,v in by_kind.items() if k not in ('sim','restored')]
+    core += [[by_kind['full'],0,'target'],[by_kind['sim'],0,'target'],[by_kind['restored'],0,'target']]
     return [(core*8)[:64]]
 
 
@@ -195,7 +201,7 @@ def seed_everything(seed):
 def identity(seed,arm,schedule,audit,mode):
     return dict(seed=seed,arm=arm,mode=mode,order=key(schedule),parent=WEIGHTS_SHA,inputs=key(audit),
                 hyper=HYP,code={p:digest(SOURCE.with_name(p)) for p in
-                ('rc11_common.py','rc11_train.py','rc11_schedule.py','rc11_split_audit.py')},formal_release=False)
+                ('rc11_common.py','rc11_train.py','rc11_schedule.py','rc11_split_audit.py','rc11_pair.py')},formal_release=False)
 
 
 def execute(seed,arm,mode,folder=None):
@@ -216,12 +222,13 @@ def execute(seed,arm,mode,folder=None):
     rows,_ = read_train()
     sim = read_ro()
     check(key(sim)==audit['simulation'], 'simulation drift')
+    patch_id = register(sim,seed)
     rows.update(sim)
     if is_fit:
         check(folder is None,'fixed output path')
         meta = json.loads((root/'schedule.json').read_bytes())
         check(meta['source']==key(audit) and meta['seed']==seed and
-              meta['script']==digest(SOURCE.with_name('rc11_schedule.py')), 'schedule inputs changed')
+              meta['script']==digest(SOURCE.with_name('rc11_pair.py')), 'schedule inputs changed')
         order = json.loads(verified(root/(arm+'.json'),meta['orders'][arm]))
         check([len(v) for v in order]==[PER_PASS]*3,'incomplete order')
         out = root/arm
@@ -232,6 +239,7 @@ def execute(seed,arm,mode,folder=None):
     stamp = identity(seed,arm,order,audit,mode)
     from tsr_rc10_detector import __file__ as transform_source
     from ultralytics.utils.loss import __file__ as loss_source
+    stamp.update(patches=patch_id,restored_per_pass=419,weak_control=True)
     stamp['augment'] = digest(Path(transform_source))
     stamp['loss'] = digest(Path(loss_source))
     out.mkdir(exist_ok=True)
@@ -300,6 +308,7 @@ def execute(seed,arm,mode,folder=None):
                     state['assigned_anchors'] += n
                     state['unassigned'] += int(n==0)
                     state['sim'] += int(kind=='sim')
+                    state['restored'] += int(kind=='restored')
                     check(n>0 or not is_fit, 'partial target without assigned anchor')
                 scaler.scale(scalar).backward()
                 state[slot] += 1
@@ -337,7 +346,7 @@ def execute(seed,arm,mode,folder=None):
         check(completed==total and ema.updates*ACCUM==total,'incomplete training')
         if is_fit:
             check(state['core']==3*(32768+24) and state['replay']==state['target']==3180 and
-                  state['partial']==3180 and state['sim']==(3180 if arm in ('C','D') else 0),
+                  state['partial']==3180 and state['sim']==1923 and state['restored']==1257,
                   'exposure mismatch')
         if not end_stats:
             end_stats = json.loads((out/'progress.json').read_bytes())
