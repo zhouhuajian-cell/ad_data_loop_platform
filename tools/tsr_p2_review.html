@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src file:;style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none'">
+<title>罗马尼亚 · TSR 语义复核</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1560px;padding:24px 3%;background:#f2f5f4;color:#132c34;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+header,nav,footer,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:25px;margin:0}small{color:#50666c}
+a,button,select,input{font:inherit;border:1px solid #c9d6d6;border-radius:7px;padding:7px 10px;background:white;color:#154954;text-decoration:none}
+a:hover,button:hover{background:#d6eee8}button,select{cursor:pointer}button:disabled{opacity:.4}a:first-child{background:#00665d;color:white}
+nav{margin:18px 0 10px}main{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}
+section,aside{border-radius:13px;background:white;padding:16px;min-width:0}figure{margin:0;position:relative;overflow:hidden;background:#10191e;border-radius:8px}#photo{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+.box{position:absolute;outline:2px solid #ffcd47;pointer-events:none}.hint{outline-color:#58f6f0}
+#crops{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:15px}canvas{display:block;width:100%;border-radius:6px;background:#e7eeee}
+#crops button{padding:5px;font-size:13px;min-width:0}button[aria-pressed=true]{border:2px solid #027f70;color:#00665d;background:#e8f6f2}
+h2{font-size:20px;margin:6px 0 10px}p{margin:8px 0}#label{color:#00675f;font-weight:700}#id{overflow-wrap:anywhere;font:12px/1.6 monospace;color:#64747d}
+hr{border:none;border-top:1px solid #e0e7e8;margin:14px 0}footer{margin-top:12px}#count{min-width:85px;text-align:center}#error{color:#b63519}
+@media(max-width:800px){main{grid-template-columns:1fr}body{padding:12px}section,aside{padding:10px}h1{font-size:21px}input{max-width:165px}}
+</style>
+<header><div><small>RO　/　交通标牌　·　P1 专项复核</small><h1>原图与仿真效果对照</h1></div>
+<div class="links"><a href="RO-semantic-prelabel.zip">下载 30 张预标注</a><a href="frames.csv">逐帧台账</a><a href="additional.csv">补检提示</a><a href="strata.csv">分层统计</a></div></header>
+<p>1,060 张原批次　·　108 张返工　·　49 张通过原质检　·　29 张返工入选，1 张沿用。仅限预标注，缺少全帧人工真值。</p>
+<nav><select id="kind" aria-label="结果筛选"></select><select id="scene" aria-label="场景筛选"></select>
+<input type="search" id="query" placeholder="帧号、类别或原因"><button id="prev">← 上一张</button><span id="count"></span><button id="next">下一张 →</button></nav>
+<main><section><figure id="stage"><img id="photo" alt="所选帧全图"></figure>
+<footer><strong id="which"></strong><small>黄色为原目标，青色为补检提示。点击下方局部图切换全图。</small><button id="boxes">隐藏框</button></footer>
+<div id="crops"></div><div id="error"></div></section>
+<aside><div id="label"></div><h2 id="decision"></h2><div id="detail"></div><hr>
+<strong>完整性核查</strong><p id="coverage"></p><small>检测和场景判断仅用于复查，不能证明原标完整，也不代表路段的法定限速。</small>
+<hr><small id="info"></small><p id="id"></p></aside></main>
+<script id="data" type="application/json">__REVIEW__</script>
+<script>
+const $=id=>document.getElementById(id),data=JSON.parse($('data').textContent);
+const types={selected:'专项入选',held:'二次隔离',failed:'返工未过',pending:'其余原图',extra:'补检提示',all:'全部原图'};
+for(const [v,label] of Object.entries(types)){
+  const n=data.items.filter(r=>matches(r,v)).length;
+  $('kind').add(new Option(label+' · '+n,v));
+}
+function matches(r,v){return v==='all'||(v==='extra'?r.hints.length>0:r.kind===v)}
+for(const s of ['全部场景',...new Set(data.items.map(r=>r.scene))])$('scene').add(new Option(s,s));
+let rows=[],i=0,epoch=0,boxes=true;
+function filter(){
+ const q=$('query').value.trim().toLowerCase();
+ rows=data.items.filter(r=>matches(r,$('kind').value)&&(!$('scene').selectedIndex||r.scene===$('scene').value)&&
+ [r.id,r.idx,r.orig,r.final,r.decision,...r.why].join(' ').toLowerCase().includes(q));
+ i=0;show();
+}
+function show(){
+ const r=rows[i],ticket=++epoch;
+ $('prev').disabled=!i;$('next').disabled=i+1>=rows.length;
+ $('count').textContent=rows.length?(i+1)+' / '+rows.length:'无匹配结果';
+ document.querySelector('main').style.display=r?'':'none';
+ if(!r)return;
+ $('error').textContent='';$('label').textContent=types[r.kind]+'　/　'+r.scene;
+ $('decision').textContent=r.decision;
+ $('info').textContent='原标页第 '+r.idx+' 张　·　当地时间 '+r.time;
+ $('id').textContent=r.id;
+ $('coverage').textContent='原检测另有 '+r.left+' 个未替换候选，补检另提示 '+r.hints.length+' 处。全帧原标待回流。';
+ $('detail').replaceChildren();
+ for(const text of ['P1 研判　'+r.status,...r.why,'P1 素材　'+r.orig,...(r.final?['入选素材　'+r.final]:[])]){
+   const p=document.createElement('p');p.textContent=text;$('detail').append(p);
+ }
+ const views=[['原图',data.source],['P1 仿真',data.prior]];
+ if(r.final)views.push(['专项入选',data.selected]);
+ $('crops').replaceChildren();
+ for(const el of $('stage').querySelectorAll('.box'))el.remove();
+ for(const [j,b] of [r.box,...r.hints].entries()){
+   const el=document.createElement('div');el.className=j?'box hint':'box';
+   const [x,y,u,v]=b;Object.assign(el.style,{left:x/19.2+'%',top:y/10.8+'%',width:(u-x)/19.2+'%',height:(v-y)/10.8+'%'});el.hidden=!boxes;$('stage').append(el);
+ }
+ for(const [label,path] of views){
+   const button=document.createElement('button'),canvas=document.createElement('canvas'),pic=new Image();
+   button.textContent=label;button.append(canvas);$('crops').append(button);
+   canvas.width=360;canvas.height=245;
+   pic.onload=()=>{
+    if(ticket!==epoch)return;
+    const [x,y,u,v]=r.box, h=Math.ceil(2.05*Math.max(u-x,v-y)),w=h*360/245;
+    canvas.getContext('2d').drawImage(pic,Math.max(0,Math.min(1920-w,(x+u-w)/2)),Math.max(0,Math.min(1080-h,(y+v-h)/2)),w,h,0,0,360,245);
+    canvas.dataset.ready='1';
+   };
+   pic.onerror=()=>{if(ticket===epoch)$('error').textContent='图片不可用，请保留交付目录及同级原图、P1 文件夹。'};
+   pic.src=path+r.id+'.jpg';
+   button.onclick=()=>{
+     $('which').textContent=label;$('photo').src=pic.src;
+     for(const el of $('crops').children)el.setAttribute('aria-pressed',String(el===button));
+   };
+ }
+ $('crops').lastChild.click();
+}
+$('boxes').onclick=()=>{boxes=!boxes;document.querySelectorAll('.box').forEach(el=>el.hidden=!boxes);$('boxes').textContent=boxes?'隐藏框':'显示框'};
+$('prev').onclick=()=>{if(i>0){i--;show()}};$('next').onclick=()=>{if(i+1<rows.length){i++;show()}};
+$('kind').onchange=$('scene').onchange=$('query').oninput=filter;
+document.onkeydown=e=>{if(e.target.matches('select,input'))return;if(e.key==='ArrowLeft')$('prev').click();if(e.key==='ArrowRight')$('next').click()};
+filter();
+</script></html>
