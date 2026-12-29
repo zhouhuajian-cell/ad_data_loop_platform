@@ -60,10 +60,11 @@
 'use strict';
 const $=id=>document.getElementById(id),data=JSON.parse($('records').textContent),done=data.seeds.length>0;
 const names={M:'RC10M',A:'A 普通续训',B:'B 实采难例',C:'C 仿真',D:'D 难例与仿真'};
-let subset=[],pos=0,which=done?'D':'M',current=null,items=[],entry=-1,zoom=1,origin=[960,540],drag=null;
+const interim=data.active==='AC';
+let subset=[],pos=0,which=done?(interim?'C':'D'):'M',current=null,items=[],entry=-1,zoom=1,origin=[960,540],drag=null;
 const select=(id,list,val)=>{const field=$(id);field.replaceChildren(...list.map(([k,title])=>new Option(title,k)));if(val!=null)field.value=val};
 select('cc',[['all','九国全部'],...Object.entries(data.cc).map(([k,v])=>[k,k+' · '+v])],'RO');
-select('pair',[['MD','RC10M → D'],['MC','RC10M → C'],['MB','RC10M → B'],['MA','RC10M → A'],['AC','A → C　加仿真'],['BD','B → D　加仿真'],['AB','A → B　加难例'],['CD','C → D　加难例']],done?'MD':'MA');
+select('pair',[['MD','RC10M → D'],['MC','RC10M → C'],['MB','RC10M → B'],['MA','RC10M → A'],['AC','A → C　加仿真'],['BD','B → D　加仿真'],['AB','A → B　加难例'],['CD','C → D　加难例']].filter(([p])=>!interim||['MA','MC','AC'].includes(p)),interim?'AC':done?'MD':'MA');
 select('seed',data.seeds.map(s=>[s,s]));
 $('pairField').hidden=!done;$('seedField').hidden=data.seeds.length<2;
 const filters=[['all','全部图片'],['positive','有正面牌'],['miss','存在漏检'],['fp','存在误检'],['empty','空帧误报'],['hit','有命中目标']];

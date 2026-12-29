@@ -54,7 +54,8 @@ def part(private,seed,scope,arm,rows,config):
     return population
 
 
-def build(private,out,specs):
+def build(private,out,specs,arms='ABCD'):
+    check(arms in ('AC','ABCD'), 'unsupported model set')
     private,out = private.resolve(),out.resolve()
     check(out.is_relative_to(private.parent) and not out.exists(),'use a fresh offline viewer')
     metrics = private/'metrics'
@@ -65,7 +66,7 @@ def build(private,out,specs):
     check(set(amounts)==set(CC) and amounts['RO']==120,'countries')
     relative = os.path.relpath(orig,out.parent).replace(os.sep,'/')
     reference = part(private,0,None,'M',rows,cfg)
-    seeds = {str(seed):{a:part(private,seed,scope,a,rows,cfg) for a in 'ABCD'} for seed,scope in specs}
+    seeds = {str(seed):{a:part(private,seed,scope,a,rows,cfg) for a in arms} for seed,scope in specs}
     frames = []
     for row in rows:
         cc,sid = row['country'],row['sha']
@@ -76,7 +77,7 @@ def build(private,out,specs):
         frames.append(dict(name=row['name'],cc=cc,size=size,cut=cfg['thresholds'].get(cc,cfg['generic']),
                            gt=row['labels']['front'],ignore=row['labels']['ignore'],base=reference[sid],
                            tests={s:{a:v[sid] for a,v in models.items()} for s,models in seeds.items()}))
-    payload = dict(root=relative,cc=CC,arms=ARMS,frames=frames,seeds=list(seeds))
+    payload = dict(root=relative,cc=CC,arms=ARMS,frames=frames,seeds=list(seeds),active=arms)
     encoded = json.dumps(payload,ensure_ascii=False,separators=(',',':'),allow_nan=False).replace('<','\\u003c')
     template = TEMPLATE.read_text('utf8')
     check(template.count('@@GALLERY@@')==1,'gallery contents')
