@@ -12,7 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def square_counts():
-    return dict(total=0, wide=0, original_pass=0, review_located=0,
+    return dict(total=0, wide=0, qc3_checked=0, qc3_hits=0, qc3_unavailable=0,
+                qc3_candidate=0, qc3_hold=0, qc3_exception=0, original_pass=0, review_located=0,
                 review_missing=0, review_defect=0, blocked=0)
 
 
@@ -43,6 +44,53 @@ def annotate_squares(original, delivered, objects, records, counts, model_getter
         counts["total"] += 1
         counts["wide"] += int(info["location"] == "wide")
         counts[info["decision"]] += 1
+
+
+def supplement_squares(objects, records, counts, client, jpeg, digest):
+    """Retain the original gate and route extra evidence without approving it."""
+    indexed = {r["object_index"]: r for r in records}
+    for i, obj in enumerate(objects):
+        record = indexed.get(i, {})
+        if (obj.get("scene_shape") != "square" or record.get("status") != "unchecked"
+                or record.get("reason") != "no_matching_detection"
+                or (record.get("pixel_check") or {}).get("passed") is not True):
+            continue
+        result = dict(model="QC3", cut=.75, matched=False, unavailable=True,
+                      confidence=None, iou=None, class_id=None, mode=None,
+                      route="exception", review_only=True)
+        if client is not None and digest:
+            try:
+                evidence = client.check(jpeg, digest, obj["bbox"])
+                if evidence["unavailable"] is False:
+                    hit = evidence["matched"]
+                    if type(hit) is not bool:
+                        raise ValueError("invalid QC3 result")
+                    if hit and not (.75 <= evidence["confidence"] <= 1 and
+                                    .50 <= evidence["iou"] <= 1 and
+                                    evidence["mode"] in ("crop", "full") and
+                                    type(evidence["class_id"]) is int and
+                                    0 <= evidence["class_id"] < 7):
+                        raise ValueError("invalid QC3 hit")
+                    result.update(unavailable=False, matched=hit)
+                    if hit:
+                        for key in ("confidence", "iou", "class_id", "mode"):
+                            result[key] = evidence[key]
+            except Exception as exc:
+                print("QC3 unavailable:", type(exc).__name__, flush=True)
+        hints = obj.get("square_qc", {})
+        rc = obj.get("rc10m_check") or {}
+        if not result["unavailable"] and not rc.get("unavailable") and type(rc.get("matched")) is bool:
+            if hints.get("decision") == "review_defect":
+                result["route"] = "hold"
+            elif hints.get("decision") in ("review_missing", "review_located") and hints.get("defects") == []:
+                if not result["matched"]:
+                    result["route"] = "hold"
+                elif rc["matched"] and hints.get("semantic") != "conflict" and result["class_id"] not in (2,5):
+                    result["route"] = "candidate"
+        obj["qc3_check"] = result
+        counts["qc3_unavailable" if result["unavailable"] else "qc3_checked"] += 1
+        counts["qc3_hits"] += int(result["matched"])
+        counts["qc3_" + result["route"]] += 1
 
 
 def main():
@@ -83,6 +131,12 @@ def main():
     if loop:
         from rc10m_loop import Inference, verify_render, save
         verification = Inference()
+        qc3 = None
+        try:
+            from tsr_qc3_cpu import Client
+            qc3 = Client()
+        except Exception as exc:
+            print("QC3 unavailable:", type(exc).__name__, flush=True)
 
     def wp(cur, extra=None):
         if not a.jobs_progress:
@@ -251,6 +305,8 @@ def main():
             if any(obj["scene_shape"] == "square" for obj in objects):
                 from auto_qc import _get_model
                 annotate_squares(im, delivered, objects, quality_records, squares, _get_model)
+                supplement_squares(objects, quality_records, squares, qc3,
+                                   os.path.abspath(out_jpg), record["output_sha"])
         json.dump({
             "image": stem + "_composed.jpg",
             "source_image": os.path.basename(p),
@@ -283,6 +339,8 @@ def main():
         wp(i + 1)
 
     if verification:
+        if qc3 is not None:
+            qc3.close()
         verification.close()
         save(os.path.join(a.out,"summary.json"),dict(module="TSR",country=a.country,
             type="render",model="RC10M",from_detect=items[0]["stem"].split("_")[1],count=total,
