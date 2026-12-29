@@ -171,7 +171,7 @@ td small{display:block;font-size:11px}td b{font-size:15px}.target{background:#ff
 #foot div{padding:14px;border-radius:9px;background:#f3f7f9}a{color:#026762}p{margin:7px 0}footer{padding:8px 0 32px;color:var(--mid);font-size:12px}
 @media(max-width:560px){article{padding:12px}.grid{column-gap:5px;grid-template-columns:.75fr 1fr 1fr}.grid small{font-size:11px}#focus{gap:10px}th,td{padding:7px}td:first-child{max-width:140px;white-space:normal}nav label{min-width:145px}}
 </style></head><body>
-<header><div><div><p>ADLOOP　 /　TSR　 /　RC15</p><h1>奥捷实测与逐类对照</h1><span>离线实验 · 基线 RC10M + SignNet · 不代表生产发布状态</span></div>
+<header><div><div><p>ADLOOP　 /　TSR　 /　RC15</p><h1>奥捷实测与逐类对照</h1><span>离线实验 · 基线 RC10M + SignNet · 奥捷未达标，未发布</span></div>
 <div><a download href="comparison.csv">逐类对照 CSV ↓</a><a download href="empty.csv">空帧诊断 CSV ↓</a></div></div></header>
 <main>
 <nav><label>数据来源<select id="panel"></select></label><label>对比方案<select id="mode"></select></label><label>原图短边<select id="band"></select></label><label>逐类地区<select id="country"></select></label></nav>
@@ -190,7 +190,7 @@ td small{display:block;font-size:11px}td b{font-size:15px}.target{background:#ff
 <div class="scroll"><table><thead><tr><th>地区</th><th>总帧数</th><th>无中近景参考</th><th>基线有检出</th><th>候选有检出</th><th>变化</th></tr></thead><tbody id="empty"></tbody></table></div>
 <div class="inside sub">此类帧可能含远小牌。比率为其中出现中近景检出的帧数占比，不能直接视为纯负帧误报率。合计由各地区的分子、分母分别累加。</div></section>
 <details open><summary>来源、训练贡献与限制</summary><div id="foot"><div><h3>弱类实采训练</h3>84 帧来自 18 个训练事件，行人区结束 44 帧、非机动车街道结束 31 帧、城市起点 9 帧。帧数体现投入，净收益需看同样本消融对照。</div>
-<div><h3>外部辅助素材</h3>Panoramax 共 298 张，比利时 14、瑞士 80、荷兰 204，许可 CC BY-SA 4.0。单列来源，不能计入奥捷独立实采验证。</div>
+<div><h3>外部辅助素材</h3>Panoramax 共 298 张，比利时 205、瑞士 21、荷兰 72（行人解除 14、非机动车解除 80、城市起点 204），许可 CC BY-SA 4.0。单列来源，不能计入奥捷独立实采验证。</div>
 <div><h3>计算口径</h3>按全帧 IoU ≥ 0.50 一对一匹配。P 按预测框尺寸，R 按参考框尺寸，命中数可不同。零分母显示横线。Other 独立列出，Hard_recog 无独立真值，始终不评分。</div>
 <div><h3>发布边界</h3>奥地利、捷克分别检查中近景定位 P ≥ 95%、R ≥ 90%。每项用原始计数比较。语义、真实来源、空帧及回退仍须单独验证，合计不代替分国。</div></div></details>
 <footer>ADLoop · 离线对照报告　/　切换来源时仅提供该来源已有的方案。</footer></main>
