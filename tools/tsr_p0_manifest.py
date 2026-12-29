@@ -114,9 +114,10 @@ def _frame(row, binding, key, verify=True, frozen=False):
                 height=height, camera=camera, timestamp_ms=timestamp, targets=targets)
 
 
-def make_frame(row, country, source_job, model, cut):
+def make_frame(row, country, source_job, model, cut, verify_files=True):
     """Verify a frame_screen source and derive IDs independent of hit order."""
-    return _frame(row, _binding(country, source_job, model, cut), "hits")
+    _require(type(verify_files) is bool, "verify_files")
+    return _frame(row, _binding(country, source_job, model, cut), "hits", verify_files)
 
 
 def _frames(rows, binding, key, verify=True, frozen=False):
