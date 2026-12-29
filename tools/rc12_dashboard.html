@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>罗马尼亚交通标志 · 同帧复核</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142d33;--grey:#52696e;--line:#d4dedf;--paper:#fff;--mint:#007663;--dark:#102d33}
+body{background:#eff3f3;color:var(--ink);font:14px/1.6 "Microsoft YaHei",sans-serif;margin:0;font-variant-numeric:tabular-nums}
+header{background:var(--dark);color:white;padding:24px 0}
+main,.wrap{width:min(1460px,94%);margin:auto}
+.flex{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.spread{justify-content:space-between}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(21px,2.6vw,31px);font-weight:600}
+h2{font-size:19px}
+h3{font-size:16px}
+button,input,select,a{font:inherit;padding:7px 13px;border:1px solid var(--line);border-radius:7px;color:inherit;background:white}
+button,a,select{cursor:pointer;text-decoration:none}
+button:hover,a:hover,select:hover{border-color:var(--mint)}
+button[aria-pressed=true],.active{background:var(--dark);color:white;border-color:var(--dark)}
+button:disabled{opacity:.45;cursor:default}
+.eyebrow{letter-spacing:.16em;color:#92e2d5;font-size:12px;font-weight:700}
+header p{color:#d4e2e3}
+header a{color:var(--dark);font-weight:600;background:#87e2cc;border:0}
+header a:first-child{background:#21464d;color:#fff}
+#flow{display:grid;grid-template-columns:repeat(6,1fr);margin:18px 0;gap:1px;border:1px solid var(--line);background:var(--line);border-radius:10px;overflow:hidden}
+#flow div{background:white;padding:13px 18px}
+#flow div:last-child{background:#def6ee;color:#005c4c}
+#flow strong{display:block;font-size:26px;line-height:1.4}
+small,.muted{color:var(--grey);font-size:13px}
+#flow small{display:block}
+.panel{background:white;border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
+#tabs{margin:15px 0 10px}
+#tabs button{font-weight:600}
+#tabs b{margin-left:12px}
+#find{width:176px}
+#queue{display:flex;gap:6px;overflow:auto;padding:9px 0 13px}
+#queue button{font:13px monospace;padding:7px 10px}
+#queue .active{box-shadow:inset 0 -3px #51debd}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0}
+figure{min-width:0}
+figcaption{padding:5px 0}
+canvas{display:block;max-width:100%;width:100%;background:#102d33;border-radius:6px}
+canvas.full{aspect-ratio:16/9}
+.detail{display:grid;grid-template-columns:118px auto;align-items:center;gap:14px;background:#f4f7f7;padding:10px;margin-top:8px;border-radius:7px}
+.detail canvas{aspect-ratio:1/1}
+.detail b{display:block;font-size:18px}
+.detail div{overflow-wrap:anywhere}
+.tag{display:inline-block;background:#e7edee;color:var(--ink);padding:3px 10px;border-radius:6px;font-weight:600}
+.consistent{background:#dbf5eb;color:#00674f}
+.changed_value{background:#fff1da;color:#945000}
+.uncertain{background:#eceafa;color:#56508b}
+.reject{background:#ffebe8;color:#ac3224}
+#note{background:#edf4f4;padding:12px;border-left:3px solid var(--mint);margin-bottom:10px;overflow-wrap:anywhere}
+#case86{scroll-margin:16px}
+#case86:target{border-color:#c86250}
+#case86 p{margin-top:10px}
+#identity{overflow-wrap:anywhere;font-family:monospace}
+#reset{color:var(--mint)}
+footer{padding:0 0 28px}
+[hidden]{display:none!important}
+@media(max-width:1050px){#flow{grid-template-columns:repeat(3,1fr)}.detail{grid-template-columns:94px auto}.panel{padding:14px}}
+@media(max-width:740px){.compare{grid-template-columns:1fr}#flow{grid-template-columns:repeat(2,1fr)}#flow div{padding:10px}#tabs button{padding:6px 9px}.detail{grid-template-columns:100px auto}}
+</style>
+<header><div class="wrap flex spread">
+<div><div class="eyebrow">RO　/　TSR　·　890DE4A3</div>
+<h1>交通标志同帧复核</h1><p>仅供单目标预标注复核。没有全帧人工真值，不能直接用于正式训练或验收。</p></div>
+<nav class="flex"><a href="#case86">查看第 86 号错误案例 ↓</a><a id="archive" download>下载交付 ZIP</a></nav>
+</div></header>
+<main>
+<div id="flow"></div>
+<section class="panel">
+<div class="flex spread"><h2>专项样本 · 原图与合成图</h2><span class="muted" id="summary"></span></div>
+<div class="flex spread">
+<div class="flex" id="tabs"></div>
+<div class="flex">
+<select id="kind" aria-label="原牌类别"><option value="">全部原牌类别</option></select>
+<input id="find" type="search" placeholder="查原标页号或帧号" aria-label="查原标页号或帧号">
+<button id="reset">重置</button>
+</div></div>
+<p class="muted">只有两侧检测都匹配且语义一致，才计入一致预标。任侧未匹配或语义冲突均拒绝。数字改变和语义存疑分别列出。</p>
+<div id="queue" aria-label="原标页号"></div>
+<p id="empty" hidden>没有符合条件的记录，请调整筛选条件。</p>
+<div id="viewer">
+<div class="flex spread">
+<div class="flex"><h3 id="page"></h3><span class="tag" id="status"></span><span id="material" class="muted"></span></div>
+<div class="flex"><label><input id="box" type="checkbox" checked> 显示参考框</label><button id="prev" aria-label="上一帧">←</button><span id="position"></span><button id="next" aria-label="下一帧">→</button></div>
+</div>
+<div class="compare" id="pair"></div>
+<p id="note"></p>
+<p class="muted" id="model"></p>
+<details><summary>帧号及合成图摘要</summary><div id="identity"></div></details>
+</div>
+</section>
+<section class="panel" id="case86">
+<div class="flex spread"><div class="flex"><span class="tag reject">P1 反例</span><h2>第 86 号 · 过街提示被替换为蓝底 60</h2></div><a href="#flow">回到专项样本 ↑</a></div>
+<p id="example"></p>
+<div id="errorPair" class="compare"></div>
+<p class="muted">P1 外观核查记录显示，白区亮度中位数从 214 升至 246，达到 245 的像素占比从 0 增至 59.5%。原牌下沿贴纸和表面纹理也有损失。该帧返工失败，已排除在专项统计之外。</p>
+</section>
+<footer class="muted">框为原目标候选框与合成几何框。局部图以相同比例放大，未叠加参考框。IoU 衡量预测框与对应参考框的交并比。语义读数来自 AI 复核，不能证明现场法定限速或全部道路功能。此页只展示专项样本和一个历史反例，计数不能用来计算总体精确率或召回率。</footer>
+</main>
+<script type="application/json" id="data">__REPORT_JSON__</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const report=JSON.parse(el('data').textContent), rows=report.rows;
+el('data').remove();
+const title={all:'全部',consistent:'一致预标',changed_value:'数字改变',uncertain:'存疑',reject:'拒绝',conflict:'功能冲突'};
+const typeName={speed:'限速',speed_limit:'限速',crosswalk:'人行横道',crossing:'人行横道',pedestrian_crossing:'人行横道',unknown:'无法辨认',other:'其他'};
+const kindName=k=>typeName[k]||k||'未识别';
+const fmt=x=>typeof x==='number'?x.toFixed(3):(x??'—');
+const count=fn=>rows.filter(fn).length;
+const matched=count(r=>r.source_matched&&r.render_matched);
+const changed=count(r=>r.changed);
+const steps=[
+ ['P1 初筛',report.total.toLocaleString('zh-CN'),'实采原图与替换图'],
+ ['返工目标',report.trials,'共尝试 '+report.attempts+' 次'],
+ ['专项复核',report.reviewed,'含沿用及返工结果'],
+ ['同帧对照',rows.length,'返工 '+changed+' · 沿用 '+(rows.length-changed)],
+ ['双侧匹配',matched,'原图 '+count(r=>r.source_matched)+' · 合成 '+count(r=>r.render_matched)],
+ ['一致预标',count(r=>r.status==='consistent'),'待人工核验']
+];
+function add(parent,tag,text,cls){
+ const node=document.createElement(tag);
+ if(text!==undefined)node.textContent=text;
+ if(cls)node.className=cls;
+ parent.appendChild(node);
+ return node;
+}
+for(const [name,value,hint] of steps){
+ const div=add(el('flow'),'div');
+ add(div,'span',name);add(div,'strong',value);add(div,'small',hint);
+}
+el('archive').href=report.zip;
+el('archive').textContent+=' · '+(report.zip_bytes/1048576).toFixed(1)+' MB';
+el('summary').textContent=count(r=>r.neighbors>0)+' 帧另有 '+rows.reduce((sum,r)=>sum+r.neighbors,0)+' 个未替换候选';
+function readout(obj){
+ return [kindName(obj.kind),obj.value,obj.unit==='unknown'?'（单位未知）':obj.unit].filter(x=>x!=null&&x!=='').join(' ');
+}
+function compare(id,r,special=false){
+ const parent=el(id);
+ parent.replaceChildren();
+ const boxes=[r.source_box,r.render_box];
+ const span=Math.ceil(1.8*Math.max(...boxes.flatMap(([a,b,c,d])=>[c-a,d-b])));
+ for(const side of ['source','render']){
+  const orig=side==='source', box=r[side+'_box'];
+  const fig=add(parent,'figure'), cap=add(fig,'figcaption',undefined,'flex spread');
+  add(cap,'strong',orig?'原图 · 候选框':'合成图 · 几何框');
+  add(cap,'small','['+box.join(', ')+']');
+  const full=add(fig,'canvas',undefined,'full'), detail=add(fig,'div',undefined,'detail');
+  const zoom=add(detail,'canvas'), info=add(detail,'div');
+  if(special){
+   add(info,'b',orig?'人行横道提示牌':'蓝底 60');
+   add(info,'span',orig?'斑马线前提示行人过街':'原有过街功能丢失');
+  }else{
+   const s=r[orig?'original':'rendered'], match=r[side+'_matched'];
+   add(info,'b',readout(s));
+   add(info,'small','语义置信度 '+fmt(s.confidence));
+   add(info,'div',(match?'匹配':'未匹配')+' · 检测分 '+fmt(r[side+'_score'])+' · IoU '+fmt(r[side+'_iou']),match?'':'reject');
+  }
+  const im=new Image();
+  im.onload=()=>{
+   const [x,y,x2,y2]=box, w=x2-x,h=y2-y;
+   full.width=im.width;full.height=im.height;
+   const ctx=full.getContext('2d');ctx.drawImage(im,0,0);
+   if(special||el('box').checked){
+    ctx.strokeStyle='#08282a';ctx.lineWidth=9;ctx.strokeRect(x,y,w,h);
+    ctx.strokeStyle=orig?'#56f7d5':'#ffd663';ctx.lineWidth=5;ctx.strokeRect(x,y,w,h);
+   }
+   zoom.width=zoom.height=300;
+   zoom.getContext('2d').drawImage(im,x+(w-span)/2,y+(h-span)/2,span,span,0,0,300,300);
+  };
+  im.onerror=()=>add(info,'div','图像解码失败，请核查 HTML 完整性','reject');
+  im.src=r[side];
+ }
+}
+let group='all',pos=0,list=[];
+const tabs={};
+for(const key of ['all','consistent','changed_value','uncertain','reject']){
+ const b=add(el('tabs'),'button',title[key]);
+ add(b,'b',key==='all'?rows.length:count(r=>r.status===key));
+ b.onclick=()=>{group=key;filter()};
+ tabs[key]=b;
+}
+for(const kind of new Set(rows.map(r=>r.original.kind))){
+ add(el('kind'),'option',kindName(kind)).value=String(kind);
+}
+function show(index){
+ if(index<0||index>=list.length)return;
+ pos=index;
+ const r=list[pos],q=el('queue');
+ [...q.children].forEach((b,i)=>b.classList.toggle('active',i===pos));
+ const b=q.children[pos];
+ q.scrollLeft=b.offsetLeft-q.offsetLeft-q.clientWidth/2+b.clientWidth/2;
+ el('prev').disabled=pos===0;el('next').disabled=pos===list.length-1;
+ el('position').textContent=(pos+1)+' / '+list.length;
+ el('page').textContent='原标页 #'+r.page;
+ el('status').className='tag '+r.status;
+ el('status').textContent=title[r.status];
+ el('material').textContent=(r.changed?'返工':'沿用')+' · '+r.material+' · 另有 '+r.neighbors+' 个未替换候选';
+ compare('pair',r);
+ const failed=[!r.source_matched?'原图':'',!r.render_matched?'合成图':''].filter(Boolean);
+ const explanation={
+  same_visible_function_and_digits:'可见功能一致，未发现数字差异。',
+  speed_digits_changed_unit_unknown:'限速数字已改变，单位未知，需核实道路条件及变更意图。'
+ };
+ const reason=failed.length?failed.join('、')+'未匹配，拒绝。':'';
+ el('note').textContent=reason+'语义复核 · '+(r.decision==='consistent'?'一致':title[r.decision])+'　'+(explanation[r.reason]||r.reason||'');
+ el('model').textContent='检测模型　'+r.model;
+ el('identity').textContent='原图 '+r.frame_id+'　合成 '+r.render_sha256;
+}
+function filter(){
+ const k=el('kind').value,s=el('find').value.trim().toLowerCase().replace(/^#/,'');
+ list=rows.filter(r=>(group==='all'||r.status===group)&&(!k||String(r.original.kind)===k)&&
+ (!s||String(r.page)===s||r.frame_id.startsWith(s)));
+ for(const [key,b] of Object.entries(tabs))b.setAttribute('aria-pressed',key===group);
+ el('viewer').hidden=!list.length;el('empty').hidden=!!list.length;
+ el('queue').replaceChildren();
+ list.forEach((r,i)=>{add(el('queue'),'button','#'+r.page).onclick=()=>show(i)});
+ show(0);
+}
+el('prev').onclick=()=>show(pos-1);
+el('next').onclick=()=>show(pos+1);
+el('kind').onchange=filter;el('find').oninput=filter;
+el('box').onchange=()=>show(pos);
+el('reset').onclick=()=>{el('kind').value='';el('find').value='';group='all';filter()};
+document.addEventListener('keydown',e=>{
+ if(['SELECT','INPUT'].includes(e.target.tagName))return;
+ if(e.key==='ArrowLeft')show(pos-1);
+ if(e.key==='ArrowRight')show(pos+1);
+});
+el('example').textContent='P1 回检分数 '+fmt(report.example.score)+'，仍然丢失斑马线前的过街提示。检测只证明模型在相应位置发现了标志。';
+compare('errorPair',report.example,true);
+filter();
+</script>
+</html>
