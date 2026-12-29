@@ -36,7 +36,10 @@ def load_profile(model,weight,policy,config=CONFIG):
             or receipt.get('accepted') is not True or
             any(receipt.get(k)!=spec[k] for k in ('version','weight','policy','rule','gate_sha'))):
         raise ValueError('unbound approval receipt')
-    return dict(rule=rule,version=model,revision=hashlib.sha256(raw).hexdigest()[:16])
+    active=dict(rule=rule,version=model,revision=hashlib.sha256(raw).hexdigest()[:16])
+    if receipt.get('notice_sha'):
+        active['notice_sha']=receipt['notice_sha']
+    return active
 
 
 class PriorityIndex:

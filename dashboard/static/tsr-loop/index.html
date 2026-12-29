@@ -37,7 +37,7 @@ label,small,p{color:#51677b}select,input,button{color:inherit;background:white;b
 <p>RC10M 新任务已启用方牌独立补检 QC3（置信度 ≥ 0.75，IoU ≥ 0.50）。原质检未匹配且像素检查通过的方牌进入补检。补检候选不自动交付，仅异常建议人工核查。</p>
 <div id="squareSummary" class="bar" hidden></div>
 <p id="reason"></p><small>RC10M 复检命中要求达到本次阈值且与合成框 IoU ≥ 0.50。宽裁剪仅辅助定位，不代表验收通过。原独立质检与训练资格保持不变，未人工核验类别的结果不直接用于训练。</small>
-<div id="outputs"></div></section>
+<div id="roNotice" class="bar" hidden></div><button id="onlyRisk" hidden>仅看失真风险</button><div id="outputs"></div></section>
 </main><script src="country.js"></script><script src="priority.js?v=1"></script><script>
 const $=id=>document.getElementById(id)
 let task='',job='',rows=[],page=0,cc='',busy=false,library=[],chosen=new Set()
@@ -254,6 +254,16 @@ function squareProgress(s){
  }
  panel.textContent=s?`方牌目标共 ${s.total} 个（其中宽裁剪定位 ${s.wide} 个）　原质检通过 ${s.original_pass}　待复核（已定位 ${s.review_located} · 缺陷 ${s.review_defect} · 未双重匹配 ${s.review_missing}）　阻断 ${s.blocked}`:''
 }
+function roNotice(ob){
+ const n=ob?.ro_notice
+ if(n?.schema!=='tsr-ro-notice-1'||n.advice==='no_signal')return ''
+ const labels=new Map([['crossing_loss_risk','原过街提示可能丢失'],['crossing_replacement_unknown','过街提示可能被其他图案替代'],['blue_white_overexposure','白色区域过亮或反差异常'],['invalid_source_confirmation','原图定位证据异常'],['misaligned_boxes','新旧框位置差异较大'],['notice_unavailable','外观检查不可用']])
+ const warnings=(Array.isArray(n.reasons)?n.reasons:[]).map(k=>labels.get(k)||'缺少有效对照')
+ let text=n.advice==='hold'?'失真风险 · 建议暂存　':'外观检查未完成　'
+ text+=warnings.join(' · ')
+ if(n.brightness?.length===2&&n.brightness.every(b=>Number.isFinite(b?.white)))text+='　白区亮度 '+n.brightness[0].white.toFixed(0)+' → '+n.brightness[1].white.toFixed(0)
+ return text
+}
 function qualityDetails(ob){
  const panel=node('div',null,'meta'),check=ob.rc10m_check,q=ob.square_qc,c=ob.qc3_check
  const metrics=c=>'　IoU '+(c.iou??'—')+'　置信度 '+(Number.isFinite(c.confidence)?c.confidence.toFixed(3):'—')
@@ -264,6 +274,12 @@ function qualityDetails(ob){
   const location=c.unavailable?'不可用':c.matched?'已定位（'+mode+'）　类别 ID '+(c.class_id??'—')+metrics(c):'未定位'
   const route=c.route==='candidate'?'补检候选（不自动交付）':c.route==='hold'?'自动暂存':'异常核查（建议人工核查）'
   panel.append(node('div','QC3 方牌定位（非验收）　'+location),node('strong','自动分流　'+route))
+ }
+ const warning=roNotice(ob)
+ if(warning){
+  const signal=node('div',warning)
+  signal.style.cssText='background:#fff1de;color:#864611;border-radius:7px;padding:9px 12px;margin-top:6px'
+  panel.append(signal)
  }
  if(!q)return panel
  if(c){
@@ -281,6 +297,7 @@ function qualityDetails(ob){
 }
 async function result(){
  squareProgress(null)
+ $('roNotice').hidden=true;$('onlyRisk').hidden=true
  $('result').hidden=false;$('outputs').replaceChildren();$('reason').textContent='';$('result').scrollIntoView()
  for(let i=0;i<1800;i++){
   const r=await api('walk_progress',{job})
@@ -291,6 +308,7 @@ async function result(){
    $('reason').textContent=Object.entries(reasons).map(([k,v])=>k+' '+v+' 张').join(' · ')
    if(!r.ok)return
    const dir='/data/render/tsr_v3_10/walk_'+job, g=await api('gallery',{dir,limit:100})
+   const checkedFrames=[]
    for(let item of g.items){
     const src=rows.find(x=>x.stem===item.stem);if(!src)continue
     const box=node('div',null,'output'),pair=node('div',null,'pair')
@@ -312,7 +330,19 @@ async function result(){
      }
      box.append(zoom,qualityDetails(ob))
     }
+    if(item.objects.some(ob=>ob.ro_notice?.schema==='tsr-ro-notice-1')){
+      checkedFrames.push({box,risk:item.objects.some(ob=>Boolean(roNotice(ob)))})
+    }
     $('outputs').append(box)
+   }
+   if(checkedFrames.length){
+     const flagged=checkedFrames.filter(x=>x.risk)
+     const summary=$('roNotice'),btn=$('onlyRisk')
+     summary.hidden=false
+     summary.textContent='罗马尼亚外观与过街提示检查 · '+checkedFrames.length+' 张中 '+flagged.length+' 张需留意。独立提示不改变原质检和训练资格，未提示也不代表语义通过。'
+     let only=false
+     btn.hidden=!flagged.length;btn.textContent='仅看失真风险'
+     btn.onclick=()=>{only=!only;const flaggedBoxes=new Set(flagged.map(x=>x.box));for(const el of $('outputs').children)el.hidden=only&&!flaggedBoxes.has(el);btn.textContent=only?'显示全部结果':'仅看失真风险'}
    }return
   }
   if(r.phase==='failed'||(i>30&&!r.alive))throw Error('任务中断或不存在')

@@ -58,7 +58,27 @@ def approve(spec,challenge,validation,replay):
                 original_model_replaced=False,training_approval=False)
 
 
-def assemble(proposal,challenge,validation,replay,out):
+def notice_proof(adapter,stress):
+    report=read(adapter)
+    independent=read(stress)
+    guard=digest(PROJECT/'tools/rc11_render_guard.py')
+    require_adapter=digest(PROJECT/'tools/tsr_ro_notice.py')
+    check(guard==report['guard_sha']==independent['inputs']['guard'] and
+          require_adapter==report['adapter_sha'], 'notice code drift')
+    check(report['summary']['main']['count']==1060 and report['summary']['alternate']['count']==30
+          and report['summary']['alternate']['hints']==0, 'changed photo check')
+    cases=[x for x in report['cases'] if x['page']==86 and x['variant']=='main']
+    check(len(cases)==1 and 'blue_white_overexposure' in cases[0]['notice']['reasons']
+          and any(c.startswith('crossing_') for c in cases[0]['notice']['reasons']),
+          'reported failure case unresolved')
+    s=independent['summary']
+    check(s['coverage']==1449 and s['controls']['neutral']==0 and
+          s['frames']['all']['n']==1251 and s['frames']['all']['hold']>0, 'held-back stress coverage')
+    return dict(notice_mode='advisory_only',notice_sha=guard,adapter_sha=require_adapter,
+                checks=dict(separate_targets=s['coverage'],adapter=digest(adapter),stress=digest(stress)))
+
+
+def assemble(proposal,challenge,validation,replay,out,adapter=None,stress=None):
     require_dir=Path.home()/'ADLoop/rc11-private'
     check(not out.exists() and out.resolve().is_relative_to(require_dir.resolve()) and
           out.resolve().drive.upper()=='C:', 'private local bundle only')
@@ -69,8 +89,16 @@ def assemble(proposal,challenge,validation,replay,out):
     receipt=approve(spec,result,read(validation),read(replay))
     receipt['evidence']={label:digest(p) for label,p in (
         ('proposal',proposal),('blind_score',challenge),('validation',validation),('replay',replay))}
+    check(bool(adapter)==bool(stress),'both render evidence files are required')
+    with_notice=bool(adapter)
+    names=list(FROM_CODE)
+    modified=list(OVERLAY)
+    if with_notice:
+        receipt.update(notice_proof(adapter,stress))
+        names.extend(['tools/rc11_render_guard.py','tools/tsr_ro_notice.py','tools/render_selected.py'])
+        modified.append('tools/render_selected.py')
     stage=out/'stage'
-    for name in FROM_CODE:
+    for name in names:
         src,dst=PROJECT/name,stage/name
         dst.parent.mkdir(parents=True,exist_ok=True)
         # HTTP templates are UTF-8. Normalize newlines once before pinning.
@@ -84,7 +112,7 @@ def assemble(proposal,challenge,validation,replay,out):
     for name in ('rc11_publish','rc11_live_inventory'):
         shutil.copyfile(PROJECT/'tools'/(name+'.py'),out/(name+'.py'))
     after={f.relative_to(stage).as_posix():digest(f) for f in stage.rglob('*') if f.is_file()}
-    manifest=dict(format='tsr-priority-release-1',before={k:LIVE[k] for k in OVERLAY},
+    manifest=dict(format='tsr-priority-release-1',notice=with_notice,before={k:LIVE[k] for k in modified},
                   after=after,publication={p.name:digest(p) for p in out.glob('*.py')})
     save(out/'manifest.json',manifest)
     print(digest(out/'manifest.json'))
@@ -97,5 +125,7 @@ if __name__=='__main__':
     p.add_argument('validation',type=Path)
     p.add_argument('replay',type=Path)
     p.add_argument('out',type=Path)
+    p.add_argument('--adapter',type=Path)
+    p.add_argument('--stress',type=Path)
     args=p.parse_args()
     assemble(**vars(args))

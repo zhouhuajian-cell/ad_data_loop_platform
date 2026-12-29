@@ -319,6 +319,14 @@ def main():
                     if qc3_check:
                         routes[qc3_check["route"]].append(dict(stem=stem, object_index=index,
                             output_sha=record["output_sha"], bbox=obj["bbox"]))
+            if a.country=="RO":
+                try:
+                    from tsr_ro_notice import after_checks
+                    after_checks(a.country,raw,delivered,objects)
+                except Exception:
+                    for obj in objects:
+                        obj.setdefault("ro_notice",dict(schema="tsr-ro-notice-1",advice="unavailable",
+                            reasons=["notice_unavailable"],semantic_verified=False))
         json.dump({
             "image": stem + "_composed.jpg",
             "source_image": os.path.basename(p),

@@ -115,6 +115,15 @@ class PublishBoundary(TestCase):
             self.assertEqual(old.read_bytes(),b'unexpected')
 
     def test_linux_atomic_rollback(self):
+        for extra in (False,True):
+            with self.subTest(ro_warning=extra):
+                release.select_paths(extra)
+                try:
+                    self.exercise_linux_rollback()
+                finally:
+                    release.select_paths(False)
+
+    def exercise_linux_rollback(self):
         if sys.platform!='linux':
             self.skipTest('atomic file publication uses Linux primitives')
         with tempfile.TemporaryDirectory() as d:
@@ -140,7 +149,8 @@ class PublishBoundary(TestCase):
                 for name in release.REPLACE:
                     self.assertEqual((live/name).read_text(),'previous')
                 self.assertEqual(release.publish(root,'draft')['action'],'applied')
-                self.assertEqual((live/release.ENTRY).read_text(),'candidate')
+                for name in release.REPLACE:
+                    self.assertEqual((live/name).read_text(),'candidate')
                 self.assertEqual(release.rollback(root,'draft')['action'],'rollback')
                 self.assertFalse((live/release.PROFILE).exists())
                 self.assertEqual((live/release.ENTRY).read_text(),'previous')

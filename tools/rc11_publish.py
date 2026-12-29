@@ -24,6 +24,18 @@ RECEIPT='tools/tsr_priority_receipt.json'
 DEPENDENCIES=[GATE,'tools/tsr_precision_index.py',JS,RECEIPT]
 ORDER=DEPENDENCIES+[ENTRY,PROFILE,UI]
 REPLACE=[ENTRY,UI]
+RENDER='tools/render_selected.py'
+NOTICE='tools/tsr_ro_notice.py'
+GUARD='tools/rc11_render_guard.py'
+
+
+def select_paths(with_notice):
+    global ORDER, REPLACE, DEPENDENCIES
+    DEPENDENCIES=[GATE,'tools/tsr_precision_index.py',JS,RECEIPT]
+    if with_notice:
+        DEPENDENCIES.extend([GUARD,NOTICE])
+    REPLACE=[ENTRY,UI]+([RENDER] if with_notice else [])
+    ORDER=DEPENDENCIES+[ENTRY]+([RENDER] if with_notice else [])+[PROFILE,UI]
 
 
 def require(ok,what):
@@ -98,6 +110,7 @@ def write_record(root,action,report):
 def verify_manifest(root,expected):
     require(sha(root/'manifest.json')==expected,'candidate changed')
     spec=json_file(root/'manifest.json')
+    select_paths(spec.get('notice') is True)
     require(spec['format']=='tsr-priority-release-1' and set(spec['after'])==set(ORDER)
             and spec['before']=={path:inventory.LIVE[path] for path in REPLACE},'target scope')
     require(spec.get('publication')=={n:sha(root/n) for n in ('rc11_publish.py','rc11_live_inventory.py')},
@@ -116,6 +129,12 @@ def verify_manifest(root,expected):
             and proof['weight']==decision['weight']==inventory.WEIGHT
             and proof['policy']==decision['policy']==inventory.POLICY
             and proof['version']==decision['version']==inventory.VERSION,'missing validated candidate')
+    if RENDER in REPLACE:
+        require(proof['notice_sha']==spec['after'][GUARD] and proof['adapter_sha']==spec['after'][NOTICE]
+                and proof['notice_mode']=='advisory_only' and proof['checks']['separate_targets']==1449,
+                'notice validation mismatch')
+    else:
+        require(not proof.get('notice_sha'),'notice layer not installed')
     require(proof['challenge']['paired']>0 and proof['challenge']['priority_p']>=proof['challenge']['base_p']
             and proof['native']['priority_p']>=.95 and proof['native']['priority_p']>proof['native']['base_p']
             and proof['full_preserved'] is True,'primary or independent check')
@@ -185,7 +204,7 @@ def restore(root,spec,steps):
         os.replace(str(config),str(gate))
         sync_dir(config.parent)
         sync_dir(gate.parent)
-    for name in [UI,ENTRY]:
+    for name in [UI,RENDER,ENTRY]:
         if name in steps:
             atomic_copy(root/'before'/name,APP/name,spec['before'][name],spec['after'][name])
     http(UI,spec['before'][UI])
@@ -211,7 +230,7 @@ def publish(root,expected):
     changed=[]
     try:
         for name in ORDER:
-            if name in (ENTRY,PROFILE,UI):
+            if name in (ENTRY,RENDER,PROFILE,UI):
                 idle()
             if name in DEPENDENCIES and (APP/name).exists():
                 require(sha(APP/name)==spec['after'][name],'dependency drift during apply')
@@ -224,7 +243,7 @@ def publish(root,expected):
         write_record(root,'applied',dict(history=after,manifest=expected,steps=changed))
     except Exception:
         # Also detect a completed swap if interruption happened immediately after os.replace.
-        for name in (ENTRY,PROFILE,UI):
+        for name in REPLACE+[PROFILE]:
             if name not in changed and (APP/name).is_file() and sha(APP/name)==spec['after'][name]:
                 changed.append(name)
         if changed:

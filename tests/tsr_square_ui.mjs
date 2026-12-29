@@ -94,3 +94,25 @@ await result()
 assert.ok(elements.squareSummary.hidden)
 assert.match(elements.outputs.text,/整帧）　通过.*RC10M 复检　未达标/)
 assert.doesNotMatch(elements.outputs.text,/方牌/)
+
+// Live RO advisory remains independent of both detector decisions and QC3.
+assert.ok(elements.roNotice.hidden)
+objects[0].ro_notice={schema:'tsr-ro-notice-1',advice:'hold',reasons:['crossing_loss_risk','blue_white_overexposure'],brightness:[{white:214},{white:246}]}
+await result()
+assert.match(elements.outputs.text,/原过街提示可能丢失.*白色区域过亮.*214 → 246/)
+assert.match(elements.outputs.text,/整帧）　通过.*RC10M 复检　未达标/)
+assert.match(elements.roNotice.text,/1 张中 1 张/)
+assert.equal(elements.roNotice.hidden,false)
+elements.onlyRisk.onclick()
+assert.equal(elements.outputs.firstChild.hidden,false)
+objects[0].ro_notice={schema:'tsr-ro-notice-1',advice:'no_signal',reasons:[]}
+await result()
+assert.ok(elements.onlyRisk.hidden)
+assert.doesNotMatch(elements.outputs.text,/失真风险/)
+objects[0].ro_notice={schema:'tsr-ro-notice-1',advice:'unavailable',reasons:['notice_unavailable']}
+await result()
+assert.match(elements.outputs.text,/外观检查未完成.*外观检查不可用/)
+delete objects[0].ro_notice
+await result()
+assert.ok(elements.roNotice.hidden)
+assert.ok(elements.onlyRisk.hidden)
