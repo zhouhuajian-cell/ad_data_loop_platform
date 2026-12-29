@@ -91,6 +91,15 @@ def screen(a):
         state.update(total=len(sources),country=country,cut=a.conf,min_px=a.min_px,
                      review_required=review_required,default_cut=default,
                      threshold_source='country' if country in config['thresholds'] else 'generic')
+        # This supplementary view never changes the threshold, canonical job record or simulation.
+        priority=None
+        try:
+            from tsr_precision_index import PriorityIndex,load_profile
+            selected=load_profile(VERSION,WEIGHT,POLICY)
+            if selected is not None:
+                priority=PriorityIndex(selected,task,country,a.conf)
+        except Exception:
+            state['priority_error']='优先结果配置不可用，已保留原始检测'
         save(a.progress,state)
         samples=[]
         sample_idx={int((i+.5)*len(sources)/min(60,len(sources))) for i in range(min(60,len(sources)))}
@@ -123,6 +132,12 @@ def screen(a):
             state['hits']+=int(bool(accepted))
             state['usable']+=int(bool(count))
             stem=f'rc10m_{task}_{i:06d}'
+            if priority is not None:
+                try:
+                    priority.add(stem,path,sha,W,H,accepted)
+                except Exception:
+                    state['priority_error']='优先结果记录异常，已保留原始检测'
+                    priority=None
             if i in sample_idx:
                 samples.append(dict(sha=sha,path=str(path),stem=stem,
                                     score=max((v['conf'] for v in dets),default=0)))
@@ -137,7 +152,16 @@ def screen(a):
         if not sources:raise ValueError('未找到 JPG 或 PNG 图片')
         if state['unreadable']==len(sources):raise ValueError('没有可读的正向图片')
         state.update(materials=capability(country),samples=samples,source_dir=str(root))
-        save(a.out,dict(state,ok=True,usable_hits=state['usable'],dir=str(root),finished=True,results=records))
+        extra={}
+        if priority is not None:
+            try:
+                view=priority.finish(state)
+                state['priority']=view['meta']
+                extra['priority_index']=view
+            except Exception:
+                state['priority_error']='优先结果校验失败，已保留原始检测'
+        save(a.out,dict(state,ok=True,usable_hits=state['usable'],dir=str(root),finished=True,
+                        results=records,**extra))
         state['finished']=True
     except Exception as exc:
         state.update(error=str(exc)[:240],finished=True,ok=False)
