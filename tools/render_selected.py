@@ -65,7 +65,9 @@ def supplement_squares(objects, records, counts, client, jpeg, digest):
                     hit = evidence["matched"]
                     if type(hit) is not bool:
                         raise ValueError("invalid QC3 result")
-                    if hit and not (.75 <= evidence["confidence"] <= 1 and
+                    if hit and not (type(evidence["confidence"]) in (float, int) and
+                                    type(evidence["iou"]) in (float, int) and
+                                    .75 <= evidence["confidence"] <= 1 and
                                     .50 <= evidence["iou"] <= 1 and
                                     evidence["mode"] in ("crop", "full") and
                                     type(evidence["class_id"]) is int and
@@ -79,7 +81,11 @@ def supplement_squares(objects, records, counts, client, jpeg, digest):
                 print("QC3 unavailable:", type(exc).__name__, flush=True)
         hints = obj.get("square_qc", {})
         rc = obj.get("rc10m_check") or {}
-        if not result["unavailable"] and not rc.get("unavailable") and type(rc.get("matched")) is bool:
+        if (not result["unavailable"] and not rc.get("unavailable") and
+                type(rc.get("matched")) is bool and hints.get("location") != "unavailable" and
+                not any(code in ("review_unavailable","defect_analysis_error","invalid_image",
+                                 "image_size_mismatch","invalid_bbox","invalid_object")
+                        for code in hints.get("defects", []))):
             if hints.get("decision") == "review_defect":
                 result["route"] = "hold"
             elif hints.get("decision") in ("review_missing", "review_located") and hints.get("defects") == []:
@@ -123,6 +129,7 @@ def main():
     verification = None
     verified = 0
     squares = square_counts()
+    routes = {"candidate": [], "hold": [], "exception": []}
     import re
     def is_loop(name):
         return bool(re.fullmatch(r"rc10m_[a-f0-9]{10}_[0-9]{6}",str(name)))
@@ -307,6 +314,11 @@ def main():
                 annotate_squares(im, delivered, objects, quality_records, squares, _get_model)
                 supplement_squares(objects, quality_records, squares, qc3,
                                    os.path.abspath(out_jpg), record["output_sha"])
+                for index, obj in enumerate(objects):
+                    qc3_check = obj.get("qc3_check")
+                    if qc3_check:
+                        routes[qc3_check["route"]].append(dict(stem=stem, object_index=index,
+                            output_sha=record["output_sha"], bbox=obj["bbox"]))
         json.dump({
             "image": stem + "_composed.jpg",
             "source_image": os.path.basename(p),
@@ -341,6 +353,8 @@ def main():
     if verification:
         if qc3 is not None:
             qc3.close()
+        save(os.path.join(a.out, "qc3_routes.json"),
+             dict(version=1, model="QC3", cut=.75, review_only=True, routes=routes))
         verification.close()
         save(os.path.join(a.out,"summary.json"),dict(module="TSR",country=a.country,
             type="render",model="RC10M",from_detect=items[0]["stem"].split("_")[1],count=total,

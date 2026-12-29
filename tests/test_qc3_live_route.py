@@ -87,7 +87,7 @@ class LiveRouteTest(unittest.TestCase):
 
     def test_unavailable_or_invalid_evidence_does_not_stop_next_object(self):
         for evidence in (dict(unavailable=True), RuntimeError(), hit(confidence=.749),
-                         hit(iou=.499), hit(matched=1), hit(class_id=True), hit(mode="other")):
+                         hit(iou=.499), hit(iou=True), hit(confidence=True), hit(matched=1), hit(class_id=True), hit(mode="other")):
             with self.subTest(evidence=evidence):
                 client = Mock()
                 client.check.side_effect = [evidence, hit()]
