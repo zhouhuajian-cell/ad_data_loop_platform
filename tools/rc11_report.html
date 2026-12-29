@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>RC11 · 交通标牌挖掘对照实验</title>
+<style>
+*{box-sizing:border-box} :root{--paper:#f4f6f7;--ink:#132c39;--sub:#536d7d;--line:#dbe3e7;--blue:#095b8a;--pale:#eaf4fa;--ok:#087760;--bad:#b54631;--green:#b9efdc;--navy:#102e3b}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.65 system-ui,"Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}button,input,select{font:inherit;color:inherit}button,select,a{touch-action:manipulation}button,select{border:1px solid var(--line);background:white;border-radius:7px;padding:7px 11px;cursor:pointer}button:hover,select:hover{border-color:#4083a7}button[aria-pressed=true]{color:white;background:var(--blue);border-color:var(--blue)}:focus-visible{outline:3px solid #f2aa42;outline-offset:3px}a{color:var(--blue);text-underline-offset:3px}header{background:var(--navy);color:white;padding:27px 0 31px}.wrap{width:min(1240px,94%);margin:0 auto}.spread,.filter,.tabs,.links,.banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}.tag,.caps{font-size:12px;letter-spacing:.07em;font-weight:650}.tag{display:inline-block;border:1px solid #557583;color:#c2eddf;border-radius:99px;padding:3px 10px}.caps{color:var(--blue);letter-spacing:.12em}.banner{color:#b0d3e2;font-size:13px}.banner svg{height:28px;width:28px}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,3.3vw,38px);font-weight:650;letter-spacing:.01em;margin:18px 0 5px;line-height:1.35}header p{color:#c3d9e1}.small,small{font-size:12px;color:var(--sub)}header small{color:#b0cad6}main{padding:20px 0 38px}section,.panel,.card{background:#fff;border:1px solid var(--line);border-radius:13px}section,.panel{padding:22px 24px;margin-bottom:16px}.panel{padding:15px 19px}.filter{gap:14px 22px}.filter label{color:var(--sub);font-size:13px}.filter select{color:var(--ink);font-weight:550;margin-left:5px}.tabs{gap:4px}.tabs button{font-size:13px;font-weight:600}.note{margin-top:11px;font-size:13px;color:var(--sub)}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px}.card{padding:18px 20px}.card .k{font-size:13px;color:var(--sub)}.card b{display:block;font-size:clamp(23px,2.3vw,32px);line-height:1.35;margin:5px 0;font-weight:650;letter-spacing:-.02em}.card strong{margin-right:5px}.card .detail{font-size:13px;color:var(--sub)}.good{color:var(--ok)}.bad{color:var(--bad)}.neutral{color:var(--sub)}.muted{color:var(--sub);font-weight:400}h2{font-size:20px;font-weight:650;line-height:1.45}h3{font-size:15px;margin-bottom:4px}.scroll{overflow:auto;margin:14px -3px 0;border:1px solid var(--line);border-radius:9px}table{width:100%;border-collapse:collapse;background:white;white-space:nowrap;font-size:13px;text-align:right;line-height:1.6}td,th{padding:9px 13px;border-bottom:1px solid #e6ecef}th{background:#f1f5f7;color:#476777;font-weight:550;font-size:12px}tr:last-child td{border-bottom:none}th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:inherit;z-index:1}thead tr{background:#f1f5f7}tbody tr{background:white}tr.sel{background:var(--pale)}tr.total{background:#f6f8fa;font-weight:650}tbody tr[data-cc]{cursor:pointer}tbody tr:hover{background:#f3f8fa}td small,.fig small{display:block;font-size:12px}td b{font-weight:650}td button{padding:0;border:none;color:var(--blue);background:transparent;font-weight:600}td button:hover{text-decoration:underline}.country{margin-left:6px}.hint{border-radius:8px;padding:10px 14px;background:#f0f6f8;color:#345b70;margin-top:14px;font-size:13px}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:19px 0 8px}.facts div{border-left:3px solid #9abccb;padding-left:13px}.facts b{font-size:23px;display:block;margin-bottom:3px}.facts span{font-size:13px;color:var(--sub)}.twocol{display:grid;grid-template-columns:1.07fr .93fr;gap:20px;margin-top:16px}.text{font-size:13px;color:#375968}.text p+p{margin-top:8px}.text h3{color:var(--ink)}.links{font-size:13px;gap:8px 19px}.download{display:inline-block;padding:7px 12px;border:1px solid var(--line);border-radius:6px;color:var(--blue);text-decoration:none;font-weight:600}.download:hover{background:var(--pale)}.chart{margin:15px 0 8px}.axis,.barrow{display:grid;grid-template-columns:minmax(115px,1fr) minmax(110px,4fr) 98px;align-items:center;gap:14px;font-size:13px}.axis{font-size:11px;color:var(--sub);margin-bottom:5px}.ticks{display:flex;justify-content:space-between}.track{height:20px;background:linear-gradient(to right,#edf2f4 49.86%,#8eabb8 49.86%,#8eabb8 50.14%,#edf2f4 50.14%);position:relative;border-radius:4px}.track i{position:absolute;top:5px;height:10px;border-radius:2px}.barrow{padding:6px 0}.barrow b{text-align:right}.barrow span{font-size:13px}.tight{letter-spacing:-.02em}.bold{font-weight:650}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);margin-right:5px}.dot.red{background:var(--bad)}.recipe{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 0}.recipe span{padding:6px 9px;border-radius:5px;background:#edf3f6;font-size:13px}.instruction{font-size:12px;color:var(--sub);margin:8px 0 0}.colfocus{background:#ebf3f7}summary{cursor:pointer;font-size:14px;font-weight:600}details{margin-top:14px}details[open] summary{margin-bottom:10px}footer{margin-bottom:26px;color:var(--sub);font-size:12px}.code{font-family:Consolas,monospace;overflow-wrap:anywhere}strong{font-weight:650}.hide,[hidden]{display:none!important}.notice{padding:10px 16px;background:#fff8e8;color:#795515;font-size:13px;border-radius:8px;margin-bottom:16px}.btn{display:flex;gap:6px;align-items:center}
+@media(max-width:870px){.cards{grid-template-columns:repeat(2,1fr)}.twocol{grid-template-columns:1fr}.wrap{width:95%}section{padding:16px}.card{padding:13px 15px}td,th{padding:8px 10px}.filter{gap:10px}.facts{gap:11px}}
+@media(max-width:560px){.wrap{width:calc(100% - 22px)}.cards{gap:9px}.facts{grid-template-columns:1fr}.barrow,.axis{grid-template-columns:88px 1fr 65px;gap:7px}.barrow span,.barrow b,.tabs button{font-size:12px}.barrow span{white-space:normal}section,.panel{padding:13px}header{padding:20px 4px}.tabs{gap:3px}.tabs button{padding:7px 9px}.card{padding:12px}.card .detail{font-size:12px}h2{font-size:18px}.filter label{width:100%;display:flex;justify-content:space-between;align-items:center}.card b{font-size:22px}}
+@media print{body{background:white;font-size:11px}header{background:white;color:var(--ink);padding:14px 0}header p,header small,.banner,.tag{color:var(--sub)}.wrap{width:100%}section,.card{break-inside:avoid}.links,.download,.instruction{display:none}.scroll{overflow:visible}table,table small,td small,th{font-size:9px}td,th{padding:3px 4px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="spread"><div class="banner"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 3 29 16 16 29 3 16Z" stroke="#a1e5d1" stroke-width="2.1"/><path d="M16 9v9m0 3v2" stroke="#a1e5d1" stroke-width="2.8"/></svg><b>ADLoop</b><span>／</span><span>交通标牌检测与仿真</span></div><span class="tag">隔离实验 · 未部署</span></div>
+<h1 id="title">RC11 交通标牌检测实验</h1>
+<div class="spread"><p id="subtitle"></p><small id="stamp"></small></div>
+</div></header>
+<main class="wrap">
+<noscript>请启用本地 JavaScript 查看交互表，或直接打开同目录的逐国指标.csv。</noscript>
+<div class="panel"><div class="spread">
+<div class="tabs" id="panels" aria-label="评测数据"></div>
+<div class="filter">
+<label id="seedLabel">训练种子 <select id="seed"></select></label>
+<label id="armLabel">对比方案 <select id="arm"></select></label>
+<label>指标 <select id="level"><option value="image">图级 · 精准挖掘</option><option value="box">框级 · 目标定位</option></select></label>
+</div></div><p class="note" id="panelnote"></p></div>
+<div class="cards" id="cards"></div>
+<section>
+<div class="spread"><div><div class="caps">01　/　固定国家阈值</div><h2 id="mainTitle"></h2></div><div class="links"><a class="download" href="gallery.html">逐帧看实采检测 ↗</a><a class="download" href="逐国指标.csv" download>导出逐国指标 ↓</a></div></div>
+<p class="note" id="intro"></p>
+<div class="scroll" id="countrytable"></div>
+<div id="allGroups"></div>
+</section>
+<section id="effectSection">
+<div class="spread">
+<div><div class="caps">02　/　控制续训和难例</div><h2>仿真数据贡献了多少</h2></div>
+<div class="filter"><label>范围 <select id="focus"></select></label><label>观察指标 <select id="measure"><option value="p">精确率</option><option value="r">召回率</option></select></label></div>
+</div>
+<p class="note">比较同一批图片上的配对差值。C 与 A 的区别是换入仿真目标，D 与 B 做相同替换，同时保留实采难例。</p>
+<div id="effectIntro" class="hint"></div>
+<div class="chart" id="bars"></div>
+<div class="spread"><p class="small"><span class="dot"></span>提升　<span class="dot red"></span>下降　单位为百分点</p><a href="仿真与难例贡献.csv" download class="small">下载全部贡献与区间 ↓</a></div>
+<div class="scroll" id="effecttable"></div>
+<p class="note" id="uncertainty"></p>
+</section>
+<section hidden id="repeatSection">
+<div class="spread"><div><div class="caps">补充验证　/　重复训练</div><h2 id="repeatTitle">换随机种子，增益还能复现吗</h2></div><a href="多种子复算.csv" class="download">多种子复算 ↓</a></div>
+<p class="note" id="repeatNote"></p><div class="scroll" id="repeatTable"></div>
+</section>
+<section hidden id="appearanceSection">
+<div class="spread"><div><div class="caps">补充验证　/　固定相同画面</div><h2>只换牌面区域，实采检测会改善吗</h2></div><a href="同画面牌面干预.csv" class="download">同画面干预 ↓</a></div>
+<p class="note">固定主种子，在 419 张位置吻合的样本上把仿真牌面及其紧邻区域换回原图，其余 641 张和训练框全部保持不变。E 是 C 的原牌对照，F 是 D 的原牌对照。正值表示仿真版本更高，单位为百分点。</p>
+<div class="scroll" id="appearanceTable"></div>
+<p class="note">筛选样本有 328 个圆牌、55 个三角牌、36 个方牌。原牌控制沿用相同框作为弱监督，可能含少量几何偏差。该局部干预只描述这 419 张对当前训练方案的作用，不能外推到其他形状或按比例放大。</p>
+</section>
+<section>
+<div class="spread"><div><div class="caps" id="diagIndex">03　/　误检与漏检</div><h2>哪些目标最容易出错</h2></div><div class="filter"><label>查看国家 <select id="country"></select></label></div></div>
+<div id="diag"></div>
+<details id="diagnostic"><summary>同批评测图上，精确率达到 95% 时的最高召回率</summary>
+<p class="note">仅供诊断。使用本面板全部分数枚举，无法保证换一批数据还能达到 95%。没有达到要求的阈值时显示空缺，预测数很少时结果可能不稳定。</p><div class="scroll" id="p95"></div></details>
+</section>
+<section>
+<div class="spread"><div><div class="caps" id="truthIndex">04　/　罗马尼亚 · 训练输入</div><h2>1,060 张图的标注边界</h2></div><div class="links"><a id="truth" class="download">逐图看证据 ↗</a><a id="p1">P1 交付原页</a><a id="evidence">逐图核对表</a></div></div>
+<div class="facts">
+<div><b>1,060 个目标</b><span>每张有 1 个替换框，来自 37 个素材。圆形 587、方形 325、三角形 148。</span></div>
+<div><b>1,955 个其他候选</b><span>分布于 731 张图片。只计算已知目标的正锚损失，其他位置不计背景损失。</span></div>
+<div><b>0 张完整原标</b><span>没有原始全帧人工标注回流。保留预标注状态，没有签发正式训练资格。</span></div>
+</div>
+<div class="notice">仿真对照估计的是用这批罗马尼亚仿真图替换尺寸相近的实采目标的效果，包含国家、背景和采集设备差异。单靠这一实验无法分离渲染算法本身的贡献。</div>
+<div class="twocol">
+<div class="text"><h3>如何读四组实验</h3>
+<p>每组从相同 RC10M 权重开始，训练 104,736 次输入，3,273 次参数更新。每轮 980 个实采正例、80 个弱负例用于难例或同国随机对照。A、B 使用按投影短边匹配的实采对照目标。C、D 各使用 1,060 个仿真目标，每个学习三次。</p><p>A 与 RC10M 的差值来自普通续训。仿真平均贡献取 C 减 A 与 D 减 B 的均值。交互量是 D 减 B 再减去 C 与 A 的差值。</p></div>
+<div class="text"><h3>怎样计算命中</h3><p>定位采用交并比至少 0.50 的一对一匹配。图级要求至少命中一块真实正面牌。正例图上只检出错误目标时，同时计误检和漏检。</p>
+<p>微平均汇总所有样本的计数，宏平均对有效国家等权。变化量为百分点，空缺表示该指标无法计算。精确率优先，未自动切换线上模型。</p></div>
+</div>
+<details><summary>实验版本与复现文件</summary><div class="text" id="metadata"></div><div class="links"><a id="protocol">对照与评分方法</a><a href="verification.json">产物摘要</a></div></details>
+</section>
+<footer>ADLoop　·　离线报告　·　页面无需联网，逐图资料与原交付包保留在项目目录。</footer>
+</main>
+<script type="application/json" id="data">@@REPORT@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const DB=JSON.parse($('data').textContent), final=DB.runs[0].seed>0;
+const int=x=>x==null?'—':x.toLocaleString('zh-CN');
+const pct=(x,n=2)=>x==null?'—':(x*100).toFixed(n)+'%';
+const delta=(a,b)=>a==null||b==null?null:100*(a-b);
+const sign=(x,n=2)=>x==null?'—':(x>=.5*10**(-n)?'+':'')+(Math.abs(x)<.5*10**(-n)?0:x).toFixed(n);
+const color=x=>x==null||Math.abs(x)<.005?'neutral':x>0?'good':'bad';
+const mark=x=>'<strong class="'+color(x)+'">'+sign(x)+'</strong>';
+const levelName=k=>k==='image'?'图级':'框级';
+const label=a=>a==='M'?'RC10M':a+' '+DB.arms[a];
+const name=cc=>cc==='micro'?'微平均':cc==='macro'?'宏平均':DB.cc[cc];
+const table=(heads,rows)=>'<table><thead><tr>'+heads.map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+const tr=(cells,attr='')=>'<tr '+attr+'>'+cells.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+const select=(id,items,val)=>{
+  $(id).replaceChildren(...items.map(([v,title])=>new Option(title,v)));
+  if(items.some(x=>x[0]===val)) $(id).value=val;
+};
+const range=(x)=>x?.lo==null?'区间不足':sign(x.lo)+' 至 '+sign(x.hi);
+const prog=(value)=>value==null?'—':value.toFixed(5);
+let active='native';
+const run=()=>DB.runs[Number($('seed').value)||0];
+const panels=()=>Object.keys(run().data.M);
+const arms=()=>Object.keys(run().data);
+const ccList=()=>Object.keys(run().data.M[active].countries);
+const model=()=>$('arm').value;
+const level=()=>$('level').value;
+const stat=(a,cc)=>{let x=run().data[a][active];return x[cc]||x.countries[cc]};
+const comp=(a,cc,k)=>stat(a,cc)[level()][k];
+const effect=(cc,key,stat)=>run().effects[active][cc].effects[key][level()+'_'+stat];
+const card=(title,value,desc)=>'<div class="card"><div class="k">'+title+'</div><b>'+value+'</b><div class="detail">'+desc+'</div></div>';
+const lead=(val,base)=>mark(delta(val,base))+' 个百分点';
+const sourceNotes={
+ native:'572 张实采，含 279 张空帧。用于比较当前挖掘精确率与召回率。罗马尼亚有 120 张，来自同车其他日期。',
+ external:'1,468 张外部图片，仅 14 张空帧。含 38 张罗马尼亚正例图。背景误报风险在这套数据上容易被低估。',
+ site:'原训练项目的旧验证子集，6,666 张全是正例，覆盖七国，不含罗马尼亚、印度尼西亚。只作历史复测，不宜据此判断线上精确率。'
+};
+function updateFilters(){
+  if(!panels().includes(active)) active='native';
+  $('panels').innerHTML=panels().map(p=>'<button data-panel="'+p+'" aria-pressed="'+(p===active)+'">'+DB.panels[p]+' · '+int(run().data.M[p].micro.n)+'</button>').join('');
+  $('panels').querySelectorAll('button').forEach(b=>b.onclick=()=>{active=b.dataset.panel;updateFilters()});
+  let ccs=ccList().map(cc=>[cc,cc+' '+name(cc)]);
+  const chosen=ccList().includes($('country').value)?$('country').value:ccList().includes('RO')?'RO':ccList()[0];
+  select('country',ccs,chosen);
+  select('focus',[['micro','全部国家 · 微平均'],['macro','全部国家 · 宏平均'],...ccs],$('focus').value||'micro');
+  draw();
+}
+function draw(){
+ const a=model(),lv=level(),m=stat('M','micro'),v=stat(a,'micro');
+ $('panelnote').textContent=sourceNotes[active];
+ $('subtitle').textContent=final?'同一套检测策略与国家阈值，比较四组续训方案。':'本页只展示 RC10M 的实测基线。RC11 训练与评估结果另行发布。';
+ $('cards').innerHTML=card(levelName(lv)+'精确率 · 微平均',pct(v[lv].p),final?lead(v[lv].p,m[lv].p):int(v[lv].tp)+' 命中 / '+int(v[lv].tp+v[lv].fp)+' 检出')
+ +card(levelName(lv)+'召回率 · 微平均',pct(v[lv].r),final?lead(v[lv].r,m[lv].r):int(v[lv].tp)+' 命中 / '+int(v[lv].tp+v[lv].fn)+' 应检')
+ +card('误检'+(lv==='image'?'图片':'框'),int(v[lv].fp),final?'RC10M 为 '+int(m[lv].fp):int(m.empty_fp)+' 张空帧有误报')
+ +card('漏检'+(lv==='image'?'图片':'框'),int(v[lv].fn),final?'RC10M 为 '+int(m[lv].fn):'共 '+int(v[lv].tp+v[lv].fn)+' 个应检'+(lv==='image'?'图像':'目标'));
+ $('mainTitle').textContent=label(a)+(final?' 相对 RC10M 的逐国变化':' 逐国基线');
+ $('intro').textContent=final?'P 表示精确率，R 表示召回率。数字颜色表示相对 RC10M 的变化方向，变化值均为百分点。点击国家查看仿真贡献和错误明细。':'P 表示精确率，R 表示召回率。点击国家查看检出数量和小目标表现。';
+ let hs=['国家','图片 / 正例','阈值'];
+ if(final) hs.push('原 P','当前 P','变化','原 R','当前 R','变化');
+ else hs.push('P · 精确率','R · 召回率');
+ hs.push('命中','误检','漏检');
+ let rows=[];
+ for(const c of [...ccList(),'micro','macro']){
+   const x=stat(a,c),y=stat('M',c),q=x[lv],b=y[lv],nation=ccList().includes(c);
+   let cells=[nation?'<button aria-label="查看'+name(c)+'">'+c+'<span class="country">'+name(c)+'</span></button>':name(c),int(x.n)+(x.positive==null?'':' / '+int(x.positive)),x.threshold==null?'—':x.threshold.toFixed(2)];
+   for(const k of ['p','r']){
+     if(final) cells.push(pct(b[k]));
+     cells.push('<b>'+pct(q[k])+'</b>');
+     if(final) cells.push(mark(delta(q[k],b[k])));
+   }
+   cells.push(int(q.tp),int(q.fp),int(q.fn));
+   rows.push(tr(cells,nation?'data-cc="'+c+'" class="'+($('country').value===c?'sel':'')+'"':'class="total"'));
+ }
+ $('countrytable').innerHTML=table(hs,rows);
+ $('countrytable').querySelectorAll('[data-cc]').forEach(el=>el.onclick=()=>{let cc=el.dataset.cc;$('country').value=cc;$('focus').value=cc;draw()});
+ if(final){
+   const head=['国家','RC10M',...arms().filter(z=>z!=='M').map(label)];
+   let all=[...ccList(),'micro','macro'].map(c=>tr([name(c),...arms().map(z=>{
+     let q=stat(z,c)[lv],b=stat('M',c)[lv];
+     return pct(q.p)+' / '+pct(q.r)+(z==='M'?'':'<small>'+mark(delta(q.p,b.p))+' / '+mark(delta(q.r,b.r))+'</small>');
+   })]));
+   $('allGroups').innerHTML='<details><summary>同时对照全部四组的 P / R 和相对基线变化</summary><div class="scroll">'+table(head,all)+'</div></details>';
+   drawEffects();
+   supplements();
+ }
+ diagnostic();
+}
+function drawEffects(){
+ const cc=$('focus').value,k=$('measure').value,rec=run().effects[active][cc],what=k==='p'?'精确率':'召回率';
+ const tag=levelName(level())+what;
+ const e=key=>effect(cc,key,k);
+ const avg=e('simulation');
+ let message=name(cc)+'的'+tag+'，普通续训下换入仿真图后变化 '+mark(e('C-A').pp)+'，加入难例时变化 '+mark(e('D-B').pp)+'，平均贡献 '+mark(avg.pp)+' 个百分点。';
+ if(avg.lo!=null&&avg.lo<=0&&avg.hi>=0) message+='95% 配对区间包含零，暂不能确认稳定增益。';
+ $('effectIntro').innerHTML=message;
+ const names=[['A-M','普通续训'],['hard','难例贡献'],['simulation','仿真贡献'],['D-M','D 相对原版']];
+ const bound=Math.max(1,Math.ceil(Math.max(...names.map(([c])=>Math.abs(e(c).pp||0)))*1.1));
+ $('bars').innerHTML='<div class="axis"><span>'+tag+'</span><div class="ticks"><span>−'+bound+'</span><span>0</span><span>+'+bound+'</span></div><span></span></div>'+
+ names.map(([c,title])=>{let d=e(c).pp,w=Math.abs(d||0)/bound*50;
+ return '<div class="barrow"><span>'+title+'</span><div class="track"><i style="left:'+(d<0?50-w:50)+'%;width:'+w+'%;background:'+(d<0?'#c5644f':'#268b72')+'"></i></div><b class="'+color(d)+'">'+sign(d)+'</b></div>'}).join('');
+ const heads=['国家','普通下 C−A','难例下 D−B','仿真平均贡献','95% 配对区间','难例平均贡献','交互量','D−RC10M'];
+ $('effecttable').innerHTML=table(heads,[...ccList(),'micro','macro'].map(c=>{
+ let v=x=>effect(c,x,k);
+ return tr([name(c),mark(v('C-A').pp),mark(v('D-B').pp),mark(v('simulation').pp),range(v('simulation')),mark(v('hard').pp),mark(v('interaction').pp),mark(v('D-M').pp)],'class="'+(c===cc?'sel':'')+'"');
+ }));
+ let unit=active==='external'?'按帧重抽。缺少拍摄组，区间可能偏窄。':active==='site'?'按标注组重抽。':'按录制组重抽。捷克只有一个组，不单列置信区间。';
+ $('uncertainty').textContent=name(cc)+'共 '+int(rec.frames)+' 张，'+int(rec.units)+' 个抽样单位。'+unit+'各国分层配对重复 '+int(run().draws)+' 次。区间描述同一组已训练权重下的抽样波动。';
+}
+function supplements(){
+ let lv=level(),r=DB.repeats,p=DB.appearance;
+ const more=r?.panels[active], matched=p?.panels[active];
+ $('repeatSection').hidden=!more;
+ $('appearanceSection').hidden=!matched;
+ if(more){
+   $('repeatNote').textContent=r.seeds.length+' 次独立训练按同样的国家阈值计算，表中展示'+levelName(lv)+'精确率与召回率变化均值。正向次数表示仿真平均贡献大于零的次数。区间同时重抽实采组和成组训练种子，样本较少时只作参考。';
+   $('repeatTable').innerHTML=table(['国家','D 比 RC10M 的 P / R','仿真贡献 P / R','正向次数 P / R','仿真 P 区间','仿真 R 区间'],
+     [...ccList(),'micro','macro'].map(cc=>{
+       const rec=more[cc].effects;
+       const deltaCell=tag=>['p','r'].map(k=>mark(rec[tag][lv+'_'+k].pp)).join(' / ');
+       const sim=rec.simulation;
+       return tr([name(cc),deltaCell('D-M'),deltaCell('simulation'),['p','r'].map(k=>sim[lv+'_'+k].wins??'—').join(' / '),
+                  range(sim[lv+'_p']),range(sim[lv+'_r'])],'class="'+(cc==='micro'?'sel':'')+'"')
+     }));
+ }
+ if(matched){
+   $('appearanceTable').innerHTML=table(['国家','C−E 的 P / R','D−F 的 P / R','平均贡献 P / R','平均 P 区间','平均 R 区间'],
+     [...ccList(),'micro','macro'].map(cc=>{
+       const rec=matched[cc].contrasts;
+       const pairCell=tag=>['p','r'].map(k=>mark(rec[tag][lv+'_'+k].pp)).join(' / ');
+       const avg=rec['局部替换平均贡献'];
+       return tr([name(cc),pairCell('C−E'),pairCell('D−F'),pairCell('局部替换平均贡献'),range(avg[lv+'_p']),range(avg[lv+'_r'])],
+                 'class="'+(cc==='micro'?'sel':'')+'"')
+     }));
+ }
+}
+function diagnostic(){
+ const cc=$('country').value, lv=level();
+ let x=stat(model(),cc);
+ $('diag').innerHTML='<div class="hint">'+name(cc)+'使用阈值 '+x.threshold.toFixed(2)+'。共 '+int(x.n)+' 张图片，'+int(x.positive)+' 张含正面牌，'+int(x.empty)+' 张空帧。短边小于 24 像素的标注框共 '+int(x.small24.n)+' 个。</div><div class="scroll">'+table(
+ ['方案','图 P / R','框 P / R','框命中 / 误检 / 漏检','空帧误报','小框召回率','广告误框','牌背误框'],
+ arms().map(z=>{let s=stat(z,cc);return tr([label(z),pct(s.image.p)+' / '+pct(s.image.r),pct(s.box.p)+' / '+pct(s.box.r),[s.box.tp,s.box.fp,s.box.fn].map(int).join(' / '),int(s.empty_fp),pct(s.small24.r),int(s.ad_fp),int(s.rear_fp)],'class="'+(model()===z?'sel':'')+'"')}))+'</div>';
+ $('p95').innerHTML=table(['方案','指标','阈值','精确率','召回率','检出','应检'],arms().flatMap(z=>['image','box'].map(t=>{
+ let h=stat(z,cc).p95[t];return tr([label(z),levelName(t),prog(h?.threshold),pct(h?.p),pct(h?.r),int(h?.predicted),int(h?.actual)],'class="'+(model()===z&&lv===t?'sel':'')+'"');
+ })));
+ $('metadata').innerHTML=Object.entries(run().models).map(([a,hash])=>'<p><b>'+label(a)+'</b>　<span class="code">'+hash+'</span></p>').join('');
+}
+$('title').textContent=final?'RC11 各国精确率、召回率与仿真贡献':'RC10M 实测基线与罗马尼亚证据';
+$('stamp').textContent='北京时间 '+DB.asof;
+for(const [id,url] of Object.entries(DB.links)) $(id).href=url;
+$('effectSection').hidden=!final;
+$('armLabel').hidden=!final;
+$('seedLabel').hidden=DB.runs.length<2;
+if(!final){$('diagIndex').textContent='02　/　误检与漏检';$('truthIndex').textContent='03　/　罗马尼亚 · 训练输入'}
+select('seed',DB.runs.map((r,i)=>[String(i),String(r.seed)]),'0');
+select('arm',arms().filter(z=>!final||z!=='M').map(z=>[z,label(z)]),final?'D':'M');
+$('seed').onchange=updateFilters;
+$('arm').onchange=$('level').onchange=draw;
+$('focus').onchange=$('measure').onchange=drawEffects;
+$('country').onchange=()=>{$('focus').value=$('country').value;draw()};
+updateFilters();
+</script></body></html>

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实采逐帧对照 · RC11</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f5;color:#15303e;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}header{background:#102e3b;color:#fff;padding:17px 3%}.line,header,.choose,.legend,.nav,.tab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.line,header{justify-content:space-between}h1{font-size:21px;margin:0}a{color:#c4eafa;text-decoration:none;font-size:13px}header div{color:#bdccd7;font-size:12px}.wrap{max-width:1600px;width:95%;margin:18px auto}.shell{border-radius:12px;background:white;border:1px solid #d7e1e6;padding:16px 19px;margin-bottom:13px}select,button{font:inherit;font-size:13px;padding:7px 10px;border:1px solid #d2dfe6;background:white;color:#13394e;border-radius:6px;cursor:pointer}button:disabled{opacity:.4;cursor:default}input{font:inherit;accent-color:#0b638b}button:hover,select:hover{border-color:#37809c}button[aria-pressed=true]{background:#115f85;color:white;border-color:#115f85}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #efa94e;outline-offset:2px}label,small,.note{font-size:12px;color:#4c6e82}label select{margin-left:4px}.choose{gap:12px}.note{margin:10px 0 0}.main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px}aside h3{font-size:16px;margin:0 0 9px}#viewer{position:relative;background:#0a161c;border-radius:10px;overflow:hidden}#image{width:100%;height:min(55vh,56.25vw);min-height:330px;display:block;touch-action:none;cursor:grab}#image:active{cursor:grabbing}#warn{position:absolute;inset:44% 0 auto 0;text-align:center;color:#fff;pointer-events:none}svg rect{vector-effect:non-scaling-stroke;fill:none}#viewer .toolbar{padding:12px 14px;color:white;background:#142d3a}.toolbar button{color:#d0edf6;background:#173f52;border-color:#365a6d;padding:5px 11px}.toolbar button[aria-pressed=true]{background:#dff4fa;color:#133c4e}#filename{font-size:13px;letter-spacing:.03em;color:#cfe1e9}.legend{background:#152c36;color:#c6d9e4;padding:10px 13px;gap:17px}.legend label{color:inherit;display:flex;gap:5px;align-items:center}.key{display:inline-block;width:14px;height:10px;border:2px solid var(--c);border-radius:2px}#rows{max-height:49vh;overflow:auto;border-top:1px solid #e2eaed;margin-top:10px;padding-top:6px}#rows button{border:0;display:flex;align-items:center;text-align:left;justify-content:space-between;width:100%;gap:6px;padding:10px;margin:2px 0;background:#f2f7f9}#rows button[aria-pressed=true]{background:#145f83;color:white}#rows button[aria-pressed=true] small{color:#cce4f0}.red{color:#b23e32}.green{color:#077461}.big{font-weight:650;font-size:17px}.stat{font-size:13px;padding:9px 10px;background:#f0f6f9;margin:7px 0;border-radius:7px}.stat span{color:#41677d;display:block;font-size:12px}.nav{margin-top:13px;justify-content:space-between}.nav input{flex:1;min-width:90px}.nav span{font-size:13px;color:#567582}p{font-size:13px;line-height:1.7;color:#4b6979;margin:11px 0 0}.filters{font-weight:650;color:#185d7b}.page{display:inline-flex;gap:6px;align-items:center}.ghost{color:#516f80}.pill{border-radius:99px;border:1px solid #d0e2ec;padding:2px 9px;font-size:12px;color:#37637c}.small{font-size:12px;color:#5e7c89}.controls{border-top:1px solid #d5e0e6;padding-top:14px;margin-top:14px}.top{margin-bottom:12px}[hidden]{display:none!important}
+@media(max-width:950px){.main{grid-template-columns:1fr}.wrap{width:96%}#rows{max-height:270px}#image{min-height:240px;height:56vw}.shell{padding:12px}.legend{gap:8px}.choose{gap:8px}}
+@media(max-width:550px){.choose label{width:100%;display:flex;align-items:center;justify-content:space-between}select{max-width:75%}.nav input{width:100%;flex-basis:100%}header{gap:4px}h1{font-size:18px}.toolbar button{padding:5px 9px!important}}
+</style>
+</head>
+<body>
+<header>
+<div><h1>实采逐帧对照</h1><div>交通标牌　／　九国 572 张独立评测图</div></div>
+<a href="index.html">← 返回指标报告</a>
+</header>
+<div class="wrap">
+<section class="shell">
+<div class="line"><div class="choose">
+<label>国家<select id="cc"></select></label>
+<label id="pairField">对照<select id="pair"></select></label>
+<label id="seedField">训练种子<select id="seed"></select></label>
+<label>筛选<select id="filter"></select></label>
+</div><div id="count" class="filters"></div></div>
+<p class="note" id="overview"></p>
+</section>
+<div class="main">
+<div>
+<div id="viewer">
+<div class="line toolbar"><div class="tab" id="models"></div><div id="filename"></div>
+<div class="tab"><button id="minus" aria-label="缩小">−</button><button id="reset">全图</button><button id="plus" aria-label="放大">＋</button><button id="focus">定位目标</button></div>
+</div>
+<svg id="image" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg" aria-label="道路原图、评测框与实际检测框">
+<image id="photo" preserveAspectRatio="none"></image><g id="annotations"></g>
+</svg><div id="warn"></div>
+<div class="legend">
+<label><input id="showgt" type="checkbox" checked><i class="key" style="--c:#32d6ff"></i>评测框</label>
+<label><input id="showtp" type="checkbox" checked><i class="key" style="--c:#7dff87"></i>命中</label>
+<label><input id="showfp" type="checkbox" checked><i class="key" style="--c:#ff6357"></i>误检</label>
+<label><input id="showfn" type="checkbox" checked><i class="key" style="--c:#ffcf4c"></i>漏检</label>
+<label><input id="showignore" type="checkbox"><i class="key" style="--c:#c0b7ee"></i>忽略区</label>
+</div>
+</div>
+<div class="nav">
+<button id="prev">← 上一张</button><span id="position"></span><input id="slider" type="range" min="1" max="1" value="1" aria-label="选择图片编号"><button id="next">下一张 →</button>
+</div>
+<p id="help"></p>
+</div>
+<aside class="shell">
+<div class="line top"><h3 id="id"></h3><span class="pill" id="cut"></span></div>
+<div id="stats"></div><div class="controls"><b>目标明细</b><div class="small">点击一项放大查看，分数为融合置信度。</div></div>
+<div id="rows"></div>
+</aside>
+</div>
+<section class="shell" style="margin-top:15px"><b>怎样核对</b><p>列表与主报告共用同一套原始标注、忽略区和国家阈值。预测按分数从高到低与标注一一匹配，交并比至少为 0.50。没有匹配的预测在忽略区内不计误检。图级要求至少命中一个目标，因此同一张图可能同时存在命中框和误检框。页面中的判断均相对原评测标注，个别远牌可能漏标。请勿将原图或逐帧证据公开分发。</p></section>
+</div>
+<script type="application/json" id="records">@@GALLERY@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),data=JSON.parse($('records').textContent),done=data.seeds.length>0;
+const names={M:'RC10M',A:'A 普通续训',B:'B 实采难例',C:'C 仿真',D:'D 难例与仿真'};
+let subset=[],pos=0,which=done?'D':'M',current=null,items=[],entry=-1,zoom=1,origin=[960,540],drag=null;
+const select=(id,list,val)=>{const field=$(id);field.replaceChildren(...list.map(([k,title])=>new Option(title,k)));if(val!=null)field.value=val};
+select('cc',[['all','九国全部'],...Object.entries(data.cc).map(([k,v])=>[k,k+' · '+v])],'RO');
+select('pair',[['MD','RC10M → D'],['MC','RC10M → C'],['MB','RC10M → B'],['MA','RC10M → A'],['AC','A → C　加仿真'],['BD','B → D　加仿真'],['AB','A → B　加难例'],['CD','C → D　加难例']],done?'MD':'MA');
+select('seed',data.seeds.map(s=>[s,s]));
+$('pairField').hidden=!done;$('seedField').hidden=data.seeds.length<2;
+const filters=[['all','全部图片'],['positive','有正面牌'],['miss','存在漏检'],['fp','存在误检'],['empty','空帧误报'],['hit','有命中目标']];
+if(done)filters.splice(1,0,['gain','图级新增命中'],['lost','图级失去命中'],['fpplus','误检框增加'],['fpless','误检框减少'],['boxgain','新增目标命中'],['boxloss','原命中目标漏检']);
+select('filter',filters,'all');
+const pair=()=>done?$('pair').value.split(''):['M'];
+const records=(f,a)=>a==='M'?f.base:f.tests[$('seed').value][a];
+const counts=(f,a)=>{const r=records(f,a),g=new Set(r.filter(x=>x.g!==null).map(x=>x.g));return {g,tp:g.size,fp:r.length-g.size,fn:f.gt.length-g.size}};
+const diff=(aa,bb)=>[...aa].filter(i=>!bb.has(i)).length;
+function passes(f,k){
+ const sides=pair(),a=counts(f,sides[0]),b=counts(f,sides[sides.length-1]);
+ return {all:true,positive:f.gt.length>0,hit:b.tp>0,miss:b.fn>0,fp:b.fp>0,empty:!f.gt.length&&b.fp>0,gain:!a.tp&&b.tp>0,lost:a.tp>0&&!b.tp,fpplus:b.fp>a.fp,fpless:b.fp<a.fp,boxgain:diff(b.g,a.g)>0,boxloss:diff(a.g,b.g)>0}[k];
+}
+function refresh(requested){
+ const whole=data.frames.filter(f=>$('cc').value==='all'||f.cc===$('cc').value);
+ subset=whole.filter(f=>passes(f,$('filter').value));
+ const sides=pair();which=sides[sides.length-1];
+ const sums=whole.reduce((t,f)=>{for(const k of ['gain','lost','hit','miss','fp'])t[k]+=Number(passes(f,k));return t},{gain:0,lost:0,hit:0,miss:0,fp:0});
+ $('count').textContent='筛出 '+subset.length+' / '+whole.length+' 张';
+ $('overview').textContent=(done?'图级新增命中 '+sums.gain+' 张，失去命中 '+sums.lost+' 张。':'')+names[which]+' 命中 '+sums.hit+' 张。按框看，'+sums.miss+' 张含漏检框、'+sums.fp+' 张含误检框，这些图片可能同时有命中框。';
+ $('help').textContent='滚轮放大、拖动画面，按左右键翻页。'+(done?'按空格切换对照模型，放大比例和位置会保留。':'')+'按 0 返回全图。';
+ const focused=typeof requested==='string'?subset.findIndex(f=>f.name===requested):-1;
+ const first=subset.findIndex(f=>f.gt.length>0);
+ change(focused>=0?focused:$('filter').value==='all'&&first>=0?first:0);
+}
+const svg=$('image'),photo=$('photo');
+function view(){
+ if(!current)return;
+ let [w,h]=current.size,dx=w/zoom,dy=h/zoom;
+ origin[0]=Math.min(w-dx/2,Math.max(dx/2,origin[0]));
+ origin[1]=Math.min(h-dy/2,Math.max(dy/2,origin[1]));
+ svg.setAttribute('viewBox',[origin[0]-dx/2,origin[1]-dy/2,dx,dy].join(' '));
+}
+function scale(z){zoom=Math.max(1,Math.min(35,z));view()}
+function change(idx){
+ pos=Math.min(Math.max(idx,0),Math.max(0,subset.length-1)); current=subset[pos];entry=-1;items=[];
+ $('slider').max=String(Math.max(1,subset.length));$('slider').value=String(pos+1);
+ $('position').textContent=(current?pos+1:0)+' / '+subset.length;
+ $('prev').disabled=!current||pos===0;$('next').disabled=!current||pos+1>=subset.length;
+ $('slider').disabled=!current;
+ $('warn').textContent=current?'':'没有符合当前条件的图片';
+ if(!current){
+   photo.removeAttribute('href');for(const id of ['annotations','stats','id','cut','models','filename','rows'])$(id).replaceChildren();
+   return;
+ }
+ $('filename').textContent=current.name+' · '+current.size.join(' × ');
+ $('id').textContent=data.cc[current.cc]+' '+current.name;
+ $('cut').textContent='阈值 '+current.cut.toFixed(2);
+ photo.setAttribute('width',current.size[0]);photo.setAttribute('height',current.size[1]);
+ photo.setAttribute('href',data.root+'/'+current.name+'.jpg');
+ zoom=1;origin=current.size.map(x=>x/2);view();draw();
+}
+photo.addEventListener('error',()=>{if(current)$('warn').textContent='图片未载入，请一并保留本机评测图目录'});
+photo.addEventListener('load',()=>{$('warn').textContent=''});
+function addRect(r,c,dash,w){
+ const el=document.createElementNS('http://www.w3.org/2000/svg','rect');
+ const attrs={x:r[0],y:r[1],width:r[2]-r[0],height:r[3]-r[1],stroke:c,'stroke-width':w};
+ if(dash)attrs['stroke-dasharray']=dash;
+ for(const [k,v]of Object.entries(attrs))el.setAttribute(k,v);
+ $('annotations').append(el);
+}
+function draw(){
+ if(!current)return;
+ $('models').replaceChildren();$('annotations').replaceChildren();$('stats').replaceChildren();
+ for(const a of pair()){
+   const btn=document.createElement('button');btn.textContent=names[a];btn.setAttribute('aria-pressed',String(a===which));
+   btn.onclick=()=>{which=a;entry=-1;draw()};$('models').append(btn);
+   const cnt=counts(current,a),card=document.createElement('div');card.className='stat';
+   card.innerHTML='<span>'+names[a]+'</span><b>'+cnt.tp+'</b> 命中　<b>'+cnt.fp+'</b> 误检　<b>'+cnt.fn+'</b> 漏检';
+   $('stats').append(card);
+ }
+ const preds=records(current,which);items=[];
+ if($('showignore').checked)current.ignore.forEach(b=>addRect(b,'#c0b7ee','4 3',1.5));
+ current.gt.forEach((b,i)=>{
+   let match=preds.find(p=>p.g===i);
+   if($('showgt').checked)addRect(b,'#32d6ff',null,2.5);
+   if(!match&&$('showfn').checked)addRect(b,'#ffcf4c','5 2',2.7);
+   items.push({b,title:'标注 '+(i+1)+' · '+(match?'命中':'漏检'),score:match?.c,kind:match?'green':'red'});
+ });
+ for(const pred of preds){
+   if(pred.g==null){
+     if($('showfp').checked)addRect(pred.b,'#ff6357',null,2.6);
+     items.push({b:pred.b,title:'未匹配 · 误检',score:pred.c,kind:'red'});
+   }else if($('showtp').checked)addRect(pred.b,'#7dff87','6 3',2);
+ }
+ $('rows').replaceChildren();
+ items.forEach((r,i)=>{
+   const b=document.createElement('button');b.setAttribute('aria-pressed',String(i===entry));
+   const width=Math.round(r.b[2]-r.b[0]),height=Math.round(r.b[3]-r.b[1]);
+   b.innerHTML='<span><b>'+r.title+'</b><br><small>'+width+' × '+height+' px</small></span><span>'+(r.score==null?'—':r.score.toFixed(3))+'</span>';
+   b.onclick=()=>jump(i);$('rows').append(b);
+ });
+ if(!items.length)$('rows').textContent='空帧，无有效检出。';
+ $('focus').disabled=!items.length;
+}
+function jump(i){
+ if(!items[i])return;
+ entry=i;
+ const [x,y,r,b]=items[i].b;
+ origin=[(x+r)/2,(y+b)/2];scale(Math.min(current.size[0]/(r-x),current.size[1]/(b-y))*.34);draw();
+}
+for(const f of ['cc','pair','seed','filter'])$(f).onchange=refresh;
+for(const c of ['showgt','showtp','showfp','showfn','showignore'])$(c).onchange=draw;
+$('prev').onclick=()=>change(pos-1);$('next').onclick=()=>change(pos+1);
+$('slider').oninput=()=>change(Number($('slider').value)-1);
+$('plus').onclick=()=>scale(zoom*1.7);$('minus').onclick=()=>scale(zoom/1.7);
+$('reset').onclick=()=>{entry=-1;scale(1);draw()};
+$('focus').onclick=()=>jump((entry+1)%items.length);
+svg.addEventListener('wheel',e=>{
+ if(!current)return;
+ e.preventDefault();
+ let p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+ const z=Math.max(1,Math.min(35,zoom*Math.exp(-Math.sign(e.deltaY)*.25)));
+ origin=[p.x+(origin[0]-p.x)*zoom/z,p.y+(origin[1]-p.y)*zoom/z];scale(z);
+},{passive:false});
+svg.onpointerdown=e=>{if(current){svg.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,...origin]}};
+svg.onpointermove=e=>{if(drag&&current){let k=svg.getScreenCTM().a;origin=[drag[2]-(e.clientX-drag[0])/k,drag[3]-(e.clientY-drag[1])/k];view()}};
+svg.onpointerup=svg.onpointercancel=()=>{drag=null};
+document.onkeydown=e=>{
+ if(e.target.closest('input,select'))return;
+ if(e.key==='ArrowRight')change(pos+1);
+ if(e.key==='ArrowLeft')change(pos-1);
+ if(e.key==='0')$('reset').click();
+ if(e.key===' '&&done){e.preventDefault();which=pair().find(a=>a!==which);entry=-1;draw()}
+};
+const slug=location.hash.slice(1);
+const init=data.frames.find(x=>x.name===slug);
+if(init)$('cc').value=init.cc;
+refresh(slug);
+</script></body>
+</html>
