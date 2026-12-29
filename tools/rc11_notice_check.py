@@ -21,7 +21,7 @@ def replay(home,out):
     summary={}
     details=[]
     for variant in ('main','alternate'):
-        rows=hits=0
+        rows=hits=contexts=0
         flags=Counter()
         for r in items:
             if variant=='alternate' and not r['alternate']:
@@ -48,9 +48,10 @@ def replay(home,out):
             rows+=1
             flags.update(item['reasons'])
             hits+=item['advice']=='hold'
-            if item['reasons']:
+            contexts+=bool(item.get('context'))
+            if item['reasons'] or item.get('context'):
                 details.append(dict(page=r['page'],variant=variant,notice=item))
-        summary[variant]=dict(count=rows,hints=hits,reasons=dict(flags))
+        summary[variant]=dict(count=rows,hints=hits,context=contexts,reasons=dict(flags))
     check(summary['main']['count']==1060 and summary['alternate']['count']==30,'coverage mismatch')
     spec=dict(summary=summary,cases=details,guard_sha=digest(Path(__file__).with_name('rc11_render_guard.py')),
               adapter_sha=digest(Path(__file__).with_name('tsr_ro_notice.py')),input_sha=EVIDENCE)

@@ -116,3 +116,10 @@ delete objects[0].ro_notice
 await result()
 assert.ok(elements.roNotice.hidden)
 assert.ok(elements.onlyRisk.hidden)
+
+objects[0].ro_notice={schema:'tsr-ro-notice-1',advice:'no_signal',context:'crossing_source_unconfirmed',reasons:[]}
+await result()
+assert.match(elements.outputs.text,/原图未找到可靠过街依据/)
+assert.match(elements.roNotice.text,/1 张新增过街图案缺少原图依据/)
+assert.ok(elements.onlyRisk.hidden)
+assert.doesNotMatch(elements.outputs.text,/建议暂存/)

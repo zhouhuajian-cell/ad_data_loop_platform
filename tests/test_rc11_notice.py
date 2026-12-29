@@ -44,6 +44,16 @@ class PassiveTest(unittest.TestCase):
         self.assertIn('blue_white_overexposure',warning['reasons'])
         np.testing.assert_array_equal(pixels,self.rendered)
 
+    def test_reverse_direction_is_informational(self):
+        obj=dict(self.obj,orig_class='traffic sign',material='ro_road_sign_g01.png')
+        image=cv2.imdecode(np.frombuffer(self.raw,np.uint8),cv2.IMREAD_COLOR)
+        notice.annotate(self.raw,image,[obj])
+        item=obj['ro_notice']
+        self.assertEqual(item['context'],'crossing_source_unconfirmed')
+        self.assertEqual(item['advice'],'no_signal')
+        self.assertFalse(item['semantic_verified'])
+        self.assertEqual(obj['frame_qc'],'passed')
+
     def test_guard_failure_fails_to_notice_only(self):
         obj=deepcopy(self.obj)
         with patch.object(notice,'active',side_effect=RuntimeError('offline')):

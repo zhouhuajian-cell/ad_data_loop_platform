@@ -39,6 +39,10 @@ def annotate(raw,delivered,objects):
         warning=assess_render(source,target,obj)
         item=dict(schema=SCHEMA,advice=warning['advice'],reasons=list(warning['reasons']),
                   source_cues=list(warning['source_cues']),semantic_verified=False)
+        # A source detector cannot prove the absence of a crosswalk. Explain the
+        # missing evidence separately, without changing the frozen guard decision.
+        if warning['replacement']=='crossing' and not item['source_cues']:
+            item['context']='crossing_source_unconfirmed'
         palette=warning.get('exposure') or {}
         if palette.get('comparable'):
             before,after=palette['colors']

@@ -275,6 +275,9 @@ function qualityDetails(ob){
   const route=c.route==='candidate'?'补检候选（不自动交付）':c.route==='hold'?'自动暂存':'异常核查（建议人工核查）'
   panel.append(node('div','QC3 方牌定位（非验收）　'+location),node('strong','自动分流　'+route))
  }
+ if(ob.ro_notice?.schema==='tsr-ro-notice-1'&&ob.ro_notice.context==='crossing_source_unconfirmed'){
+  panel.append(node('div','过街素材 · 原图未找到可靠过街依据，需结合路面标线和场景判断。'))
+ }
  const warning=roNotice(ob)
  if(warning){
   const signal=node('div',warning)
@@ -331,7 +334,7 @@ async function result(){
      box.append(zoom,qualityDetails(ob))
     }
     if(item.objects.some(ob=>ob.ro_notice?.schema==='tsr-ro-notice-1')){
-      checkedFrames.push({box,risk:item.objects.some(ob=>Boolean(roNotice(ob)))})
+      checkedFrames.push({box,risk:item.objects.some(ob=>Boolean(roNotice(ob))),context:item.objects.some(ob=>ob.ro_notice?.context==='crossing_source_unconfirmed')})
     }
     $('outputs').append(box)
    }
@@ -339,7 +342,7 @@ async function result(){
      const flagged=checkedFrames.filter(x=>x.risk)
      const summary=$('roNotice'),btn=$('onlyRisk')
      summary.hidden=false
-     summary.textContent='罗马尼亚外观与过街提示检查 · '+checkedFrames.length+' 张中 '+flagged.length+' 张需留意。独立提示不改变原质检和训练资格，未提示也不代表语义通过。'
+     summary.textContent='罗马尼亚外观与过街提示检查 · '+checkedFrames.length+' 张中 '+flagged.length+' 张需留意。另有 '+checkedFrames.filter(x=>x.context).length+' 张新增过街图案缺少原图依据。独立提示不改变原质检和训练资格，未提示也不代表语义通过。'
      let only=false
      btn.hidden=!flagged.length;btn.textContent='仅看失真风险'
      btn.onclick=()=>{only=!only;const flaggedBoxes=new Set(flagged.map(x=>x.box));for(const el of $('outputs').children)el.hidden=only&&!flaggedBoxes.has(el);btn.textContent=only?'显示全部结果':'仅看失真风险'}
