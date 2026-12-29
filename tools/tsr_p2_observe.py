@@ -67,7 +67,7 @@ def model_path(kind):
     return d
 
 
-def dual_model(kind):
+def dual_model(kind, concepts=PROMPTS):
     import torch
     import torch.nn.functional as F
     from transformers import CLIPModel, CLIPProcessor, SiglipModel, SiglipProcessor
@@ -77,14 +77,14 @@ def dual_model(kind):
     proc = processor_class.from_pretrained(str(path), local_files_only=True)
     model = model_class.from_pretrained(str(path), local_files_only=True,
                                         torch_dtype=torch.float16).eval().to("cuda")
-    prompts = ["a dashcam photo of " + p for group in PROMPTS.values() for p in group]
+    prompts = ["a dashcam photo of " + p for group in concepts.values() for p in group]
     texts = proc.tokenizer(prompts, padding="max_length", truncation=True, return_tensors="pt",
                            max_length=64 if kind == "siglip" else 77).to("cuda")
     # SigLIP was trained with fixed-length padded text. CLIP requires its attention mask.
     if kind == "siglip":
         texts.pop("attention_mask", None)
     vec = F.normalize(model.get_text_features(**texts).float(), dim=-1)
-    bank = F.normalize(vec.reshape(len(PROMPTS), 2, -1).mean(dim=1), dim=-1)
+    bank = F.normalize(vec.reshape(len(concepts), 2, -1).mean(dim=1), dim=-1)
 
     def forward(images, records):
         # Preserve both sides of the road. CLIP's default center crop would discard them.
@@ -96,11 +96,11 @@ def dual_model(kind):
         code = model.get_image_features(pixel_values=batch.to("cuda", dtype=torch.float16))
         scores = F.normalize(code.float(), dim=-1) @ bank.T
         src.require(bool(torch.isfinite(scores).all()), "non-finite similarities")
-        return [dict(zip(PROMPTS, map(lambda s: round(s, 7), row))) for row in scores.cpu().tolist()]
+        return [dict(zip(concepts, map(lambda s: round(s, 7), row))) for row in scores.cpu().tolist()]
     return forward
 
 
-def segmenter():
+def segmenter(measure=None):
     import torch
     from transformers import Mask2FormerForUniversalSegmentation, Mask2FormerImageProcessor
     path = model_path("mapillary")
@@ -121,10 +121,13 @@ def segmenter():
                     and bool(torch.isfinite(pred.masks_queries_logits).all()), "invalid masks")
         labels = proc.post_process_semantic_segmentation(pred, target_sizes=[(384, 672)] * len(images))
         out = []
-        for label in labels:
+        for label, row in zip(labels, records):
             ids = label.cpu().numpy()
             frequencies = np.bincount(ids.ravel(), minlength=65) / ids.size
-            out.append({name: round(float(frequencies[k]), 7) for k, name in FIELDS.items()})
+            result = {name: round(float(frequencies[k]), 7) for k, name in FIELDS.items()}
+            if measure is not None:
+                result.update(measure(ids, row))
+            out.append(result)
         return out
     return forward
 
