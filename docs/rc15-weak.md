@@ -61,3 +61,29 @@ python -B rc15_weak_smoke.py
 ```
 
 实际 train.json 摘要 f246b7c1，eval.json 摘要 5afe0ad5，eval-summary.json 摘要 ecb5ad4c。七国 9 个原图预测接口置信度与单框裁图一致。训练采样固定，只跑一个种子。需用未参与筛选的新录制道路验证。测试包不含权重、训练原图、私有清单和逐帧标注。
+
+## 第二轮双模型复核
+
+从同一训练区追加 7200 个真实 Other，排除首轮相同框。总量 23666，种子 15018，类别频数指数 -0.35，16 轮，每轮 180 批。两个模型用同一像素输入，paired_speed 只对原 max_speed 中两模型均指向 non_speed 或区域起止的候选改判，要求几何平均分至少 0.70 且每个分数至少 0.50。保留其他所有结果。推荐该模式继续独立验证。
+
+|模式|正确预测 / 预测|正确找回 / 应检|P|R|改判|原对改错|
+|---|---|---|---|---|---|---|
+|paired_speed|7685/8270|7613/8466|92.93%|89.92%|61|0|
+|second_speed|7671/8270|7599/8466|92.76%|89.76%|46|0|
+|paired|7687/8357|7615/8466|91.98%|89.95%|156|73|
+|rare_probe|7687/8286|7615/8466|92.77%|89.95%|77|10|
+
+paired_speed 收回区域限速 31 个和解除限速 28 个，另 2 个原错改为其他错误。奥地利 2178/2454、2158/2398，捷克 1760/1954、1738/2013。其他新增来自俄罗斯 27 个和斯洛伐克 1 个。解除行人区在 rare_probe 为 TP 2、预测 8、原标 5。城市限速 0/2、解除非机动车 0/2。三者不能按试验结果直接自动放行。局部目检提示红斜杠蓝底自行车结束牌与德国黑白样式不同，奥地利白底蓝框城市牌需补同域真图。
+
+训练 XML 对账锁定 gt02/ledger.jsonl 状态 train 的 49313 帧，49213 有历史语义记录。11 个专题类未见上述 100 个整帧带来漏标。城市限速 XML 306，索引 304，漏 2 个越界框。解除非机动车 XML 18、索引 17，漏 1 个越界框。解除行人区 22 全收。三个越界目标均为德国，前两者框内面积约为原框 68%/89%，后者 97%，未自动裁边。原始标注抽查不代表独立人工真值。
+
+首轮数据准备后，使用同一隔离环境运行以下程序。
+
+```sh
+python -B rc15_weak_distractors.py
+python -B rc15_weak_fit.py second
+python -B rc15_weak_pair.py
+python -B rc15_weak_audit.py
+```
+
+接口用 `from rc15_weak_pair import PairedExpert`，`PairedExpert(primary_path, primary_sha256, secondary_path, secondary_sha256).predict(image, box, country, code, class_probability)`。首轮权重为 weak.pt。第二权重 second.pt 的 SHA256 为 c12e527df856ac1341ea109542150cc7a4fdfd78d67c14b7147303568af8a04d。默认 paired_speed，七国真实限速框各一帧已验证接口。pair-summary.json 的 SHA256 为 4b83294696df377b77fb22d187ecec95f450f653d38c1c87ea1e711f422e0094。旧诊断集用于观察选型，禁止据此宣称独立达标。

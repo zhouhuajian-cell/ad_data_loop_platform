@@ -91,7 +91,7 @@ def predict(path,weight_sha):
     return {(r['sha'],tuple(r['box'])):prob for r,prob in zip(meta,result)}
 
 
-def report(probs,modes,chooser=commit_label):
+def report(probs,modes,chooser=commit_label,pair=None):
     data={m:defaultdict(lambda:defaultdict(Counter)) for m in modes}
     errors={m:Counter()for m in modes}
     changes={m:Counter()for m in modes}
@@ -105,8 +105,11 @@ def report(probs,modes,chooser=commit_label):
                 code=orig
                 if mode!='base' and edge(box)>=24 and orig in LABELS:
                     z=probs[(sid,tuple(box))]
-                    i,l=np.argsort(-z)[:2]
-                    code,reason=chooser(orig,LABELS[i],float(z[i]),p,float(z[l]),mode)
+                    if pair is not None:
+                        code,reason=pair(orig,p,z[0],z[1],mode)
+                    else:
+                        i,l=np.argsort(-z)[:2]
+                        code,reason=chooser(orig,LABELS[i],float(z[i]),p,float(z[l]),mode)
                 target=gt[k][1] if k is not None else None
                 if code!=orig:
                     changes[mode]['changed']+=1
