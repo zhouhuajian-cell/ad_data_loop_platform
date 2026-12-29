@@ -9,8 +9,8 @@ label,small,p{color:#51677b}select,input,button{color:inherit;background:white;b
 @media(max-width:700px){.pair,#grid{grid-template-columns:1fr}main{padding:12px}section{padding:12px}}
 </style><main>
 <nav><a href="/v2/workbench">← 工作台</a><div class="row"><a href="/v2/tasks">任务中心</a><a id="example" href="?task=7f447123b0&job=20261228_223229">查看巴西实测样例 ↗</a></div></nav>
-<header><small>交通标牌　/　RC10M　/　人工复核</small><h1>TSR 检测与仿真</h1>
-<p>识别原图标牌，选择候选帧，再用同国同形素材替换。合成后回检位置，结果仅供复核。</p></header>
+<header><small>交通标牌　/　RC10M　/　质量检查</small><h1>TSR 检测与仿真</h1>
+<p>识别原图标牌，选择候选帧，再用同国同形素材替换。合成后回检位置，方牌补检结果自动分流。</p></header>
 <div id="err" class="bar" hidden role="alert"></div>
 <section><h2>01　检测原图</h2>
 <label>图片目录 · 递归读取 JPG、PNG<input id="path" placeholder="服务器目录或已挂载的共享目录" autocomplete="off"></label>
@@ -32,6 +32,7 @@ label,small,p{color:#51677b}select,input,button{color:inherit;background:white;b
 <button id="sim" class="primary">开始仿真</button></div>
 <div id="grid"></div><div class="row"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></section>
 <section id="result" hidden><h2>03　合成结果与回检</h2><div class="bar" id="rstatus" aria-live="polite"></div>
+<p>RC10M 新任务已启用方牌独立补检 QC3（置信度 ≥ 0.75，IoU ≥ 0.50）。原质检未匹配且像素检查通过的方牌进入补检。补检候选不自动交付，仅异常建议人工核查。</p>
 <div id="squareSummary" class="bar" hidden></div>
 <p id="reason"></p><small>RC10M 复检命中要求达到本次阈值且与合成框 IoU ≥ 0.50。宽裁剪仅辅助定位，不代表验收通过。原独立质检与训练资格保持不变，未人工核验类别的结果不直接用于训练。</small>
 <div id="outputs"></div></section>
@@ -232,21 +233,35 @@ $('detect').onclick=()=>run(async()=>{
 function squareProgress(s){
  const panel=$('squareSummary')
  panel.hidden=!s
+ if(s?.qc3_checked!=null){
+  panel.textContent=`方牌目标共 ${s.total} 个（其中宽裁剪定位 ${s.wide} 个）　原质检通过 ${s.original_pass}　阻断 ${s.blocked}　QC3 已补检 ${s.qc3_checked} · 命中 ${s.qc3_hits} · 不可用 ${s.qc3_unavailable}　自动分流：补检候选 ${s.qc3_candidate} · 自动暂存 ${s.qc3_hold} · 异常核查 ${s.qc3_exception}`
+  return
+ }
  panel.textContent=s?`方牌目标共 ${s.total} 个（其中宽裁剪定位 ${s.wide} 个）　原质检通过 ${s.original_pass}　待复核（已定位 ${s.review_located} · 缺陷 ${s.review_defect} · 未双重匹配 ${s.review_missing}）　阻断 ${s.blocked}`:''
 }
 function qualityDetails(ob){
- const panel=node('div',null,'meta'),check=ob.rc10m_check,q=ob.square_qc
+ const panel=node('div',null,'meta'),check=ob.rc10m_check,q=ob.square_qc,c=ob.qc3_check
  const metrics=c=>'　IoU '+(c.iou??'—')+'　置信度 '+(Number.isFinite(c.confidence)?c.confidence.toFixed(3):'—')
- panel.append(node('strong',ob.material),node('div','原独立质检（整帧）　'+(ob.frame_qc==='passed'?'通过':ob.frame_qc?'待复核':'无记录')))
+ panel.append(node('strong',ob.material),node('div','原独立质检（整帧）　'+(ob.frame_qc==='passed'?'通过':ob.frame_qc?(c?'未确认':'待复核'):'无记录')))
  panel.append(node('div','RC10M 复检　'+(!check?'无记录':check.unavailable?'不可用':(check.matched?'命中':'未达标')+metrics(check))))
+ if(c){
+  const mode=c.mode==='full'?'整图':c.mode==='crop'?'裁剪':''
+  const location=c.unavailable?'不可用':c.matched?'已定位（'+mode+'）　类别 ID '+(c.class_id??'—')+metrics(c):'未定位'
+  const route=c.route==='candidate'?'补检候选（不自动交付）':c.route==='hold'?'自动暂存':'异常核查（建议人工核查）'
+  panel.append(node('div','QC3 方牌定位（非验收）　'+location),node('strong','自动分流　'+route))
+ }
  if(!q)return panel
- const location=({original:'原质检已定位',wide:'宽裁剪已定位',missing:'未定位',unavailable:'不可用',blocked:'已阻断'})[q.location]
- const decision=({original_pass:'原质检通过',review_located:'已定位，待复核',review_missing:(q.location==='wide'||q.location==='original')?'RC10M 未确认，待复核':q.location==='unavailable'?'补检不可用，待复核':'未定位，待复核',review_defect:'缺陷待复核',blocked:'已阻断'})[q.decision]
- panel.append(node('div','方牌定位（非验收）　'+location+'　类别 ID '+(q.class_id??'—')+metrics(q)),
-  node('div','方牌判定　'+decision+'　·　语义'+(q.semantic==='conflict'?'冲突':'未核验')+'，待复核'))
+ if(c){
+  panel.append(node('div','语义'+(q.semantic==='conflict'?'冲突':'未核验')))
+ }else{
+  const location=({original:'原质检已定位',wide:'宽裁剪已定位',missing:'未定位',unavailable:'不可用',blocked:'已阻断'})[q.location]
+  const decision=({original_pass:'原质检通过',review_located:'已定位，待复核',review_missing:(q.location==='wide'||q.location==='original')?'RC10M 未确认，待复核':q.location==='unavailable'?'补检不可用，待复核':'未定位，待复核',review_defect:'缺陷待复核',blocked:'已阻断'})[q.decision]
+  panel.append(node('div','方牌定位（非验收）　'+location+'　类别 ID '+(q.class_id??'—')+metrics(q)),
+   node('div','方牌判定　'+decision+'　·　语义'+(q.semantic==='conflict'?'冲突':'未核验')+'，待复核'))
+ }
  const codes=new Map([['yellow_edge_residue','疑似黄边残留'],['contour_distortion','疑似轮廓变形'],['fragmentation_risk','疑似局部破碎'],['review_unavailable','补检异常']])
  const defects=Array.isArray(q.defects)?q.defects.map(x=>codes.get(x)??x):[]
- panel.append(node('div','缺陷提示 '+defects.length+' 项'+(defects.length?'（待复核）　'+defects.join(' · '):'')))
+ panel.append(node('div','缺陷提示 '+defects.length+' 项'+(defects.length?(c?'　':'（待复核）　')+defects.join(' · '):'')))
  return panel
 }
 async function result(){
@@ -255,7 +270,7 @@ async function result(){
  for(let i=0;i<1800;i++){
   const r=await api('walk_progress',{job})
   squareProgress(r.square_summary)
-  $('rstatus').textContent='仿真 '+job+'　进度（帧） '+(r.done||0)+' / '+(r.total||0)+'　产出 '+(r.ok||0)+'　RC10M 复检命中 '+(r.rechecked||0)+'　原质检待复核 '+(r.qc_unchecked||0)+'　跳过或失败 '+(r.fail||0)
+  $('rstatus').textContent='仿真 '+job+'　进度（帧） '+(r.done||0)+' / '+(r.total||0)+'　产出 '+(r.ok||0)+'　RC10M 复检命中 '+(r.rechecked||0)+'　原质检未确认 '+(r.qc_unchecked||0)+'　跳过或失败 '+(r.fail||0)
   if(r.phase==='done'){
    const reasons={};for(let key of Object.values(r.reasons||{})){const name=({face_geometry_unverified:'牌面几何未通过',face_or_front_unverified:'牌面或朝向未确认'})[key]||key;reasons[name]=(reasons[name]||0)+1}
    $('reason').textContent=Object.entries(reasons).map(([k,v])=>k+' '+v+' 张').join(' · ')

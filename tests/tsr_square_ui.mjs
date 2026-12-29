@@ -63,6 +63,31 @@ assert.match(panels[1].text,/RC10M 复检　不可用/)
 assert.ok(panels[3].text.includes('缺陷提示 2 项（待复核）　'+attack+' · 边缘'))
 assert.match(panels[3].text,/语义冲突/)
 
+assert.match(html,/RC10M 新任务已启用方牌独立补检 QC3.*0\.75/)
+const summary=progress.square_summary
+Object.assign(summary,{qc3_checked:0,qc3_hits:0,qc3_unavailable:0,qc3_candidate:0,qc3_hold:0,qc3_exception:0})
+await result()
+assert.match(elements.squareSummary.text,/QC3 已补检 0 · 命中 0 · 不可用 0.*补检候选 0 · 自动暂存 0 · 异常核查 0/)
+assert.doesNotMatch(elements.squareSummary.text,/待复核/)
+
+const hit={matched:true,unavailable:false,confidence:0.75,iou:0.5,class_id:0,mode:'crop'}
+objects[0].qc3_check={...hit,route:'candidate'}
+objects[1].qc3_check={matched:false,unavailable:true,route:'exception'}
+objects[3].qc3_check={...hit,mode:'full',route:'hold'}
+objects.push({...objects[0],qc3_check:{matched:false,unavailable:false,route:'hold'}})
+Object.assign(summary,{total:6,wide:2,qc3_checked:3,qc3_hits:2,qc3_unavailable:1,qc3_candidate:1,qc3_hold:2,qc3_exception:1})
+await result()
+assert.match(elements.squareSummary.text,/QC3 已补检 3 · 命中 2 · 不可用 1.*补检候选 1 · 自动暂存 2 · 异常核查 1/)
+const updated=elements.outputs.firstChild.children.filter(e=>e.className==='meta').map(e=>e.text)
+assert.match(updated[0],/QC3 方牌定位（非验收）　已定位（裁剪）.*类别 ID 0.*IoU 0.5.*置信度 0\.750.*补检候选（不自动交付）/)
+assert.match(updated[1],/QC3 .*不可用.*异常核查（建议人工核查）/)
+assert.match(updated[2],/方牌判定　原质检通过/)
+assert.match(updated[3],/已定位（整图）.*自动暂存.*语义冲突/)
+assert.ok(updated[3].includes('缺陷提示 2 项　'+attack))
+assert.match(updated[5],/QC3 .*未定位.*自动暂存/)
+for(const i of [0,1,3,5]) assert.doesNotMatch(updated[i],/待复核|方牌判定/)
+for(const i of [0,3,5]) assert.doesNotMatch(updated[i],/人工/)
+
 delete progress.square_summary
 objects.splice(0,objects.length,{bbox:[1,2,30,40],frame_qc:'passed',rc10m_check:{matched:false}})
 await result()
