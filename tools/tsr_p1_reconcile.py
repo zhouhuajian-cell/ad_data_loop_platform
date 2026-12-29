@@ -19,7 +19,7 @@ def replay_notes():
     return dict(policy=state["policy"],pool=state["pool_id"],sources=state["bindings"])
 
 
-def verify_round(row,f,allowed,outer,measures=None):
+def verify_round(row,f,allowed,outer,measures=None,symbols=None):
     """Check original source evidence, neighbor/shape constraints, model agreement and exact outputs."""
     fid=f["frame_id"]
     targets={t["target_id"]:t for t in f["targets"]}
@@ -52,6 +52,12 @@ def verify_round(row,f,allowed,outer,measures=None):
         reason,route=evidence(a,f,[(target,m)] if edited else [],row["token"],True)
         if outer and edited and reason=="ok" and iou(a["objects"][0]["bbox"],target["box"])<.5:
             reason,route="raw_overlap","hold"
+        if symbols and reason=="ok":
+            from tsr_p1_symbol_retry import identity_test, confirmed
+            rec=dict(frame=f,**{k:a[k] for k in ("image","image_sha256","quality","objects")})
+            check(identity_test(rec,symbols)==[a["symbol"]] and a["postcheck"]==content(rec),"symbol retry evidence")
+            if a["postcheck"]["reasons"] or not confirmed(a["symbol"]):
+                reason,route="symbol_screen","hold"
         check(reason==a["reason"] and route==a["route"] and a["passed"]==(route=="passed")
               and (not a["passed"] or n==len(row["attempts"])),"additional gate")
     last=row["attempts"][-1]

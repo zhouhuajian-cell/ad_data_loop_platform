@@ -20,7 +20,7 @@ from tsr_p1_country import evaluate
 from tsr_p1_returns import run as returns
 from tsr_p1_sources import load_sources
 
-LABELS=dict(face_geometry_unverified="几何未确认",unknown="未知",no_geometry="未获轮廓证据",
+LABELS=dict(catalog_quarantine="素材内容待核",symbol_mismatch="图案与标签不符",uncertain_symbol="图案证据不足",outside_current_catalog="不在本轮白名单",face_geometry_unverified="几何未确认",unknown="未知",no_geometry="未获轮廓证据",
             reserved="盲审保留",unconfirmed_source="外缘未获独立确认",material_cap="素材配额已满",
             track_duplicate="同轨迹择优去重",similar_content="原牌内容过于相似",weak_texture="图案对比度低",
             weak_change="变化较弱",weak_artwork="素材结构风险",defect_hint="缺陷提示",pixel_check_failed="像素未过",
@@ -116,7 +116,8 @@ def chosen_records(data):
         for obj in record["objects"]:
             tid=obj["target_id"]
             provenance[tid]=data["tracks"][tid]
-        yield dict(record,batch_id=r["batch_id"],origin=attribution(data,fid),track_evidence=provenance,
+        extra={"symbol_check":data["recognition"][fid]} if "recognition" in data else {}
+        yield dict(record,batch_id=r["batch_id"],**extra,origin=attribution(data,fid),track_evidence=provenance,
                    input_screen=data["checks"][fid],stage=r["attempts"][-1]["mode"],
                    source_confirmation=r["attempts"][-1].get("source_confirmation"),
                    measured_source=r["attempts"][-1].get("measured_source"))
@@ -132,7 +133,7 @@ def assemble(data,output):
     checked=set(data["rows"])
     passed=set(data["winners"])
     check(chosen<=passed<=checked,"coverage")
-    allsets=(data["main"],data["extra"],data["balanced"])
+    allsets=(data["main"],data["extra"],data["balanced"],data.get("symbol_retry",{}),data.get("catalog_retry",{}))
     def attempts(fid):
         return [a for rows in allsets for a in rows.get(fid,{}).get("attempts",[])]
     rendered={fid for fid in checked if any(a["rendered"] for a in attempts(fid))}
@@ -153,7 +154,7 @@ def assemble(data,output):
     attribution_counts=Counter(attribution(data,f) for f in chosen)
     shapes=Counter(o["shape"] for f in chosen for o in data["winners"][f]["objects"])
     first_fail=sum(1 for fid in chosen if not attempts(fid)[0]["passed"] or
-                   (fid in data["balanced"] and data["balanced"][fid]["chosen"]))
+                   (fid in data["balanced"] and data["balanced"][fid]["chosen"]) or fid in data.get("symbol_retry",{}) or fid in data.get("catalog_retry",{}))
     stats=data["report"]
     route=Counter(a["route"] for f in checked for a in attempts(f))
     check(sum(route.values())==stats["attempts"],"attempt total")
@@ -181,9 +182,10 @@ def assemble(data,output):
     verified=dict(job_id=ID,package_name=package.name,binding=binding,mode="prelabel")
     atomic(receipt,verified)
     # Primary and recovery queues are never rewritten. Compare only the validated overlay.
-    diff=compare(ROOT,package,additions=data["additions"])
+    diff=compare(ROOT,package,additions=data["additions"],rescue_attempts=data["extra"])
     check(diff["package"]["total"]["frames"]==len(chosen) and diff["package"]["total"]["repeated_tracks"]==0,
           "comparison mismatch")
+    check(diff["sources"][GEO]["selected"]==len(geo&checked),"geometry coverage")
     atomic(output/"comparison.json",diff)
     cal=calibration(data,package.name)
     atomic(output/"calibration.json",cal)
@@ -201,7 +203,7 @@ def assemble(data,output):
                       recovered=first_fail,failed=len(checked-passed)),
           delivery=dict(mode="预标注",training_eligible=False,readback=True,package_name=package.name,
                         blockers=["只含替换目标，尚无同帧完整真值与独立语义确认。未用于训练。"]),
-          comparison=dict(baseline=len(previous),target=500,retained=len(chosen&previous),added=len(chosen-previous),
+          screening=stats.get("symbol"),catalog=stats.get("catalog"),comparison=dict(baseline=len(previous),target=500,retained=len(chosen&previous),added=len(chosen-previous),
                     lost=len(previous-chosen),distinct_tracks=report["tracks"],duplicate_frames=reasons["track_duplicate"]),
           geometry=dict(total=len(geo),proposed=len(geo&checked),rendered=len(geo&rendered),passed=len(geo&passed),
                     selected=len(geo&chosen),same=attribution_counts["几何 · 原目标"],other=attribution_counts["几何 · 同帧其他牌"],
@@ -224,7 +226,7 @@ def assemble(data,output):
     for fid in sorted(checked|geo):
         result=data["rows"].get(fid,{})
         if fid not in chosen:
-            result=data["extra"].get(fid,result)
+            result=data.get("catalog_retry",{}).get(fid,data.get("symbol_retry",{}).get(fid,data["extra"].get(fid,result)))
         prior=old.get(fid,{}).get("reason",data["selection"].get(fid,{}).get("stage","unknown"))
         objs=data["winners"][fid]["objects"] if fid in chosen else []
         track="|".join(data["tracks"][o["target_id"]]["track_id"] for o in objs)

@@ -35,7 +35,6 @@ def sources():
 
 
 def run(directory):
-    import fcntl
     directory=directory.resolve()
     if (Path("/data/tsr_p0_runs") not in directory.parents or directory==BASE or BASE in directory.parents):
         raise ValueError("select a separate RO experiment root")
@@ -74,7 +73,14 @@ def run(directory):
                 stage("tsr_p1_relocate")
             stage("tsr_p1_rescue")
             stage("tsr_p1_balance")
-        stage("tsr_p1_release")
+        if not (directory/ID/"release/audit.json").exists():
+            stage("tsr_p1_release")
+        if not (directory/ID/"symbols/symbol.json").exists():
+            stage("tsr_p1_symbol")
+        stage("tsr_p1_symbol_retry")
+        if not (directory/ID/"final/audit.json").exists():
+            stage("tsr_p1_select")
+        stage("tsr_p1_catalog_guard")
 
 
 if __name__=="__main__":

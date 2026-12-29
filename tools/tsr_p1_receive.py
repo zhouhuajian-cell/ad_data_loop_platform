@@ -19,7 +19,7 @@ else:
 
 FILES=("receipt.json","audit.json","frames.csv","exceptions.csv","selection.json","summary.json",
        "calibration.json","comparison.json")
-SOURCE="/data/tsr_p0_runs/ro-p1-890de4a3-20261229/RO-890de4a3-P1/release"
+SOURCE="/data/tsr_p0_runs/ro-p1-890de4a3-20261229/RO-890de4a3-P1/delivery"
 
 
 def require(ok,message):
@@ -39,10 +39,42 @@ def sha_file(p):
     return h.hexdigest()
 
 
-def fetch(folder, expected):
+def fetch(folder, expected, reuse=None):
     require(re.fullmatch("[a-f0-9]{64}",expected),"bad manifest pin")
-    cmd="cd "+SOURCE+" && tar cf - "+" ".join(FILES)+" packages/"+expected
-    with subprocess.Popen(["ssh","-o","BatchMode=yes","root@10.2.248.34",cmd],stdout=subprocess.PIPE) as ssh:
+    names=list(FILES)
+    remote="packages/"+expected+"/"
+    if reuse is None:
+        names.append(remote)
+    else:
+        manifest=subprocess.check_output(["ssh","-o","BatchMode=yes","root@10.2.248.34","cd "+SOURCE+" && cat "+remote+"manifest.json"])
+        require(hashlib.sha256(manifest).hexdigest()==expected,"package pin")
+        names.append(remote+"manifest.json")
+        for f in json.loads(manifest)["frames"]:
+            fid=f["frame_id"]
+            require(re.fullmatch("[a-f0-9]{64}",fid),"frame ID")
+            for suffix,key in ((".jpg","image_sha256"),(".json","json_sha256"),(".xml","xml_sha256")):
+                name=fid+suffix
+                cached=reuse/name
+                target=folder/expected/name
+                require(not target.is_symlink() and target.resolve().parent==target.parent.resolve(),"link")
+                if cached.is_file() and not cached.is_symlink() and sha_file(cached)==f[key]:
+                    if target.exists():
+                        require(sha_file(target)==f[key],"local hash drift")
+                    else:
+                        import shutil
+                        shutil.copyfile(cached,target)
+                else:
+                    names.append(remote+name)
+    cmd="cd "+SOURCE+" && tar cf - --null --verbatim-files-from -T -"
+    import tempfile
+    with tempfile.TemporaryFile() as request:
+        request.write(b"".join(n.encode("ascii")+bytes(1) for n in names))
+        request.seek(0)
+        _unpack(folder,expected,cmd,request)
+
+
+def _unpack(folder,expected,cmd,request):
+    with subprocess.Popen(["ssh","-o","BatchMode=yes","root@10.2.248.34",cmd],stdin=request,stdout=subprocess.PIPE) as ssh:
         with tarfile.open(fileobj=ssh.stdout,mode="r|") as tar:
             seen=set()
             for m in tar:
@@ -93,8 +125,20 @@ def validate(folder,expected):
             key=r["track_evidence"][o["target_id"]]["track_id"]
             require(key not in tracks and o["rc10m_check"]["matched"] and
                     o["visual_check"]["accepted"] and not o["semantic_verified"],"object evidence")
+            proof=r["symbol_check"]
+            expected_symbol=re.sub(r"_v[0-9]+$","",Path(o["material"]).stem)
+            pred=proof["prediction"]
+            require(proof["target_id"]==o["target_id"] and proof["expected"]==expected_symbol==pred["label"] and
+                    pred["score"]>=.54 and pred["margin"]>=.025,"unconfirmed symbol")
             tracks.add(key)
     require(len(tracks)==m["object_count"]==audit["distinct_tracks"],"track count")
+    with (folder/"frames.csv").open(encoding="utf-8-sig",newline="") as f:
+        frame_log=list(csv.reader(f))[1:]
+    require(len({r[0] for r in frame_log})==len(frame_log) and
+            {r[0] for r in frame_log if r[7]}==set(selected),"ledger/frame mismatch")
+    require(max(report["materials"].values())<=audit["material_cap"],"quota overflow")
+    require(report["geometry"]["same"]+report["geometry"]["other"]==report["geometry"]["selected"],
+            "attribution drift")
     return report
 
 
@@ -124,11 +168,12 @@ if __name__=="__main__":
     parser.add_argument("folder",type=Path)
     parser.add_argument("manifest")
     parser.add_argument("--local",action="store_true")
+    parser.add_argument("--reuse",type=Path)
     args=parser.parse_args()
     require(re.fullmatch("[a-f0-9]{64}",args.manifest),"invalid manifest")
     (args.folder/args.manifest).mkdir(parents=True,exist_ok=True)
     if not args.local:
-        fetch(args.folder,args.manifest)
+        fetch(args.folder,args.manifest,args.reuse)
     data=validate(args.folder,args.manifest)
     write_html(data,Path(__file__).resolve().parents[1]/"dashboard/static/tsr-p1/index.html",args.folder/"report.html")
     print(json.dumps(pack(args.folder,args.manifest)),flush=True)

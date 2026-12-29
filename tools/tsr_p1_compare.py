@@ -89,7 +89,7 @@ def evidence(values):
                 minimum=min(known, default=None), mean=sum(known)/len(known) if known else None)
 
 
-def compare(root, package, p0=P0, additions=None):
+def compare(root, package, p0=P0, additions=None, rescue_attempts=None):
     job, base = read(root / "job.json"), read(p0 / "job.json")
     valid = job["valid"]
     require(valid > 0 and job["country"] == "RO" and all(
@@ -108,6 +108,18 @@ def compare(root, package, p0=P0, additions=None):
                           objects=rec["objects"],reason="ok",batch=row["batch_id"],
                           image=rec["image_sha256"],mode=row["attempts"][-1]["mode"])
             sel[fid]=proposal
+    for fid,r in (rescue_attempts or {}).items():
+        if r["status"]=="passed":
+            require(fid in new and new[fid]["objects"],"missing rescue winner")
+            continue
+        require(fid in old and old[fid]["reason"]==GEOMETRY,"rescue on unrelated frame")
+        if fid in new:
+            require(not new[fid]["objects"],"overrode success")
+            new[fid]["reason"]=r["reason"]
+        else:
+            new[fid]=dict(targets=old[fid]["targets"],objects=[],reason=r["reason"],batch=r["batch_id"],
+                          image=None,mode="outer")
+            sel[fid]=dict(stage="candidate",p0_reason=GEOMETRY,targets={})
     for fid, s in sel.items():
         require((fid in old) == (s["stage"] == "candidate") and
                 s["p0_reason"] == (old[fid]["reason"] if fid in old else s["stage"]),

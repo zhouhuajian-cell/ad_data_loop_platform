@@ -52,7 +52,9 @@ figure{min-width:0}
 <div class="metrics" id="tracks"></div><hr style="border:0;border-top:1px solid #dde7ea;margin:18px 0">
 <h2>首轮与补产</h2><div id="rounds" class="metrics"></div><p>按入选图片统计。所有尝试含未交付帧。</p></article>
 </div>
-<section><h2>全批次转化 · 质检通过后再做内容、轨迹与素材配额筛选</h2><div id="counts" class="metrics"></div></section>
+<section><h2>全批次转化</h2><div id="counts" class="metrics"></div>
+<p>质检通过后再按内容、轨迹和素材限额筛选，每种素材最多 50 个。轨迹依据相邻帧估计，不能代表独立物理标牌总数。</p>
+<div id="symbol" class="metrics"></div><p id="symbolNote"></p></section>
 <div class="grid" id="distributions"></div>
 <section><div class="line"><h2>原图与仿真对照 · 局部放大</h2><nav><select id="group" aria-label="样本分组"><option value="">全部分组</option></select><input id="query" type="search" aria-label="搜索样本" placeholder="搜索编号或备注"></nav></div>
 <div id="cards" class="grid"></div><nav id="pager"><button id="prev">上一页</button><span aria-live="polite" id="page"></span><button id="next">下一页</button></nav></section>
@@ -83,6 +85,11 @@ function metrics(id,items){
   }
 }
 const r=window.TSR_REPORT||{}, c=r.counts||{}, d=r.delivery||{}, g=r.geometry||{}, b=r.comparison||{}
+const model=r.screening
+if(model){
+  metrics('symbol',{图案复核前:model.before,图案重试:model.retried,图案找回:model.recovered,素材库复查:r.catalog?.retried,纠正后找回:r.catalog?.recovered,最终入选:c.delivered})
+  $('symbolNote').textContent='按最终 JPEG 与素材图案核对，再隔离命名或样式可疑的警告牌。未核验完整道路语义。'
+}
 const n=c.delivered, target=b.target??500, base=b.baseline??239, delta=diff(n,base)
 $('job').textContent=r.job_id?[r.country,r.job_id,r.state].join(' · '):'等待注入实跑报告'
 $('source').textContent='来源任务 · '+(r.source_job||'—')
@@ -95,7 +102,7 @@ $('delta').textContent='P0 交付 '+fmt(base)+' 张 · 净变化 '+(delta===null
 metrics('compare',{保留:b.retained,新增:b.added,流失:b.lost})
 metrics('tracks',{入选目标轨迹:b.distinct_tracks,同轨迹剔除:b.duplicate_frames})
 if(num(g.same))metrics('why',{原失败目标找回:g.same,同帧其他标牌:g.other})
-metrics('rounds',{首轮交付:diff(n,c.recovered),补产挽回:c.recovered,尝试次数:c.attempts,失败:c.failed})
+metrics('rounds',{首轮交付:diff(n,c.recovered),补产挽回:c.recovered,尝试次数:c.attempts,未过质检:c.failed})
 metrics('counts',{有效帧:c.valid,检出帧:c.detected,检测框:c.boxes,候选:c.candidates,完成:c.done,渲染:c.rendered,质检通过:c.qc_passed})
 $('eligible').textContent=d.training_eligible===true?'具备训练资格':d.training_eligible===false?'不具备训练资格':'训练资格待确认'
 $('eligible').className=d.training_eligible===true?'good':'bad'
@@ -110,7 +117,7 @@ for(const [label,out] of [['提案',g.proposed],['渲染',g.rendered],['通过',
   bar($('flow'),out,g.total)
   input=out
 }
-for(const [title,data] of [['形状 · 目标数',r.shapes],['素材 · 目标数',r.materials],['几何损失原因 · 帧',g.reasons],['未入选原因 · 帧',r.reasons]]){
+for(const [title,data] of [['入选来源 · 帧',r.sources],['形状 · 目标数',r.shapes],['素材 · 目标数',r.materials],['几何损失原因 · 帧',g.reasons],['未入选原因 · 帧',r.reasons]]){
   const panel=add($('distributions'),'article')
   add(panel,'h2',title)
   const list=add(panel,'div','','scroll')
