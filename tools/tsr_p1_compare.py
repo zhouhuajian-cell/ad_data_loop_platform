@@ -89,7 +89,7 @@ def evidence(values):
                 minimum=min(known, default=None), mean=sum(known)/len(known) if known else None)
 
 
-def compare(root, package, p0=P0):
+def compare(root, package, p0=P0, additions=None):
     job, base = read(root / "job.json"), read(p0 / "job.json")
     valid = job["valid"]
     require(valid > 0 and job["country"] == "RO" and all(
@@ -99,6 +99,15 @@ def compare(root, package, p0=P0):
     new = ledger(root, job)
     sel = read(root / "selection.json")
     require(len(trace) == len(old) and sel.keys() == new.keys(), "selection or trace size")
+    if additions:
+        for fid,(row,proposal) in additions.items():
+            rec=row["record"]
+            require(row["status"]=="passed" and rec["frame"]["frame_id"]==fid and
+                    rec["objects"]==row["attempts"][-1]["objects"],"recovery drift")
+            new[fid]=dict(targets={t["target_id"]:t for t in rec["frame"]["targets"]},
+                          objects=rec["objects"],reason="ok",batch=row["batch_id"],
+                          image=rec["image_sha256"],mode=row["attempts"][-1]["mode"])
+            sel[fid]=proposal
     for fid, s in sel.items():
         require((fid in old) == (s["stage"] == "candidate") and
                 s["p0_reason"] == (old[fid]["reason"] if fid in old else s["stage"]),

@@ -1,4 +1,4 @@
-﻿"""Read-only RO P1 ledger reconciliation. Never dereference source or model paths."""
+"""Read-only RO P1 ledger reconciliation. Never dereference source or model paths."""
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -125,7 +125,7 @@ def visual(v):
     return flags
 
 
-def evidence(a, f, plan, token):
+def evidence(a, f, plan, token, pinned_stage=False):
     objects = a.get("objects", [])
     check(a["rendered"] is bool(plan) and len(objects) == len(plan), "rendered")
     if not plan:
@@ -144,8 +144,10 @@ def evidence(a, f, plan, token):
               and overlaps(o["bbox"], t["box"])
               and not any(overlaps(o["bbox"], p["bbox"]) for p in objects[:i]), "object")
         independent(r, i)
-        check(r["perception_release"]["stage"] == "tsr-output-qc"
-              and r.get("context_error") is None, "independent_identity")
+        # Deployed v1 supplies a pinned detector digest in quality, not per-object release metadata.
+        release=r.get("perception_release")
+        check(((release is None and pinned_stage) or (release and release.get("stage")=="tsr-output-qc"))
+              and r.get("context_error") is None,"independent_identity")
         if r["status"] == "passed":
             pixel = r["pixel_check"]
             check(min(right-x, bottom-y) >= 24 and pixel["reason"] == "OK"
@@ -186,11 +188,15 @@ def evidence(a, f, plan, token):
         return "rc10m_unmatched", "exception"
     if any(o.get("square_qc", {}).get("semantic") == "conflict" for o in objects):
         return "semantic_conflict", "exception"
+    if a.get("mode")=="outer":
+        from tsr_p1_relocate import iou
+        if any(iou(o["source_bbox"],o["bbox"])<.5 for o in objects):
+            return "raw_overlap","hold"
     risks = [flag for o in objects for flag in visual(o["visual_check"])]
     return (risks[0], "hold") if risks else ("ok", "passed")
 
 
-def terminal(f, sel, assets, screen, past, result, counts):
+def terminal(f, sel, assets, screen, past, result, counts, pinned_stage=False):
     fid = f["frame_id"]
     token = digest(result["token"])
     attempts = result["attempts"]
@@ -244,7 +250,7 @@ def terminal(f, sel, assets, screen, past, result, counts):
                   re.fullmatch(FAMILIES[t["shape"]], m["material"])), "choice")
             if e["reason"] == "rendered":
                 plan.append((t, m))
-        reason, route = evidence(a, f, plan, token)
+        reason, route = evidence(a, f, plan, token, pinned_stage)
         passed = route == "passed"
         check(type(a["number"]) is int and a["number"] == i+1 and a["passed"] is passed
               and a["reason"] == reason and a["route"] == route
@@ -270,7 +276,7 @@ def terminal(f, sel, assets, screen, past, result, counts):
                    else "retry_other_target"] += 1
 
 
-def reconcile(db, frames, selection, assets, screen, old):
+def reconcile(db, frames, selection, assets, screen, old, pinned_stage=False):
     check(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)] and
           db.execute("SELECT job, stopped, size, n FROM jobs").fetchall() ==
           [(ID, 0, 100, len(frames))], "queue")
@@ -292,7 +298,7 @@ def reconcile(db, frames, selection, assets, screen, old):
         check(type(result["batch_id"]) is int and result["batch_id"] == i//100+1
               and result["token"] not in tokens, "lease")
         tokens.add(result["token"])
-        terminal(f, selection[fid], assets, screen, old.get(fid), result, counts)
+        terminal(f, selection[fid], assets, screen, old.get(fid), result, counts, pinned_stage)
         counts["done"] += 1
         counts[result["status"]] += 1
         reasons[result["reason"]] += 1
@@ -372,7 +378,10 @@ def audit(root, package=None, selection=None):
         check(before == stamp(), "queue_changed")
         with closing(sqlite3.connect(str(Path(tmp) / "queue.db"))) as db:
             db.execute("PRAGMA query_only=ON")
-            counts, reasons, winners = reconcile(db, frames, proposals, assets, screen, old)
+            versions=read(root/"job.json").get("versions",{})
+            pinned=(versions.get("quality_contract.py")=="8a3d062827a737473d6cf0051034e5e23c005109cb46493e05aa7a47cb1f6e0f"
+                    and versions.get("tsr_p0_engine.py")=="1268f77dfa056f7c10757f851bb9990ddd7a000e109ad1bfad5560fc0a40eb95")
+            counts, reasons, winners = reconcile(db, frames, proposals, assets, screen, old, pinned)
     selected = None
     if selection:
         values = read(Path(selection))

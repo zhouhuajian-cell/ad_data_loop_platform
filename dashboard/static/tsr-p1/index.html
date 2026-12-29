@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -30,7 +30,7 @@ em{font-style:normal;color:#75efcc;font-weight:bold}
 .bad{color:#a74615}.good{color:#007369}
 .scroll{max-height:320px;overflow:auto;padding-right:6px}
 .pair{gap:6px;margin-top:8px}
-img,.empty{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;background:#102639;color:white;border-radius:8px}
+img,.empty{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#102639;color:white;border-radius:8px}
 .empty{display:grid;place-items:center}
 figure{min-width:0}
 #cards article{padding:12px}
@@ -42,19 +42,19 @@ figure{min-width:0}
 <nav><a href="RO-P1-prelabel.zip" download>预标注包 ↓</a><a href="frames.csv">逐帧表</a><a href="exceptions.csv">异常表</a><a href="audit.json">审计记录</a></nav></header>
 <main>
 <section class="hero grid">
-<div><div class="line">已交付目标 <em id="rate"></em></div>
+<div><div class="line">已回读预标注帧 <em id="rate"></em></div>
 <strong id="delivered"></strong> <span id="goal"></span><div id="progress"></div><p id="gap"></p></div>
 <div><h2>与 P0 对照</h2><p id="delta"></p><div id="compare" class="metrics"></div></div>
 </section>
 <div class="grid">
-<article><h2>几何筛选 · 帧</h2><p>各关显示输出 / 输入及损失，条长按总帧数计算</p><div id="flow"></div></article>
+<article><h2>原几何失败帧 · 1,120 张</h2><p>同一批原图，每帧只计一次</p><div id="why" class="metrics"></div><div id="flow"></div></article>
 <article><h2>交付与训练资格</h2><b id="eligible"></b><p id="delivery"></p><div class="bad" id="blocks"></div>
 <div class="metrics" id="tracks"></div><hr style="border:0;border-top:1px solid #dde7ea;margin:18px 0">
-<h2>首轮与补产</h2><div id="rounds" class="metrics"></div><p>首轮交付按已交付减补产挽回估算</p></article>
+<h2>首轮与补产</h2><div id="rounds" class="metrics"></div><p>按入选图片统计。所有尝试含未交付帧。</p></article>
 </div>
-<section><h2>任务计数</h2><div id="counts" class="metrics"></div></section>
+<section><h2>全批次转化 · 质检通过后再做内容、轨迹与素材配额筛选</h2><div id="counts" class="metrics"></div></section>
 <div class="grid" id="distributions"></div>
-<section><div class="line"><h2>原图与仿真对照</h2><nav><select id="group" aria-label="样本分组"><option value="">全部分组</option></select><input id="query" type="search" aria-label="搜索样本" placeholder="搜索编号或备注"></nav></div>
+<section><div class="line"><h2>原图与仿真对照 · 局部放大</h2><nav><select id="group" aria-label="样本分组"><option value="">全部分组</option></select><input id="query" type="search" aria-label="搜索样本" placeholder="搜索编号或备注"></nav></div>
 <div id="cards" class="grid"></div><nav id="pager"><button id="prev">上一页</button><span aria-live="polite" id="page"></span><button id="next">下一页</button></nav></section>
 </main>
 <footer id="source"></footer>
@@ -87,13 +87,14 @@ const n=c.delivered, target=b.target??500, base=b.baseline??239, delta=diff(n,ba
 $('job').textContent=r.job_id?[r.country,r.job_id,r.state].join(' · '):'等待注入实跑报告'
 $('source').textContent='来源任务 · '+(r.source_job||'—')
 $('delivered').textContent=fmt(n)
-$('goal').textContent='/ '+fmt(target)+' 个'
+$('goal').textContent='/ '+fmt(target)+' 张'
 $('rate').textContent=num(n)&&num(target)&&target?'达成 '+(100*n/target).toFixed(1)+'%':''
 bar($('progress'),n,target)
-$('gap').textContent=diff(target,n)===null?'暂无交付数据':n>=target?'已达标 · 超出 '+(n-target)+' 个':'距目标还差 '+(target-n)+' 个'
-$('delta').textContent='P0 交付 '+fmt(base)+' 个 · 净变化 '+(delta===null?'—':(delta>0?'+':'')+delta)
+$('gap').textContent=diff(target,n)===null?'暂无交付数据':n>=target?'已达标 · 超出 '+(n-target)+' 张':'距目标还差 '+(target-n)+' 张'
+$('delta').textContent='P0 交付 '+fmt(base)+' 张 · 净变化 '+(delta===null?'—':(delta>0?'+':'')+delta)
 metrics('compare',{保留:b.retained,新增:b.added,流失:b.lost})
-metrics('tracks',{交付目标轨迹:b.distinct_tracks,重复帧:b.duplicate_frames})
+metrics('tracks',{入选目标轨迹:b.distinct_tracks,同轨迹剔除:b.duplicate_frames})
+if(num(g.same))metrics('why',{原失败目标找回:g.same,同帧其他标牌:g.other})
 metrics('rounds',{首轮交付:diff(n,c.recovered),补产挽回:c.recovered,尝试次数:c.attempts,失败:c.failed})
 metrics('counts',{有效帧:c.valid,检出帧:c.detected,检测框:c.boxes,候选:c.candidates,完成:c.done,渲染:c.rendered,质检通过:c.qc_passed})
 $('eligible').textContent=d.training_eligible===true?'具备训练资格':d.training_eligible===false?'不具备训练资格':'训练资格待确认'
@@ -109,7 +110,7 @@ for(const [label,out] of [['提案',g.proposed],['渲染',g.rendered],['通过',
   bar($('flow'),out,g.total)
   input=out
 }
-for(const [title,data] of [['形状 · 目标数',r.shapes],['素材 · 目标数',r.materials],['几何损失原因 · 帧',g.reasons],['异常原因 · 帧',r.reasons]]){
+for(const [title,data] of [['形状 · 目标数',r.shapes],['素材 · 目标数',r.materials],['几何损失原因 · 帧',g.reasons],['未入选原因 · 帧',r.reasons]]){
   const panel=add($('distributions'),'article')
   add(panel,'h2',title)
   const list=add(panel,'div','','scroll')

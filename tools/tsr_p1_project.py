@@ -108,9 +108,12 @@ def project(image, target, geom, asset, direction=None, variant=0):
     if (geom is None or geom.get("shape")!=label or label not in ("circle","square","triangle")
             or not 0<=geom["confidence"]<=1):
         return reject("invalid_geometry")
-    p=polygon(geom["points"],label)
+    outline=np.float32(geom["points"]).reshape(-1,2)
+    p=polygon(outline,label)
     if p is None:
         return reject("perspective_unstable")
+    if label!="circle" and not cv2.isContourConvex(outline):
+        return reject("nonconvex_outline")
     x,y,r,b=target["box"]
     size=min(r-x,b-y)
     if size<24 or not .79<=(r-x)/(b-y)<=1.34:

@@ -158,3 +158,11 @@ class ProjectionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "test abort"):
                 batch.execute(*args)
             self.assertIs(engine.render, native)
+
+class FoldTest(unittest.TestCase):
+    def test_fold(self):
+        src,target,geom,art=scene()
+        geom["points"][1:3]=geom["points"][2:0:-1]
+        _,info=projection.project(src,target,geom,art)
+        self.assertFalse(info["ok"])
+        self.assertEqual(info["reason"],"nonconvex_outline")
