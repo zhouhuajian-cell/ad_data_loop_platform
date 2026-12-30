@@ -14,9 +14,8 @@ export function signMeaning(obj,side) {
 
 export function signCaption(frame,obj,index,side) {
   const box=side==="原图"?obj.source_bbox:obj.bbox||obj.bbox2d_sim||obj.bbox2d;
-  const mismatch=side==="仿真"&&obj.display_mismatch;
   const left=!!box&&box[0]+box[2]>frame.width;
-  return {text:(index+1)+" · "+signMeaning(obj,side)+(mismatch?" · 错配":""),left,mismatch};
+  return {text:(index+1)+" · "+signMeaning(obj,side),left};
 }
 
 // Both panels use the same crop. Reserve a small margin around every target.

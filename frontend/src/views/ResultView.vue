@@ -458,7 +458,11 @@ function onSplitDrag(e: PointerEvent) {
 }
 
 const fitEntire = ref(false);
+const fullBoxes = ref(false);
+const photoMode = computed(() => isFullscreen.value && moduleType.value === "TSR" && subTab.value === "compare");
+const layoutMode = computed(() => photoMode.value ? "side" : viewMode.value);
 function toggleFullscreen() {
+  fullBoxes.value=false;
   void viewerScreen(viewerRoot.value,isFullscreen);
 }
 
@@ -594,6 +598,10 @@ function toggleIssue(issue: string) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if(photoMode.value && e.key.toLowerCase()==="b"){
+    fullBoxes.value=!fullBoxes.value;
+    return;
+  }
   if(e.key==="Escape"&&!document.fullscreenElement)isFullscreen.value=false;
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -1008,7 +1016,7 @@ onUnmounted(() => {
       <!-- ==================== TAB 1: 原图对比视图 ==================== -->
       <template v-if="subTab === 'compare'">
         <!-- 滑动分割对比模式 (Split Curtain) -->
-        <figure v-if="viewMode === 'split'" class="frame-card">
+        <figure v-if="layoutMode === 'split'" class="frame-card">
           <figcaption>
             <div class="fig-title mono" :title="cur.stem">
               滑动分割对比（左：实拍原图 · 右：合成仿真图） · {{ shortStem(cur.stem) }}
@@ -1040,7 +1048,7 @@ onUnmounted(() => {
             <div class="split-handle" :style="{ left: splitPos + '%' }">
               <div class="split-knob">⇆</div>
             </div>
-            <template v-if="showBoxes && moduleType === 'TSR'">
+            <template v-if="(photoMode ? fullBoxes : showBoxes) && moduleType === 'TSR'">
               <div class="split-boxes" style="position: absolute; inset: 0; pointer-events: none">
                 <div
                   v-for="(o, i) in cur.objects || []"
@@ -1057,8 +1065,8 @@ onUnmounted(() => {
         </figure>
 
         <!-- 左右并排 / 单图模式（固定单行标题防上下错位！） -->
-        <div v-else class="viewer-grid play-fit-grid" :class="{ 'tsr-locations': moduleType === 'TSR', 'fit-entire':fitEntire, single: viewMode !== 'side' }">
-          <figure v-if="viewMode !== 'sim'" class="frame-card">
+        <div v-else class="viewer-grid play-fit-grid" :class="{ 'tsr-locations': moduleType === 'TSR', 'fit-entire':fitEntire, single: layoutMode !== 'side' }">
+          <figure v-if="layoutMode !== 'sim'" class="frame-card">
             <figcaption>
               <span class="fig-title mono" :title="cur.stem">
                 实拍原图 · {{ shortStem(cur.stem) }}
@@ -1080,7 +1088,7 @@ onUnmounted(() => {
                 @pointercancel="onPointerUp"
               >
                 <img :src="displayOrigUrl(cur)" alt="原图" draggable="false" />
-                <template v-if="showBoxes && moduleType === 'TSR'">
+                <template v-if="(photoMode ? fullBoxes : showBoxes) && moduleType === 'TSR'">
                   <div
                     v-for="(o, i) in cur.objects || []"
                     :key="'ro' + i"
@@ -1094,7 +1102,7 @@ onUnmounted(() => {
             </div>
           </figure>
 
-          <figure v-if="viewMode !== 'orig'" class="frame-card">
+          <figure v-if="layoutMode !== 'orig'" class="frame-card">
             <figcaption>
               <span class="fig-title mono" :title="cur.composed || cur.stem">
                 合成仿真图 · {{ shortStem(cur.composed || cur.stem) }}
@@ -1114,16 +1122,16 @@ onUnmounted(() => {
               >
                 <img :src="displaySimUrl(cur)" alt="仿真图" draggable="false" />
                 <canvas
-                  v-if="showDiffLayer"
+                  v-if="showDiffLayer && !photoMode"
                   ref="diffCanvas"
                   style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; opacity: 0.85"
                 />
-                <template v-if="showBoxes && moduleType === 'TSR'">
+                <template v-if="(photoMode ? fullBoxes : showBoxes) && moduleType === 'TSR'">
                   <div
                     v-for="(o, i) in cur.objects || []"
                     :key="'so' + i"
                     class="bbox" :data-caption="signCaption(cur,o,i,'仿真').text"
-                    :class="[o.source === 'real' ? 'real' : 'sim',{'tag-left':signCaption(cur,o,i,'仿真').left,flagged:o.display_mismatch}]"
+                    :class="[o.source === 'real' ? 'real' : 'sim',{'tag-left':signCaption(cur,o,i,'仿真').left}]"
                     :style="bboxStyle(o.bbox || o.bbox2d_sim || o.bbox2d, cur)"
                   >
                     <span>
