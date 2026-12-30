@@ -878,7 +878,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 <template v-if="job && !creating && !pathMode">
  <template v-if="!reviewBatch">
  <div class="line">
-  <strong>{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}} · {{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</strong>
+  <span class="source-count">{{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</span>
   <span v-if="job.config.source_format">{{job.config.source_format.replace('image','图片')}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
   <span v-if="job.config.incremental" class="source-count">增量遍历 · 跳过 {{job.skipped_unchanged||0}} 帧</span>
   <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>

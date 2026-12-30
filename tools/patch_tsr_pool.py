@@ -32,6 +32,7 @@ def build(source,out):
     ])):r("",!0),nt.value?(s(),u("div",Wu,""")
     edit('kl.value=result.job.sim_pool','kl.value={...result.job.sim_pool,source_job:id}')
     edit('kl.value?(s(),u("div",po,','kl.value&&kl.value.source_job===a.value.id?(s(),u("div",po,')
+    edit('n("strong",Xs,o(a.value.config.task_name||(P.value?"以图搜图":a.value.config.labels.join(" / "))),1),','')
     out.write_bytes(s.encode())
 
 if __name__=="__main__":build(*map(Path,sys.argv[1:]))
