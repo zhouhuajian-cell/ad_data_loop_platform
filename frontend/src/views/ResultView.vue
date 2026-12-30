@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useUiStore } from "../stores/ui";
 import { buildDefaultTaskName } from "../stores/tasks";
-import {signCaption} from "../tsrLocations.js";
+import {signCaption, signArea, viewerScreen} from "../tsrLocations.js";
 import "../tsrLocations.css";
 import SafeThumb from "../components/SafeThumb.vue";
 import SvgIcon from "../components/SvgIcon.vue";
@@ -457,13 +457,9 @@ function onSplitDrag(e: PointerEvent) {
   splitPos.value = Math.max(2, Math.min(98, Number((((e.clientX - rect.left) / rect.width) * 100).toFixed(1))));
 }
 
+const fitEntire = ref(false);
 function toggleFullscreen() {
-  if (!viewerRoot.value) return;
-  if (!document.fullscreenElement) {
-    viewerRoot.value.requestFullscreen?.().catch(() => {});
-  } else {
-    document.exitFullscreen?.().catch(() => {});
-  }
+  void viewerScreen(viewerRoot.value,isFullscreen);
 }
 
 function onFullscreenChange() {
@@ -598,6 +594,7 @@ function toggleIssue(issue: string) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if(e.key==="Escape"&&!document.fullscreenElement)isFullscreen.value=false;
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if (e.key === "ArrowLeft") {
@@ -1060,7 +1057,7 @@ onUnmounted(() => {
         </figure>
 
         <!-- 左右并排 / 单图模式（固定单行标题防上下错位！） -->
-        <div v-else class="viewer-grid play-fit-grid" :class="{ 'tsr-locations': moduleType === 'TSR', single: viewMode !== 'side' }">
+        <div v-else class="viewer-grid play-fit-grid" :class="{ 'tsr-locations': moduleType === 'TSR', 'fit-entire':fitEntire, single: viewMode !== 'side' }">
           <figure v-if="viewMode !== 'sim'" class="frame-card">
             <figcaption>
               <span class="fig-title mono" :title="cur.stem">
@@ -1076,7 +1073,7 @@ onUnmounted(() => {
             <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel" @dblclick="onStageDblClick">
               <div
                 class="img-zoom"
-                :style="[zoomStyle, { '--frame-ratio': (cur.width||1920)/(cur.height||1080), aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
+                :style="[zoomStyle, signArea(cur), { aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
@@ -1109,7 +1106,7 @@ onUnmounted(() => {
             <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel" @dblclick="onStageDblClick">
               <div
                 class="img-zoom"
-                :style="[zoomStyle, { '--frame-ratio': (cur.width||1920)/(cur.height||1080), aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
+                :style="[zoomStyle, signArea(cur), { aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
@@ -1364,6 +1361,7 @@ onUnmounted(() => {
           <span class="mono muted" style="min-width: 42px; text-align: center">{{ Math.round(zoom * 100) }}%</span>
           <button type="button" class="btn sm ghost" @click="zoomBy(1.25)">+</button>
           <button v-if="zoom > 1" type="button" class="btn sm ghost" @click="resetView">复位</button>
+          <button v-if="moduleType==='TSR' && viewMode==='side'" type="button" class="btn sm ghost" @click="fitEntire=!fitEntire">{{fitEntire?'铺满':'整图'}}</button>
           <button type="button" class="btn sm ghost" title="全屏查看 (F)" @click="toggleFullscreen">
             <SvgIcon name="fullscreen" :size="14" />
             {{ isFullscreen ? "退出全屏" : "全屏" }}

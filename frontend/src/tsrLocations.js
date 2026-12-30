@@ -18,3 +18,32 @@ export function signCaption(frame,obj,index,side) {
   const left=!!box&&box[0]+box[2]>frame.width;
   return {text:(index+1)+" · "+signMeaning(obj,side)+(mismatch?" · 错配":""),left,mismatch};
 }
+
+// Both panels use the same crop. Reserve a small margin around every target.
+export function signArea(frame) {
+  const width=+frame.width||1920,height=+frame.height||1080;
+  const boxes=(frame.objects||[]).flatMap(o=>[o.source_bbox,o.bbox||o.bbox2d_sim||o.bbox2d])
+    .filter(b=>Array.isArray(b)&&b.length===4&&b.every(Number.isFinite)&&b[2]>b[0]&&b[3]>b[1]);
+  const extent=(start,size)=>{
+    if(!boxes.length)return [0,1];
+    const lo=Math.max(0,Math.min(...boxes.map(b=>b[start]))/size-.025);
+    const hi=Math.min(1,Math.max(...boxes.map(b=>b[start+2]))/size+.025);
+    return lo<hi?[lo,hi]:[0,1];
+  };
+  const [l,r]=extent(0,width),[t,b]=extent(1,height);
+  return {"--frame-ratio":width/height,"--sx":l,"--ex":r,"--sy":t,"--ey":b};
+}
+
+export async function viewerScreen(el,active) {
+  if(!el)return;
+  if(document.fullscreenElement){
+    await document.exitFullscreen();
+    return;
+  }
+  if(active.value){active.value=false;return;}
+  try{
+    if(!el.requestFullscreen||!document.fullscreenEnabled)throw Error();
+    await el.requestFullscreen();
+    active.value=true;
+  }catch{active.value=true;}
+}

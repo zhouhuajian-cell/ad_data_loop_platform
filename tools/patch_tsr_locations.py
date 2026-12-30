@@ -12,8 +12,8 @@ def build(source,out):
         nonlocal s
         assert s.count(old)==count,(old,s.count(old))
         s=s.replace(old,new)
-    replace('["viewer-grid play-fit-grid",{single:', '["viewer-grid play-fit-grid",{"tsr-locations":p.value==="TSR",single:')
-    replace('Ye.value,{aspectRatio:', 'Ye.value,{"--frame-ratio":(r.value.width||1920)/(r.value.height||1080),aspectRatio:',2)
+    replace('["viewer-grid play-fit-grid",{single:', '["viewer-grid play-fit-grid",{"tsr-locations":p.value==="TSR","fit-entire":fitEntire.value,single:')
+    replace('Ye.value,{aspectRatio:', 'Ye.value,signArea(r.value),{aspectRatio:',2)
     replace('key:"ro"+n,class:"bbox real"','key:"ro"+n,"data-caption":signCaption(r.value,l,n,"原图").text,class:w(["bbox real",{"tag-left":signCaption(r.value,l,n,"原图").left}])')
     replace('key:"so"+n,class:w(["bbox",','key:"so"+n,"data-caption":signCaption(r.value,l,n,"仿真").text,class:w(["bbox",{"tag-left":signCaption(r.value,l,n,"仿真").left,flagged:l.display_mismatch},')
     replace('||"target"),1)],4)','||"target"),1)],6)')
@@ -21,6 +21,13 @@ def build(source,out):
         i=s.index('key:"'+key+'"+n,"data-caption"')
         j=s.index('],6))),128)',i)
         s=s[:j]+'],14,["data-caption"]'+s[j+3:]
+    replace("Me=d(!1),B=d(null)","Me=d(!1),fitEntire=d(!1),B=d(null)")
+    start=s.index("function ut(){var t,e,s;Re.value")
+    end=s.index("function rt()",start)
+    s=s[:start]+"function ut(){return viewerScreen(Re.value,Me)}"+s[end:]
+    replace("function vt(t){var s;",'function vt(t){if(t.key==="Escape"&&!document.fullscreenElement)Me.value=false;var s;')
+    button='a("button",{type:"button",class:"btn sm ghost",title:"全屏查看 (F)",onClick:ut}'
+    replace(button,'p.value==="TSR"&&S.value==="side"?(i(),u("button",{key:9,type:"button",class:"btn sm ghost",onClick:()=>fitEntire.value=!fitEntire.value},v(fitEntire.value?"铺满":"整图"),1)):f("",!0),'+button)
     out.write_bytes(s.encode())
 
 if __name__=="__main__":build(*map(Path,sys.argv[1:]))
