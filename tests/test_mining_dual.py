@@ -56,4 +56,3 @@ class TwoSlots(unittest.TestCase):
             self.assertEqual(sj.lookup(db,'X')['state'],'queued')
 
 if __name__=='__main__':unittest.main()
-
