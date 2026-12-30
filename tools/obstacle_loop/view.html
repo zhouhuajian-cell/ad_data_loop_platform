@@ -1,0 +1,40 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>障碍物识别 · 分国复核</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f6f6;color:#18343c;font:15px/1.6 'Microsoft Yahei',sans-serif;margin:0}main{max-width:1140px;margin:auto;padding:36px 24px}small{color:#257662;font-weight:700;letter-spacing:.09em}h1{font-size:30px;margin:5px 0 10px}h2{font-size:19px;margin:26px 0 12px}p{margin:6px 0 14px}section{background:white;border:1px solid #dce5e4;padding:18px;border-radius:10px;overflow:auto}select,button{font:inherit;color:inherit;background:white;border:1px solid #bcccca;border-radius:6px;padding:7px 12px;margin:5px 10px 5px 0}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}th,td{padding:7px 11px;border-bottom:1px solid #e7edec}th{color:#48646c;font-size:13px}td:first-child,th:first-child{text-align:left}tr:last-child{font-weight:bold;background:#ecf5f2}.muted{color:#597075;font-size:13px}.warn{color:#9a4219}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(450px,100%),1fr));gap:18px}article{background:white;padding:12px;border:1px solid #dce5e4;border-radius:9px}canvas{width:100%;display:block;margin:8px 0;cursor:zoom-in}dialog{max-width:97vw;border:0;border-radius:10px}dialog canvas{width:min(92vw,1460px);cursor:zoom-out}label{margin-right:10px}
+</style>
+<main><small>ADLOOP　/　实采复核　 ·　 2026-12-30　 /　 3937dbf493a75021</small>
+<h1>五类障碍物的分国检测结果</h1>
+<p>奥地利与罗马尼亚，42 张去重实景图。参考框由 AI 目视标注，尚未人工确认。统计范围为可辨认的中近景目标，不能代表整条路线。</p>
+<div><select id="cc"><option value="ALL">两国合计</option><option value="AT">奥地利 AT</option><option value="RO">罗马尼亚 RO</option></select>
+<select id="arm"><option value="base">基线 · 960</option><option value="multi">双尺度 · 960 + 1280</option></select>
+<select id="split"><option value="all">全部 42 张</option><option value="audit">随机抽检 14 张</option><option value="dev">定向抽样 28 张</option></select></div>
+<section><table><thead><tr><th>类别</th><th>参考框</th><th>命中</th><th>多报</th><th>漏识别</th><th>框 P</th><th>框 R</th><th>框 F1</th><th>图 P</th><th>图 R</th></tr></thead><tbody id="metrics"></tbody></table>
+<p class="muted">交并比 ≥ 0.5，同类一对一匹配。图级按是否存在该类统计，合计按图与类别组合计数。破折号表示分母为零。</p></section>
+<h2 id="caption"></h2><p><span style="color:#067659">绿色为参考框</span>　<span class="warn">橙色为未匹配预测，蓝色为漏识别参考框</span>。点击图片放大。</p>
+<label><input type="checkbox" id="errors" checked>仅看差异图</label><label><input type="checkbox" id="refs" checked>显示参考框</label>
+<div id="grid"></div><dialog id="zoom"></dialog>
+<p class="muted">画面只用于内部复核。自行车或摩托车上的人计为骑行人，摩托车车身另计。多报可能包括参考漏标、类别歧义或框偏差。无法确定的样本不直接用于训练。</p></main>
+<script>
+const data=__PAYLOAD__,el=x=>document.getElementById(x),pct=v=>v===''?'—':(100*Number(v)).toFixed(1)+'%'
+function paint(){
+const c=el('cc').value,a=el('arm').value,s=el('split').value
+el('metrics').innerHTML=data.rows.filter(r=>r[2]===a&&r[3]===s&&r[4]===c).map(r=>'<tr>'+[r[6],r[8],r[10],r[11],r[12],...[13,14,15,20,21].map(i=>pct(r[i]))].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')
+let n=0,m=0;el('grid').replaceChildren()
+for(const x of data.items){
+if((c!=='ALL'&&x.cc!==c)||(s!=='all'&&x.split!==s))continue
+const e=x.errors.filter(t=>t.arm===a);n++;m+=Number(!!e.length)
+if(el('errors').checked&&!e.length)continue
+const card=document.createElement('article'),canvas=document.createElement('canvas'),im=new Image()
+card.textContent=x.cc+'　样本 '+x.id+'　·　'+(x.split==='dev'?'定向':'随机')
+canvas.width=960;canvas.height=540
+im.onload=()=>{const ctx=canvas.getContext('2d');ctx.drawImage(im,0,0);ctx.scale(1.5,1.5)
+function box(b,color){ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1])}
+if(el('refs').checked)for(const [k,b] of x.gt)box(b,'#39ffac')
+for(const y of e)box(y.box,y.kind==='FP'?'#ff823f':'#46afff')}
+im.src='data:image/jpeg;base64,'+x.jpg
+canvas.onclick=()=>{const z=el('zoom'),copy=canvas.cloneNode();copy.getContext('2d').drawImage(canvas,0,0);z.replaceChildren(copy);z.onclick=()=>z.close();z.showModal()}
+card.append(canvas,e.map(t=>data.labels[t.category]+(t.kind==='FP'?' · 多报':' · 漏识别')).join('，')||'无差异');el('grid').append(card)}
+el('caption').textContent=n+' 张图中有 '+m+' 张需要核对'
+}
+document.querySelectorAll('select,input').forEach(i=>i.onchange=paint);paint()
+</script></html>

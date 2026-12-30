@@ -1,0 +1,3 @@
+#!/bin/bash
+set -eu
+systemd-run --unit=adloop-obstacle-shadow-1 --property=Nice=19 --property=IOSchedulingClass=idle --property=CPUWeight=5 --property=CPUQuota=95% --property=MemoryMax=5G --property=Restart=on-failure --property=RestartSec=180 --property=ReadOnlyPaths=/mnt --property=ProtectSystem=strict --property=ReadWritePaths=/data/avsynth/experiments/obstacle-loop-20261230 --property=PrivateTmp=true --property=NoNewPrivileges=yes --setenv=CUDA_VISIBLE_DEVICES= --working-directory=/data/avsynth/experiments/obstacle-loop-20261230 /usr/bin/taskset -c 18,19 /opt/ad_mining/venv/bin/python -Bu supervise.py
