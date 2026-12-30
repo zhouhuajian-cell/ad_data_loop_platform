@@ -1,0 +1,38 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TSR V3.5 · 禁入牌对照</title>
+<style>
+body{margin:4vh auto;max-width:1216px;padding:0 20px;font:16px/1.6 system-ui;color:#163450}
+header,nav,section{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+section,header{justify-content:space-between}
+button,select{border:1px solid #bbcad9;background:white;color:inherit;font:inherit;padding:6px 14px;border-radius:7px;cursor:pointer}
+button:hover{background:#edf5fa}h1{font-size:25px}p,small{color:#50637b}b{color:#006557}
+img{display:block;width:100%;margin:18px 0;border-radius:9px}#detail{font-variant-numeric:tabular-nums}
+</style>
+<header><h1>禁入牌 · 红漆与成像对照</h1><small>TSR V3.5　 /　奥地利与捷克　 /　2M 实采</small></header>
+<nav><select id="filter" aria-label="检查结果"><option value="">全部样本</option><option>通过</option><option>待复核</option></select>
+<select id="pick" aria-label="牌位"></select><button id="back">上一组</button><button id="next">下一组</button><small id="count"></small></nav>
+<img id="pic" alt="实采、V3.4 和 V3.5 相同位置裁剪">
+<section><b id="status"></b><span id="detail"></span></section>
+<p>实采牌面替换为禁止驶入。两版使用相同的外轮廓与白杠比例。通过表示定位、像素、大类及独立牌义检查均通过。使用左右方向键翻页。</p>
+<script>
+const all=/*ITEMS*/
+const el=k=>document.getElementById(k)
+let items=[],i=0
+function show(n){
+ i=(i+n+items.length)%items.length
+ const r=items[i]
+ el('pick').selectedIndex=i
+ el('pic').src=r.idx+'.png'
+ el('count').textContent=(i+1)+' / '+items.length
+ el('status').textContent='V3.4 '+r.old+'　→　V3.5 '+r.new
+ el('detail').textContent='原牌短轴 '+r.size+' px　·　亮度模糊 σ '+r.sigma+' px　·　漆面亮度波动 '+r.wear
+}
+function list(){items=all.filter(r=>!el('filter').value||r.new===el('filter').value)
+ el('pick').replaceChildren(...items.map(r=>new Option(r.idx+' · '+r.cc,r.idx)));i=0;show(0)}
+el('filter').onchange=list
+el('pick').onchange=e=>{i=e.target.selectedIndex;show(0)}
+el('back').onclick=()=>show(-1)
+el('next').onclick=()=>show(1)
+document.onkeydown=e=>{if(e.target.tagName==='SELECT')return;if(e.key==='ArrowLeft')show(-1);if(e.key==='ArrowRight')show(1)}
+list()
+</script></html>

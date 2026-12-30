@@ -3,7 +3,7 @@ import numpy as np
 import cv2
 from tsr32_circle import geometry
 
-def paint(src,box,template,seed):
+def paint(src,box,template,seed,finish=None):
     fit=geometry(src,box)
     if fit is None:return None
     x,y,inner,rr,region,red,protect=fit
@@ -52,6 +52,9 @@ def paint(src,box,template,seed):
     err=orig[keep]-shade[keep]
     grain=np.clip(np.median(abs(err)),1.1,4.2)
     face+=rng.normal(0,grain,(*rho.shape,1))
+    profile={}
+    if finish is not None:
+        face,profile=finish(orig,shade,white,med,mask,keep,rho,red,a,rng)
     blend=np.clip((.98-rho)/.048,0,1)
     blend=blend**2*(3-2*blend)
     # At the ends of the white bar the boundary is still inside the red disk.
@@ -62,4 +65,4 @@ def paint(src,box,template,seed):
     def seam(im):
         residual=abs(im.astype(float)-shade).mean(2)
         return float(np.percentile(residual[band],95))
-    return out,dict(axes=[a,b],scale=scale,center=[cx,cy],delta95=seam(out)),seam
+    return out,dict(axes=[a,b],scale=scale,center=[cx,cy],delta95=seam(out),**profile),seam

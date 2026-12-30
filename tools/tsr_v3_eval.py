@@ -85,7 +85,7 @@ if __name__=="__main__":
         state=torch.load(BASE,map_location="cpu",weights_only=True)
         assert state["codes"]==CODES
         for seed in SEEDS:
-            for arm in (["real","v32"] if "--v32" in sys.argv else ["real","v2","v3"]):
+            for arm in read(Path(OUT)/"policy.json").get("arms",["real","v32"] if "--v32" in sys.argv else ["real","v2","v3"]):
                 name=str(seed)+"-"+arm
                 ck=torch.load(Path(OUT)/(name+".pt"),map_location="cpu",weights_only=True)
                 assert ck["seed"]==seed and ck["arm"]==arm

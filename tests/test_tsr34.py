@@ -5,6 +5,7 @@ import numpy as np
 import cv2
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from tsr34_noentry import paint
+from tsr35_paint import finish
 from tsr33_camera import response
 
 class SignTests(unittest.TestCase):
@@ -23,6 +24,13 @@ class SignTests(unittest.TestCase):
         self.assertTrue(np.array_equal(src[rr>=75],out[rr>=75]))
         self.assertTrue(np.all(out[90,90]>190))
         self.assertLess(seam(out),seam(src)*.2)
+        aged,m,loss=paint(src,(15,15,165,165),template,1,finish)
+        for k in ("center","axes","scale"):
+            self.assertEqual(m[k],meta[k])
+        self.assertTrue(np.array_equal(aged[rr>=75],src[rr>=75]))
+        self.assertTrue(np.array_equal(aged,paint(src,(15,15,165,165),template,1,finish)[0]))
+        self.assertLess(loss(aged),loss(src)*.3)
+        self.assertTrue(np.all(aged[90,90]>180))
         self.assertIsNone(paint(np.zeros_like(src),(15,15,165,165),template,1))
 
     def test_response_is_local(self):

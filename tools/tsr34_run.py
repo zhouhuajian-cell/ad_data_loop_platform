@@ -3,9 +3,9 @@ import cv2,json,hashlib
 from tsr34_noentry import paint
 from tsr33_run import digest,rows,verify
 
-def run():
+def run(finish=None,output="noentry"):
     cv2.setNumThreads(1)
-    folder=Path("noentry")
+    folder=Path(output)
     folder.mkdir()
     with (folder/"result.jsonl").open("x") as f:
         for r in rows("circle/result.jsonl"):
@@ -17,7 +17,7 @@ def run():
             assert digest(raw)==r["sha"] and digest(Path(r["template"]).read_bytes())==r["asset_sha"]
             import numpy as np
             orig=cv2.imdecode(np.frombuffer(raw,np.uint8),1)
-            p=paint(orig[roi],(x-left,y-top,u-left,v-top),cv2.imread(r["template"],-1),int(r["sha"][:8],16))
+            p=paint(orig[roi],(x-left,y-top,u-left,v-top),cv2.imread(r["template"],-1),int(r["sha"][:8],16),finish)
             if p is None:
                 print("abstained",r["idx"])
                 continue
@@ -29,7 +29,7 @@ def run():
             final[roi]=out
             dest=folder/(r["idx"]+".png")
             assert cv2.imwrite(str(dest),final,[cv2.IMWRITE_PNG_COMPRESSION,1])
-            r.update(v33_path=r["path"],path=str(dest.resolve()),renderer="V3.4",noentry=meta,output_sha=digest(dest.read_bytes()))
+            r.update(v33_path=r["path"],path=str(dest.resolve()),renderer="V3.5" if finish else "V3.4",noentry=meta,output_sha=digest(dest.read_bytes()))
             print(json.dumps(r),file=f,flush=True)
-    verify("noentry")
+    if output!="split":verify(output)
 if __name__=="__main__":run()

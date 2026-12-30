@@ -74,7 +74,8 @@ def train(study=None):
     counts=Counter(y[:,0])
     weights=np.array([counts[c]**-.5 for c in y[:,0]])
     weights=(weights/weights.mean()).clip(.3,5)
-    policy=dict(start=PIN,simulation=len(valid),seeds=SEEDS,steps=STEPS,batch=BS,synthetic_per_batch=K,
+    arms=getattr(study,"arms",("real","v32") if study else ("real","v2","v3"))
+    policy=dict(arms=arms,start=PIN,simulation=len(valid),seeds=SEEDS,steps=STEPS,batch=BS,synthetic_per_batch=K,
         lr=0.0001,weight_decay=.01,sample_sha=digest(json.dumps([x["output_sha"] for x,_ in valid]).encode()),
         codes=Counter(x["code"] for x,_ in valid),real_images=len(trainsha),test_overlap=0)
     print(policy,flush=True)
@@ -86,7 +87,7 @@ def train(study=None):
         simulated=np.concatenate([gen.permutation(len(valid)) for _ in range(STEPS*K//len(valid)+1)])[:STEPS*K].reshape(STEPS,K)
         refs=np.array([[gen.choice(pools[tuple(sy[j])]) for j in batch] for batch in simulated])
         assert np.array_equal(y[refs],sy[simulated])
-        for arm in (("real","v32") if study else ("real","v2","v3")):
+        for arm in arms:
             with locked():
                 assert torch.cuda.mem_get_info()[0]>5*2**30
                 torch.cuda.set_per_process_memory_fraction(.4)
@@ -98,7 +99,7 @@ def train(study=None):
                 scheduler=torch.optim.lr_scheduler.CosineAnnealingLR(opt,T_max=STEPS,eta_min=1e-5)
                 for batch,control,addon in zip(base,refs,simulated):
                     labels=torch.from_numpy(np.concatenate([y[batch],y[control]])).cuda()
-                    extra=arr[control] if arm=="real" else imgs[addon] if study else imgs[addon,0 if arm=="v2" else 1]
+                    extra=arr[control] if arm=="real" else imgs[addon] if len(arms)==2 else imgs[addon,arms.index(arm)-1]
                     x=normalize(torch.from_numpy(np.concatenate([arr[batch],extra])).cuda())
                     x=x*(.78+.44*torch.rand(BS,1,1,1,device="cuda"))+(torch.rand(BS,1,1,1,device="cuda")-.5)*.38
                     if random.random()<.3:x=F.avg_pool2d(x,3,1,1)
