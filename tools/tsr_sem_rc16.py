@@ -225,12 +225,17 @@ class RC16SemanticEngine:
         row_stub = {"country": country, "boxes": [list(b) for b in boxes]}
         final_labels = rc16_rare.refine(row_stub, sc, style, raw_labels, crops)
 
+        from rc16_abstain import bank, decide
+        similarity = (emb_s.cpu().numpy() @ bank().T).max(axis=1)
         blend_prob = 0.35 * sc["extended"] + 0.35 * sc["control"] + 0.30 * sc["real"]
         results = []
         for i, (b, code) in enumerate(zip(boxes, final_labels)):
+            proposed = code
+            code, reason = decide(code, self.codes, sc, i, similarity[i], style=style[i])
             cidx = self.codes.index(code) if code in self.codes else self.codes.index("Other")
             conf = float(max(blend_prob[i, cidx], sc["base"][i, cidx]))
-            results.append({"box": [float(v) for v in b], "code": code, "conf": round(conf, 4), "mode": use_mode})
+            results.append({"box": [float(v) for v in b], "code": code, "conf": round(conf, 4),
+                            "mode": use_mode, "decision": reason, "proposed": proposed})
         return results
 
 

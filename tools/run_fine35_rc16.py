@@ -157,7 +157,9 @@ def predict(row, eng, mode, names, version, country):
         if code not in names or not 0 <= score <= 1 or list(pred.get("box", box)) != box:
             raise ValueError("invalid semantic result")
         result.append(dict(fine_code=code, fine_conf=score, fine_model=version,
-                           review_box=box, sem_mode=mode))
+                           review_box=box, sem_mode=mode,
+                           fine_decision=pred.get("decision", "legacy"),
+                           fine_bucket="Other" if code=="Other" else "target"))
     return result
 
 
@@ -180,6 +182,9 @@ def run_job(job_dir, rows, detector_sha, country="", mode=None, *, automatic=Fal
         if automatic and (folder / DB).exists():
             return
         engine, selected = settings(mode)
+        if engine == "rc16":
+            from rc16_abstain import bank
+            bank()  # A broken policy must never silently switch to an unguarded model.
         try:
             return publish(folder, rows, detector_sha, country, engine, selected, automatic)
         except InferenceError:
@@ -212,7 +217,7 @@ def report(folder, **values):
 
 def publish(folder, rows, detector, country, engine, mode, automatic):
     names = load_35_classes()
-    version = f"rc16sem-{mode}-v1" if engine == "rc16" else "signnet-base-v1"
+    version = f"rc16sem-{mode}-v2" if engine == "rc16" else "signnet-base-v1"
     fingerprint = hashlib.sha256(json.dumps([rows, country, detector, version],
                                             sort_keys=True).encode()).hexdigest()
     tmp = folder / f".fine35-{fingerprint}.partial"

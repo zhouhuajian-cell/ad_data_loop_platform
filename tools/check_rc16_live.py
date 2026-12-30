@@ -28,9 +28,9 @@ def verify(source):
             run("signnet-base-v1")
         with patch.object(r.model("rc16"), "classify", side_effect=RuntimeError("injected")):
             run("signnet-base-v1")
-        run("rc16sem-full-v1", mode="full")
+        run("rc16sem-full-v2", mode="full")
         assert r.model("rc16")._giant_net is None
-        run("rc16sem-lite-v1")
+        run("rc16sem-lite-v2")
         old = (d / r.DB).read_bytes()
         assert r.run_job(d, rows, sha, automatic=True) is None
         try:
