@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import sqlite3
 import zlib
 from collections import defaultdict, Counter
@@ -264,7 +265,14 @@ def _record(row, *, stored_signs=False):
     tags=json.loads(row["confirmed"])
     data=_unpack(row["context"]) if row["context"] else {}
     lidar=data.get("lidar_events") or {}
-    ctx={"lidar_events":{k:lidar[k] for k in ("state","camera_object_ranges","ego_geometry") if k in lidar}}
+    if os.getenv("SCENE_DISABLE_LIDAR")=="1":
+        ctx={"lidar_events":{}}
+        sensor_source=None
+    else:
+        ctx={"lidar_events":{k:lidar[k] for k in ("state","camera_object_ranges","ego_geometry",
+                                                  "ego_speed_mps","events","timestamps") if k in lidar}}
+        sensor_source=({k:item[k] for k in ("sensor_root","native_sensor","frame_paths","frame_timestamps") if k in item}
+                       if item.get("sensor_root") else None)
     tracks=ce.tracks(frames,ce.object_detections)
     for f in frames:
         f["bumps"]=[dict(h,label="speed_bump",raw_label="speed_bump",score=h.get("similarity",0))
@@ -295,7 +303,7 @@ def _record(row, *, stored_signs=False):
           if d.get("label") in ("car","truck","bus") and .15<=d.get("score",0)<.45
           and ce.valid_detection(d)]
     return dict(uid=row["id"],group=row["video"],source_hash=row["src_hash"],project=row["project"],
-                vehicle_proposals=weak,
+                vehicle_proposals=weak,sensor_source=sensor_source,
                 revision=_revision(row),policy=row["policy"],frames=[{k:f[k] for k in keep if k in f} for f in frames],
                 times=times,tags=tags,tracks=tracks,context=ctx,presets=presets)
 

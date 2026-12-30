@@ -285,6 +285,111 @@ class Api(unittest.TestCase):
             self.assertEqual(ev_only["items"],[])
             self.assertEqual(ev_only["coverage"]["skipped_unverified_semantic"],2)
 
+    def test_lidar_physical_fusion_without_gt_leakage(self):
+        import struct
+        sensor_root=self.root/"sensor_clip"
+        (sensor_root/"cam_st_x2f_front").mkdir(parents=True)
+        (sensor_root/"lidar_hs_pandar128_topmiddle").mkdir()
+        (sensor_root/"label_lidar_hs_pandar128_topmiddle").mkdir()
+        stems=["100.000","100.500","101.000","101.500"]
+        # Pinhole camera looking along +X_lidar: X_cam = -Y_lidar, Y_cam = -Z_lidar, Z_cam = X_lidar
+        import cv2
+        R=np.array([[0.,-1.,0.],[0.,0.,-1.],[1.,0.,0.]],dtype=np.float64)
+        rvec,_=cv2.Rodrigues(R)
+        paths=[]
+        for idx,st in enumerate(stems):
+            jp=sensor_root/"cam_st_x2f_front"/(st+".jpg")
+            jp.write_bytes(b"stub")
+            paths.append(str(jp))
+            # Raw point cloud: road ground at z=-1.6 + pedestrian cluster around (x=12m, y=0m, z=0m)
+            pts=[]
+            for gx in np.linspace(5,25,15):
+                for gy in (-2.,-1.,0.,1.,2.):
+                    pts.append((gx,gy,-1.6,10.))
+            for dz in (-.4,-.1,.2,.5,.7):
+                for dy in (-.2,0.,.2):
+                    pts.append((12.0,dy,dz,25.))
+            buf=bytearray(struct.pack("<I",len(pts)))
+            for p in pts:
+                buf.extend(struct.pack("<ffff",*p))
+            (sensor_root/"lidar_hs_pandar128_topmiddle"/(st+".bin")).write_bytes(bytes(buf))
+            # XML contains ONLY calibration & EgoPoseParam, with EMPTY <LabelInfo/> (zero GT leakage!)
+            xml=f"""<?xml version="1.0" encoding="utf-8"?><Lidar><CaptureInfo>
+            <Lidar2CamParam><cam_st_x2f_front validFlag="1">
+              <intrinsic_matrix0>960.0</intrinsic_matrix0><intrinsic_matrix1>0</intrinsic_matrix1><intrinsic_matrix2>960.0</intrinsic_matrix2>
+              <intrinsic_matrix3>0</intrinsic_matrix3><intrinsic_matrix4>960.0</intrinsic_matrix4><intrinsic_matrix5>540.0</intrinsic_matrix5>
+              <intrinsic_matrix6>0</intrinsic_matrix6><intrinsic_matrix7>0</intrinsic_matrix7><intrinsic_matrix8>1</intrinsic_matrix8>
+              <rotation_vector0>{rvec[0,0]}</rotation_vector0><rotation_vector1>{rvec[1,0]}</rotation_vector1><rotation_vector2>{rvec[2,0]}</rotation_vector2>
+              <translation_vector0>0</translation_vector0><translation_vector1>0</translation_vector1><translation_vector2>0</translation_vector2>
+            </cam_st_x2f_front></Lidar2CamParam>
+            <EgoPoseParam validFlag="1"><wx>{idx*1.0}</wx><wy>0.0</wy><wz>0.0</wz><yaw>0.0</yaw></EgoPoseParam>
+            </CaptureInfo><LabelInfo/></Lidar>"""
+            (sensor_root/"label_lidar_hs_pandar128_topmiddle"/(st+".xml")).write_text(xml,encoding="utf-8")
+
+        clip=example()
+        clip["frames"]=[dict(index=i,path=paths[i],readable=True,source_sha256="s"+str(i),width=1920,height=1080) for i in range(4)]
+        clip["times"]=[100.0+.5*i for i in range(4)]
+        clip["sensor_source"]=dict(sensor_root=str(sensor_root),native_sensor=True,frame_paths=paths,frame_timestamps=clip["times"])
+        clip["tracks"]=[[dict(frame=i,label="person",raw_label="person",score=.9,box=[.46,.38,.54,.62]) for i in range(4)]]
+
+        # 1. Raw .bin LiDAR point cloud unlocks metric query "行人20米以内" without stored ranges!
+        p20=engine.plan_scene("行人20米以内")
+        hits=engine.language_events(deepcopy(clip),p20)
+        self.assertEqual(len(hits),1)
+        with patch.dict("os.environ",SCENE_DISABLE_LIDAR="1"):
+            self.assertEqual(engine.language_events(deepcopy(clip),p20),[])
+
+        # 2. Ego-turn fake crossing (world_xy constant -> v_world = 0) rejected by 3D LiDAR, true crossing accepted.
+        cross_plan=engine.plan_scene("有人过马路")
+        fake_cross=deepcopy(clip)
+        fake_cross["context"]={"lidar_events":{"ego_speed_mps":[3.0]*4}}
+        fake_cross["tracks"]=[[
+            dict(frame=i,label="person",raw_label="person",score=.9,box=[.30+.05*i,.42,.36+.05*i,.68],
+                 x_m=12.0,y_m=2.0,range_m=12.16,world_xy=(15.0,2.0),ego_yaw=.1*i,obs_ts=100.0+.5*i)
+            for i in range(4)
+        ]]
+        fake_cross["sensor_source"]=None
+        self.assertEqual(engine.language_events(fake_cross,cross_plan),[])
+        true_cross=deepcopy(fake_cross)
+        for i,d in enumerate(true_cross["tracks"][0]):
+            d["world_xy"]=(15.0,-1.5+1.0*i)
+        ev_cross,=engine.language_events(true_cross,cross_plan)
+        self.assertIn("lidar_3d",ev_cross["routes"])
+
+        # 3. Fast highway (ego_speed = 14 m/s) fake congestion rejected by LiDAR odometry.
+        jam_plan=engine.plan_scene("道路拥堵很多车排队")
+        fast_jam=deepcopy(clip)
+        fast_jam["sensor_source"]=None
+        fast_jam["context"]={"lidar_events":{"ego_speed_mps":[14.0]*4}}
+        fast_jam["tracks"]=[
+            [dict(frame=i,label="car",raw_label="car",score=.9,box=[.25+.12*k,.45,.33+.12*k,.62]) for i in range(4)]
+            for k in range(4)
+        ]
+        self.assertEqual(engine.language_events(fast_jam,jam_plan),[])
+        slow_jam=deepcopy(fast_jam)
+        slow_jam["context"]={"lidar_events":{"ego_speed_mps":[1.4]*4}}
+        self.assertEqual(len(engine.language_events(slow_jam,jam_plan)),1)
+
+        # 4. 2D perspective-overlap fake crowd (scattered 6m..36m in 3D depth) rejected by 3D LiDAR.
+        crowd_plan=engine.plan_scene("很多人集中在一起")
+        fake_crowd=deepcopy(clip)
+        fake_crowd["_lidar_index"]=False
+        fake_crowd["context"]={"lidar_events":{"ego_speed_mps":[2.0]*4}}
+        fake_crowd["tracks"]=[
+            [dict(frame=i,label="person",raw_label="person",score=.88,
+                  box=[.46+.02*k,.46,.50+.02*k,.64],x_m=6.0+10.0*k,y_m=0.5*k,range_m=6.0+10.0*k)
+             for i in range(4)]
+            for k in range(4)
+        ]
+        with patch("scene_lidar.measure_frames",return_value=True):
+            self.assertEqual(engine.language_events(fake_crowd,crowd_plan),[])
+            real_crowd=deepcopy(fake_crowd)
+            for k,tr in enumerate(real_crowd["tracks"]):
+                for d in tr:
+                    d.update(x_m=12.0+.8*k,y_m=-.6+.5*k,range_m=12.2+.8*k)
+            ev_crowd,=engine.language_events(real_crowd,crowd_plan)
+            self.assertIn("lidar_3d",ev_crowd["routes"])
+
     def test_opt_in_discovery(self):
         plan=dict(profiles=[],clips=self.root,scene_language=dict(threshold=.5,lr=.001,min_each=10,epochs=1))
         self.assertFalse(incremental_training.scene_profiles(plan))

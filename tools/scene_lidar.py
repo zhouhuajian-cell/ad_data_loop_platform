@@ -1,0 +1,482 @@
+"""On-demand physical LiDAR & ego-odometry fusion for scene mining.
+
+Strictly uses raw point clouds (.bin/.las), camera-LiDAR calibration, and ego pose/odometry.
+NEVER reads human <LabelInfo> 3D GT annotations, preserving 100% generalization to unannotated cars.
+"""
+import bisect
+import math
+import os
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+import cv2
+import numpy as np
+
+if __package__:
+    from .lidar_depth_core import load_points
+else:
+    from lidar_depth_core import load_points
+
+VULNERABLE = {"person", "bicycle", "motorcycle", "rider", "electric scooter", "dog"}
+
+
+def enabled():
+    return os.getenv("SCENE_DISABLE_LIDAR", "0") != "1"
+
+
+def has_lidar(clip):
+    if not enabled():
+        return False
+    le = (clip.get("context") or {}).get("lidar_events") or {}
+    if le.get("camera_object_ranges") or le.get("ego_speed_mps") or le.get("ego_geometry"):
+        return True
+    src = clip.get("sensor_source") or {}
+    root = src.get("sensor_root")
+    return bool(root and (Path(root) / "lidar_hs_pandar128_topmiddle").is_dir())
+
+
+def ego_speeds(clip):
+    if not enabled():
+        return []
+    le = (clip.get("context") or {}).get("lidar_events") or {}
+    return list(le.get("ego_speed_mps") or [])
+
+
+def _read_las_xyz(path):
+    import laspy
+    las = laspy.read(str(path))
+    return np.column_stack((las.x, las.y, las.z)).astype(np.float64)
+
+
+def _load_xyz(path):
+    p = str(path)
+    if p.lower().endswith(".bin"):
+        with open(p, "rb") as f:
+            raw = f.read()
+        n = int.from_bytes(raw[:4], "little")
+        pts = np.frombuffer(raw[4:4 + n * 16], dtype=np.float32).reshape(n, 4)[:, :3].astype(np.float64)
+    else:
+        pts = _read_las_xyz(p)
+    return pts[np.isfinite(pts).all(axis=1)]
+
+
+def _sensor_index(clip):
+    cached = clip.get("_lidar_index")
+    if cached is not None:
+        return cached
+    src = clip.get("sensor_source") or {}
+    root_str = src.get("sensor_root")
+    paths = src.get("frame_paths") or [f.get("path", "") for f in clip.get("frames", [])]
+    times = src.get("frame_timestamps") or clip.get("times") or []
+    if not enabled() or not root_str or len(paths) < 2:
+        clip["_lidar_index"] = False
+        return False
+    root = Path(root_str)
+    cloud_dir = root / "lidar_hs_pandar128_topmiddle"
+    if not cloud_dir.is_dir():
+        clip["_lidar_index"] = False
+        return False
+    try:
+        clouds = sorted(
+            (float(p.stem), p)
+            for p in cloud_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in (".bin", ".las")
+        )
+    except ValueError:
+        clip["_lidar_index"] = False
+        return False
+    if not clouds:
+        clip["_lidar_index"] = False
+        return False
+
+    # Load camera-LiDAR calibration (from parameter_yaml or CaptureInfo/Lidar2CamParam ONLY).
+    K = D = rvec = tvec = R = None
+    xml_dir = root / "label_lidar_hs_pandar128_topmiddle"
+    if xml_dir.is_dir():
+        for fp in paths[:5]:
+            xp = xml_dir / (Path(fp).stem + ".xml")
+            if not xp.is_file():
+                continue
+            try:
+                node = ET.parse(str(xp)).getroot()
+                cal = node.find("./CaptureInfo/Lidar2CamParam/cam_st_x2f_front")
+                if cal is None or cal.get("validFlag") != "1":
+                    continue
+                K = np.array([float(cal.findtext("intrinsic_matrix" + str(k))) for k in range(9)], dtype=np.float64).reshape(3, 3)
+                rvec = np.array([float(cal.findtext("rotation_vector" + str(k))) for k in range(3)], dtype=np.float64).reshape(3, 1)
+                tvec = np.array([float(cal.findtext("translation_vector" + str(k))) for k in range(3)], dtype=np.float64).reshape(3, 1)
+                D = np.array([float(cal.findtext("distortion_coeffs" + str(k)) or 0.0) for k in range(8)], dtype=np.float64)
+                R, _ = cv2.Rodrigues(rvec)
+                break
+            except Exception:
+                continue
+    if K is None:
+        try:
+            if __package__:
+                from .gnd_clip_world import calibration
+            else:
+                from gnd_clip_world import calibration
+            K, D, cam_to_body = calibration(str(root))
+            body_to_cam = np.linalg.inv(cam_to_body)
+            R = body_to_cam[:3, :3]
+            rvec, _ = cv2.Rodrigues(R)
+            tvec = body_to_cam[:3, 3].reshape(3, 1)
+        except Exception:
+            clip["_lidar_index"] = False
+            return False
+
+    # Resolve original camera calibration pixel size from principal point (avoids SMB JPEG header open).
+    im_w = 1920.0 if K[0, 2] > 720 else 1280.0
+    im_h = 1080.0 if K[1, 2] > 420 else 720.0
+    if not (850 <= K[0, 2] <= 1050 and 480 <= K[1, 2] <= 600) and paths and os.path.isfile(paths[0]):
+        try:
+            from PIL import Image
+            with Image.open(paths[0]) as im:
+                im_w, im_h = float(im.size[0]), float(im.size[1])
+        except Exception:
+            pass
+
+    cloud_ts = [t for t, _ in clouds]
+    frame_map = {}
+    for idx, fp in enumerate(paths):
+        try:
+            ts = float(times[idx]) if idx < len(times) else float(Path(fp).stem)
+        except ValueError:
+            continue
+        pos = bisect.bisect_left(cloud_ts, ts)
+        cands = [j for j in (pos - 1, pos) if 0 <= j < len(clouds)]
+        if not cands:
+            continue
+        best_j = min(cands, key=lambda j: abs(cloud_ts[j] - ts))
+        if abs(cloud_ts[best_j] - ts) <= 0.055:
+            xp = xml_dir / (Path(fp).stem + ".xml") if xml_dir.is_dir() else None
+            frame_map[idx] = (ts, clouds[best_j][1], xp if (xp and xp.is_file()) else None)
+
+    info = dict(K=K, D=D, rvec=rvec, tvec=tvec, R=R, im_w=im_w, im_h=im_h, frames=frame_map)
+    clip["_lidar_index"] = info
+    return info
+
+
+def _read_ego_pose(xml_path):
+    """Read ONLY CaptureInfo/EgoPoseParam (odometry/GNSS-INS), never LabelInfo."""
+    if not xml_path:
+        return None
+    try:
+        node = ET.parse(str(xml_path)).getroot()
+        pose = node.find("./CaptureInfo/EgoPoseParam")
+        if pose is None or pose.get("validFlag") != "1":
+            return None
+        wx = float(pose.findtext("wx"))
+        wy = float(pose.findtext("wy"))
+        wz = float(pose.findtext("wz"))
+        yaw = float(pose.findtext("yaw"))
+        if not all(math.isfinite(v) for v in (wx, wy, wz, yaw)):
+            return None
+        return (wx, wy, wz, yaw)
+    except Exception:
+        return None
+
+
+def measure_frames(clip, frame_indices, need_pose=True):
+    """Lazily project raw LiDAR point clouds onto 2D detections for selected frames."""
+    info = _sensor_index(clip)
+    if not info:
+        return False
+    done = clip.setdefault("_lidar_done_frames", set())
+    poses = clip.setdefault("_lidar_poses", {})
+    if need_pose:
+        for i in sorted(set(frame_indices)):
+            if i in info["frames"] and i not in poses:
+                ts, _, xml_path = info["frames"][i]
+                pose = _read_ego_pose(xml_path)
+                if pose is not None:
+                    poses[i] = (ts, pose)
+    todo = [i for i in sorted(set(frame_indices)) if i not in done and i in info["frames"]]
+    if not todo:
+        if need_pose:
+            for track in clip.get("tracks", []):
+                for d in track:
+                    if "x_m" in d and "world_xy" not in d and d["frame"] in poses:
+                        ts, (ewx, ewy, _, eyaw) = poses[d["frame"]]
+                        cy, sy = math.cos(eyaw), math.sin(eyaw)
+                        d.update(world_xy=(ewx + d["x_m"] * cy - d["y_m"] * sy,
+                                           ewy + d["x_m"] * sy + d["y_m"] * cy),
+                                 ego_yaw=eyaw, obs_ts=ts)
+            _update_kinematics(clip)
+        return bool(done)
+
+    by_frame = {}
+    for track in clip.get("tracks", []):
+        for d in track:
+            if d["frame"] in todo:
+                by_frame.setdefault(d["frame"], []).append(d)
+
+    K, D, rvec, tvec, R = info["K"], info["D"], info["rvec"], info["tvec"], info["R"]
+    im_w, im_h = info["im_w"], info["im_h"]
+
+    for i in todo:
+        done.add(i)
+        ts, cloud_path, xml_path = info["frames"][i]
+        pose = poses[i][1] if i in poses else (_read_ego_pose(xml_path) if need_pose else None)
+        if pose is not None and i not in poses:
+            poses[i] = (ts, pose)
+        dets = by_frame.get(i)
+        if not dets:
+            continue
+        try:
+            pts = _load_xyz(cloud_path)
+        except Exception:
+            continue
+        if len(pts) < 15:
+            continue
+        cam_pts = (pts @ R.T) + tvec.T
+        valid = (cam_pts[:, 2] > 0.5) & (cam_pts[:, 2] < 140.0)
+        vis_pts = pts[valid]
+        if len(vis_pts) < 10:
+            continue
+        road_band = vis_pts[(vis_pts[:, 0] > 3.5) & (vis_pts[:, 0] < 28.0) & (np.abs(vis_pts[:, 1]) < 4.0)]
+        ground_z = float(np.percentile(road_band[:, 2], 25)) if len(road_band) >= 40 else -1.65
+
+        uv = cv2.projectPoints(vis_pts, rvec, tvec, K, D)[0].reshape(-1, 2)
+        u_norm = uv[:, 0] / im_w
+        v_norm = uv[:, 1] / im_h
+        in_fov = np.isfinite(u_norm) & np.isfinite(v_norm) & (u_norm >= 0.0) & (u_norm <= 1.0) & (v_norm >= 0.0) & (v_norm <= 1.0)
+        if not in_fov.any():
+            continue
+        pts_fov = vis_pts[in_fov]
+        u_fov = u_norm[in_fov]
+        v_fov = v_norm[in_fov]
+        non_ground = pts_fov[:, 2] > (ground_z + 0.20)
+        pts_obj = pts_fov[non_ground]
+        u_obj = u_fov[non_ground]
+        v_obj = v_fov[non_ground]
+        if len(pts_obj) < 10:
+            continue
+        ranges_obj = np.hypot(pts_obj[:, 0], pts_obj[:, 1])
+
+        for d in dets:
+            x1, y1, x2, y2 = d["box"]
+            bw, bh = x2 - x1, y2 - y1
+            if bw <= 0.003 or bh <= 0.005:
+                continue
+            kind = d.get("raw_label") or d.get("label", "")
+            is_vuln = kind in VULNERABLE
+            mx = bw * (0.14 if is_vuln else 0.18)
+            my_top = bh * 0.12
+            my_bot = bh * 0.10
+            inside = (
+                (u_obj >= x1 + mx) & (u_obj <= x2 - mx) &
+                (v_obj >= y1 + my_top) & (v_obj <= y2 - my_bot)
+            )
+            min_pts = 3 if is_vuln else 5
+            if int(inside.sum()) < min_pts:
+                inside = (u_obj >= x1) & (u_obj <= x2) & (v_obj >= y1) & (v_obj <= y2)
+                if int(inside.sum()) < min_pts:
+                    continue
+            sub_pts = pts_obj[inside]
+            sub_rng = ranges_obj[inside]
+            # Foreground depth percentile avoids background walls behind narrow pedestrians.
+            ref_r = float(np.percentile(sub_rng, 30 if (is_vuln or bw < 0.08) else 45))
+            tol = max(0.65, 0.12 * ref_r)
+            cluster = sub_pts[np.abs(sub_rng - ref_r) <= tol]
+            if len(cluster) < min_pts:
+                cluster = sub_pts[np.argsort(sub_rng)[:max(min_pts, len(sub_pts) // 2)]]
+            xm = float(np.median(cluster[:, 0]))
+            ym = float(np.median(cluster[:, 1]))
+            zm = float(np.median(cluster[:, 2]))
+            rm = float(math.hypot(xm, ym))
+            if not (0.4 <= rm <= 150.0):
+                continue
+            d.update(range_m=round(rm, 3), x_m=round(xm, 3), y_m=round(ym, 3), z_m=round(zm, 3),
+                     lidar_points=int(len(cluster)))
+            if pose is not None:
+                ewx, ewy, _, eyaw = pose
+                cy, sy = math.cos(eyaw), math.sin(eyaw)
+                wx = ewx + xm * cy - ym * sy
+                wy = ewy + xm * sy + ym * cy
+                d.update(world_xy=(wx, wy), ego_yaw=eyaw, obs_ts=ts)
+
+    _update_kinematics(clip)
+    return True
+
+
+def _update_kinematics(clip):
+    times = clip.get("times") or (clip.get("sensor_source") or {}).get("frame_timestamps") or []
+    for track in clip.get("tracks", []):
+        measured = [d for d in track if "x_m" in d and "y_m" in d]
+        for prev, curr in zip(measured, measured[1:]):
+            i0, i1 = prev["frame"], curr["frame"]
+            dt = None
+            if "obs_ts" in prev and "obs_ts" in curr:
+                dt = curr["obs_ts"] - prev["obs_ts"]
+            elif times and i1 < len(times) and i0 < len(times):
+                dt = times[i1] - times[i0]
+            if dt is None or not (0.04 <= dt <= 2.0):
+                continue
+            if i1 - i0 <= 3 and 0.04 <= dt <= 1.0:
+                vx = (curr["x_m"] - prev["x_m"]) / dt
+                vy = (curr["y_m"] - prev["y_m"]) / dt
+                curr.update(relative_vx=round(vx, 3), relative_vy=round(vy, 3))
+                if curr["x_m"] > 0 and vx < -0.5:
+                    curr["longitudinal_ttc_s"] = round(curr["x_m"] / -vx, 3)
+            if "world_xy" in prev and "world_xy" in curr:
+                dwx = curr["world_xy"][0] - prev["world_xy"][0]
+                dwy = curr["world_xy"][1] - prev["world_xy"][1]
+                curr["world_speed_mps"] = round(math.hypot(dwx, dwy) / dt, 3)
+
+
+def ensure_metric_tracks(clip, targets, rule):
+    """Populate raw LiDAR ranges & TTC on candidate tracks when stored ranges are absent."""
+    if not enabled() or not clip.get("sensor_source"):
+        return False
+    need_ttc = "ttc_s" in rule
+    frames = set()
+    for track in clip.get("tracks", []):
+        for d in track:
+            kind = d.get("raw_label") or d.get("label")
+            if not targets or kind in targets or ("vehicle" in targets and kind in ("car", "bus", "truck")) or (
+                "rider" in targets and kind in ("bicycle", "motorcycle", "electric scooter")
+            ):
+                if "range_m" not in d or (need_ttc and "longitudinal_ttc_s" not in d):
+                    frames.add(d["frame"])
+                    if need_ttc and d["frame"] > 0:
+                        frames.add(d["frame"] - 1)
+    if not frames:
+        return False
+    return measure_frames(clip, sorted(frames), need_pose=False)
+
+
+def verify_crowd_3d(clip, frame_groups, frames, count):
+    """Verify 3D Euclidean spatial clustering when raw LiDAR is available."""
+    if not has_lidar(clip) or not clip.get("sensor_source"):
+        return True, ""
+    ranked_frames = sorted(frames, key=lambda i: len(frame_groups.get(i, ())), reverse=True)[:4]
+    if not measure_frames(clip, ranked_frames, need_pose=False):
+        return True, ""
+    best_3d = 0
+    best_span = None
+    best_rng = None
+    any_measured_group = False
+    for i in ranked_frames:
+        pts_3d = [(d["x_m"], d["y_m"]) for _, d in frame_groups.get(i, ()) if "x_m" in d and "y_m" in d]
+        if len(pts_3d) >= 3:
+            any_measured_group = True
+        for x0, y0 in pts_3d:
+            near = [(x, y) for x, y in pts_3d if math.hypot(x - x0, y - y0) <= 6.8]
+            if len(near) > best_3d:
+                best_3d = len(near)
+                xs = [p[0] for p in near]
+                ys = [p[1] for p in near]
+                best_span = round(math.hypot(max(xs) - min(xs), max(ys) - min(ys)), 1)
+                best_rng = (round(min(math.hypot(x, y) for x, y in near), 1),
+                            round(max(math.hypot(x, y) for x, y in near), 1))
+    # Reject false 2D perspective overlaps when >=3 boxes have valid LiDAR depth but scatter >6.8m apart!
+    if any_measured_group and best_3d < min(3, count):
+        return False, ""
+    if best_3d >= min(3, count) and best_rng:
+        return True, "Calibrated 3D LiDAR: %d targets clustered within %.1fm span at %.1f-%.1fm range." % (
+            best_3d, best_span, best_rng[0], best_rng[1]
+        )
+    return True, ""
+
+
+def verify_crossing_3d(clip, track_ids, frames):
+    """Subtract ego turning via EgoPoseParam world coordinates to verify true roadway crossing."""
+    if not has_lidar(clip):
+        return True, ""
+    sample = sorted({frames[0], frames[len(frames) // 2], frames[-1]})
+    if clip.get("sensor_source"):
+        measure_frames(clip, sample)
+    checked_world = 0
+    for tid in track_ids:
+        if tid >= len(clip["tracks"]):
+            continue
+        obs = [d for d in clip["tracks"][tid] if "world_xy" in d and "obs_ts" in d]
+        if len(obs) < 2:
+            obs_all = [d["frame"] for d in clip["tracks"][tid]]
+            if len(obs_all) >= 2 and clip.get("sensor_source"):
+                measure_frames(clip, [obs_all[0], obs_all[len(obs_all) // 2], obs_all[-1]])
+                obs = [d for d in clip["tracks"][tid] if "world_xy" in d and "obs_ts" in d]
+        if len(obs) < 2:
+            continue
+        dt = obs[-1]["obs_ts"] - obs[0]["obs_ts"]
+        if dt < 0.3:
+            continue
+        checked_world += 1
+        dwx = obs[-1]["world_xy"][0] - obs[0]["world_xy"][0]
+        dwy = obs[-1]["world_xy"][1] - obs[0]["world_xy"][1]
+        v_world = math.hypot(dwx, dwy) / dt
+        psi = obs[len(obs) // 2]["ego_yaw"]
+        lat_cross = abs(-dwx * math.sin(psi) + dwy * math.cos(psi))
+        in_roadway = any(1.2 < d["x_m"] < 42.0 and abs(d["y_m"]) <= 5.4 for d in obs)
+        if v_world >= 0.42 and lat_cross >= 0.65 and in_roadway:
+            min_r = min(d["range_m"] for d in obs)
+            return True, "Calibrated 3D LiDAR: target true world speed %.1f m/s, lateral road crossing %.1fm at %.1fm range." % (
+                v_world, lat_cross, min_r
+            )
+    if checked_world > 0:
+        return False, ""
+    # Fallback if world pose unavailable but ego_geometry shows strong ego turn without LiDAR track confirmation:
+    le = (clip.get("context") or {}).get("lidar_events") or {}
+    geo = le.get("ego_geometry") or {}
+    if abs(geo.get("heading_change_deg", 0.0)) >= 18.0:
+        return False, ""
+    return True, ""
+
+
+def verify_congestion_3d(clip, frame_groups, frames, count):
+    """Use LiDAR ego speed & 3D active-lane lateral bounds to eliminate parked cars and fast highways."""
+    if not has_lidar(clip):
+        return True, ""
+    speeds = ego_speeds(clip)
+    win_speeds = [speeds[min(i, len(speeds) - 1)] for i in frames] if speeds else []
+    if win_speeds and min(win_speeds) > 4.5:
+        # Ego is cruising above 16.2 km/h continuously -> free-flowing road, not congestion!
+        return False, ""
+    if not clip.get("sensor_source"):
+        if win_speeds:
+            return True, "Calibrated odometry: ego slow/queued speed %.1f m/s." % float(np.median(win_speeds))
+        return True, ""
+    sample = sorted({frames[0], frames[len(frames) // 2], frames[-1]})
+    if not measure_frames(clip, sample):
+        return True, ""
+    max_in_lane = 0
+    measured_any = False
+    for i in sample:
+        vehs = [d for _, d in frame_groups.get(i, ()) if "x_m" in d and "y_m" in d]
+        if len(vehs) >= 2:
+            measured_any = True
+        in_lane = [d for d in vehs if 1.0 < d["x_m"] < 48.0 and abs(d["y_m"]) <= 5.2]
+        max_in_lane = max(max_in_lane, len(in_lane))
+    if measured_any and max_in_lane < min(3, count):
+        return False, ""
+    spd_note = ("ego speed %.1f m/s, " % float(np.median(win_speeds))) if win_speeds else ""
+    if max_in_lane >= 3:
+        return True, "Calibrated 3D LiDAR: %s%d vehicles queued inside active driving lanes (|y|<=5.2m, x<48m)." % (
+            spd_note, max_in_lane
+        )
+    return True, ("Calibrated odometry: " + spd_note.rstrip(", ") + ".") if spd_note else ""
+
+
+def verify_roadside_3d(clip, frame_groups, frames, stationary=False):
+    """Verify roadside lateral offset and optional world-frame stationary velocity."""
+    if not has_lidar(clip) or not clip.get("sensor_source"):
+        return True, ""
+    sample = sorted({frames[0], frames[len(frames) // 2], frames[-1]})
+    if not measure_frames(clip, sample):
+        return True, ""
+    side_pts = []
+    speeds_w = []
+    for i in sample:
+        for _, d in frame_groups.get(i, ()):
+            if "x_m" in d and "y_m" in d and abs(d["y_m"]) >= 1.5:
+                side_pts.append(d)
+            if "world_speed_mps" in d:
+                speeds_w.append(d["world_speed_mps"])
+    if stationary and len(speeds_w) >= 2 and float(np.median(speeds_w)) > 1.8:
+        return False, ""
+    if side_pts:
+        return True, "Calibrated 3D LiDAR: %d roadside targets at |y|=%.1f-%.1fm." % (
+            len(side_pts), min(abs(d["y_m"]) for d in side_pts), max(abs(d["y_m"]) for d in side_pts)
+        )
+    return True, ""

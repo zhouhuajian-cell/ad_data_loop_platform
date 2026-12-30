@@ -5,11 +5,11 @@ import re
 import unicodedata
 
 if __package__:
-    from . import tsr_mining, scene_mining as mining
+    from . import tsr_mining, scene_mining as mining, scene_lidar
     from .perception_scenarios import TITLES
     from .perception_validation import digest
 else:
-    import tsr_mining, scene_mining as mining
+    import tsr_mining, scene_mining as mining, scene_lidar
     from perception_scenarios import TITLES
     from perception_validation import digest
 
@@ -192,6 +192,7 @@ def _branch(text):
         text = re.sub(r"行人横穿马路|有人横穿马路|横穿马路|过马路|穿马路|横穿道路", " 行人 ", text)
     if re.search(r"道路拥堵|交通拥堵|堵车|车流密集|很多车排队", text):
         opts["semantic"] = True
+        opts["rule"]["congestion"] = True
         opts["rule"].setdefault("count", 4)
         opts["rule"].setdefault("corridor", [0.18, 0.82])
         notes.append("道路拥堵排队")
@@ -460,7 +461,7 @@ def _metric_ok(d, rule):
     return True
 
 
-def _cluster_group(items, count, want_cluster):
+def _cluster_group(items, count, want_cluster, has_3d=False):
     """Return the strongest spatially coherent subset of (tid, det) in a single frame."""
     if len(items) < count:
         return None
@@ -473,13 +474,15 @@ def _cluster_group(items, count, want_cluster):
     for tid, d in items:
         l, t, r, b = d["box"]
         coords.append((tid, d, (l + r) / 2, b, max(1e-3, b - t), max(1e-3, r - l)))
+    min_scale = .28 if has_3d else .40
+    max_dy = .28 if has_3d else .22
     for _, _, cx0, b0, h0, _ in coords:
         members = []
         for tid, d, cx, b, h, w in coords:
             max_h = max(h0, h)
-            dx_lim = min(.42, max(.22, 2.8 * max_h))
-            dy_lim = min(.22, max(.10, 1.1 * max_h))
-            if abs(cx - cx0) <= dx_lim and abs(b - b0) <= dy_lim and min(h0, h) >= .40 * max_h:
+            dx_lim = min(.46 if has_3d else .42, max(.22, 2.8 * max_h))
+            dy_lim = min(max_dy, max(.10, 1.2 * max_h))
+            if abs(cx - cx0) <= dx_lim and abs(b - b0) <= dy_lim and min(h0, h) >= min_scale * max_h:
                 members.append((tid, d, cx, b, h * w * max(.2, d.get("score", .5))))
         if len(members) < count:
             continue
@@ -487,7 +490,7 @@ def _cluster_group(items, count, want_cluster):
         core = members[:max(count, min(len(members), count + 2))]
         span_x = max(m[2] for m in core) - min(m[2] for m in core)
         span_y = max(m[3] for m in core) - min(m[3] for m in core)
-        if span_x > .44 or span_y > .24:
+        if span_x > (.48 if has_3d else .44) or span_y > (.30 if has_3d else .24):
             continue
         score = len(members) + sum(m[4] for m in members[:6]) - .5 * span_x - .8 * span_y
         if score > best_score:
@@ -497,20 +500,27 @@ def _cluster_group(items, count, want_cluster):
 
 
 def _semantic_group_events(clip, branch, query, observed):
-    """Fast O(F * M^2) multi-object / spatial-cluster / behavioral Stage-1 matcher."""
+    """Fast O(F * M^2) multi-object / spatial-cluster / behavioral Stage-1 matcher with 3D LiDAR fusion."""
     rule = branch["rule"]
     targets = branch["targets"]
     count = rule.get("count", 1)
     min_frames = rule.get("frames", 3)
     want_cluster = bool(rule.get("cluster"))
     want_crossing = bool(rule.get("crossing"))
+    want_congestion = bool(rule.get("congestion"))
+    lidar_active = scene_lidar.has_lidar(clip)
+    if want_congestion and lidar_active:
+        speeds = scene_lidar.ego_speeds(clip)
+        if speeds and min(speeds) > 4.8:
+            return []
     crossing_tracks = set()
     if want_crossing:
+        min_dx = .025 if lidar_active else .045
         for tid, track in enumerate(clip["tracks"]):
             cxs = [(d["box"][0] + d["box"][2]) / 2 for d in track
-                   if d["frame"] in observed and _is(d, "person") and d.get("score", 1.) >= .4
-                   and not d.get("rider_support") and d["box"][3] >= .42]
-            if len(cxs) >= 3 and max(cxs) - min(cxs) >= .045:
+                   if d["frame"] in observed and _is(d, "person") and d.get("score", 1.) >= .38
+                   and not d.get("rider_support") and d["box"][3] >= .40]
+            if len(cxs) >= 3 and max(cxs) - min(cxs) >= min_dx:
                 crossing_tracks.add(tid)
         if not crossing_tracks:
             return []
@@ -536,13 +546,16 @@ def _semantic_group_events(clip, branch, query, observed):
                 continue
             group = items
         else:
-            group = _cluster_group(items, count, want_cluster)
+            group = _cluster_group(items, count, want_cluster, has_3d=lidar_active)
         if group:
             matched_frames.append(dict(frame=i))
             frame_groups[i] = group
     if not matched_frames:
         return []
-    question = review_question(query, branch)
+    base_question = review_question(query, branch)
+    stationary_side = rule.get("zone") == "side" and bool(
+        re.search(r"停着|停放|违停|临停", query + branch.get("semantic_hint", ""))
+    )
     result = []
     for run in mining._runs(matched_frames, max_gap=1):
         frames = [x["frame"] for x in run]
@@ -554,13 +567,39 @@ def _semantic_group_events(clip, branch, query, observed):
                 ts[b] - ts[a] > 1 for a, b in zip(frames, frames[1:])
             ):
                 continue
+        lidar_notes = []
+        if lidar_active:
+            if want_cluster:
+                ok, note = scene_lidar.verify_crowd_3d(clip, frame_groups, frames, count)
+                if not ok:
+                    continue
+                if note:
+                    lidar_notes.append(note)
+            if want_crossing:
+                run_tids = sorted({tid for i in frames for tid, _ in frame_groups[i]} & crossing_tracks)
+                ok, note = scene_lidar.verify_crossing_3d(clip, run_tids, frames)
+                if not ok:
+                    continue
+                if note:
+                    lidar_notes.append(note)
+            if want_congestion:
+                ok, note = scene_lidar.verify_congestion_3d(clip, frame_groups, frames, count)
+                if not ok:
+                    continue
+                if note:
+                    lidar_notes.append(note)
+            if rule.get("zone") == "side":
+                ok, note = scene_lidar.verify_roadside_3d(clip, frame_groups, frames, stationary=stationary_side)
+                if not ok:
+                    continue
+                if note:
+                    lidar_notes.append(note)
         freq = defaultdict(int)
         for i in frames:
             for tid, _ in frame_groups[i]:
                 freq[tid] += 1
         primary = [tid for tid, _ in sorted(freq.items(), key=lambda kv: (-kv[1], kv[0]))[:max(count, len(targets))]]
         e = mining._event(clip, "custom", frames, primary, "7B多帧复核目标数量、位置与场景语义", 3, 3)
-        # Keep peak crowd/density frame as keyframe and cap per-frame boxes to 6 to avoid visual label occlusion.
         peak = max(frames, key=lambda i: (len(frame_groups[i]), sum(d.get("score", 0) for _, d in frame_groups[i][:6])))
         marks = {}
         for i in range(e["start"], e["end"] + 1):
@@ -568,6 +607,12 @@ def _semantic_group_events(clip, branch, query, observed):
                 top = sorted(frame_groups[i], key=lambda p: p[1].get("score", 0), reverse=True)[:6]
                 marks[i] = [dict(track=tid, box=d["box"], score=d.get("score", 0)) for tid, d in top]
         routes = ["cluster_tracks"] if want_cluster else ["semantic_tracks"]
+        question = base_question
+        if lidar_notes:
+            routes.append("lidar_3d")
+            # Do not inject occluded laser point-cluster counts on crowds, which undercount visually visible people.
+            if not want_cluster:
+                question = (base_question + " " + " ".join(lidar_notes))[:500]
         e.update(
             keyframe=peak,
             key_sha=clip["frames"][peak].get("source_sha256"),
@@ -575,6 +620,7 @@ def _semantic_group_events(clip, branch, query, observed):
             routes=routes,
             semantic=True,
             review_question=question,
+            **({"lidar_telemetry": " ".join(lidar_notes)} if lidar_notes else {}),
         )
         result.append(e)
         if len(result) >= 16:
@@ -607,6 +653,8 @@ def _match(clip, b, stats, query=""):
         return []
     if any(k in rule for k in ("min_m", "max_m", "ttc_s")):
         field = "longitudinal_ttc_s" if "ttc_s" in rule else "range_m"
+        if not any(field in d and _is(d, targets[0]) for t in clip["tracks"] for d in t):
+            scene_lidar.ensure_metric_tracks(clip, targets, rule)
         if not any(field in d and _is(d, targets[0]) for t in clip["tracks"] for d in t):
             stats.add("missing_metric")
             return []
