@@ -350,7 +350,17 @@ async function api(query="",body?:any,signal?:AbortSignal){
  if(!value.ok)throw Error(value.error||"加载失败");
  return value;
 }
+const taskStorage=()=>"screen-last:"+props.mode+":"+group.value;
+function syncTaskLink(id:string){
+ if(props.reviewBatch||!group.value||route.query.tab!=="objects"||pathMode.value)return;
+ if(route.query.group===group.value&&(route.query.screenJob||"")===id)return;
+ void router.replace({path:route.path,query:{...route.query,group:group.value,screenJob:id||undefined,quick:undefined,source:undefined}});
+}
 function update(j:any){
+ if(!props.reviewBatch&&group.value&&j.id){
+  localStorage.setItem(taskStorage(),j.id);
+  syncTaskLink(j.id);
+ }
  job.value=j;
  jobs.value=[j,...jobs.value.filter(t=>t.id!==j.id)];
 }
@@ -468,7 +478,7 @@ async function init(){
  if(firstLoad&&route.query.source==="path"&&!route.query.screenJob){
    firstLoad=false;beginPath();return;
  }
- if(!job.value&&route.query.screenJob&&route.query.group&&firstLoad)group.value=String(route.query.group);
+ if(!job.value&&route.query.group&&firstLoad)group.value=String(route.query.group);
  if(!current.value)group.value=(firstLoad&&route.query.screenJob&&groups.value.some(g=>g.id==="legacy"))?"legacy":groups.value[0]?.id||"";
  if(!group.value){firstLoad=false;beginPath();return}
  localStorage.setItem("screen-group",group.value);
@@ -477,7 +487,9 @@ async function init(){
  jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
  const requested=firstLoad?route.query.screenJob:null;firstLoad=false;
  if(requested&&!jobs.value.some(j=>j.id===requested)){error.value="清洗任务已删除或不存在";return}
- if(jobs.value.length)await open(String(requested||jobs.value[0].id));
+ const previous=localStorage.getItem(taskStorage());
+ if(jobs.value.length)await open(String(requested||jobs.value.find((v:any)=>v.id===previous)?.id||jobs.value[0].id));
+ else syncTaskLink("");
  }catch(e:any){error.value=e.message}
 }
 watch(()=>props.mode,init);
@@ -925,10 +937,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    已导出 <b>{{shareExportResult.count}}</b> 张到网盘：<span class="mono">{{shareExportResult.unc_path}}</span>
    <button class="btn sm secondary" style="margin-left:8px" @click="copy(shareExportResult.unc_path)">复制路径</button>
   </div>
-  <div v-if="canLearn" class="review-note" aria-live="polite">
+  <details v-if="canLearn" class="review-note" aria-live="polite"><summary>学习记录</summary>
    <template v-if="reviewStats">已复核 {{reviewStats.reviewed}} 张 · {{reviewStats.labels}} 条整帧标注 · 影子训练已收录 {{reviewStats.included??'待查询'}} 条 · {{reviewStats.online?'每分钟检查更新':'学习服务状态待核对'}}</template>
    <template v-else>按类别复核整帧后进入学习流程</template>。交付选择不参与训练。
-  </div>
+  </details>
  </div>
  </template>
  <div class="grid" v-if="job.rows">

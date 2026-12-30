@@ -986,7 +986,10 @@ def _browse_uncached(q,scene=None):
                     dimensions[key] = [dict(r) for r in c.execute(
                         "SELECT val,count(DISTINCT id) n FROM "+table + predicate + " GROUP BY val ORDER BY n DESC LIMIT 80",params
                     )]
-                    coverage[key] = c.execute("SELECT count(DISTINCT id) FROM "+table + predicate,params).fetchone()[0]
+                    if q.get("view")!="options":
+                        coverage[key] = c.execute("SELECT count(DISTINCT id) FROM "+table + predicate,params).fetchone()[0]
+            if q.get("view")=="options":
+                return dict(ok=True,project=project,dimensions=dimensions,scope=scope)
             statuses=dict(c.execute("SELECT status,count(*) FROM clips WHERE active=1 AND project=? GROUP BY status",(project,)))
             return dict(ok=True, project=project, projects=projects, total=total,
                         quality=quality_counts(c,project),
@@ -1113,6 +1116,19 @@ def _browse_uncached(q,scene=None):
             if state:
                 item.update(dict(state))
             items.append(item)
+        # Page contents and active-job polling remain authoritative. The closed
+        # picker never consumes aggregate quality, facets or evidence history.
+        if q.get("view") == "cards" and scene is None:
+            active = {}
+            for state in ("queued", "running"):
+                active[state] = bool(c.execute(
+                    "SELECT 1 FROM evidence_queue e CROSS JOIN clips c ON c.id=e.id "
+                    "WHERE e.state=? AND c.project=? AND c.active=1 LIMIT 1",
+                    (state,project)).fetchone())
+            return dict(ok=True, view="cards", project=project, projects=projects,
+                        total=total, page=page, page_size=CLIP_PAGE_SIZE, items=items,
+                        scope=scope, jobs=active, syncing=bool(_sync and _sync.poll() is None),
+                        sync_error=bool(_sync and _sync.poll() not in (None,0)))
         statuses = dict(
             c.execute(
                 "SELECT status,count(*) FROM clips WHERE active=1 AND project=? GROUP BY status",

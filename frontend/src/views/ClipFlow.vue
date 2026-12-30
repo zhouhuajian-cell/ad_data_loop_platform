@@ -70,7 +70,7 @@ async function loadDimensions(p:string,force=false){
   if(distributionProject!==p)dimensionOptions.value={};
   distributionProject=p;distributionAt=Date.now();
   try{
-    const result=await (await fetch("/api/clip-flow?"+new URLSearchParams({all_dims:"1",scope:scope.value,project:p}),{signal:request.signal})).json();
+    const result=await (await fetch("/api/clip-flow?"+new URLSearchParams({all_dims:"1",view:"options",scope:scope.value,project:p}),{signal:request.signal})).json();
     if(result.ok&&!request.signal.aborted)dimensionOptions.value=result.dimensions||{};
   }catch{if(!request.signal.aborted)distributionAt=0;}
 }
@@ -182,12 +182,15 @@ async function load(n=1) {
       r=await fetch("/api/clip-flow",{method:"POST",headers:{"Content-Type":"application/json"},
          signal:current.signal,body:JSON.stringify({action:"mine_scene",job_action:"clips",job:sceneId.value,
          tier:sceneTier.value,sort:sceneOrder.value,params})});
-    }else r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
+    }else {
+      if(!tagFilterOpen.value)query.set("view","cards");
+      r=await fetch("/api/clip-flow?"+query,{signal:current.signal});
+    }
     const x=await r.json();
     if(current.signal.aborted)return;
     if(!x.ok) throw new Error(x.error);
     data.value=x; project.value=x.project; emit("project",x.project); page.value=x.page; error.value="";
-    void loadDimensions(x.project);
+    if(tagFilterOpen.value)void loadDimensions(x.project);
     if(!sceneId.value&&x.items?.length) pageCursors[x.page+1]=x.items[x.items.length-1].id;
     if(!document.hidden && (x.syncing||x.jobs.running||x.jobs.queued||intakeJobs.value.some(j=>["queued","running"].includes(j.state)))) timer=window.setTimeout(()=>load(page.value),10000);
   }catch(e:any){if(!current.signal.aborted)error.value=e.message;}
@@ -268,7 +271,19 @@ async function sensor(module: string, id=detail.value?.id) {
   finally { busy.value=false; }
 }
 function search(){window.clearTimeout(debounce); debounce=window.setTimeout(()=>load(),300);}
-function reset(){job.value="";quality.value="";selected.value={};tagFilters.value=[];status.value="";q.value="";closeFilter();load();}
+function toggleFilters(){
+ tagFilterOpen.value=!tagFilterOpen.value;
+ if(tagFilterOpen.value){
+  void loadDimensions(project.value);
+  if(!data.value||data.value.view==="cards")void load(page.value);
+ }
+}
+function reset(){
+ if(data.value&&data.value.project!==project.value){
+  distributionRequest?.abort();distributionProject="";dimensionOptions.value={};
+  data.value={projects:data.value.projects,items:[],jobs:{},page:1,total:0};page.value=1;
+ }
+ job.value="";quality.value="";selected.value={};tagFilters.value=[];status.value="";q.value="";closeFilter();load();}
 function hasTag(d:string,v:string){return tagFilters.value.some(f=>f.dim===d&&f.val===v);}
 function toggleTag(d:string,v:string){
   const i=tagFilters.value.findIndex(f=>f.dim===d&&f.val===v);
@@ -689,7 +704,7 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
       <button class="btn" :disabled="busy||!nativePath.trim()" @click="registerSensor">校验并登记</button>
     </div>
     <section class="clip-filter-section" aria-label="标签筛选">
-      <div class="clip-filter-heading"><button class="btn secondary" :aria-expanded="tagFilterOpen" @click.stop="tagFilterOpen=!tagFilterOpen">{{tagFilterOpen?'收起':'展开'}} <span aria-hidden="true">{{tagFilterOpen?'▴':'▾'}}</span></button><strong>标签筛选</strong><small class="muted">跨维度同时满足 · 同维度任选其一</small></div>
+      <div class="clip-filter-heading"><button class="btn secondary" :aria-expanded="tagFilterOpen" @click.stop="toggleFilters">{{tagFilterOpen?'收起':'展开'}} <span aria-hidden="true">{{tagFilterOpen?'▴':'▾'}}</span></button><strong>标签筛选</strong><small class="muted">跨维度同时满足 · 同维度任选其一</small></div>
       <template v-if="tagFilterOpen">
       <div class="clip-filter-grid">
         <div v-for="(label,key) in dims" :key="key" class="filter-control" @click.stop @keydown.esc="closeFilter">

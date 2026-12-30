@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 const src=readFileSync(process.argv[2],"utf8");
-const helper=src.slice(src.indexOf("const semStatus=f(null)"),src.indexOf("function ut(t){a.value=t,"));
+const helper=src.slice(src.indexOf("const semStatus=f(null)"),src.indexOf("function ut(t)"));
 const ref=value=>({value});
 const job={id:"a".repeat(32),created:1798596206,matched:12,config:{tsr_route:{}},state:"review"};
 let updates=0;

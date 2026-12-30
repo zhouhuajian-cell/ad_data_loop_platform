@@ -1,0 +1,12 @@
+/* Single-label tasks have sorting but no class pills. Keep controls together. */
+.screen:has(.object-controls)>.review-tools details.review-note>summary {cursor:pointer}
+.screen:has(.object-controls)>.rc-main:has(.rc-toggle[aria-expanded=false])~.review-tools>details.review-note {display:none}
+.screen:has(.object-controls)>.review-tools>details.review-note {max-width:40vw;white-space:normal}
+@media(min-width:1460px){
+  .screen:has(.object-controls):has(>.class-filter-panel + .review-tools):not(:has(.class-filter-grid)) {
+    grid-template-columns:max-content minmax(0,1fr)!important
+  }
+  .screen:has(.object-controls)>.class-filter-panel:not(:has(.class-filter-grid)) + .review-tools {
+    max-width:none!important;border-left:0;background:var(--panel);padding-left:2px
+  }
+}
