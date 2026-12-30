@@ -16,6 +16,8 @@ export function fitTaskPage(setSize) {
     frame = 0;
     if (!root.isConnected) return;
     const sections = new Set([header, pager, scroll || document.documentElement]);
+    const identity = wrap.querySelector(".task-identity");
+    if (identity) sections.add(identity);
     for (const el of root.children) {
       if (el === wrap) break;
       sections.add(el);
@@ -33,8 +35,16 @@ export function fitTaskPage(setSize) {
     const reserve = pager.offsetHeight + 20;
     const chrome = wrap.offsetHeight - wrap.clientHeight + header.getBoundingClientRect().height;
     const room = Math.floor(bottom - top - reserve - chrome - 1);
-    const count = Math.max(4, Math.floor(room / 38));
-    const row = Math.max(38, Math.min(44, Math.floor(4 * room / count) / 4));
+    // Measure natural content, not a previously stretched table row.
+    const cell = identity?.closest("td");
+    if (!cell) return;
+    const css = getComputedStyle(cell);
+    const minRow = Math.ceil(identity.getBoundingClientRect().height +
+      parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) +
+      parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth));
+    if (!minRow) return;
+    const count = Math.max(1, Math.floor(room / minRow));
+    const row = Math.max(minRow, Math.min(minRow + 6, Math.floor(4 * room / count) / 4));
     root.style.setProperty("--tasks-center", (rect.left + rect.width / 2) + "px");
     root.style.setProperty("--tasks-row", row + "px");
     root.style.setProperty("--tasks-reserve", reserve + "px");
@@ -42,7 +52,7 @@ export function fitTaskPage(setSize) {
     setSize(count);
   }
   const changes = new MutationObserver(schedule);
-  changes.observe(root, {childList:true});
+  changes.observe(root, {childList:true, subtree:true});
   window.addEventListener("resize", schedule);
   measure();
   return () => {

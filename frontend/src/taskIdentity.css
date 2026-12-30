@@ -1,0 +1,36 @@
+.page.task-center .task-identity {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  column-gap:10px;
+  row-gap:2px;
+  padding:2px 0;
+}
+.page.task-center .task-identity .task-link {
+  line-height:20px;
+  text-align:left;
+  width:100%;
+}
+.page.task-center .task-identity .task-no {
+  background:none;
+  border:none;
+  color:var(--text-muted,#a3b5c9);
+  font:12px/20px ui-monospace,Consolas,monospace;
+  cursor:copy;
+  padding:0 2px;
+  white-space:nowrap;
+}
+.page.task-center .task-identity .task-no:hover,
+.page.task-center .task-identity .task-no:focus-visible {color:#83bdff;text-decoration:underline}
+.page.task-center .task-identity .task-version {
+  grid-column:1/-1;
+  color:var(--text-muted,#a3b5c9);
+  font-size:12px;
+  line-height:17px;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.page.task-center .task-identity .task-version.unknown {opacity:.76}
+.page.task-center .table-wrap .data-table {min-width:1360px}
+.page.task-center .data-table :is(th,td):not(:first-child) {padding-inline:9px!important}
