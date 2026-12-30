@@ -1103,7 +1103,7 @@ def worker(key,action):
             with open("/data/render_hybrid/.objtask.lock","a") as lock:
                 while True:
                     if (folder/"stop").exists():raise InterruptedError()
-                    try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                    try:fcntl.flock(lock,(fcntl.LOCK_SH if os.getenv("ADLOOP_MINING_SLOT") else fcntl.LOCK_EX)|fcntl.LOCK_NB);break
                     except BlockingIOError:time.sleep(1)
                 start=time.monotonic()
                 s.update(state="running",started_at=time.time())

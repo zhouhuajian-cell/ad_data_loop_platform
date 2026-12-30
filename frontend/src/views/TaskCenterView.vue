@@ -366,6 +366,35 @@ function rowBadgeClass(t: TaskRow): string {
   return "neutral";
 }
 
+function watchClassification(rows:()=>TaskRow[], publish:(x:any)=>void) {
+  let busy=false, closed=false;
+  const finished=new Set();
+  async function refresh(){
+    if (busy || closed || document.hidden) return;
+    busy=true;
+    try {
+      const entries:any[]=await Promise.all(rows().filter(t=>t.screen?.tsr_active && t.state==="done" && /^[a-f0-9]{32}$/.test(t.job) && !finished.has(t.job)).map(async t=>{
+        try {
+          const res=await fetch('/static/rc16/'+t.job+'.json',{cache:'no-store',signal:AbortSignal.timeout(4500)});
+          if(!res.ok)return;
+          const p=await res.json();
+          if(p.published){finished.add(t.job);return}
+          if(p.retries)return [t.job,{label:"分类重试",title:"第 "+p.retries+" 次重试"}];
+          if(!Number.isInteger(p.done)||!Number.isInteger(p.total)||p.total<=0||p.done<0||p.done>p.total)return;
+          return [t.job,{label:p.done===p.total?"发布中":"分类中 "+Math.floor(100*p.done/p.total)+"%",title:"自动分类 "+p.done+" / "+p.total+" 帧"}];
+        } catch {}
+      }));
+      if(!closed)publish(Object.fromEntries(entries.filter(Boolean)));
+    } finally {busy=false}
+  }
+  const timer=setInterval(refresh,5000);
+  refresh();
+  return ()=>{closed=true;clearInterval(timer)};
+}
+const classification=ref<Record<string,{label:string;title:string}>>({});
+let stopClassification:undefined|(()=>void);
+onMounted(()=>{stopClassification=watchClassification(()=>paged.value, x=>classification.value=x)});
+onUnmounted(()=>stopClassification?.());
 function rowBadgeText(t: TaskRow): string {
   const label = stopLabel(t.state);
   if (label) return label;
@@ -822,7 +851,7 @@ onUnmounted(() => {
             </td>
             <td class="task-version" :class="{unknown:registryVersion(t)==='未记录'}" :title="registryPolicy(t) || registryVersion(t)">{{registryVersion(t)}}</td>
             <td>{{taskModule(t)}}</td>
-            <td><span class="state-text" :class="rowBadgeClass(t)"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{rowBadgeText(t)}}</span></td>
+            <td><span class="state-text" :class="rowBadgeClass(t)" :title="classification[t.job]?.title"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{classification[t.job]?.label || rowBadgeText(t)}}</span></td>
             <td :title="t.created ? new Date(t.created * 1000).toLocaleString() : ''">{{formatTime(t.created)}}</td>
             <td>{{durationText(t)}}</td>
             <td>

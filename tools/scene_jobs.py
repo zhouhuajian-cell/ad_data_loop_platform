@@ -410,27 +410,37 @@ def handle(root,body):
 
 
 def wake(root,db):
-    # Acquire while holding the same DB transaction used at dispatcher exit.
     import fcntl
-    with (Path(root)/".scene-dispatch.lock").open("a") as lock:
+    root=Path(root)
+    # Old dispatchers have an exclusive fence. Never recover their active task.
+    with (root/".scene-dispatch.lock").open("a") as fence:
         try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(fence,fcntl.LOCK_SH|fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        # Only the lock owner can have a running job. Recover interrupted work
-        # from the last committed cursor, respecting any pending pause.
-        db.execute("""UPDATE jobs SET state=CASE WHEN pause THEN 'paused' ELSE 'queued' END,
-                   pause=0 WHERE state='running'""")
-        if not db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone():
-            return
-        fd=lock.fileno()
-        try:
-            subprocess.Popen([sys.executable,"-IB",str(Path(__file__).resolve()),
-                              str(Path(root).resolve()),str(fd)],pass_fds=(fd,),
-                             start_new_session=True,stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        except OSError as exc:
-            raise ValueError("无法启动挖掘队列，请稍后重试") from exc
+        owners=mining_queue.active_keys(root)
+        for row in db.execute("SELECT id FROM jobs WHERE state='running'").fetchall():
+            if "scene:"+row["id"] not in owners:
+                db.execute("""UPDATE jobs SET state=CASE WHEN pause THEN 'paused' ELSE 'queued' END,
+                           pause=0 WHERE id=? AND state='running'""",(row["id"],))
+        needed=db.execute("SELECT count(*) FROM jobs WHERE state='queued'").fetchone()[0]
+        for number in range(mining_queue.LIMIT):
+            if not needed:
+                return
+            with (root/(".scene-worker-%d"%number)).open("a") as lock:
+                try:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                fd=lock.fileno()
+                try:
+                    subprocess.Popen([sys.executable,"-IB",str(Path(__file__).resolve()),
+                                      str(root.resolve()),str(fd)],pass_fds=(fd,fence.fileno()),
+                                     start_new_session=True,stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    needed-=1
+                except OSError as exc:
+                    raise ValueError("无法启动挖掘队列，请稍后重试") from exc
 
 
 def drain(root,lock):
