@@ -333,6 +333,8 @@ def main():
         except Exception:
             pass
 
+    from tsr_frame_pool import allowed_slots,filter_targets
+    sim_slots=allowed_slots(a.image_manifest)
     if a.image_manifest:
         files = load_manifest_images(a.image_manifest, a.max_scan)
         _scan_progress(len(files), 0, a.image_manifest)
@@ -672,6 +674,9 @@ def main():
                 want = sh if sh in _SUPPORTED else 'rect'
                 match_reasons['want_' + str(want)] = match_reasons.get('want_' + str(want), 0) + 1   # WANT-STAT
                 keep_dets.append((d, want))
+            if sim_slots is not None:
+                keep_dets=filter_targets(sim_slots,p,keep_dets)
+                if not keep_dets:reject("no_eligible_simulation_box")
             if not keep_dets:
                 skip_small += 1     # 统计上并入「不适用形状」
                 continue
@@ -896,6 +901,8 @@ def main():
                         _bb6 = [_c6x - _s6 * 0.5, _c6y - _s6 * 0.5,
                                 _c6x + _s6 * 0.5, _c6y + _s6 * 0.5]
                 adjacent=[z["bbox"] for z in dets if z is not d]
+                if sim_slots is not None:
+                    adjacent.extend(sim_slots[p]["protected_boxes"])
                 options=[(cls_name,path,s_rgba)]
                 for nm,pp in alternatives:
                     if pp!=path:

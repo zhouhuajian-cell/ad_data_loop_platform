@@ -1478,6 +1478,9 @@ def command(body):
             (d/"stop").touch()
             s["stopping"]=True
             return s
+        if action=="export_sim_pool":
+            from tsr_frame_pool import export
+            return dict(id=d.name,sim_pool=export(d,s,body,Path("/data/avsynth/state/clean_pools")))
         if s["state"] not in ("review","failed") or not (d/"approved.json").exists():
             raise ValueError("当前任务不可修改")
         if s.get("config",{}).get("paint_trial") and action not in ("tag_frame","tag_hit"):
@@ -1551,31 +1554,6 @@ def command(body):
             s["label_counts"]={k:v for k,v in counts.items() if v>0}
             dump(d/"status.json",s)
             return detail(d,page,label)
-        if action=="export_sim_pool":
-            rows=load(d/"rows.json")
-            selected_keys=set(body.get("selected") or [])
-            pure_other=[]
-            for r in rows:
-                if selected_keys and r["sha256"] not in selected_keys:continue
-                hl={x["label"] for x in (r.get("hits") or [])}
-                if hl=={"OTHER"}:
-                    pure_other.append(r)
-            if not pure_other:raise ValueError("没有可转入仿真池的纯 OTHER 图片")
-            pool_dir=Path("/data/avsynth/state/clean_pools")
-            pool_dir.mkdir(parents=True,exist_ok=True)
-            pool_id=f"SK_OTHER_SIM_{d.name[:8]}"
-            pool_path=pool_dir/f"{pool_id}.json"
-            payload=dict(
-                pool_id=pool_id,
-                source_job=d.name,
-                created=time.time(),
-                count=len(pure_other),
-                items=[dict(path=r["path"],sha256=r["sha256"],width=r.get("width",1920),height=r.get("height",1080),
-                            boxes=[dict(box=h["box"],det=h.get("detection",0.5),score=h.get("score",0.5)) for h in r["hits"]])
-                       for r in pure_other]
-            )
-            dump(pool_path,payload)
-            return dict(detail(d,page,label),sim_pool=dict(pool_id=pool_id,path=str(pool_path),count=len(pure_other)))
         if action=="approve_page":
             current=detail(d,page,label)
             keys=[r["sha256"] for r in current["rows"] if not r["decision"]]

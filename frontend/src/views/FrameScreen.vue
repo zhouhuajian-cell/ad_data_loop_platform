@@ -212,7 +212,7 @@ const quotaSummary=computed(()=>{
  const met=keys.filter(k=>Number(counts[k]||0)>=Number(goals[k])).length;
  return `配额达标 ${met} / ${keys.length} 类`;
 });
-const simPoolResult=ref<{pool_id:string;path:string;count:number}|null>(null);
+const simPoolResult=ref<{source_job:string;pool_id:string;boxes:number;count:number}|null>(null);
 const reviewStats=ref<any>();
 const downloadLink=ref("");
 const canSelect=computed(()=>!!job.value?.rows?.length&&!job.value.config.validation_only&&!job.value.config.paint_trial);
@@ -625,9 +625,17 @@ function reclassifyHit(hitIndex:number,newLabel:string){
  if(!selected.value||!newLabel)return;
  return action("reclassify_hit",{sha256:selected.value.sha256,hit_index:hitIndex,new_label:newLabel});
 }
-function exportSimPool(){
- simPoolResult.value=null;
- return action("export_sim_pool",{selected:chosen.value.size?[...chosen.value]:[]});
+async function exportSimPool(){
+ if(busy.value||!job.value)return;
+ const id=job.value.id;
+ const selected=[...chosen.value];
+ if(!window.confirm((selected.length?'从选中的 '+selected.length+' 帧':'从整个任务')+'按框提取 Other 和背面牌？34 类业务框、非标牌和待核实框不入池。'))return;
+ busy.value=true;error.value="";simPoolResult.value=null;
+ try{
+  const result=await api("",{action:"export_sim_pool",id,selected,scope:selected.length?"selected":"all_eligible"});
+  if(job.value?.id===id)simPoolResult.value={...result.job.sim_pool,source_job:id};
+ }catch(e:any){error.value=e.message}
+ finally{busy.value=false}
 }
 async function move(step:number){
  if(targetPage.value||!canLeave())return;
@@ -884,7 +892,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <small v-if="job.config.previous_job" class="muted">原任务已扫 {{job.config.previous_scanned}} 帧，本任务单独统计续扫结果。</small>
   <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">在仓库查看已确认帧</router-link>
   <details v-if="job.fps||job.reused||job.rejected_repeat||job.cache_hits||job.cache_misses||job.cache_unavailable"><summary>检测详情</summary>
-  <small v-if="tsrStatus(job)">TSR 34 类 + Other · {{tsrStatus(job)}}</small>
+  <small v-if="tsrStatus(job)">TSR 34 类 + Other · {{tsrStatus(job)}} · 非 34 类正面标牌及背面牌可转仿真池</small>
   <small v-if="job.cache_unavailable">缓存不可用，已转实时检测</small>
   <small v-else-if="job.cache_hits||job.cache_misses">检测缓存命中 {{job.cache_hits||0}} 帧 · 新推理 {{job.cache_misses||0}} 帧</small>
   <small v-if="job.fps" class="mono">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router || ''}}</small>
@@ -940,6 +948,11 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </button>
   </div>
  </div>
+ <div class="line" v-if="!canSelect && job.fine35 && ['review','ready','delivered'].includes(job.state)">
+  <button type="button" class="btn secondary" :disabled="busy" @click="exportSimPool">Other + 背面转仿真池</button>
+  <small class="muted">仅仿真复核 · 非 34 类正面标牌和背面牌按框入池，不作交付</small>
+  <span v-if="simPoolResult?.source_job===job.id">{{simPoolResult.count}} 张 · {{simPoolResult.boxes}} 框 · {{simPoolResult.pool_id}}</span>
+ </div>
  <div class="review-tools" v-if="canSelect">
   <div class="line">
    <button class="btn" :disabled="busy||!!targetPage" @click="idx=Math.max(0,job.rows.findIndex((r:any)=>canLearn?!reviewed(r):!r.decision&&!chosen.has(r.sha256)))">人工复核</button>
@@ -948,7 +961,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" v-if="chosen.size" :disabled="busy" @click="chosen.clear()">取消选择</button>
    <span aria-live="polite">已选 {{chosen.size}} / {{count}} 张</span>
    <button class="btn secondary right" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(false)">导出所选</button>
-   <button v-if="job.label_counts?.OTHER" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="将纯 OTHER 图片导出为 TSR 仿真底图池">纯 OTHER 转仿真池 ({{chosen.size?('已选中的纯OTHER'):(job.label_counts.OTHER+' 张')}})</button>
+   <button v-if="job.fine35 || job.config.policy==='sk-tsr-v3'" class="btn secondary" :disabled="busy||!!targetPage" @click="exportSimPool" title="按框提取非 34 类正面标牌和背面牌，混合帧保留业务标牌">Other + 背面转仿真池</button>
    <button class="btn secondary" :disabled="busy||!chosen.size||!!targetPage" @click="shareExportOpen=!shareExportOpen">导出到网盘</button>
    <button v-if="['running','paused','review','failed','stopped'].includes(job.state)" class="btn" :disabled="busy||!chosen.size||!!targetPage" @click="exportSelected(true)">确认交付并导出</button>
    <details class="review-more">
@@ -969,8 +982,8 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" v-model="shareExportConfirm"/>同时确认交付</label>
    <button class="btn sm" :disabled="busy||!chosen.size||!shareExportDir.trim()" @click="exportToShare">{{busy?'导出中…':'开始导出 ('+chosen.size+' 张)'}}</button>
   </div>
-  <div v-if="simPoolResult" class="review-note" style="margin-top:6px">
-   已转入仿真底图池 <b>{{simPoolResult.pool_id}}</b>（共 <b>{{simPoolResult.count}}</b> 张纯 OTHER 底图）：<span class="mono">{{simPoolResult.path}}</span>
+  <div v-if="simPoolResult?.source_job===job.id" class="review-note" style="margin-top:6px">
+   已转入仿真底图池 <b>{{simPoolResult.pool_id}}</b>（共 <b>{{simPoolResult.count}}</b> 张，{{simPoolResult.boxes}} 框）
   </div>
   <div v-if="shareExportResult" class="review-note" style="margin-top:6px">
    已导出 <b>{{shareExportResult.count}}</b> 张到网盘：<span class="mono">{{shareExportResult.unc_path}}</span>
