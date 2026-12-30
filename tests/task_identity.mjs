@@ -2,16 +2,16 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import vm from 'node:vm'
-import {registryId, shortRegistryId, registryTerms, registryVersion} from '../frontend/src/taskIdentity.js'
+import {registryModule, registryId, shortRegistryId, registryTerms, registryPolicy, registryVersion} from '../frontend/src/taskIdentity.js'
 import {fitTaskPage} from '../frontend/src/taskPageFit.js'
 
 const full = '0123456789abcdef0123456789abcdef'
-const task = {job:'legacy', version:'fallback', screen:{task_id:full, runtime_version:'RC10M b2 · QC3 · RC16 Lite v2'}}
+const task = {job:'legacy', version:'fallback', screen:{task_id:full,release:"perception-v5.7-rc1",strategy_version:"V17", runtime_version:'RC10M b2 · QC3 · RC16 Lite v2'}}
 
 test('screen metadata controls the copied id and the searchable version', () => {
   assert.equal(registryId(task), full)
   assert.equal(shortRegistryId(task), '0123456789')
-  assert.equal(registryVersion(task), task.screen.runtime_version)
+  assert.equal(registryVersion(task), "V17")
   for (const q of [full,'#0123456789','012345','rc16 lite']) {
     assert.ok(registryTerms(task).toLowerCase().includes(q))
   }
@@ -55,18 +55,44 @@ test('pagination fits actual identity height and reserves the floating pager', (
 if (process.env.TASK_IDENTITY_BUNDLE) test('patched controls copy the complete ID and open the selected screen', () => {
   const text=readFileSync(process.env.TASK_IDENTITY_BUNDLE,'utf8')
   const a=text.indexOf('s("div",{class:"task-identity"},[')
-  const b=text.indexOf(']),s("td",null,o(We(t))',a)
+  const b=text.indexOf(']),s("td",{class:S(["task-version"',a)
   assert.ok(a>0 && b>a)
   let copied,opened
   const element=vm.runInNewContext(text.slice(a,b), {
     s:(tag,attrs,children)=>({tag,attrs,children}), o:String, h:x=>x, t:task, H:()=> 'test', R:x=>x,
-    m:{copyText:id=>copied=id}, ue:row=>opened=row, S:()=>'', zn:[], shortRegistryId,registryId,registryVersion
+    m:{copyText:id=>copied=id}, ue:row=>opened=row, S:()=>'', zn:[], shortRegistryId,registryId,registryPolicy,registryVersion
   })
-  const [name,id,version]=element.children
+  const [name]=element.children
+  assert.equal(element.children.length,1)
+  assert.ok(!text.includes('class:"task-no"'))
+  const pos=text.indexOf('s("button",{onClick:c=>h(m).copyText(registryId(t)')
+  assert.ok(pos>0)
+  const id=vm.runInNewContext(text.slice(pos,text.indexOf(',t.screen&&',pos)),{
+    s:(tag,attrs,children)=>({tag,attrs,children}), o:String,h:x=>x,t:task,ls:[],
+    m:{copyText:id=>copied=id},shortRegistryId,registryId
+  })
+  assert.equal(id.children,"复制任务号 #0123456789")
   id.attrs.onClick()
   assert.equal(copied,full)
   assert.equal(opened,undefined)
   name.attrs.onClick()
   assert.equal(opened,task)
-  assert.equal(version.children,'版本 · '+task.screen.runtime_version)
+  assert.ok(text.includes('s("th",null,"任务名称"),s("th",null,"版本"),s("th",null,"模块")'))
+  assert.ok(text.includes('o(registryVersion(t)),11,["title"]),s("td",null,o(We(t)),1)'))
+})
+
+test('display the recorded release separately from detection evidence',()=>{
+  assert.equal(registryVersion({module:'TSR',versions:{tsr:'1.9.1'}}),'V1.9.1')
+  assert.equal(registryVersion({screen:{policy:'rc10m-front-v1-4178ea42ca6b-acb72cb22996'}}),'未记录')
+  assert.equal(registryVersion({job:'demo'}),'未记录')
+  assert.match(registryPolicy({screen:{...task.screen,qc_cut:.75,qc_iou:.5}}),/RC16 Lite v2 · QC3 阈值 0.75 · IoU 0.5/)
+})
+
+test('simulation and mining stay distinct in labels and searches',()=>{
+  for(const [task,expected] of [[{module:"TSR"},"TSR_sim"],[{module:"GND"},"GND_sim"],
+    [{module:"OBJ"},"OBJ_sim"],[{module:"SCENE"},"Scene_min"],
+    [{module:"CLEAN",screen:{mode:"object"}},"OBJ_min"],[{module:"CLEAN",screen:{mode:"image"}},"Image_min"]]){
+    assert.equal(registryModule(task),expected)
+    assert.ok(registryTerms(task).includes(expected))
+  }
 })

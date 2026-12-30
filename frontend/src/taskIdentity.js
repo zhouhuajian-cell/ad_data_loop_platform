@@ -5,8 +5,28 @@ export function registryId(task) {
 }
 
 export function registryVersion(task) {
-  const version = task.screen?.runtime_version || task.version;
-  return typeof version === "string" && version.trim() ? version.trim() : "未记录";
+  if(task.screen)return task.screen.strategy_version || "未记录";
+  const version = task.version || task.versions?.[String(task.module).toLowerCase()];
+  const raw=String(version || task.screen?.policy || "").trim();
+  const m=raw.match(/(?:^|[-_])v?(\d+(?:\.\d+)+|\d+(?=-[a-f\d]{12}$))(?:-?(rc\d+))?(?:$|-[a-f\d]{12})/i);
+  if(m)return "V"+m[1]+(m[2]?"-"+m[2].toUpperCase():"");
+  const rc=raw.match(/(?:^|-)rc(\d+)$/i);
+  if(rc)return "RC"+rc[1];
+  const v=raw.match(/(?:^|-)v(\d+)(?:-|$)/i);
+  return v?"V"+v[1]:"未记录";
+}
+
+export function registryPolicy(task) {
+  const s=task.screen || {};
+  const info=[s.runtime_version || s.policy,s.router];
+  if(Number.isFinite(s.confidence))info.push("检测阈值 "+s.confidence);
+  if(Number.isFinite(s.qc_cut))info.push("QC3 阈值 "+s.qc_cut);
+  if(Number.isFinite(s.qc_iou))info.push("IoU "+s.qc_iou);
+  if(s.expand)info.push("扩展召回");
+  if(s.reuse_tags)info.push("复用标签");
+  if(s.secondary_review)info.push("二次复核");
+  if(s.release && /^perception-v/i.test(s.release))info.push("平台 "+s.release.slice(11).toUpperCase());
+  return info.filter(Boolean).join(" · ");
 }
 
 export function shortRegistryId(task) {
@@ -16,5 +36,12 @@ export function shortRegistryId(task) {
 }
 
 export function registryTerms(task) {
-  return [registryId(task), "#" + shortRegistryId(task), registryVersion(task)].join(" ");
+  return [registryId(task), registryModule(task), "#" + shortRegistryId(task), registryVersion(task), registryPolicy(task), task.screen?.policy].join(" ");
+}
+
+export function registryModule(task) {
+  if(task.sceneTask || task.module==="SCENE")return "Scene_min";
+  if(task.screen?.mode==="object")return "OBJ_min";
+  if(task.screen?.mode==="image")return "Image_min";
+  return ({TSR:"TSR_sim",OBJ:"OBJ_sim",GND:"GND_sim",CLIP:"Clip_tag",CLEAN:"Data_clean"})[task.module] || task.module;
 }

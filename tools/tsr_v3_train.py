@@ -40,7 +40,7 @@ def data():
     assert len(valid)==len(set(x["sha"] for x,_ in valid))==43
     return valid
 
-def train():
+def train(study=None):
     cv2.setNumThreads(1)
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_tf32=False
@@ -54,12 +54,13 @@ def train():
     cache=S/"sign/cache"
     assert read(cache/"ready.json")["inputs"]["train"]["boxes"]==digest((cache/"train.json").read_bytes())
     tr=read(cache/"train.json")
-    arr=np.load(cache/"train.npy",mmap_mode="r")
+    arr=np.load(cache/"train.npy",mmap_mode="c" if study else "r")
     assert len(arr)==len(tr)==196792
     trainsha={x["sha"] for x in tr}
     sets=[{x["sha"] for x in read(ROOT/"locked"/(s+".json"))} for s in ("hold","auxiliary")]
     assert not (sets[0]&sets[1]) and all(not x&trainsha for x in sets)
-    valid=data()
+    if study:study.corrected(arr,tr)
+    valid=study.data() if study else data()
     assert all(x["sha"] in trainsha for x,_ in valid)
     imgs=np.stack([im for _,im in valid])
     def label(r):
@@ -77,7 +78,7 @@ def train():
         lr=0.0001,weight_decay=.01,sample_sha=digest(json.dumps([x["output_sha"] for x,_ in valid]).encode()),
         codes=Counter(x["code"] for x,_ in valid),real_images=len(trainsha),test_overlap=0)
     print(policy,flush=True)
-    out=Path("paired");out.mkdir()
+    out=Path("mixed" if study else "paired");out.mkdir()
     (out/"policy.json").write_text(json.dumps(policy,indent=2))
     for seed in SEEDS:
         gen=np.random.default_rng(seed)
@@ -85,7 +86,7 @@ def train():
         simulated=np.concatenate([gen.permutation(len(valid)) for _ in range(STEPS*K//len(valid)+1)])[:STEPS*K].reshape(STEPS,K)
         refs=np.array([[gen.choice(pools[tuple(sy[j])]) for j in batch] for batch in simulated])
         assert np.array_equal(y[refs],sy[simulated])
-        for arm in ("real","v2","v3"):
+        for arm in (("real","v32") if study else ("real","v2","v3")):
             with locked():
                 assert torch.cuda.mem_get_info()[0]>5*2**30
                 torch.cuda.set_per_process_memory_fraction(.4)
@@ -97,7 +98,7 @@ def train():
                 scheduler=torch.optim.lr_scheduler.CosineAnnealingLR(opt,T_max=STEPS,eta_min=1e-5)
                 for batch,control,addon in zip(base,refs,simulated):
                     labels=torch.from_numpy(np.concatenate([y[batch],y[control]])).cuda()
-                    extra=arr[control] if arm=="real" else imgs[addon,0 if arm=="v2" else 1]
+                    extra=arr[control] if arm=="real" else imgs[addon] if study else imgs[addon,0 if arm=="v2" else 1]
                     x=normalize(torch.from_numpy(np.concatenate([arr[batch],extra])).cuda())
                     x=x*(.78+.44*torch.rand(BS,1,1,1,device="cuda"))+(torch.rand(BS,1,1,1,device="cuda")-.5)*.38
                     if random.random()<.3:x=F.avg_pool2d(x,3,1,1)

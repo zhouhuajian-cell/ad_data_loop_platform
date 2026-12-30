@@ -1606,6 +1606,76 @@ def _project_size(project, job_id):
     return _sizes[job_id]
 
 
+def _runtime_version(folder, config):
+    """Only report the stored route and a job-bound semantic artifact."""
+    import sqlite3
+    route=config.get("tsr_route") or {}
+    raw=route.get("policy") or config.get("policy") or ""
+    base="rc10m-front-v1-4178ea42ca6b-acb72cb22996"
+    version={base:"RC10M",base+"+qc3-075":"RC10M + QC3",
+             base+"+qc3-075-b2":"RC10M b2 + QC3","tsr-mining-1.0-rc3":"RC3"}.get(raw,raw)
+    db=folder/"fine35-2.sqlite3"
+    try:
+        if db.is_file() and not db.is_symlink():
+            with contextlib.closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True,timeout=0)) as con:
+                row=con.execute("SELECT value FROM metadata WHERE name='binding'").fetchone()
+                binding=json.loads(row[0]) if row else {}
+                if (binding.get("job")==folder.name and binding.get("detector")==route.get("sha256")
+                        and len(binding.get("classes",[]))==35 and binding.get("review_only")
+                        and con.execute("SELECT 1 FROM predictions LIMIT 1").fetchone()):
+                    sem=binding.get("version","")
+                    sem=re.sub(r"^rc16sem-lite-v(?P<num>[0-9]+)$",lambda m:"RC16 Lite v"+m["num"],sem)
+                    return " + ".join(filter(None,(version,sem)))
+    except (sqlite3.Error,OSError,TypeError,ValueError,AttributeError):
+        return None
+    return version
+
+
+def _strategy_key(c, runtime):
+    fields=("mode","policy","detector","tsr_route","tsr_hub","confidence","expand","secondary_review",
+            "bump_router","fusion_preview","road_evidence","context_preview","mask_preview","reuse_tags",
+            "encoder","similarity")
+    data={k:c[k] for k in fields if c.get(k) is not None}
+    release=c.get("perception_release")
+    if isinstance(release,dict) and release.get("build"):
+        data["build"]=release["build"]
+    data["runtime"]=runtime
+    return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def _assign_strategy_versions(rows, registry):
+    """Allocate once per strategy. Keep retired numbers and never depend on list order."""
+    import fcntl
+    def read():
+        keys=load(registry)
+        if not isinstance(keys,list) or any(not re.fullmatch("[0-9a-f]{64}",k) for k in keys) or len(keys)!=len(set(keys)):
+            raise ValueError("invalid strategy registry")
+        return keys
+    keys=read()
+    requested=list(dict.fromkeys(t["screen"]["strategy_key"] for t in sorted(rows,key=lambda t:str(t["created"]))))
+    if set(requested).difference(keys):
+        # Directory lock stays stable when the registry is atomically replaced.
+        fd=os.open(registry.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX)
+            keys=read()
+            extra=[k for k in requested if k not in keys]
+            if extra:
+                keys.extend(extra)
+                tmp=registry.with_suffix("."+uuid.uuid4().hex+".tmp")
+                with tmp.open("x") as fp:
+                    json.dump(keys,fp)
+                    fp.flush()
+                    os.fsync(fp.fileno())
+                os.replace(tmp,registry)
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+    for t in rows:
+        sc=t["screen"]
+        sc["strategy_version"]="V"+str(keys.index(sc["strategy_key"])+1)
+
+
 def task_rows():
     """Read compact task state only. Never open candidate manifests or source images."""
     rows=[]
@@ -1630,11 +1700,18 @@ def task_rows():
             if c.get("limit"):
                 frames=min(frames or c["limit"],c["limit"])
             if phase:frames=scanned
+            runtime=_runtime_version(path.parent,c)
+            release=c.get("perception_release")
+            route=c.get("tsr_route") or {}
             rows.append(dict(job=s["id"],module="CLEAN",displayName=name,created=s["created"],
                 source=" · ".join(directory_list(c)) or c["project"],country="",state=mapped,
                 done=scanned,frames=frames,n=s["matched"],error=s.get("error",""),
                 training_eligible=False if state=="review" else None,
-                screen=dict(mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
+                screen=dict(task_id=s["id"],release=release.get("release") if isinstance(release,dict) else release,
+                    confidence=c.get("confidence"),qc_cut=route.get("qc3_cut"),qc_iou=route.get("qc3_iou"),
+                    runtime_version=runtime,strategy_key=_strategy_key(c,runtime),
+                    expand=c.get("expand"),reuse_tags=c.get("reuse_tags"),secondary_review=c.get("secondary_review"),
+                    mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
                     unreadable_videos=sum(part.get("unreadable_videos",0) for part in c.get("sources") or [c]),
                     resumable=s.get("resumable",False) and state in ("paused","review","stopped","failed"),
@@ -1646,6 +1723,12 @@ def task_rows():
                     per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):
             continue
+    registry=ROOT/"strategy-versions.json"
+    if registry.is_file() and not registry.is_symlink() and ROOT.resolve()==Path("/data/avsynth/state/frame_screen"):
+        try:
+            _assign_strategy_versions([r for r in rows if r["screen"]["runtime_version"]],registry)
+        except (OSError,ValueError,TypeError,ImportError):
+            pass
     return rows
 
 

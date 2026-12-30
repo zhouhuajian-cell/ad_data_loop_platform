@@ -6,6 +6,8 @@ from rc15_accept import datasets,CODES,BIZ,recognize,update,summarize
 from rc16_rare import refine
 from rc16_abstain import bank,decide
 
+OUT="mixed" if "--v32" in sys.argv else "paired"
+
 def embeddings(engine,x):
     a=torch.from_numpy(x.copy()).cuda().float().flip(3)/255
     a=F.interpolate(((a-engine._dino_mean)/engine._dino_std).permute(0,3,1,2),
@@ -66,8 +68,8 @@ def eval_panel(split,engine,models):
     assert at==len(crops)
     tables={k:summarize(v) for k,v in primary.items()}
     assert len({str(v["all"]["combined"]["DETECT"]) for v in tables.values()})==1
-    Path("paired/"+split+".json").write_text(json.dumps(tables))
-    np.savez("paired/"+split+".npz",**{k:np.array(v) for k,v in saved.items()})
+    Path(OUT+"/"+split+".json").write_text(json.dumps(tables))
+    np.savez(OUT+"/"+split+".npz",**{k:np.array(v) for k,v in saved.items()})
     print(split,len(panel),len(crops),flush=True)
     for k,v in tables.items():
         m=v["all"]["combined"]["BUSINESS"]
@@ -83,9 +85,9 @@ if __name__=="__main__":
         state=torch.load(BASE,map_location="cpu",weights_only=True)
         assert state["codes"]==CODES
         for seed in SEEDS:
-            for arm in ["real","v2","v3"]:
+            for arm in (["real","v32"] if "--v32" in sys.argv else ["real","v2","v3"]):
                 name=str(seed)+"-"+arm
-                ck=torch.load(Path("paired")/(name+".pt"),map_location="cpu",weights_only=True)
+                ck=torch.load(Path(OUT)/(name+".pt"),map_location="cpu",weights_only=True)
                 assert ck["seed"]==seed and ck["arm"]==arm
                 m=net(36,len(state["speeds"]))
                 m.load_state_dict(ck["weights"])

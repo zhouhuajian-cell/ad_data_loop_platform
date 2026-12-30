@@ -33,10 +33,12 @@ def embed(engine,imgs):
             z=engine._dino_s(pixel_values=x).last_hidden_state.float()
         return F.normalize(torch.cat([F.normalize(z[:,0],dim=1),F.normalize(z[:,1:].mean(1),dim=1)],dim=1),dim=1).cpu().numpy()
     return np.concatenate([one(imgs[i:i+48]) for i in range(0,len(imgs),48)])
-def audit():
+def audit(v32=False):
     import sys
     sys.path.insert(0,str(S/"sign/code"))
-    runs=[rows(x) for x in ["v2.jsonl","result.jsonl","rim/result.jsonl"]]
+    base=Path("../tsr-v3-20261230") if v32 else Path(".")
+    updated={x["sha"]:x for x in rows("circle/result.jsonl")} if v32 else {}
+    runs=[rows(base/x) for x in ["v2.jsonl","result.jsonl","rim/result.jsonl"]]
     assert all(len(d)==278 for d in runs)
     reference=read(S/"sign/cache/train.json")
     real=np.load(S/"sign/cache/train.npy",mmap_mode="r")
@@ -50,10 +52,16 @@ def audit():
     for i,triplet in enumerate(zip(*runs)):
         r=triplet[0]
         assert all(v["sha"]==r["sha"] and v["code"]==r["code"] and v["box"]==r["box"] for v in triplet)
+        if v32:
+            if r["sha"] not in updated:
+                all_images.append(None)
+            else:
+                triplet=(triplet[0],triplet[2],updated[r["sha"]])
+                assert triplet[2]["code"]==r["code"] and triplet[2]["box"]==r["box"]
         a=patch(r["original"],r["box"])
         imgs=[patch(v["path"],v["box"])for v in triplet]
         metrics.append([camera(img)-camera(a) for img in imgs])
-        all_images.append([a,*imgs])
+        if len(all_images)==i:all_images.append([a,*imgs])
         x,y,u,v=r["box"];size=min(u-x,v-y)
         key=(r["country"],r["code"],r["number"])
         opts=[(abs(np.log(s/size)),j,sha) for j,s,sha in by[key] if sha not in used]
@@ -62,6 +70,12 @@ def audit():
         if gap>np.log(1.35):continue
         used.add(sha)
         pairs.append((i,r["country"],j))
+    if v32:
+        indices=[j for j,x in enumerate(all_images) if x is not None]
+        pairs=[(indices.index(i),cc,j) for i,cc,j in pairs if i in indices]
+        metrics=[metrics[j] for j in indices]
+        all_images=[all_images[j] for j in indices]
+        assert len(indices)==len(updated)
     print("pairs",Counter(p[1] for p in pairs),flush=True)
     import torch
     from tsr_sem_rc16 import RC16SemanticEngine
@@ -72,7 +86,7 @@ def audit():
     X=bank[[p[0] for p in pairs],1:]
     cc=np.array([p[1] for p in pairs])
     report={}
-    for i,name in enumerate(NAMES):
+    for i,name in enumerate(("V2","V3.1","V3.2") if v32 else NAMES):
         sims=X[:,i]
         result=dict(appearance_mae=np.abs(np.array(metrics)[:,i,:]).mean(0).tolist())
         for country in ("AT","CZ"):
@@ -89,4 +103,5 @@ def audit():
         print(name,result)
     Path("gap.json").write_text(json.dumps(report,indent=2))
 if __name__=="__main__":
-    cv2.setNumThreads(1);audit()
+    import sys
+    cv2.setNumThreads(1);audit("--v32" in sys.argv)

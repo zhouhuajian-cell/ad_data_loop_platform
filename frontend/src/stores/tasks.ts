@@ -9,7 +9,7 @@ export function stopLabel(state?: string) {
 
 export interface TaskRow {
   version?: string;
-  screen?: ScreenTiming & {task_id?:string;runtime_version?:string;resumable?:boolean;legacy_resume?:boolean;stopping?:boolean;mode:string;group:string;target:string;phase?:string;groupName:string;unreadable:number;router?:string;goals?:Record<string,number>;counts?:Record<string,number>;reason?:string;stride:number;per_second?:boolean;policy:string};
+  screen?: ScreenTiming & {task_id?:string;runtime_version?:string;release?:string;strategy_version?:string;expand?:boolean;reuse_tags?:boolean;secondary_review?:boolean;confidence?:number;qc_cut?:number;qc_iou?:number;resumable?:boolean;legacy_resume?:boolean;stopping?:boolean;mode:string;group:string;target:string;phase?:string;groupName:string;unreadable:number;router?:string;goals?:Record<string,number>;counts?:Record<string,number>;reason?:string;stride:number;per_second?:boolean;policy:string};
   job: string;
   displayName: string;
   customName?: string;
