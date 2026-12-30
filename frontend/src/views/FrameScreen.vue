@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import MiningSort from "./MiningSort.vue";
 import MiningPaths from "./MiningPaths.vue";
+import {tsrFloor,tsrStatus} from "../tsrMining.js";
+import "../tsrMining.css";
 import MiningControls from "./MiningControls.vue";
 import {useRoute,useRouter} from "vue-router";
 import { ref,computed,onMounted,onUnmounted,watch } from "vue";
@@ -545,6 +547,19 @@ function reference(){
  c.getContext("2d")!.drawImage(im,im.naturalWidth*x,im.naturalHeight*y,c.width,c.height,0,0,c.width,c.height);
  return c.toDataURL("image/jpeg",.96).split(",")[1];
 }
+const tsrSwitch=ref(false);
+let savedPrompt: [boolean,string,string,string,string[]]|undefined;
+function toggleTsr(){
+ if(busy.value||imageMode.value)return;
+ closePicker();
+ if(!tsrSwitch.value){
+  savedPrompt=[custom.value,target.value,condition.value,exclude.value,labels.value.slice()];
+  custom.value=true;target.value="交通标识";condition.value="";exclude.value="";labels.value=[];
+ }else if(savedPrompt){
+  [custom.value,target.value,condition.value,exclude.value,labels.value]=savedPrompt;
+ }
+ tsrSwitch.value=!tsrSwitch.value;
+}
 async function action(name:string,data:any={}){
  if(busy.value)return;
  if(name==="continue_remaining"&&!window.confirm("用当前引擎新建任务，只扫描剩余或有变化的帧。旧任务候选和复核结果保持独立。"))return;
@@ -554,6 +569,9 @@ async function action(name:string,data:any={}){
  const body:any={id:job.value?.id,action:name,page:page.value,filter_label:job.value?.filter_label||"",...data};
  if(name==="search"){
  if(!pathMode.value&&(!current.value||group.value==="legacy"))throw Error("请选择清洗项目");
+ if(!imageMode.value&&tsrSwitch.value){
+  custom.value=true;target.value="交通标识";labels.value=[];
+ }
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
  Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:sampling.value==="second",stride:sampling.value==="all"?1:sampling.value==="second"?10:stride.value,similarity:similarity.value,confidence:confidence.value,
@@ -737,6 +755,8 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     </button>
    </div>
    <div v-else class="object-entry">
+    <button class="tsr-toggle" type="button" role="switch" :aria-checked="tsrSwitch" :disabled="busy" @click="toggleTsr">TSR 挖掘</button>
+    <div v-if="tsrSwitch" class="tsr-active">34 类 + Other <small>{{tsrFloor(pathMode?sourcePaths:currentPaths,confidence,extraGroups.length>0)}}</small></div>
     <input class="target-field" v-model="typedTarget" maxlength="100" aria-label="目标物体" placeholder="想找什么物体？例如：减速带"/>
    <details ref="picker" class="object-picker" @keydown.esc="closePicker();picker?.querySelector('summary')?.focus()" @focusout="e=>{if(e.relatedTarget&&!picker?.contains(e.relatedTarget as Node))closePicker()}">
     <summary aria-label="选择常用物体">多选</summary>
@@ -780,7 +800,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     <label v-if="!forkOnly&&!trialChosen"><input type="checkbox" v-model="expand"/>扩展召回</label>
     <label v-if="imageMode">{{expand?'主检相似度':'最低相似度'}} <input type="number" step=".01" min=".5" max="1" v-model.number="similarity"/></label>
     <label v-else>检测阈值 <input type="number" step=".05" min=".25" max=".95" v-model.number="confidence"/></label>
-    <button v-if="!imageMode&&!trialChosen" class="picker-link" @click="switchTarget">{{custom?'返回常用物体':'添加自定义条件'}}</button>
+    <button v-if="!tsrSwitch&&!imageMode&&!trialChosen" class="picker-link" @click="switchTarget">{{custom?'返回常用物体':'添加自定义条件'}}</button>
    </div>
    <div v-if="custom" class="line">
     <input v-model.trim="condition" class="grow" maxlength="100" aria-label="目标状态或场景" placeholder="状态或场景，例如夜晚、雪天"/>
@@ -863,7 +883,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <button v-if="job.state==='paused'" class="btn secondary" :disabled="busy" @click="action('stop')">结束并复核</button>
   <small v-if="job.config.previous_job" class="muted">原任务已扫 {{job.config.previous_scanned}} 帧，本任务单独统计续扫结果。</small>
   <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">在仓库查看已确认帧</router-link>
-  <details v-if="job.fps||job.reused||job.rejected_repeat"><summary>检测详情</summary>
+  <details v-if="job.fps||job.reused||job.rejected_repeat||job.cache_hits||job.cache_misses||job.cache_unavailable"><summary>检测详情</summary>
+  <small v-if="tsrStatus(job)">TSR 34 类 + Other · {{tsrStatus(job)}}</small>
+  <small v-if="job.cache_unavailable">缓存不可用，已转实时检测</small>
+  <small v-else-if="job.cache_hits||job.cache_misses">检测缓存命中 {{job.cache_hits||0}} 帧 · 新推理 {{job.cache_misses||0}} 帧</small>
   <small v-if="job.fps" class="mono">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router || ''}}</small>
   <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
   </details>

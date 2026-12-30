@@ -21,6 +21,15 @@ def verify_views(index,html=None):
         return asset(mapping.get(url,url))
     task=page("TaskCenterView")
     result=page("ResultView")
+    frame_key=next((key for key in mapping if "/FrameScreen-" in key),None)
+    if frame_key:
+        frames=asset(mapping[frame_key])
+    else:
+        cleaning=page("DataCleaningView")
+        key=re.search(r'FrameScreen-[\w-]+\.js',root+cleaning)
+        frames=asset(key[0]) if key else cleaning
+    for token in ("preview_delete_project","cache_hits","TSR 挖掘"):
+        if token not in frames:raise ValueError("cleaning UI regression: missing "+token)
     css="\n".join(asset(x) for x in set(re.findall(r'/v2/assets/[\w-]+\.css',html)+
         re.findall(r'(?:TaskCenterView|ResultView)-[\w-]+\.css',root)))
     for code,markers in [(task,("task-version","strategy_version","--tasks-row","OBJ_min")),

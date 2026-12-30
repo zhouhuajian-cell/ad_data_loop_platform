@@ -33,6 +33,8 @@ def build(source,out):
     change('tasks:Ee.value,"task-label":P.value?', 'tasks:Ee.value,newProject:P.value?void 0:()=>{if(!d.value){oe.value=false;Lt()}},"task-label":P.value?')
     change('n("button",{class:"btn secondary",disabled:d.value,onClick:e[37]', 'P.value?n("button",{class:"btn secondary",disabled:d.value,onClick:e[37]')
     change('},"新建项目",8,$s),','},"新建项目",8,$s):r("",!0),')
+    change('a.value.fps||a.value.reused||a.value.rejected_repeat?', 'a.value.fps||a.value.reused||a.value.rejected_repeat||a.value.cache_hits||a.value.cache_misses||a.value.cache_unavailable?')
+    change('n("span",Cu,[a.value.fps?', 'n("span",Cu,[k(a.value.cache_unavailable?"缓存不可用，已转实时检测 ":a.value.cache_hits||a.value.cache_misses?"检测缓存命中 "+o(a.value.cache_hits||0)+" 帧 · 新推理 "+o(a.value.cache_misses||0)+" 帧　":"",1),a.value.fps?')
     out.write_bytes(text.encode())
 
 def controls(src,out):

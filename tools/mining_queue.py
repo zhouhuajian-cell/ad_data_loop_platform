@@ -175,6 +175,8 @@ def launch():
     args=[PYTHON,worker,key,action]
     if action!="search" or json.loads((folder/"config.json").read_bytes())["mode"]!="object":
         os.execv(PYTHON,args)
+    if os.getenv("FRAME_INFERENCE_CACHE","1")!="0":
+        args.insert(1,str(Path(__file__).resolve().with_name("frame_cached_worker.py")))
     root=folder.parent.parent/"clip_flow"
     while True:
         if (folder/"stop").exists():
