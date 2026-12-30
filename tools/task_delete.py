@@ -75,7 +75,7 @@ def _delete_screen(key):
     if (root.resolve() != root.absolute() or folder.is_symlink()
             or folder.resolve().parent != root.resolve() or not folder.is_dir()):
         raise ValueError("清洗任务不存在或路径异常")
-    allowed = {"status.json", "config.json", "rows.json", "approved.json",
+    allowed = {"status.json", "search-options.json", "config.json", "rows.json", "approved.json",
                "excluded.json", "worker.log", "stop", "pause", "review.lock",
                "resume.sqlite3", "resume.next", "resume.next-journal",
                "fine35-2.sqlite3", "face-review.json"}

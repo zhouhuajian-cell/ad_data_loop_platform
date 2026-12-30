@@ -199,6 +199,15 @@ def endpoint(handler, screen):
                     raise RuntimeError("缺少减速带复核版本配置，禁止使用旧版扫描")
             else:
                 state = scheduled_command(screen,body)
+            if (body.get("action")=="search" and body.get("mode")=="object"
+                    and type(body.get("tsr_switch")) is bool and state.get("id")):
+                try:
+                    screen.dump(screen.job(state["id"])/"search-options.json",
+                                dict(job=state["id"],tsr_switch=body["tsr_switch"]))
+                except OSError:
+                    # The worker has already started. Do not trigger duplicate submissions.
+                    import traceback
+                    traceback.print_exc()
         return handler._send(200,dict(ok=True,job=state))
     except Exception as exc:
         return handler._send(400,dict(ok=False,error=str(exc)[:200]))

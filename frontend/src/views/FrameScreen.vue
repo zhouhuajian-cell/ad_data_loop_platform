@@ -574,7 +574,7 @@ async function action(name:string,data:any={}){
  }
  if(!imageMode.value&&custom.value&&!target.value.trim())throw Error("请填写物体名称");
  if(!imageMode.value&&!custom.value&&!labels.value.length)throw Error("请至少选择一种物体");
- Object.assign(body,{reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:sampling.value==="second",stride:sampling.value==="all"?1:sampling.value==="second"?10:stride.value,similarity:similarity.value,confidence:confidence.value,
+ Object.assign(body,{tsr_switch:!imageMode.value&&tsrSwitch.value,reuse_tags:reuseTags.value,expand:expand.value,mode:props.mode,limit:0,goals:goals.value,per_second:sampling.value==="second",stride:sampling.value==="all"?1:sampling.value==="second"?10:stride.value,similarity:similarity.value,confidence:confidence.value,
  group:group.value,...(!imageMode.value&&custom.value?{target:target.value,condition:condition.value,exclude:exclude.value}:{}),
  labels:imageMode.value?[]:labels.value,reference:imageMode.value?reference():undefined});
  if(imageMode.value&&visualPrompt.value&&region.value){

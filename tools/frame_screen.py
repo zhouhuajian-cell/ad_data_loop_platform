@@ -1659,6 +1659,18 @@ def _assign_strategy_versions(rows, registry):
         sc["strategy_version"]="V"+str(keys.index(sc["strategy_key"])+1)
 
 
+def _tsr_request(folder):
+    file=folder/"search-options.json"
+    try:
+        if not file.is_file() or file.is_symlink():return None
+        data=load(file)
+        if isinstance(data,dict) and data.get("job")==folder.name and type(data.get("tsr_switch")) is bool:
+            return data["tsr_switch"]
+    except (ValueError,OSError):
+        pass
+    return None
+
+
 def task_rows():
     """Read compact task state only. Never open candidate manifests or source images."""
     rows=[]
@@ -1691,6 +1703,8 @@ def task_rows():
                 done=scanned,frames=frames,n=s["matched"],error=s.get("error",""),
                 training_eligible=False if state=="review" else None,
                 screen=dict(task_id=s["id"],release=release.get("release") if isinstance(release,dict) else release,
+                    tsr_active=bool(route),tsr_switch=_tsr_request(path.parent),
+                    tsr_effective_cuts=s.get("tsr_effective_cuts") or {},
                     confidence=c.get("confidence"),qc_cut=route.get("qc3_cut"),qc_iou=route.get("qc3_iou"),
                     runtime_version=runtime,strategy_key=_strategy_key(c,runtime),
                     expand=c.get("expand"),reuse_tags=c.get("reuse_tags"),secondary_review=c.get("secondary_review"),

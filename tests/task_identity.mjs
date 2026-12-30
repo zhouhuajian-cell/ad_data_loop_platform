@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import vm from 'node:vm'
-import {registryModule, registryId, shortRegistryId, registryTerms, registryPolicy, registryVersion} from '../frontend/src/taskIdentity.js'
+import {registryModule, registryId, shortRegistryId, registryTerms, registryPolicy, registryVersion, tsrModeText} from '../frontend/src/taskIdentity.js'
 import {fitTaskPage} from '../frontend/src/taskPageFit.js'
 
 const full = '0123456789abcdef0123456789abcdef'
@@ -95,4 +95,13 @@ test('simulation and mining stay distinct in labels and searches',()=>{
     assert.equal(registryModule(task),expected)
     assert.ok(registryTerms(task).includes(expected))
   }
+})
+
+test('TSR route, switch and operating thresholds remain distinct',()=>{
+  const screen={tsr_active:true,policy:'rc10m-front-v1',confidence:.35,tsr_effective_cuts:{RO:.89}}
+  assert.match(tsrModeText({screen}),/按实际路由确认/)
+  assert.match(registryPolicy({screen}),/设置阈值 0.35 · 实际阈值 RO 0.89/)
+  assert.match(tsrModeText({screen:{...screen,tsr_switch:true}}),/开关已开启/)
+  assert.match(tsrModeText({screen:{...screen,tsr_switch:false}}),/目标触发/)
+  assert.equal(tsrModeText({screen:{tsr_active:false,tsr_switch:false}}),'已关闭')
 })

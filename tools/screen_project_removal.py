@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib,json,os,re,uuid
 
 _JOB=re.compile(r"[a-f0-9]{32}")
-_FILES=set("""config.json status.json rows.json approved.json excluded.json worker.log
+_FILES=set("""config.json status.json search-options.json rows.json approved.json excluded.json worker.log
 stop pause review.lock resume.sqlite3 resume.next resume.next-journal road-plan.json
 sk_checkpoint.json face-review.json fine35.lock fine35-priority.json""".split())
 _FILES.update(n+s for n in ("fine35-2.sqlite3","fine35.sqlite3","sign-faces.sqlite3","tsr-human.sqlite3")

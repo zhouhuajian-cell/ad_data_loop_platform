@@ -28,6 +28,7 @@ def build(src,out):
         tsrSwitch.value?(s(),u("div",{class:"tsr-active"},[k("34 类 + Other "),n("small",null,o(tsrFloor(oe.value?Cl.value:qa.value,Ql.value,!!Ue.value.length)),1)])):r("",!0),
         O(n("input",{class:"target-field"''')
     edit('n("span",Cu,[k(a.value.cache_unavailable?', 'n("span",Cu,[k(tsrStatus(a.value)?"TSR 34 类 + Other · "+tsrStatus(a.value)+"　":"",1),k(a.value.cache_unavailable?')
+    edit('Object.assign(M,{reuse_tags:', 'Object.assign(M,{tsr_switch:!P.value&&tsrSwitch.value,reuse_tags:')
     helpers=(Path(__file__).resolve().parents[1]/"frontend/src/tsrMining.js").read_text(encoding="utf8")
     out.write_bytes((helpers.replace("export function ","function ")+"\n"+s).encode())
 if __name__=="__main__":build(*map(Path,sys.argv[1:]))

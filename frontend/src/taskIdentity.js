@@ -16,10 +16,20 @@ export function registryVersion(task) {
   return v?"V"+v[1]:"未记录";
 }
 
+export function tsrModeText(task) {
+  const s=task.screen || {};
+  const active=s.tsr_active ?? !!s.qc_cut;
+  if(!active)return s.tsr_switch===true?"开关已开 · 未启用 TSR 路由":s.tsr_switch===false?"已关闭":"未启用";
+  const how=s.tsr_switch===true?"开关已开启":s.tsr_switch===false?"开关关闭，目标触发":"已启用（按实际路由确认）";
+  return how+(/rc10m-front/i.test(s.policy||"")?" · 34 类 + Other":"");
+}
+
 export function registryPolicy(task) {
   const s=task.screen || {};
   const info=[s.runtime_version || s.policy,s.router];
-  if(Number.isFinite(s.confidence))info.push("检测阈值 "+s.confidence);
+  const cuts=Object.entries(s.tsr_effective_cuts||{}).filter(([,v])=>Number.isFinite(v));
+  if(Number.isFinite(s.confidence))info.push((s.tsr_active?"设置阈值 ":"检测阈值 ")+s.confidence);
+  if(cuts.length)info.push("实际阈值 "+cuts.map(([cc,v])=>cc+" "+v).join(" / "));
   if(Number.isFinite(s.qc_cut))info.push("QC3 阈值 "+s.qc_cut);
   if(Number.isFinite(s.qc_iou))info.push("IoU "+s.qc_iou);
   if(s.expand)info.push("扩展召回");
