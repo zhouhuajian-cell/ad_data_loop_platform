@@ -177,6 +177,95 @@ def _read_ego_pose(xml_path):
         return None
 
 
+import hashlib
+import json
+import tempfile
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _cache_root():
+    root = Path("/opt/ue5_releases/lidar-cache-20261230/ranges")
+    try:
+        if os.name != "posix" or not root.is_dir() or root.resolve() != root:
+            return None
+        st = root.stat()
+        if st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            return None
+        dev = "%d:%d" % (os.major(st.st_dev), os.minor(st.st_dev))
+        with open("/proc/self/mountinfo") as mounts:
+            if any(line.split()[2] == dev and line.split(" - ")[1].split()[0] in ("ext4","xfs")
+                   for line in mounts):
+                return root
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+_FIELDS = ("range_m","x_m","y_m","z_m","lidar_points")
+
+
+def _range_key(clip, i, info, cloud, dets):
+    root = _cache_root()
+    if root is None:
+        return None
+    try:
+        image = clip["frames"][i].get("source_sha256")
+        if not image or any("x_m" in d or "range_m" in d for d in dets):
+            return None
+        st = cloud.stat()
+        key = [1, image, clip["source_hash"], str(cloud), st.st_size, st.st_mtime_ns,
+               info["im_w"], info["im_h"],
+               [np.asarray(info[k]).tolist() for k in ("K","D","rvec","tvec","R")],
+               [(d["box"],d.get("raw_label"),d.get("label")) for d in dets]]
+        return root / hashlib.sha256(json.dumps(key,allow_nan=False).encode()).hexdigest()
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return None
+
+
+def _restore(path, dets):
+    if path is None:
+        return False
+    try:
+        checksum, data = path.read_bytes().split(b"\n",1)
+        if hashlib.sha256(path.name.encode()+data).hexdigest().encode()!=checksum:
+            return False
+        values = json.loads(data)
+        if not isinstance(values,list) or len(values)!=len(dets) or not all(
+                isinstance(v,dict) and (not v or set(v)==set(_FIELDS)) and
+                all(isinstance(x,(int,float)) and math.isfinite(x) for x in v.values()) for v in values):
+            return False
+        for d,v in zip(dets,values):
+            d.update(v)
+        return True
+    except (OSError, ValueError, TypeError, OverflowError):
+        return False
+
+
+def _save(path, dets):
+    if path is None:
+        return
+    tmp = None
+    try:
+        data = json.dumps([{k:d[k] for k in _FIELDS} if "lidar_points" in d else {}
+                           for d in dets],allow_nan=False).encode()
+        if os.statvfs(path.parent).f_bavail * os.statvfs(path.parent).f_frsize < 10 * 1024**3:
+            return
+        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+            tmp = f.name
+            f.write(hashlib.sha256(path.name.encode()+data).hexdigest().encode()+b"\n"+data)
+        os.replace(tmp,path)
+        tmp = None
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def measure_frames(clip, frame_indices, need_pose=True):
     """Lazily project raw LiDAR point clouds onto 2D detections for selected frames."""
     info = _sensor_index(clip)
@@ -222,6 +311,9 @@ def measure_frames(clip, frame_indices, need_pose=True):
             poses[i] = (ts, pose)
         dets = by_frame.get(i)
         if not dets:
+            continue
+        cache = None if need_pose or pose is not None else _range_key(clip,i,info,cloud_path,dets)
+        if _restore(cache,dets):
             continue
         try:
             pts = _load_xyz(cloud_path)
@@ -295,6 +387,8 @@ def measure_frames(clip, frame_indices, need_pose=True):
                 wx = ewx + xm * cy - ym * sy
                 wy = ewy + xm * sy + ym * cy
                 d.update(world_xy=(wx, wy), ego_yaw=eyaw, obs_ts=ts)
+
+        _save(cache,dets)
 
     _update_kinematics(clip)
     return True
