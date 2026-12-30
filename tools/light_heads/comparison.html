@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>障碍物轻量训练 · 复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.65 'Microsoft YaHei',sans-serif;background:#f3f6f6;color:#182f3a}main{max-width:1160px;margin:auto;padding:34px 22px}h1{margin:8px 0;font-size:28px}h2{font-size:19px;margin:26px 0 8px}small{color:#137163;letter-spacing:.05em}p{margin:4px 0 12px}section{padding:14px 18px;background:white;overflow:auto;border:1px solid #d7e1e1;border-radius:9px}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:8px 12px;border-bottom:1px solid #e7eeee}th{font-size:13px;color:#456477}td:first-child,th:first-child{text-align:left}.good{color:#117264}.bad{color:#a54521}.note{color:#53717a;font-size:13px}select{font:inherit;color:inherit;border:1px solid #9eb2bb;background:white;border-radius:6px;padding:6px 14px;margin:8px 8px 8px 0}#pairs{display:grid;grid-template-columns:1fr 1fr;gap:12px}figure{margin:0;padding:8px;border:1px solid #dde6e6;border-radius:7px;background:white}img{display:block;width:100%;cursor:zoom-in}dialog{border:0;padding:12px;max-width:95vw;border-radius:6px}dialog img{cursor:zoom-out;width:min(89vw,1040px)}figcaption{padding:5px}b{font-weight:600}
+</style><main>
+<small>ADLOOP　/　实验候选 · 未上线　/　d4ddb0a5806192f8</small>
+<h1>轻量训练能让前排候选更准吗？</h1>
+<p>测试集的平均精度有所提高。换到未使用的采集分组，原文本检索命中 28/50，训练后组合命中 27/50。当前保留线上文本检索。</p>
+<p class="note">整图多标签 · 101 张训练、30 张校准、32 张测试。标签为 AI 目视参考，未经过人工验收。相邻分组可能出现相同道路与车辆。</p>
+<select id="cc"><option value="ALL">两国合计</option><option value="AT">奥地利 AT</option><option value="RO">罗马尼亚 RO</option></select>
+<h2>留出测试 · 同等候选预算</h2><section><table><thead><tr><th>类别</th><th>训练正例</th><th>选用策略</th><th>测试正例</th><th>文本 AP</th><th>组合 AP</th><th>文本命中</th><th>组合命中</th></tr></thead><tbody id="table"></tbody></table>
+<p id="summary"></p><p class="note">AP 反映整个排序的平均精度。命中按每类前 25% 候选计算；两国合计重新排序。每张图片可包含多个目标，不确定标签按类别排除。</p></section>
+<h2>新采集分组 · 候选图片对照</h2><p class="note">冻结模型后，在奥地利 1,514 帧、罗马尼亚 3,281 帧中，每国每类每种策略各取前五名，每个采集分组最多一个。两列相同编号代表同一图片。可点击放大。</p>
+<select id="cat"><option value="pedestrian">行人</option><option value="rider">骑行人</option><option value="motorcycle">摩托车</option><option value="car">汽车</option><option value="truck">卡车</option></select>
+<div id="pairs"></div><dialog id="big"></dialog>
+</main><script>
+const D=__DATA__,el=x=>document.getElementById(x),names=['行人','骑行人','摩托车','汽车','卡车'],pct=v=>v===''?'—':(100*Number(v)).toFixed(1)+'%'
+function update(){
+let cc=el('cc').value,cat=el('cat').value
+el('table').innerHTML=D.models.map((m,i)=>{
+ const get=v=>D.scores.find(r=>r.country===cc&&r.variant===v&&r.category===m.category)
+ const a=get('text'),b=get('selected')
+ return '<tr>'+[names[i],m.train_pos,m.mix===1?'分类头':m.mix===0?'文本':'各占一半',a.positives,pct(a.ap),pct(b.ap),a.hits+'/'+a.budget,b.hits+'/'+b.budget].map(s=>'<td>'+s+'</td>').join('')+'</tr>'
+}).join('')
+let u=D.totals[cc+'_text'],v=D.totals[cc+'_selected']
+el('summary').textContent='五类平均 AP　'+pct(u.macro_ap)+' → '+pct(v.macro_ap)+'　｜　前排命中　'+u.hits+'/'+u.budget+' → '+v.hits+'/'+v.budget
+const rows=['text','selected'].map(a=>D.examples.filter(r=>r.cat===cat&&r.arm===a&&(cc==='ALL'||r.country===cc)))
+const grid=el('pairs');grid.innerHTML=rows.map((a,i)=>'<b>'+(i?'训练后组合':'原文本检索')+'　'+a.filter(r=>r.ok).length+'/'+a.length+'</b>').join('')
+rows[0].forEach((_,i)=>rows.forEach(a=>{
+ const r=a[i],f=document.createElement('figure'),img=document.createElement('img'),t=document.createElement('figcaption')
+ t.className=r.ok?'good':'bad';t.textContent=r.country+' 第 '+r.rank+' 名 · 样本 '+r.id+' · '+(r.ok?'目视命中':'未见该类')
+ img.src='data:image/jpeg;base64,'+D.images[r.id];img.alt=t.textContent
+ img.onclick=()=>{const d=el('big');d.replaceChildren(img.cloneNode());d.onclick=()=>d.close();d.showModal()}
+ f.append(img,t);grid.append(f)
+}))
+}
+el('cc').onchange=el('cat').onchange=update;update()
+</script></html>

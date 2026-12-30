@@ -1,0 +1,14 @@
+{
+ "schema": "obstacle-presence-v1",
+ "classes": ["pedestrian","rider","motorcycle","car","truck"],
+ "labels": "Multi-label, visible and identifiable. Use the 400 x 225 reference scale. People, riders and powered two-wheelers >=12 px long; passenger cars and goods trucks >=25 px long. Exclude buses, caravans and ambiguous vans; mark uncertain per class as unknown.",
+ "review": "assistant_visual_experiment_only",
+ "group": "country, drive and three consecutive recording files; all earlier audit groups forced to test",
+ "regularization": 3.0,
+ "min_train_pos": 2,
+ "min_train_neg": 3,
+ "mix_weights": [0,0.5,1],
+ "validation": "Choose mix by average precision, break ties in favor of text. For each ranking choose the F1 threshold only on dev. If a class lacks calibration support use text ranking only.",
+ "test": "Frozen after training. Report per country and total AP, hits at top 25 percent, P/R/F1, support, and unscored counts. Do not promote or tune from test.",
+ "promotion": false
+}
