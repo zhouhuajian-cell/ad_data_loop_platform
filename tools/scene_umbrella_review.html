@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>打伞场景 · 人工盲审</title>
+<style>
+body{margin:0 auto;max-width:1340px;background:#10171d;color:#f1f5f9;font:16px/1.6 "Microsoft YaHei",sans-serif;padding:15px}header,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}button{color:inherit;background:#283946;border:none;border-radius:6px;font-size:15px;cursor:pointer;padding:9px 15px}button:hover,.on{background:#116a63}small{color:#a6baca}#main{display:block;width:100%;max-height:54vh;object-fit:contain;background:#080d12;cursor:zoom-in}#strip{display:flex;gap:4px;margin:8px 0}#strip img{min-width:0;flex:1;cursor:pointer;border:2px solid transparent}#strip .active{border-color:#47d9bf}#bar{accent-color:#47d9bf;width:100%}dialog{background:#172630;color:white;border:none;border-radius:12px;max-width:650px}pre{white-space:pre-wrap;font-size:15px}#note{color:#e8bb74}
+</style>
+<header><b>打伞场景　/　人工盲审</b><span id="num"></span><div><button onclick="save()">导出标注</button> <button onclick="stats()">查看统计</button></div></header>
+<progress id="bar"></progress>
+<small>只认人手持的已撑开伞。摊位伞、遮阳棚、收起的伞判否。看不清手持关系或抽帧不足时选不确定。单击主图看原尺寸，左右键切换帧。</small>
+<img id="main" alt="抽帧" onclick="window.open(this.src,'_blank')"><div id="strip"></div>
+<nav><button onclick="move(-1)">上一段</button><button id="yes" onclick="mark('yes')">1　是</button><button id="no" onclick="mark('no')">2　否</button><button id="unknown" onclick="mark('unknown')">3　不确定</button><button onclick="move(1)">下一段</button><button onclick="next()">下个未标</button><span id="note"></span></nav>
+<small>标注仅保存在本机浏览器。关闭前请导出备份。<button onclick="document.getElementById('file').click()">导入备份</button><input id="file" type="file" hidden accept=".json"></small>
+<dialog id="summary"><pre id="results"></pre><button onclick="summary.close()">关闭</button></dialog>
+<script src="data.js"></script><script>
+const el=id=>document.getElementById(id),key="umbrella-20261230-v1",labels=["yes","no","unknown"];let i=0,j=0,answers={};
+try{answers=JSON.parse(localStorage.getItem(key)||"{}")}catch{}
+function persist(){try{localStorage.setItem(key,JSON.stringify(answers))}catch{el("note").textContent="本地存储不可用，请及时导出"}}
+function frame(n){const files=records[i].frames;j=(n+files.length)%files.length;el("main").src=files[j];Array.from(el("strip").children).forEach((e,k)=>e.className=k==j?"active":"")}
+function show(){const row=records[i];el("num").textContent=(i+1)+" / "+records.length+"　已标 "+Object.keys(answers).length;el("bar").max=records.length;el("bar").value=Object.keys(answers).length;el("strip").replaceChildren(...row.frames.map((f,k)=>{const im=new Image();im.src=f;im.onclick=()=>frame(k);return im}));labels.forEach(id=>el(id).className=answers[row.id]==id?"on":"");frame(Math.floor(row.frames.length/2))}
+function mark(v){answers[records[i].id]=v;persist();move(1)}
+function move(n){i=Math.max(0,Math.min(records.length-1,i+n));show()}
+function next(){let k=records.findIndex(x=>!answers[x.id]);if(k>=0)i=k;show()}
+function save(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({set:key,answers},null,2)],{type:"application/json"}));a.download="umbrella-human.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+el("file").onchange=async e=>{try{let d=JSON.parse(await e.target.files[0].text());if(d.set!==key||!Object.entries(d.answers).every(([k,v])=>records.some(x=>x.id==k)&&labels.includes(v)))throw Error();if(confirm("合并导入标注，重复条目使用备份中的结果？")){Object.assign(answers,d.answers);persist();next()}}catch{alert("文件不匹配")}}
+function stats(){let valid=records.filter(x=>["yes","no"].includes(answers[x.id])),out=["可判定 "+valid.length+" 段，未标与不确定不参与计算。","只评估所示抽帧，未覆盖整段视频。"];const pct=(a,b)=>b?(100*a/b).toFixed(1)+"%":"无分母";
+for(let [k,name] of [["old","原版"],["fixed","固定比例"],["adaptive","自适应"]]){let p=valid.filter(x=>x[k]),n=valid.filter(x=>answers[x.id]=="yes"),t=n.filter(x=>x[k]).length;out.push(name+"　TP "+t+"　FP "+(p.length-t)+"　FN "+(n.length-t)+"\n精确率 "+pct(t,p.length)+"　召回率 "+pct(t,n.length))}
+el("results").textContent=out.join("\n\n");el("summary").showModal()}
+document.onkeydown=e=>{if(e.repeat||el("summary").open)return;if(["1","2","3"].includes(e.key))mark(labels[Number(e.key)-1]);if(e.key=="ArrowLeft")frame(j-1);if(e.key=="ArrowRight")frame(j+1)};next()
+</script></html>
