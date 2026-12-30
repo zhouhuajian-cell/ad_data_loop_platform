@@ -41,9 +41,23 @@ def installed(screen,worker):
         def infer(items,predict,ranks=None):
             meta=[observed.get(id(image),{}) for image in items]
             return store.run(cfg,meta,predict,ranks,whole_batch=ranks is not None)
+        import country_reuse as country
+        history=getattr(screen,"ScanHistory",None)
+        original_filter=getattr(history,"filter",None)
+        roots=cfg.get("source_roots") or [cfg.get("source_root","")]
+        use_index=bool(original_filter and not cfg.get("tsr_route") and not cfg.get("scene_condition")
+                       and not cfg.get("project") and all(country.eligible(p) for p in roots)
+                       and status.get("created",0)>Path(country.__file__).stat().st_mtime)
+        active=[]
+        def indexed_filter(self,paths,stop):
+            if active:
+                status["country_index"]="siglip-v1"
+                paths=country.ordered_frames(paths,active[0],status)
+            return original_filter(self,paths,stop)
         class CachedMatcher(matcher):
             def __init__(self,*a,**kw):
                 super().__init__(*a,**kw)
+                if use_index:active.append(self)
                 fusion=getattr(self,"fusion",None)
                 if fusion is not None and hasattr(fusion,"schedule"):
                     schedule=fusion.schedule
@@ -68,11 +82,13 @@ def installed(screen,worker):
                 signs.match_frames=cached_signs
             screen.reviewed_batches=observe
             screen.Matcher=CachedMatcher
+            if use_index:history.filter=indexed_filter
             return native(folder,cfg,status,*args,**kwargs)
         finally:
             if original:signs.match_frames=original
             screen.reviewed_batches=batches
             screen.Matcher=matcher
+            if use_index:history.filter=original_filter
             observed.clear()
             store.close()
     screen._screen=invoke

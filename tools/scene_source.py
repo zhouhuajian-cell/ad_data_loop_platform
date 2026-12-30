@@ -5,7 +5,7 @@ import re
 
 VERSION="scene-source-2"
 ROOTS=("/mnt","/data")
-DRIVES={"V":"done_data_new","W":"Data_Platform","Z":"Data_Platform"}
+DRIVES={"S":"logs_new","V":"done_data_new","W":"Data_Platform","Z":"Data_Platform"}
 
 
 def normalize(value):
@@ -96,6 +96,9 @@ def prepare(value,progress,dense=False,sampling=None):
     def images(pictures):
         nonlocal skipped
         items=image_clip_records(pictures[0].parent,pictures)
+        if not items and str(pictures[0]).startswith("/mnt/logs_new/"):
+            from country_reuse import camera_clips
+            items=camera_clips(pictures)
         skipped+=len(pictures)-sum(len(r["frame_paths"]) for r in items)
         if sampling is not None:
             items=sample_images(items,sampling,assets.selected_frames)

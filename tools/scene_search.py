@@ -170,7 +170,7 @@ def search_page(root,body,*,ground=None,judge=None):
 
 
 def _page(root,body,ground,judge):
-    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining"}:
+    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining","country_index"}:
         raise ValueError("未知查询参数")
     plan=language.plan_scene(body.get("query"))
     project=body.get("project")
@@ -222,18 +222,27 @@ def _page(root,body,ground,judge):
     scan_limit=64 if (body.get("queued_mining") and mode=="vote") else size
     vote_budget=max(size,4)
     votes_used=0
+    country_mode=mode=="indexed" and body.get("queued_mining") and body.get("country_index")==1
+    if country_mode:
+        if __package__:from . import country_reuse as country
+        else:import country_reuse as country
     source=(root/"clips.db").resolve()
     with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
         db.row_factory=sqlite3.Row
         # Bound the DB snapshot lifetime; never wait on GPU inside a read transaction.
-        rows=list(_read(db,project,cursor,scan_limit))
+        if country_mode:
+            rows=list(_read(db,project,country.unpack_cursor(cursor)[1],country.WINDOW))
+        else:
+            rows=list(_read(db,project,cursor,scan_limit))
         weak={}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='weak_facet'").fetchone():
-            for r in rows[:scan_limit]:
+            for r in (rows[:country.WINDOW] if country_mode else rows[:scan_limit]):
                 facets={}
                 for k,v in db.execute("SELECT dim,val FROM weak_facet WHERE id=? AND src=?",(r["id"],r["src_hash"])):
                     facets.setdefault(k,[]).append(v)
                 weak[r["id"]]=facets
+    if country_mode:
+        rows,country_next=country.clip_page(rows,cursor,scan_limit,mining._unpack,plan,ground,counts)
     has_more=len(rows)>scan_limit
     if has_more:
         rows.pop()
@@ -399,5 +408,6 @@ def _page(root,body,ground,judge):
             break
     if last_id and (consumed<len(rows) or has_more):
         next_id=last_id
+    if country_mode and consumed:next_id=country_next[consumed-1]
     return dict(ok=True,model=model,plan=plan,plan_id=identity,label=label_for(plan),coverage=dict(counts),
                 mode=mode,warnings=sorted(warnings),items=result,next=next_id,review_only=True)

@@ -1,0 +1,29 @@
+[Unit]
+Description=ADLoop per-country visual index for logs_new
+After=network-online.target remote-fs.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/data/avsynth/state/visual-country-v1
+ExecStartPre=/usr/bin/mountpoint -q /mnt/logs_new
+ExecStartPre=/usr/bin/python3 -B code/preflight.py
+ExecStart=/usr/bin/taskset -c 2,4,6,8,10,18 /opt/ad_mining/venv/bin/python -Bu code/supervise.py
+Environment=CUDA_VISIBLE_DEVICES= PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 AD_VIN_DISK_CACHE=0
+UMask=0077
+Nice=19
+CPUQuota=450%
+CPUWeight=10
+IOSchedulingClass=idle
+MemoryMax=7G
+ReadOnlyPaths=/mnt
+ProtectSystem=strict
+ReadWritePaths=/data/avsynth/state/visual-country-v1
+PrivateTmp=true
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=120
+
+[Install]
+WantedBy=multi-user.target

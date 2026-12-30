@@ -140,6 +140,8 @@ def create(db,root,body):
               goal=goal,basis=basis,dense=dense,sampling=sampling,
               vote=mode=="vote" or (mode=="auto" and plan.get("recommended")=="vote"),
               plan_id=plan["plan_id"],pin=os.environ.get("SCENE_HUB_SHA256",""))
+    if path and mode=="indexed" and all(str(p).startswith("/mnt/logs_new/") for p in sources):
+        spec["country_index"]=1
     job=uuid.uuid4().hex
     now=time.time()
     db.execute("INSERT INTO jobs (id,spec,state,created,updated,total) VALUES (?,?,?,?,?,?)",
@@ -254,6 +256,7 @@ def run(root,job,token):
         previous=json.loads(row["details"])
         request=dict(queued_mining=True,project=spec["project"],query=spec["query"],mode=previous.get("mode",spec["mode"]),
                      cursor=row["cursor"],plan_id=previous.get("plan_id"))
+        if spec.get("country_index"):request["country_index"]=1
         if spec.get("goal"):
             remaining=spec["goal"]-previous.get(spec["basis"],0)
             request["size"]=min(100 if request["mode"]=="evidence" else 2,max(1,remaining))
