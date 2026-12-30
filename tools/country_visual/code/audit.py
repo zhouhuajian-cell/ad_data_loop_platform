@@ -6,7 +6,7 @@ def audit():
  for cc in countries():
   with contextlib.closing(connect(cc)) as db:
    assert db.execute("pragma quick_check").fetchone()[0]=='ok'
-   assert not db.execute("select 1 from frames where path not like '/mnt/logs_new/%' or path like '%/../%' or (vector is not null and (length(vector)<>2304 or sha is null or stamp is null)) limit 1").fetchone()
+   assert not db.execute("select 1 from frames where path not like '/mnt/logs_new/%' or path like '%/../%' or (vector is not null and (length(vector) not in (1152,1153) or sha is null or stamp is null)) limit 1").fetchone()
    assert not db.execute('select 1 from origins o left join frames f on f.id=o.frame where f.id is null limit 1').fetchone()
    samples=db.execute('select path,sha,stamp,vector from frames where vector is not null order by id limit 32').fetchall()
    if not samples:continue

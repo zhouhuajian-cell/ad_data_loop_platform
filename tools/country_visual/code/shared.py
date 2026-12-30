@@ -17,6 +17,11 @@ def connect(cc,write=False):
  if not re.fullmatch('[A-Z]{2}',cc):raise ValueError(cc)
  p=ROOT/'db'/(cc+'.sqlite')
  if p.is_symlink():raise ValueError('path')
+ import visual_sq8
+ if not write or not p.exists() or p.stat().st_size==0:
+  return visual_sq8.opening(p,write,ROOT)
+ with contextlib.closing(sqlite3.connect(p.as_uri()+'?mode=ro',uri=True)) as probe:
+  if visual_sq8.get(probe) is not None:return visual_sq8.opening(p,True,ROOT)
  db=sqlite3.connect(p.as_uri()+('?mode=rwc' if write else '?mode=ro'),timeout=10)
  db.execute('pragma temp_store=memory')
  if write:

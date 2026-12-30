@@ -10,6 +10,18 @@ def alive(name):
   return False
 if __name__=='__main__':
  guard();lease=lock('supervisor')
+ request=ROOT/'switch-sq8'
+ if request.is_file():
+  action=request.read_text().strip()
+  assert action in ('upgrade','revert')
+  token=ROOT/('switch-sq8-'+action+'.claimed')
+  assert not token.exists()
+  request.replace(token)
+  folder=ROOT/'versions/sq8-20261231-01'
+  with (folder/'reports'/(action+'.log')).open('ab') as log:
+   result=subprocess.run([sys.executable,'-Bu',str(folder/'cutover.py'),action],stdout=log,stderr=log)
+   if result.returncode:msg('cutover aborted, keeping active database',result.returncode)
+
  jobs={'encode':'gpu','follow':'follow'}
  procs={};after={};prev=None;changed={}
  while True:

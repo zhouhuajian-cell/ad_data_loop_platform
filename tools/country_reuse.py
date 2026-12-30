@@ -50,11 +50,16 @@ def lookup(paths):
         with closing(sqlite3.connect(shard.as_uri()+"?mode=ro", uri=True, timeout=.08)) as db:
             if db.execute("SELECT v FROM meta WHERE k='model'").fetchone() != (VERSION,):
                 continue
+            if __package__:from . import visual_sq8
+            else:import visual_sq8
+            quantizer = visual_sq8.get(db)
             items = list(names)
             for start in range(0,len(items),300):
                 chunk = items[start:start+300]
                 sql = "SELECT path,stamp,vector FROM frames WHERE vector IS NOT NULL AND path IN ("+",".join("?"*len(chunk))+")"
                 for path, stamp, blob in db.execute(sql, chunk):
+                    if quantizer:
+                        blob = quantizer.decode(blob)
                     if len(blob)!=2304:
                         continue
                     try:
