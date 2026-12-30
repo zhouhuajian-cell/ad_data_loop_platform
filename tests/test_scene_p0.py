@@ -26,16 +26,16 @@ class SceneP0(unittest.TestCase):
 
     def test_shortlist_and_failure(self):
         plan=language.plan_scene("有人打伞")
-        rows=[dict(id=str(i),payload=True,evidence=True,confirmed=True,video="v") for i in range(5)]
+        rows=[dict(id=str(i),payload=True,evidence=True,confirmed=True,video="v") for i in range(8)]
         judge=Mock()
         model=judge.rank_client.return_value
-        model.contrast.side_effect=[[[i] for i in range(8)],[[9],[10]],RuntimeError()]
+        model.contrast.side_effect=[[[i] for i in range(8)],[[i] for i in range(8,16)],RuntimeError()]
         counts=Counter()
         args=(rows,plan,judge,set(),set(),set(),counts,set())
         with patch.object(search.mining,"_record",return_value={"frames":[{}]*3}), \
              patch.object(language,"language_events",return_value=[{"observed_frames":[0,1,2]}]), \
              patch.object(search.ce,"read_matching_frame",return_value=np.zeros((4,4,3),np.uint8)):
-            self.assertEqual(search.shortlist(*args),set("0123"))
+            self.assertEqual(search.shortlist(*args),set("012"))
             self.assertEqual(search.shortlist(*args),set())
             self.assertEqual(counts["siglip_fallback"],1)
 
@@ -44,16 +44,16 @@ class SceneP0(unittest.TestCase):
         import os
         import tempfile
         plan=language.plan_scene("路面积水反光")
-        rows=[dict(id=str(i),payload=True,evidence=True,confirmed=True,video="v") for i in range(5)]
+        rows=[dict(id=str(i),payload=True,evidence=True,confirmed=True,video="v") for i in range(8)]
         counts=Counter()
         args=(set(),set(),set(),counts,set())
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,SCENE_HUB_SHA256="test"), \
              patch.object(lidar,"local_experiment",return_value=Path(tmp)), \
              patch.object(search.mining,"_record",return_value={"frames":[{}]*3}), \
              patch.object(language,"language_events",return_value=[{"observed_frames":[0,1,2]}]), \
-             patch.object(search,"_score_pairs",return_value=[0,1,2,3,4]) as score:
-            self.assertEqual(search.shortlist(rows,plan,Mock(),*args),set("0123"))
-            self.assertEqual(search.shortlist(rows,plan,object(),*args),set("0123"))
+             patch.object(search,"_score_pairs",return_value=list(range(8))) as score:
+            self.assertEqual(search.shortlist(rows,plan,Mock(),*args),set("012"))
+            self.assertEqual(search.shortlist(rows,plan,object(),*args),set("012"))
             score.assert_called_once()
             rows[0]["id"]="revised"
             self.assertEqual(search.shortlist(rows,plan,object(),*args),set())
@@ -77,3 +77,25 @@ class SceneP0(unittest.TestCase):
             clip["frames"][0]["source_sha256"]="new"
             lidar.measure_frames(clip,[0],False)
             self.assertEqual(call.call_count,2)
+
+    def test_adaptive(self):
+        for scores in ([.3]*12,[.3,.4,.2],[.1]*10+[float('nan')]):
+            self.assertEqual(search.low_similarity(scores),set())
+        self.assertEqual(search.low_similarity([.01*i for i in range(12)]),set(range(5)))
+
+    def test_contact(self):
+        import scene_pixel as pixel
+        mask=np.zeros((360,640),np.uint8)
+        mask[181:190,:]=2
+        mask[181:190,320:]=1
+        self.assertEqual(pixel.surface(mask,[.2,.1,.3,.5])['sidewalk'],1)
+        self.assertEqual(pixel.surface(mask,[.7,.1,.8,.5])['road'],1)
+        self.assertIsNone(pixel.surface(mask,[.7,.1,.8,1]))
+
+    def test_map_tiles(self):
+        import scene_pixel as pixel
+        detector=Mock()
+        detector.objects.return_value=[[],[dict(label='person',score=.9,box=[.4,.3,.6,.45])],[]]
+        d,=pixel.pedestrian_tiles(np.zeros((720,1280,3),np.uint8),detector)
+        self.assertAlmostEqual(d['box'][0],.46)
+        self.assertAlmostEqual(d['box'][2],.54)

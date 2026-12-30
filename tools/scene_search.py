@@ -226,9 +226,22 @@ def shortlist(rows, plan, judge, held, uids, videos, counts, warnings):
         counts["siglip_fallback"] += 1
         warnings.add("图文粗排不可用，回退全量复核")
         return set()
-    ranked = sorted(range(len(scores)),key=lambda i:-scores[i])
     counts["siglip_scored"] += len(scores)
-    return {candidates[i][0] for i in ranked[(len(scores)+4)//5:]}
+    return {candidates[i][0] for i in low_similarity(scores)}
+
+
+def low_similarity(scores):
+    """Keep uncertain batches intact and protect the upper score band."""
+    import numpy as np
+    values=np.asarray(scores,dtype=float)
+    if len(values)<8 or not np.isfinite(values).all():
+        return set()
+    median=float(np.median(values))
+    mad=float(np.median(abs(values-median)))
+    if mad<.003 or max(values)-median<.012:
+        return set()
+    cutoff=min(median, max(values)-max(2*mad,.018))
+    return {i for i,value in enumerate(scores) if value<cutoff}
 
 
 def _score_pairs(model, candidates, prompt):

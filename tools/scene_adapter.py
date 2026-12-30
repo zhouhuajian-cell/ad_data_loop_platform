@@ -67,6 +67,7 @@ def _client(fd,role,pin):
             rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],capabilities=capabilities,
                                cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
             encoder=None
+            road=None
             detector=None
             signs=None
             sign_options=None
@@ -98,6 +99,18 @@ def _client(fd,role,pin):
                     if options!=sign_options:
                         raise ValueError("标牌任务参数不一致")
                     rpc.send(pipe,dict(hits=signs.match([Image.fromarray(arrays[0])])[0]))
+                    continue
+                if role=="production" and op=="road_pixels":
+                    from clip_evidence import RoadVerifier
+                    import numpy as np
+                    if road is None:
+                        road=RoadVerifier()
+                    if not 1<=len(arrays)<=3:
+                        raise ValueError("invalid mask batch")
+                    sidewalk=[int(i) for i,n in road.names.items() if n.lower()=="sidewalk"]
+                    masks=[np.where(np.isin(x,road.road),1,np.where(np.isin(x,sidewalk),2,0)).astype(np.uint8)
+                           for x in road.semantic_masks(arrays)]
+                    rpc.send(pipe,dict(shape=[360,640]),masks)
                     continue
                 if role=="production" and op=="objects":
                     from clip_evidence import Detector
@@ -172,6 +185,17 @@ class Adapter:
             if name not in self.phrases:
                 self.phrases[name]=phrase if phrase.isascii() else self.call("translate",text=phrase)["value"]
         return self.call("ground",[image],labels={k:self.phrases[k] for k in labels},threshold=.25)["hits"]
+
+    def road_pixels(self,images):
+        if self.acquire:
+            self.acquire()
+        self.rpc.send(self.pipe,dict(op="road_pixels",params={}),images)
+        reply,masks=self.rpc.receive(self.pipe)
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        if len(masks)!=len(images) or any(m.shape!=(360,640) for m in masks):
+            raise RuntimeError("invalid road masks")
+        return masks
 
     def objects(self,bgr):
         return self.call("objects",bgr)["objects"]
