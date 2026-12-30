@@ -1,0 +1,20 @@
+[Unit]
+Description=8010 TSR semantic review worker
+After=local-fs.target network-online.target
+
+[Service]
+WorkingDirectory=/var/lib/ue5-rc16
+StateDirectory=ue5-rc16
+ExecStart=/opt/ad_mining/venv/bin/python -Bu /opt/ue5_synth/tools/run_fine35_rc16.py --watch
+Environment=HOME=/var/lib/ue5-rc16 XDG_CACHE_HOME=/var/lib/ue5-rc16/cache TMPDIR=/var/lib/ue5-rc16 HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
+ProtectSystem=strict
+ReadOnlyPaths=/mnt
+ReadWritePaths=/data/avsynth/state/frame_screen /opt/ue5_synth/dashboard/static/rc16
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
