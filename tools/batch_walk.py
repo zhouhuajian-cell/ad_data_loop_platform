@@ -152,7 +152,7 @@ def tsr_build():
     import hashlib
     from pathlib import Path
     root = Path(__file__).resolve().parent
-    files = ('batch_walk.py','pipeline6.py','tsr_engine.py','tsr_sign_render.py','tsr_shape_guard.py','tsr_semantics.py','batch_replace.py')
+    files = ('batch_walk.py','pipeline6.py','tsr_engine.py','tsr_sign_render.py','tsr_shape_guard.py','tsr_semantics.py','batch_replace.py','tsr35_surface.py','tsr35_paint.py','tsr34_noentry.py','tsr32_circle.py')
     hashes = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in files}
     import json
     manifest = root.parent/'dashboard'/'release_versions.json'
@@ -308,6 +308,7 @@ def main():
 
     check_stop()
     build = tsr_build()
+    renderer_counts = {}
     t0 = time.time()
     print("[1/3] 扫描目录…", flush=True)
     def write_progress_scan(nfile, ndir, cur_dir):
@@ -972,6 +973,7 @@ def main():
                     "score": round(float(d["conf"]), 3),
                     "material": os.path.basename(path),
                     "pipeline": "tsr_engine", "renderer":p6["renderer"],
+                    "surface_fallback":p6.get("surface_fallback"),"surface_seed":p6.get("surface_seed"),
                     "quota_class":quota_key if quotas else None,
                     "projected_points":p6.get("projected_points"), "mask_iou":p6.get("mask_iou"),
                 })
@@ -1210,6 +1212,9 @@ def main():
                             "classes": [o["class"] for o in objects]})
             if quotas:
                 for obj in objects: fulfilled[obj["quota_class"]]+=1
+            for obj in objects:
+                renderer=obj.get("renderer") or "TSR "+VERSION
+                renderer_counts[renderer]=renderer_counts.get(renderer,0)+1
             ok += 1
         except Exception as e:
             fail += 1
@@ -1258,7 +1263,8 @@ def main():
         "class_distribution": dict(sorted(cls_count.items(), key=lambda kv: -kv[1])),
         "items": summary,
     }
-    rep.update(renderer="TSR "+VERSION)
+    rep.update(renderer=" / ".join(sorted(renderer_counts)) or "no output",
+               renderer_counts=renderer_counts,base_engine="TSR "+VERSION)
     if quotas:
         missing={k:v-fulfilled[k] for k,v in quotas.items() if v!=fulfilled[k]}
         stats=dict(country=a.country,quotas=quotas,by_class=fulfilled,missing=missing,
@@ -1291,7 +1297,7 @@ def main():
         print("Gate4 模型自检：低于阈值 %d 张（仅记录，不剔除）" % g4_soft_low)
     if not a.no_rotate:
         print("旋转对齐 %d 个标牌" % rot_applied)
-    print("TSR",VERSION)
+    print("TSR renderers",renderer_counts)
     if a.pipe6 and not a.legacy_pipe:
         print("TSR 拟合失败 %d 个%s" % (p6_fail,
               ("（%s）" % ", ".join("%s:%d" % kv for kv in p6_reasons.items())) if p6_reasons else ""))

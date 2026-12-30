@@ -251,6 +251,8 @@ def main():
             if use_sd:
                 out_bgr = refiner.refine(out_bgr, mask_full, new_box, strength=0.19, seed=20261226 + got)
                 sd_refined_n += 1
+            from tsr35_surface import finish_direct
+            out_bgr,surface_version=finish_direct(img,out_bgr,slot["box"],new_box,raw_bgra,sh)
             used_sha.add(slot["sha256"])
             got += 1
             sim_counts[cls] += 1
@@ -274,6 +276,7 @@ def main():
                     score=score,
                     detection=round(geom_iou, 4),
                     box=new_box,
+                    renderer=surface_version or simv2.VERSION,
                     source=f"{simv2.VERSION}+sd15" if use_sd else f"{simv2.VERSION}+clean2d",
                     tsr_class=cls,
                     priority=True,

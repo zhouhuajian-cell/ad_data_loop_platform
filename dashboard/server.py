@@ -1954,6 +1954,10 @@ class H(BaseHTTPRequestHandler):
                 has_3d = False
                 has_mask = os.path.isdir(os.path.join(dp, "masks"))
                 has_xml = os.path.isdir(os.path.join(dp, "prelabels"))
+                display_labels = {}
+                if mod == "TSR":
+                    import tsr_display
+                    display_labels = tsr_display.review(job)
                 for fn in ann_files[offset:offset + limit]:
                     try:
                         a = json.load(open(os.path.join(ad, fn), encoding="utf-8"))
@@ -1961,6 +1965,8 @@ class H(BaseHTTPRequestHandler):
                         continue
                     stem = str(a.get("frame") or fn[:-5])
                     objs = a.get("objects") or []
+                    if display_labels:
+                        tsr_display.attach(display_labels, a, objs)
                     if any(isinstance(o, dict) and len(o.get("corners") or []) == 8 for o in objs):
                         has_3d = True
                     if mod == "TSR":

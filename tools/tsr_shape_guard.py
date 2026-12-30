@@ -6,7 +6,7 @@ import os
 
 # Audited image content, independent of potentially misleading material names.
 VERIFIED_SPEED = {("DE","08e5405f36e15ebbb898e7783c7f3f59eb4693f9032171cad39783a90ae3c610"):70}
-MISLABELED = {"5fb32d2cefbc991f5a597f466af86fbf2f0574f444b189150b697a8f13d95413","2b5b7b0dfb7aeb4820da2c4d202828954246f21152f281c2e97ba2bcdb807d04"}
+MISLABELED = {"55ea372b3878636776f6f1a3c960945f040be9443b63aea1b4058727e7e6af45","5fb32d2cefbc991f5a597f466af86fbf2f0574f444b189150b697a8f13d95413","2b5b7b0dfb7aeb4820da2c4d202828954246f21152f281c2e97ba2bcdb807d04"}
 
 def allowed_material(path):
     import hashlib
@@ -21,13 +21,54 @@ def correct_asset_semantics(name, path):
     return name
 
 
+def has_inset_roundel(image):
+    """A red roundel plus a title inside a round alpha crop is a compound panel."""
+    visible=(image[:,:,3]>64).astype("uint8")
+    x,y,w,h=cv2.boundingRect(visible)
+    if min(w,h)<32 or not .89<w/h<1.13:return False
+    if not .66<visible.sum()/(w*h)<.87:return False
+    tile=cv2.resize(image[y:y+h,x:x+w],(128,128),interpolation=cv2.INTER_AREA)
+    b,g,r,a=cv2.split(tile.astype("float32"))
+    red=((r>g+38)&(r>b+24)&(a>100)).astype("uint8")
+    contours,_=cv2.findContours(red,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    dark=(a>160)&(np.maximum(np.maximum(r,g),b)<115)
+    # A crossed-out zone can be gray. Look for the inset circular aperture
+    # and a separate inscription rather than relying on its red hue.
+    tone=np.maximum(np.maximum(r,g),b)
+    gray=((tone<245)&(a>160)).astype("uint8")
+    if red.mean()<.015 and np.mean(tone[48:80,4:12]>245)>.80:
+        for contour in cv2.findContours(gray,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)[0]:
+            l,t,ww,hh=cv2.boundingRect(contour)
+            if not (36<ww<80 and .92<ww/hh<1.08 and abs(l+ww/2-64)<8):continue
+            fill=cv2.contourArea(contour)/(ww*hh)
+            # Cancellation stripes can split the aperture. A cropped panel also
+            # leaves straight dark border fragments at both lateral extremes.
+            sides=dark[52:76,:4].sum()>30 and dark[52:76,-4:].sum()>30
+            if not ((.69<fill<.85 or (sides and .41<fill<.69)) and abs(t+hh/2-64)>=13):continue
+            title=gray[:32,18:110] if t+hh/2>64 else gray[-32:,18:110]
+            if title.sum()>200 and gray[t:t+hh,l:l+ww].sum()>110:return True
+    for c in contours:
+        l,t,w,h=cv2.boundingRect(c)
+        if not (34<=w<=101 and 34<=h<=101 and .85<w/h<1.17):continue
+        if not .62<cv2.contourArea(c)/(w*h)<.86:continue
+        if not .14<red[t:t+h,l:l+w].mean()<.58:continue
+        if abs(t+h/2-64)<9:continue
+        title=dark[:max(0,t-3),14:114] if t+h/2>64 else dark[t+h+3:,14:114]
+        if title.sum()>90 and dark[t:t+h,l:l+w].sum()>70:return True
+    return False
+
+
 def is_single_sign(image):
     if image is None or image.ndim != 3 or image.shape[2] != 4:
+        return False
+    # Verified winding-road icon mislabeled as narrowing, including renamed copies.
+    import hashlib
+    if hashlib.sha256(image.tobytes()).hexdigest()=="976cc3043bd9d242c0e665e2dc9e6d8b274a1019add9a760264bd17b1fa07406":
         return False
     mask = (image[:, :, 3] > 32).astype(np.uint8)
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     areas = sorted((int(row[cv2.CC_STAT_AREA]) for row in stats[1:]), reverse=True)
-    return bool(areas) and not (count > 2 and areas[1] > max(32, .03 * areas[0]))
+    return bool(areas) and not (count > 2 and areas[1] > max(32, .03 * areas[0])) and not has_inset_roundel(image)
 
 
 @lru_cache(maxsize=16384)

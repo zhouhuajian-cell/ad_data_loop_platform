@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useUiStore } from "../stores/ui";
 import { buildDefaultTaskName } from "../stores/tasks";
+import {signCaption} from "../tsrLocations.js";
+import "../tsrLocations.css";
 import SafeThumb from "../components/SafeThumb.vue";
 import SvgIcon from "../components/SvgIcon.vue";
 
@@ -1058,7 +1060,7 @@ onUnmounted(() => {
         </figure>
 
         <!-- 左右并排 / 单图模式（固定单行标题防上下错位！） -->
-        <div v-else class="viewer-grid play-fit-grid" :class="{ single: viewMode !== 'side' }">
+        <div v-else class="viewer-grid play-fit-grid" :class="{ 'tsr-locations': moduleType === 'TSR', single: viewMode !== 'side' }">
           <figure v-if="viewMode !== 'sim'" class="frame-card">
             <figcaption>
               <span class="fig-title mono" :title="cur.stem">
@@ -1074,7 +1076,7 @@ onUnmounted(() => {
             <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel" @dblclick="onStageDblClick">
               <div
                 class="img-zoom"
-                :style="[zoomStyle, { aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
+                :style="[zoomStyle, { '--frame-ratio': (cur.width||1920)/(cur.height||1080), aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
@@ -1085,7 +1087,7 @@ onUnmounted(() => {
                   <div
                     v-for="(o, i) in cur.objects || []"
                     :key="'ro' + i"
-                    class="bbox real"
+                    class="bbox real" :data-caption="signCaption(cur,o,i,'原图').text" :class="{'tag-left':signCaption(cur,o,i,'原图').left}"
                     :style="bboxStyle(o.source_bbox || (o.source !== 'synthetic' ? o.bbox2d : null), cur)"
                   >
                     <span>REAL · {{ o.orig_class || o.detected_as || o.source_class || o.class || "target" }}</span>
@@ -1107,7 +1109,7 @@ onUnmounted(() => {
             <div class="img-stage" :class="{ zoomed: zoom > 1, dragging }" @wheel.prevent="onWheel" @dblclick="onStageDblClick">
               <div
                 class="img-zoom"
-                :style="[zoomStyle, { aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
+                :style="[zoomStyle, { '--frame-ratio': (cur.width||1920)/(cur.height||1080), aspectRatio: `${cur.width || 1920} / ${cur.height || 1080}` }]"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
@@ -1123,8 +1125,8 @@ onUnmounted(() => {
                   <div
                     v-for="(o, i) in cur.objects || []"
                     :key="'so' + i"
-                    class="bbox"
-                    :class="o.source === 'real' ? 'real' : 'sim'"
+                    class="bbox" :data-caption="signCaption(cur,o,i,'仿真').text"
+                    :class="[o.source === 'real' ? 'real' : 'sim',{'tag-left':signCaption(cur,o,i,'仿真').left,flagged:o.display_mismatch}]"
                     :style="bboxStyle(o.bbox || o.bbox2d_sim || o.bbox2d, cur)"
                   >
                     <span>

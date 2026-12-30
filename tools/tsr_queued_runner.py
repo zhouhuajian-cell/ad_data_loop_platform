@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 import fcntl,json,os,runpy,sys,traceback
+# Respect explicit overrides. The panel's isolated XDG cache has no model weights.
+if os.path.isdir("/root/.cache/huggingface/hub/models--openai--clip-vit-large-patch14"):
+    os.environ.setdefault("HF_HOME","/root/.cache/huggingface")
+    os.environ.setdefault("HF_HUB_CACHE",os.path.join(os.environ["HF_HOME"],"hub"))
 from task_provenance import verify_source_files
 import tsr_stop
 with open(sys.argv[1],encoding='utf8') as f: cfg=json.load(f)

@@ -1,5 +1,5 @@
 """Shared current TSR renderer for batch jobs and single-frame preview."""
-def render_sign(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
+def _base_render(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
                 pad_ratio=1.04, rotate=False, feather_ratio=0.0, coverage_bbox=None, neighbors=()):
     from pipeline6 import run_pipeline6
     if rotate and dst_shape not in ('rect','square','circle','triangle'):
@@ -81,3 +81,20 @@ def render_sign(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
         if reason not in retryable:
             break
     return image.copy(),dict(ok=False,reason=attempts[0],attempts=attempts)
+
+def render_sign(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
+                pad_ratio=1.04, rotate=False, feather_ratio=0.0, coverage_bbox=None, neighbors=()):
+    """The existing renderer owns geometry and safety. V3.5 owns the surface."""
+    import os, logging
+    candidate,info=_base_render(image,bbox,asset_rgba,dst_shape,jpeg_quality,pad_ratio,
+                                rotate,feather_ratio,coverage_bbox,neighbors)
+    if (not info.get("ok") or os.getenv("TSR_ENGINE_LEGACY")=="1"
+            or os.getenv("TSR_SURFACE","v35")=="legacy"):
+        return candidate,info
+    try:
+        from tsr35_surface import apply_surface
+        return apply_surface(image,candidate,info,bbox if coverage_bbox is None else coverage_bbox,
+                             asset_rgba,dst_shape,neighbors)
+    except Exception:
+        logging.exception("TSR surface unavailable, keeping approved base render")
+        return candidate,dict(info,surface_fallback="exception")

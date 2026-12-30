@@ -36,6 +36,35 @@ def _audit(job, ok, msg):
         pass
 
 
+def _verify_screen_extras(folder,key,record,files):
+    """Only completed classification records bound to this task may be removed."""
+    from contextlib import closing
+    import sqlite3
+    extras={p.name:p for p in files if p.name in ("fine35-2.sqlite3","face-review.json")}
+    if not extras:
+        return
+    if any(p.is_symlink() or not p.is_file() or p.stat().st_nlink!=1 for p in extras.values()):
+        raise ValueError("分类结果路径异常")
+    db=extras.get("fine35-2.sqlite3")
+    try:
+        if db is None:
+            raise ValueError()
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro&immutable=1",uri=True,timeout=0)) as con:
+            con.execute("PRAGMA trusted_schema=OFF")
+            meta={k:json.loads(v) for k,v in con.execute("SELECT name,value FROM metadata")}
+        b=meta["binding"]
+        sha=record["config"]["tsr_route"]["sha256"]
+        if (not sha or b["job"]!=key or b["detector"]!=sha or len(b["classes"])!=35
+                or not b["review_only"] or meta["progress"]["completed"] is not True):
+            raise ValueError()
+        if "face-review.json" in extras:
+            face=json.loads(extras["face-review.json"].read_bytes())
+            if face["revision"]["job"]!=key or not isinstance(face["groups"],dict):
+                raise ValueError()
+    except (sqlite3.Error,ValueError,KeyError,TypeError) as e:
+        raise ValueError("分类尚未完成或结果与任务不匹配，已取消删除") from e
+
+
 def _delete_screen(key):
     """Remove only files owned by a frame-screen job, never paths from rows."""
     import fcntl
@@ -48,7 +77,8 @@ def _delete_screen(key):
         raise ValueError("清洗任务不存在或路径异常")
     allowed = {"status.json", "config.json", "rows.json", "approved.json",
                "excluded.json", "worker.log", "stop", "pause", "review.lock",
-               "resume.sqlite3", "resume.next", "resume.next-journal"}
+               "resume.sqlite3", "resume.next", "resume.next-journal",
+               "fine35-2.sqlite3", "face-review.json"}
     _assert_generated_delete_path(folder, (Path("/data/avsynth/state/frame_screen"), Path("/tmp")))
     if (folder / "status.json").is_symlink() or not (folder / "status.json").is_file():
         raise ValueError("清洗任务记录异常")
@@ -67,13 +97,87 @@ def _delete_screen(key):
             raise ValueError("清洗任务身份校验失败")
         if record["state"] not in {"stopped","failed","review","empty","ready","delivered"}:
             raise ValueError("运行、排队或交付校验中的任务不能删除，请先停止")
+        _verify_screen_extras(folder,key,record,files)
         for p in sorted(files, key=lambda p:p.name == "status.json"):
             p.unlink()
         folder.rmdir()
     return {"ok": True, "deleted": [key]}
 
 
+_BACK_POOL=re.compile(r"([A-Z]{2})_BACK_([a-f0-9]{32})_([a-f0-9]{12})")
+_OLD_RENDER=re.compile(r"(?:walk_)?([0-9]{8}_[0-9]{6})")
+
+
+def _owned_record(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_nlink!=1 or path.is_mount():
+        raise ValueError("任务文件异常，已取消删除")
+
+
+def _remove_legacy(job,root):
+    """Confine old-format deletion to a verified manifest or a completed simulation."""
+    if root.resolve()!=root.absolute() or not root.is_dir():
+        raise ValueError("任务根目录无效")
+    pool=_BACK_POOL.fullmatch(job)
+    if pool:
+        file=root/(job+".json")
+        _owned_record(file)
+        rec=json.loads(file.read_bytes())
+        country,source,revision=pool.groups()
+        rev=rec.get("revision") or {}
+        if (rec.get("pool_id")!=job or rec.get("country")!=country or rec.get("source_job")!=source
+                or rev.get("job")!=source or not str(rev.get("labels_sha256","")).startswith(revision)
+                or rec.get("review_only") is not True or rec.get("state","done") not in ("done","failed","stopped")):
+            raise ValueError("清洗池身份不符或仍在运行")
+        file.unlink()
+        return [str(file)]
+    match=_OLD_RENDER.fullmatch(job)
+    if not match:raise ValueError("无效的仿真任务号")
+    name="walk_"+match.group(1)
+    folder=root/name
+    annotations=folder/"annotations"
+    for d in (folder,annotations):
+        if d.is_symlink() or not d.is_dir() or d.is_mount() or d.resolve()!=d.absolute():
+            raise ValueError("仿真输出目录异常")
+    progress=folder/(name+"_progress.json")
+    summary=folder/"summary.json"
+    for f in (summary,progress):_owned_record(f)
+    state=json.loads(progress.read_bytes())
+    meta=json.loads(summary.read_bytes())
+    src=meta.get("from_detect","")
+    if (state.get("phase") not in ("done","failed","stopped") or state.get("alive") is not False
+            or meta.get("module")!="TSR" or meta.get("type")!="render" or not re.fullmatch("[0-9a-f]{10}",src)):
+        raise ValueError("任务未结束或仿真身份不匹配")
+    stem=r"[a-zA-Z0-9]+_"+src+r"_[0-9]+"
+    files=[]
+    for f in folder.iterdir():
+        if f==annotations:continue
+        _owned_record(f)
+        if f not in (summary,progress,folder/"render.log") and not re.fullmatch(stem+r"_composed[.]jpg",f.name):
+            raise ValueError("仿真目录存在未识别文件")
+        files.append(f)
+    for f in annotations.iterdir():
+        _owned_record(f)
+        if not re.fullmatch(stem+r"[.]json",f.name):raise ValueError("仿真标注文件异常")
+        files.append(f)
+    for f in files:
+        if f not in (summary,progress):f.unlink()
+    annotations.rmdir()
+    progress.unlink()
+    summary.unlink()
+    folder.rmdir()
+    return [str(folder)]
+
+
 def delete_task(job, tsr_root='/data/render/tsr_v3_10'):
+    if _BACK_POOL.fullmatch(job or "") or _OLD_RENDER.fullmatch(job or ""):
+        root=Path("/data/avsynth/state/clean_pools") if _BACK_POOL.fullmatch(job) else Path("/data/render/tsr_v3_10")
+        try:
+            deleted=_remove_legacy(job,root)
+        except (OSError,ValueError,TypeError,AttributeError) as e:
+            _audit(job,False,str(e))
+            raise ValueError("清理未完成，请检查任务状态和目录内容") from e
+        _audit(job,True,"verified legacy output")
+        return {"ok":True,"deleted":deleted}
     if re.fullmatch("[0-9a-f]{32}", job or ""):
         try:
             result = _delete_screen(job)

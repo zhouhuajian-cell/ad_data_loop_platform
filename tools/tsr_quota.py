@@ -131,6 +131,7 @@ def render(img, objs, classes, assets, remaining, model, refine=False):
         else:
             return "geometry_" + str(fam)
         x, y, patch, mask, box, iou, projected_points = plan
+        previous=out.copy()
         used_v2 = False
         import os as _os
         if _os.environ.get("TSR_ENGINE_LEGACY", "") != "1":
@@ -144,6 +145,9 @@ def render(img, objs, classes, assets, remaining, model, refine=False):
                 used_v2 = False
         if not used_v2 and not composite(out,plan,[bb for j,bb in enumerate(boxes) if j!=idx],occupied):
             return "neighbor"
+        from tsr35_surface import finish_direct
+        out,surface_version=finish_direct(previous,out,o["bbox"],box,assets[name],o["shape"],
+                                         [bb for j,bb in enumerate(boxes) if j!=idx])
         remaining[name] -= 1
         added.append(
             dict(
@@ -157,7 +161,7 @@ def render(img, objs, classes, assets, remaining, model, refine=False):
                 shape=next(c["shape"] for c in classes if c["class"] == name),
                 source="synthetic_tsr",
                 **{"class": name},
-                renderer=("TSR tsr-sim-2.0.0" if used_v2 else "TSR "+VERSION),
+                renderer=surface_version or ("TSR tsr-sim-2.0.0" if used_v2 else "TSR "+VERSION),
                 mask_iou=iou,
                 projected_points=projected_points,
             )
