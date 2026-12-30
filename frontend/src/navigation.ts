@@ -13,7 +13,7 @@ export const centers = [
     { label: "指定物体挖掘", to: "/cleaning?tab=objects&mode=object" },
     { label: "以图搜图", to: "/cleaning?tab=objects" },
   ] },
-  { label: "仿真中心", icon: "workbench", to: "/simulation", extension: tsr, links: [
+  { label: "数据仿真", icon: "workbench", to: "/simulation", extension: tsr, links: [
     { label: "生产准备", to: "/workbench/prepare" },
     { label: "交通标牌 TSR", to: "/workbench?module=tsr" },
     { label: "目标障碍物 OBJ", to: "/workbench?module=obj" },

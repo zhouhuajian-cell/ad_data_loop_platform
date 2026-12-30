@@ -1348,7 +1348,7 @@ onUnmounted(() => {
 <template>
   <div class="page">
     <div class="page-head">
-      <div class="head-actions"><h1>仿真工作台</h1>
+      <div class="head-actions"><h1>数据仿真</h1>
         <div class="tabs">
           <button @click="router.push({path:'/workbench/prepare',query:{module:moduleName}})">准备数据</button>
           <button class="active">新建仿真</button>

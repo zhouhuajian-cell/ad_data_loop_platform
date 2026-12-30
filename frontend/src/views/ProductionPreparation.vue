@@ -557,7 +557,7 @@ onUnmounted(() => {
     <!-- 简洁高级顶栏 -->
     <div class="page-head">
       <div style="display: flex; align-items: center; gap: 14px">
-        <h1>仿真工作台</h1>
+        <h1>数据仿真</h1>
         <div class="tabs"><button class="active">准备数据</button>
           <button @click="router.push({path:'/workbench',query:{module:targetModule.toLowerCase()}})">新建仿真</button></div>
         <span class="tag-pill">{{ pools.length }} 个挖掘池</span>
@@ -705,7 +705,7 @@ onUnmounted(() => {
           <span>{{ submitting ? "提交中…" : "创建挖掘池" }}</span>
         </button>
       </div>
-      <div v-else class="clean-source-line" style="justify-content:space-between"><span class="muted">{{moduleName}}仿真需完整片段，按原始时间戳校验图像、标定和点云。</span><button v-if="sourceMode==='raw_dir'" class="btn" :disabled="!rawDir.trim()" @click="openSensorPath">进入仿真工作台</button><button v-else class="btn" :disabled="submitting||!candidateCount||!!filterError" @click="submitClean">自动筛选建池</button></div>
+      <div v-else class="clean-source-line" style="justify-content:space-between"><span class="muted">{{moduleName}}仿真需完整片段，按原始时间戳校验图像、标定和点云。</span><button v-if="sourceMode==='raw_dir'" class="btn" :disabled="!rawDir.trim()" @click="openSensorPath">进入数据仿真</button><button v-else class="btn" :disabled="submitting||!candidateCount||!!filterError" @click="submitClean">自动筛选建池</button></div>
     </div>
 
     <!-- 顶部 4 格 KPI 概览卡（与任务中心视觉统一） -->
