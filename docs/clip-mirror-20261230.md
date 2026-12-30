@@ -36,3 +36,5 @@ SQLite 架构版本从 105 升至 140，新增 weak_facet、none_facet、clip_ta
 - 本次恢复材料位于服务器本地 /opt/ue5_releases/clip-reconcile-20261230。旧库 clip_before_20261230、受限 SQLite 快照 snapshot.db 和过程日志保留。备份含历史业务内容，不对外分发。旧库缺少后续更新，不可直接拿来覆盖现库。
 - 核查 health.json、clip-shadow-postgres、clip-shadow-sync、clip-shadow-health，以及 aligned.json、verified.json、business.json、activate.log、incremental.log、bench1.log 和 bench2.log。正式标签 SQL 在业务投影之后、计数触发器之前加载。
 - 这些恢复脚本是本次专用工具，使用独立目录和固定库名，不是周期任务。再次变更源库架构时重新核对源表、主键、触发器和投影，再为新快照选择新的库名。不要跳过身份校验、手改同步水位或无条件清空队列。
+
+11:28:41 线上自动巡检再次一致。切换后新增的 9 个真实事件已自动同步，双方水位推进至 14,195,504，队列仍为 0。11:29:10 再次验证五项目三种标签口径，实际 PG 对齐读取通过。
