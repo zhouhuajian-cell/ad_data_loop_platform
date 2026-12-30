@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { fitTaskPage } from "../taskPageFit";
+import "../taskPageFit.css";
 import { stopTsr } from "../stopTsr";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { timingText, type ScreenTiming } from "../screenTiming";
@@ -96,7 +98,14 @@ const activeCountry = ref("ALL");
 const dateRange = ref<"all" | "7d" | "today">("all");
 const query = ref("");
 const page = ref(1);
-const pageSize = 15;
+const pageSize = ref(15);
+let disposeFit: (() => void) | undefined;
+function fitRows(rows: number) {
+  if (rows === pageSize.value) return;
+  const first = (page.value - 1) * pageSize.value;
+  pageSize.value = rows;
+  page.value = 1 + Math.floor(first / rows);
+}
 const outputOnly=ref(false), outputClass=ref("");
 const deliveryOpen=ref(false), deliveryPath=ref("/mnt/Data_Platform/delivery"), deliveryMode=ref("preview");
 const deliverySelection=ref<string[]>([]), deliveryBusy=ref(false);
@@ -327,11 +336,11 @@ const filtered = computed(() => {
   });
 });
 
-const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)));
 watch(pageCount,count=>{if(page.value>count)page.value=count});
 const paged = computed(() => {
-  const start = (page.value - 1) * pageSize;
-  return filtered.value.slice(start, start + pageSize);
+  const start = (page.value - 1) * pageSize.value;
+  return filtered.value.slice(start, start + pageSize.value);
 });
 
 const selectedTaskRow = computed(() => store.tasks.find((t) => t.job === selectedJob.value) || null);
@@ -601,6 +610,7 @@ function refreshVisibleTasks(){
 }
 
 onMounted(() => {
+  disposeFit = fitTaskPage(fitRows);
   void refreshScenes();
   applyRoute();
   void store.fetchAll().then(refreshTiming);
@@ -612,6 +622,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  disposeFit?.();
   window.removeEventListener("click", closeDropdowns);
   window.removeEventListener("scroll", closeDropdowns, true);
   document.removeEventListener("visibilitychange",refreshVisibleTasks);
@@ -956,7 +967,7 @@ onUnmounted(() => {
       </table>
     </div>
 
-    <div class="pager">
+    <div class="pager" role="navigation" aria-label="任务翻页">
       <span>
         共 {{filtered.length}} 条　{{page}} / {{pageCount}} 页
       </span>

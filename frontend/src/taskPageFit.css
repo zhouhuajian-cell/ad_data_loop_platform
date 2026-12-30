@@ -1,0 +1,41 @@
+.page.task-center {padding-bottom:var(--tasks-reserve,68px)}
+.page.task-center .table-wrap .data-table tbody td {height:var(--tasks-row,38px)!important}
+.page.task-center > .pager {
+  position:fixed;
+  z-index:12;
+  left:var(--tasks-center,50%);
+  transform:translateX(-50%);
+  bottom:var(--tasks-bottom,10px);
+  margin:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:nowrap;
+  gap:14px;
+  width:max-content;
+  max-width:calc(100vw - 24px);
+  padding:4px;
+  background:var(--panel,#151e29);
+  border:1px solid var(--border,#314157);
+  border-radius:14px;
+  box-shadow:0 5px 18px #0004;
+  white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.page.task-center > .pager > span {color:var(--text,#dce6f2);font-size:13px}
+.page.task-center > .pager .pager-btns {display:contents}
+.page.task-center > .pager .pager-btns button:first-child {order:-1}
+.page.task-center > .pager .pager-btns button {
+  height:32px;
+  min-width:66px;
+  border:0;
+  border-radius:10px;
+  background:#3988ff24;
+  color:var(--primary,#74b4ff);
+}
+.page.task-center > .pager .pager-btns button:disabled {background:transparent;color:var(--muted,#a0aec0);opacity:.55}
+.page.task-center > .pager .pager-btns button:enabled:hover {background:#3177d7;color:white}
+@media(max-width:520px){
+  .page.task-center > .pager {gap:6px;left:50%;font-size:12px}
+  .page.task-center > .pager .pager-btns button {min-width:52px;padding:0 6px}
+}
