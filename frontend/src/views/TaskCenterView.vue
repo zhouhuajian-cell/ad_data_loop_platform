@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { registryId, registryVersion, shortRegistryId, registryTerms } from "../taskIdentity";
+import "../taskIdentity.css";
 import { fitTaskPage } from "../taskPageFit";
 import "../taskPageFit.css";
 import { stopTsr } from "../stopTsr";
@@ -331,7 +333,7 @@ const filtered = computed(() => {
     if (minCreated > 0 && (t.created || 0) < minCreated) return false;
 
     if (!q) return true;
-    const hay = `${t.screen?.target||""} ${t.screen?.groupName||""} ${t.displayName} ${t.job} ${t.module} ${t.country} ${t.source} ${t.dataset || ""}`.toLowerCase();
+    const hay = `${registryTerms(t)} ${t.screen?.target||""} ${t.screen?.groupName||""} ${t.displayName} ${t.job} ${t.module} ${t.country} ${t.source} ${t.dataset || ""}`.toLowerCase();
     return hay.includes(q);
   });
 });
@@ -483,7 +485,7 @@ function openTaskDetail(t: TaskRow) {
     return;
   }
   if(t.screen){
-    router.push({path:"/cleaning",query:{tab:"objects",mode:t.screen.mode,group:t.screen.group,screenJob:t.job}});
+    router.push({path:"/cleaning",query:{tab:"objects",mode:t.screen.mode,group:t.screen.group,screenJob:registryId(t)}});
     return;
   }
   if (t.module === "CLIP") {
@@ -777,7 +779,7 @@ onUnmounted(() => {
 
         <div class="search-box">
           <SvgIcon name="search" :size="14" />
-          <input v-model="query" placeholder="搜索任务名称 / ID / 路径…" />
+          <input v-model="query" placeholder="搜索名称 / 任务号 / 版本 / 路径…" />
         </div>
       </div>
     </div>
@@ -786,12 +788,12 @@ onUnmounted(() => {
     <div class="table-wrap">
       <table class="data-table">
         <colgroup>
-          <col style="width:42px"/><col style="width:20%"/><col style="width:10%"/><col style="width:11%"/>
-          <col style="width:11%"/><col style="width:9%"/><col style="width:15%"/>
-          <col style="width:9%"/><col style="width:15%"/>
+          <col style="width:42px"/><col style="width:30%"/><col style="width:8%"/><col style="width:8%"/>
+          <col style="width:10%"/><col style="width:8%"/><col style="width:13%"/>
+          <col style="width:8%"/><col style="width:15%"/>
         </colgroup>
         <thead><tr>
-          <th></th><th>任务名称</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
+          <th></th><th>任务名称 / 任务号</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
         </tr></thead>
         <tbody>
           <tr
@@ -810,7 +812,11 @@ onUnmounted(() => {
               />
             </td>
             <td>
-              <button type="button" class="task-link" :title="taskName(t)" @click.stop="showOverview(t)">{{taskName(t)}}</button>
+              <div class="task-identity">
+                <button type="button" class="task-link" :title="taskName(t)" @click.stop="t.screen?openBusiness(t):showOverview(t)">{{taskName(t)}}</button>
+                <button type="button" class="task-no" :title="'复制完整任务号 '+registryId(t)" :aria-label="'复制完整任务号 '+registryId(t)" @click.stop="ui.copyText(registryId(t),'任务号')">#{{shortRegistryId(t)}} 复制</button>
+                <span class="task-version" :class="{unknown:registryVersion(t)==='未记录'}" :title="registryVersion(t)">版本 · {{registryVersion(t)}}</span>
+              </div>
             </td>
             <td>{{taskModule(t)}}</td>
             <td><span class="state-text" :class="rowBadgeClass(t)"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{rowBadgeText(t)}}</span></td>
@@ -839,7 +845,7 @@ onUnmounted(() => {
                 <Teleport to="body">
                   <div v-if="openMenuJob===t.job" class="dropdown-menu task-menu" :style="{position:'fixed',top:menuPos.top+'px',left:menuPos.left+'px',right:'auto',zIndex:2000}" @click.stop="closeDropdowns">
                     <button @click="showOverview(t)">任务明细</button>
-                    <button @click="ui.copyText(t.job,'任务 ID')">复制任务 ID</button>
+                    <button @click="ui.copyText(registryId(t),'任务 ID')">复制任务 ID</button>
                     <button v-if="t.screen&&!t.screen.stopping&&!t.screen.phase&&['running','queued','paused'].includes(t.state)" @click="controlScreen(t,'stop')">{{t.state==='queued'?'取消排队':t.state==='paused'?'结束并复核':'停止扫描'}}</button>
                     <button v-if="t.sceneTask?['queued','done','paused','failed'].includes(t.state):['done','failed','stopped'].includes(t.state)" :disabled="deletingBatch" style="color:var(--danger)" @click="deleteSelectedTasks([t.job])">删除任务</button>
                   </div>
@@ -991,7 +997,8 @@ onUnmounted(() => {
         <button class="task-link full-name" v-if="!overview.sceneTask?.indexing" @click="openBusiness(overview)">{{taskName(overview)}} ↗</button>
         <strong v-else>{{taskName(overview)}}</strong>
         <dl>
-          <dt>任务 ID</dt><dd>{{overview.job}} <button class="copy-id" @click="ui.copyText(overview.job,'任务 ID')">复制</button></dd>
+          <dt>任务 ID</dt><dd>{{registryId(overview)}} <button class="copy-id" @click="ui.copyText(registryId(overview),'任务 ID')">复制</button></dd>
+          <dt>运行版本</dt><dd>{{registryVersion(overview)}}</dd>
           <dt>模块</dt><dd>{{taskModule(overview)}}</dd>
           <dt>创建时间</dt><dd>{{formatTime(overview.created)}}</dd>
           <dt>耗时</dt><dd>{{durationText(overview)}}</dd>
