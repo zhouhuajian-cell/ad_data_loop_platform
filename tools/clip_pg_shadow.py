@@ -76,6 +76,7 @@ def initialize_target(target):
 def bootstrap(source, target, tables):
     initialized = target.execute("SELECT value FROM mirror_meta WHERE key='bootstrap'").fetchone()
     if initialized and initialized[0] == 'complete':
+        target.commit()  # No open transaction while the outbox is empty.
         return
     target.execute('TRUNCATE mirror_rows')
     target.execute("INSERT INTO mirror_meta VALUES('bootstrap','running') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
