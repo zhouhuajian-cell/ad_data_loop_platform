@@ -430,7 +430,7 @@ async function pathGroup(){
      if(!item)throw e;
    }
  }
- if(!item?.id||sourceKey(paths(item))!==key)throw Error("目录与清洗项目不一致，请重新确认");
+ if(!item?.id||sourceKey(paths(item))!==key)throw Error("目录与挖掘项目不一致，请重新确认");
  return item;
 }
 function editGroup(edit=false){
@@ -504,7 +504,7 @@ async function init(){
  if(n!==seq)return;
  jobs.value=r.jobs.filter((j:any)=>j.config.mode===props.mode);
  const requested=firstLoad?route.query.screenJob:null;firstLoad=false;
- if(requested&&!jobs.value.some(j=>j.id===requested)){error.value="清洗任务已删除或不存在";return}
+ if(requested&&!jobs.value.some(j=>j.id===requested)){error.value="挖掘任务已删除或不存在";return}
  const previous=localStorage.getItem(taskStorage());
  if(jobs.value.length)await open(String(requested||jobs.value.find((v:any)=>v.id===previous)?.id||jobs.value[0].id));
  else syncTaskLink("");
@@ -568,7 +568,7 @@ async function action(name:string,data:any={}){
  try{
  const body:any={id:job.value?.id,action:name,page:page.value,filter_label:job.value?.filter_label||"",...data};
  if(name==="search"){
- if(!pathMode.value&&(!current.value||group.value==="legacy"))throw Error("请选择清洗项目");
+ if(!pathMode.value&&(!current.value||group.value==="legacy"))throw Error("请选择挖掘项目");
  if(!imageMode.value&&tsrSwitch.value){
   custom.value=true;target.value="交通标识";labels.value=[];
  }
@@ -742,13 +742,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <MiningControls class="object-controls" :title="imageMode?'以图搜图':'物体挖掘'" :start-label="extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始挖掘'"
    :disabled="busy||!samplingValid||!goalsValid||!goalKeys.length||(imageMode&&(!picture||similarity<.5||similarity>1))||(pathMode?!sourcePaths.length:!current||group==='legacy')"
    :advanced="advanced" :adjusted="incremental||!!taskName||!!extraGroups.length||separateGoals||(imageMode?expand||similarity!==.72:!reuseTags||!expand||confidence!==.35||!!(custom&&(condition||exclude)))"
-   :tasks="taskCenter" :new-project="imageMode?undefined:openNewProject" :task-label="imageMode?'搜图任务':'物体清洗任务'" @toggle="advanced=!advanced" @start="closePicker();action('search')">
+   :tasks="taskCenter" :new-project="imageMode?undefined:openNewProject" :task-label="imageMode?'搜图任务':'物体挖掘任务'" @toggle="advanced=!advanced" @start="closePicker();action('search')">
    <select aria-label="数据来源" :disabled="busy" :value="pathMode?'path':'project'"
      @change="($event.target as HTMLSelectElement).value==='path'?beginPath():returnToProjects()">
     <option value="project">当前项目</option><option value="path">数据路径</option>
    </select>
    <MiningPaths v-if="pathMode" v-model="pathInput" :disabled="busy" aria-label="数据路径" placeholder="网盘或服务器目录，支持多条路径，每行一条"/>
-   <select v-else class="source-project" aria-label="清洗项目" v-model="group" :disabled="busy" @change="init">
+   <select v-else class="source-project" aria-label="挖掘项目" v-model="group" :disabled="busy" @change="init">
     <option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option>
    </select>
    <select aria-label="路径抽帧策略" v-model="sampling">
@@ -797,7 +797,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button v-if="region" class="btn secondary" type="button" @click="region=null">使用整图</button>
    <button type="button" class="picker-link right" @click="picture='';region=null;origin=null">移除参考图</button>
   </div>
-  <small v-if="pathMode&&sourcePaths.length" class="muted">{{sourcePaths.length}} 个目录 · 共享目标 · {{imageMode?'':'排队执行 · '}} {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'自动创建清洗项目'}} · 候选单独保存，等待人工复核</small>
+  <small v-if="pathMode&&sourcePaths.length" class="muted">{{sourcePaths.length}} 个目录 · 共享目标 · {{imageMode?'':'排队执行 · '}} {{matchedPathGroup?'复用项目「'+matchedPathGroup.name+'」':'自动创建挖掘项目'}} · 候选单独保存，等待人工复核</small>
   <small v-if="amount!==''||separateGoals" class="muted">按去重图片计数，达到目标或遍历完即停。</small>
   <small v-if="custom&&(condition||exclude)" class="muted">自定义条件 {{condition}} {{exclude?'· 排除 '+exclude:''}}</small>
   <div v-if="advanced" class="object-options">
@@ -850,9 +850,9 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   </div>
  </template>
  <template v-else-if="creating">
-  <div class="line"><strong>{{editing?'编辑清洗项目':'新建清洗项目'}}</strong></div>
+  <div class="line"><strong>{{editing?'编辑挖掘项目':'新建挖掘项目'}}</strong></div>
   <div class="line">
-   <input class="grow" v-model.trim="groupName" aria-label="清洗项目名称" placeholder="清洗项目名称" maxlength="80"/>
+   <input class="grow" v-model.trim="groupName" aria-label="挖掘项目名称" placeholder="挖掘项目名称" maxlength="80"/>
    <select v-model="source" aria-label="数据来源"><option value="directory">源数据路径</option><option value="project">数据仓库项目</option></select>
   </div>
   <template v-if="source==='directory'">

@@ -1049,7 +1049,7 @@ async function submitSimulation(previewFirstFrame = false) {
     if (moduleName.value === "tsr") {
       const poolId = String(route.query.pool_id || "");
       if (poolId && String(route.query.source || "").trim() !== path.value.trim()) {
-        throw new Error("清洗池路径已改变，请重新从清洗池进入，避免误扫整个目录");
+        throw new Error("挖掘池路径已改变，请重新从挖掘池进入，避免误扫整个目录");
       }
       if (poolId && tsrMode.value === "quota" && !quotaRows.value.some(x => Number(x.quota)>0)) {
         throw new Error("请先设置正整数配额");
@@ -1266,7 +1266,7 @@ onMounted(async () => {
     country.value = String(route.query.country).toUpperCase();
   }
   if (route.query.pool_id) {
-    ui.toast(`已从数据清洗中心载入零拷贝清洗池：${String(route.query.pool_id)}`, "success");
+    ui.toast(`已从数据挖掘中心载入零拷贝挖掘池：${String(route.query.pool_id)}`, "success");
     setTimeout(() => {
       if (route.query.country) country.value = String(route.query.country).toUpperCase();
     }, 50);

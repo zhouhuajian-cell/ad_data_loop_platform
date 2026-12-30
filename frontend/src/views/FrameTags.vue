@@ -62,10 +62,10 @@ onMounted(()=>{if(!road.value)void load()})
  <template v-else>
  <div class="tools" v-if="delivery">
   <select v-if="data.tasks?.length" aria-label="已确认交付任务" v-model="task" @change="reset()">
-   <option v-if="!currentTask" value="">选择清洗任务</option>
+   <option v-if="!currentTask" value="">选择挖掘任务</option>
    <option v-for="t in data.tasks" :key="t.id" :value="t.id">{{t.name}} · {{t.title}} · {{t.count}} 帧 · {{t.id.slice(0,6)}}</option>
   </select>
-  <router-link v-if="currentTask" class="btn sm secondary" :to="{path:'/cleaning',query:{tab:'objects',mode:currentTask.mode,group:currentTask.group,screenJob:currentTask.id}}">返回清洗任务</router-link>
+  <router-link v-if="currentTask" class="btn sm secondary" :to="{path:'/cleaning',query:{tab:'objects',mode:currentTask.mode,group:currentTask.group,screenJob:currentTask.id}}">返回挖掘任务</router-link>
   <small class="muted">这里展示整帧确认交付的图片。逐个目标的复核结果见「人工确认标签」。</small>
  </div>
  <select v-else aria-label="标签项目" v-model="project" @change="reset()"><option v-for="p in data.projects" :key="p" :value="p">{{data.project_names?.[p]||p}}</option></select>
@@ -75,7 +75,7 @@ onMounted(()=>{if(!road.value)void load()})
  </div>
  <p v-if="error" class="alert-box danger">{{error}}</p>
  <p v-else-if="loading">正在读取标签…</p>
- <p v-else-if="!data.items.length" class="muted">{{delivery?'暂无已确认交付的图片，请选择其他清洗任务。':'暂无匹配帧。可在特殊物体清洗的大图中逐个复核目标。'}}</p>
+ <p v-else-if="!data.items.length" class="muted">{{delivery?'暂无已确认交付的图片，请选择其他挖掘任务。':'暂无匹配帧。可在特殊物体挖掘的大图中逐个复核目标。'}}</p>
  <div class="cards" v-else>
   <button v-for="r in data.items" :key="r.id" @click="inspect(r)" :title="r.path"><img loading="lazy" :src="image(r.id)+'&thumb=1'" alt="源帧不可用或已变化"/><b>{{summary(r)}}</b><small>{{r.path.split('/').pop()}}</small></button>
  </div>

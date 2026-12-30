@@ -8,9 +8,9 @@ export const centers = [
     { label: "仿真产出", to: "/warehouse?tab=sim" },
     { label: "数据集", to: "/tasks?output=1" },
   ] },
-  { label: "挖掘中心", icon: "search", to: "/mining", extension: tsr, links: [
+  { label: "数据挖掘", icon: "search", to: "/mining", extension: tsr, links: [
     { label: "Clip 场景挖掘", to: "/cleaning?tab=clips" },
-    { label: "指定物体清洗", to: "/cleaning?tab=objects&mode=object" },
+    { label: "指定物体挖掘", to: "/cleaning?tab=objects&mode=object" },
     { label: "以图搜图", to: "/cleaning?tab=objects" },
   ] },
   { label: "仿真中心", icon: "workbench", to: "/simulation", extension: tsr, links: [

@@ -268,9 +268,9 @@ onUnmounted(()=>{clipSeq++;simSeq++;loadSeq++;});
           <span class="wh-kpi-sub">{{ clipProject || "—" }}</span>
         </div>
         <div class="wh-kpi emerald wh-kpi-link" role="button" tabindex="0" @click="router.push('/workbench/prepare?pools=1')" @keydown.enter="router.push('/workbench/prepare?pools=1')">
-          <span class="wh-kpi-lbl">全平台已完成清洗帧</span>
+          <span class="wh-kpi-lbl">全平台已完成挖掘帧</span>
           <strong class="wh-kpi-val">{{ poolsReady ? cleanPoolsFrames.toLocaleString() : "—" }}</strong>
-          <span class="wh-kpi-sub">{{ poolsReady ? cleanPoolsCount : "—" }} 个清洗池</span>
+          <span class="wh-kpi-sub">{{ poolsReady ? cleanPoolsCount : "—" }} 个挖掘池</span>
         </div>
         <div class="wh-kpi purple">
           <span class="wh-kpi-lbl">已接入 Clip 项目</span>

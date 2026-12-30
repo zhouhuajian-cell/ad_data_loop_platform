@@ -205,7 +205,7 @@ async function deleteSelectedTasks(jobs?: string[]) {
   const clips = list.filter(j => j.startsWith("clip:")).length;
   const confirmText = [
     `确认删除选中的 ${list.length} 项？此操作不可恢复。`,
-    screens && `${screens} 个清洗任务将删除记录、候选清单和复核结果。保留清洗项目、源数据和已下载文件。`,
+    screens && `${screens} 个挖掘任务将删除记录、候选清单和复核结果。保留挖掘项目、源数据和已下载文件。`,
     clips && `${clips} 个 CLIP 项目将清除全部 Clip、判定证据、索引和关联记录，保留原始数据。`,
     list.length > screens + clips && "其他任务的产出目录与标注将一并删除。",
   ].filter(Boolean).join("\n");
@@ -764,9 +764,9 @@ onUnmounted(() => {
             <option value="OBJ">OBJ_sim · 障碍物</option>
             <option value="GND">GND_sim · 道路标线</option>
           </optgroup>
-          <optgroup label="清洗与复核">
+          <optgroup label="挖掘与复核">
             <option value="CLIP">Clip_tag · 标签重判</option>
-            <option value="CLEAN">全部清洗（含物体与搜图）</option>
+            <option value="CLEAN">全部挖掘（含物体与搜图）</option>
           </optgroup>
         </select>
 
@@ -1009,7 +1009,7 @@ onUnmounted(() => {
           <dt>状态</dt><dd>{{stopLabel(overview.state) || activeSlot?.reason || rowBadgeText(overview)}}</dd>
           <dt>进度</dt><dd>{{progressText(overview)}} · {{taskOutput(overview)}}</dd>
           <template v-if="overview.screen">
-            <dt>清洗项目</dt><dd>{{overview.screen.groupName}}</dd>
+            <dt>挖掘项目</dt><dd>{{overview.screen.groupName}}</dd>
             <dt>目标</dt><dd :title="overview.screen.mode==='object'?tsrModeText(overview):undefined">{{taskTarget(overview)}}</dd>
             <dt>抽帧</dt><dd>{{overview.screen.per_second?'每秒 1 帧':'每 '+overview.screen.stride+' 帧取 1 帧'}}</dd>
             <template v-if="savedScans[overview.job]?.frames!=null"><dt>断点</dt><dd>已保存 {{savedScans[overview.job].frames}} 帧</dd></template>

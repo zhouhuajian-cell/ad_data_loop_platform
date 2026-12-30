@@ -401,7 +401,7 @@ async function submitClean() {
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "提交失败");
-    ui.toast(`清洗任务已启动（${d.pool_id}）`, "success");
+    ui.toast(`挖掘任务已启动（${d.pool_id}）`, "success");
     poolName.value = "";
     clipSelection.value = null;
     createDrawerOpen.value = false;
@@ -485,7 +485,7 @@ async function sendToWorkbench(pool: CleanPool) {
 }
 
 async function deletePool(pool: CleanPool) {
-  if (!window.confirm(`删除清洗池「${pool.name}」？（仅删除索引，不删原图）`)) return;
+  if (!window.confirm(`删除挖掘池「${pool.name}」？（仅删除索引，不删原图）`)) return;
   try {
     const r = await fetch("/api/mining/pool/delete", {
       method: "POST",
@@ -495,7 +495,7 @@ async function deletePool(pool: CleanPool) {
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || "删除失败");
     if (inspectPool.value?.pool_id === pool.pool_id) inspectPool.value = null;
-    ui.toast("已删除清洗池", "info");
+    ui.toast("已删除挖掘池", "info");
     await fetchPoolsOnly();
   } catch (e) {
     ui.toast(String((e as Error).message || e), "error");
@@ -519,7 +519,7 @@ onMounted(async () => {
   if (poolId) {
     const pool = pools.value.find((item) => item.pool_id === poolId);
     if (pool) await openPoolConfirm(pool);
-    else ui.toast("未找到该清洗池，可能已被删除", "warn");
+    else ui.toast("未找到该挖掘池，可能已被删除", "warn");
   }
   if (route.query.selection === "warehouse") {
     try {
@@ -528,7 +528,7 @@ onMounted(async () => {
         useClips(selection.project, selection.ids);
         sessionStorage.removeItem("warehouse-clip-selection");
       }
-    } catch (e) { ui.toast("选段读取失败，请返回场景清洗重新选择", "warn"); }
+    } catch (e) { ui.toast("选段读取失败，请返回场景挖掘重新选择", "warn"); }
   }
   const qProj = String(route.query.project || "");
   if (qProj) {
@@ -560,7 +560,7 @@ onUnmounted(() => {
         <h1>仿真工作台</h1>
         <div class="tabs"><button class="active">准备数据</button>
           <button @click="router.push({path:'/workbench',query:{module:targetModule.toLowerCase()}})">新建仿真</button></div>
-        <span class="tag-pill">{{ pools.length }} 个清洗池</span>
+        <span class="tag-pill">{{ pools.length }} 个挖掘池</span>
       </div>
       <div class="head-actions">
         <button type="button" class="btn secondary" :disabled="loading" @click="fetchAll(true)">
@@ -574,7 +574,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 点击全展开：全宽新建清洗池面板 -->
+    <!-- 点击全展开：全宽新建挖掘池面板 -->
     <div
       v-if="createDrawerOpen"
       class="panel"
@@ -590,7 +590,7 @@ onUnmounted(() => {
       <div class="clean-module-grid">
         <button v-for="m in (['TSR','OBJ','GND'] as const)" :key="m" type="button" class="clean-module-choice" :class="{active:targetModule===m}" @click="chooseModule(m)">
           <strong>{{m}} · {{ {TSR:'交通标牌',OBJ:'三维目标',GND:'道路标线'}[m] }}</strong>
-          <small>{{ {TSR:'筛选可替换标牌帧，建立清洗池',OBJ:'选完整片段，校验相机标定与点云',GND:'选完整片段，校验道路、标定与点云'}[m] }}</small>
+          <small>{{ {TSR:'筛选可替换标牌帧，建立挖掘池',OBJ:'选完整片段，校验相机标定与点云',GND:'选完整片段，校验道路、标定与点云'}[m] }}</small>
         </button>
       </div>
       <div class="clean-source-tabs">
@@ -685,14 +685,14 @@ onUnmounted(() => {
 
       <div v-if="targetModule==='TSR'" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--border-subtle)">
         <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap">
-          <input v-model="poolName" style="width: 220px; height: 34px" placeholder="清洗池名称（可选，留空自动命名）" />
+          <input v-model="poolName" style="width: 220px; height: 34px" placeholder="挖掘池名称（可选，留空自动命名）" />
           <select v-model="qualityPreset" style="height: 34px" title="准入质量与产量平衡档位">
             <option value="balanced">生产均衡</option>
             <option value="high_yield">高产召回</option>
             <option value="strict">严苛特写</option>
           </select>
           <button class="btn sm ghost" @click="advancedOpen=!advancedOpen">{{advancedOpen?'收起高级设置':'高级设置'}}</button>
-          <label v-if="advancedOpen&&sourceMode!=='clip'" style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer" title="开启后自动从上次扫描断点向后遍历，并跳过历史清洗池已入库图片">
+          <label v-if="advancedOpen&&sourceMode!=='clip'" style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer" title="开启后自动从上次扫描断点向后遍历，并跳过历史挖掘池已入库图片">
             <input v-model="incremental" type="checkbox" />
             <span>增量遍历</span>
           </label>
@@ -702,7 +702,7 @@ onUnmounted(() => {
           </label>
         </div>
         <button type="button" class="btn" style="min-width: 180px; height: 36px" :disabled="submitting||(sourceMode==='clip'&&!clipSelection&&(!candidateCount||!!filterError))||(sourceMode==='raw_dir'&&!rawDir.trim())" @click="submitClean">
-          <span>{{ submitting ? "提交中…" : "创建清洗池" }}</span>
+          <span>{{ submitting ? "提交中…" : "创建挖掘池" }}</span>
         </button>
       </div>
       <div v-else class="clean-source-line" style="justify-content:space-between"><span class="muted">{{moduleName}}仿真需完整片段，按原始时间戳校验图像、标定和点云。</span><button v-if="sourceMode==='raw_dir'" class="btn" :disabled="!rawDir.trim()" @click="openSensorPath">进入仿真工作台</button><button v-else class="btn" :disabled="submitting||!candidateCount||!!filterError" @click="submitClean">自动筛选建池</button></div>
@@ -711,29 +711,29 @@ onUnmounted(() => {
     <!-- 顶部 4 格 KPI 概览卡（与任务中心视觉统一） -->
     <div class="stat-row">
       <div class="stat-card">
-        <span>已建清洗池</span>
+        <span>已建挖掘池</span>
         <b>{{ pools.length }}</b>
       </div>
       <div class="stat-card warn">
-        <span>运行中清洗任务</span>
+        <span>运行中挖掘任务</span>
         <b>{{ runningPoolCount }}</b>
       </div>
       <div class="stat-card green">
-        <span>清洗合格帧</span>
+        <span>挖掘合格帧</span>
         <b>{{ formatNum(totalDeliveredFrames) }}</b>
       </div>
     </div>
 
-    <!-- TAB 1: 全宽清洗池列表（无左右挤压、无下方留白） -->
+    <!-- TAB 1: 全宽挖掘池列表（无左右挤压、无下方留白） -->
     <section class="pool-list">
       <div class="filters">
         <div class="muted" style="font-size: 12.5px">
-          选择清洗池，质检后送入仿真
+          选择挖掘池，质检后送入仿真
         </div>
         <div class="filter-right">
           <div class="search-box">
             <SvgIcon name="search" :size="14" />
-            <input v-model="poolQuery" placeholder="搜索清洗池名称 / ID / 项目…" />
+            <input v-model="poolQuery" placeholder="搜索挖掘池名称 / ID / 项目…" />
           </div>
         </div>
       </div>
@@ -752,7 +752,7 @@ onUnmounted(() => {
           </colgroup>
           <thead>
             <tr>
-              <th>清洗池名称 / ID</th>
+              <th>挖掘池名称 / ID</th>
               <th>模块</th>
               <th>来源项目</th>
               <th>状态</th>
@@ -765,7 +765,7 @@ onUnmounted(() => {
           <tbody>
             <tr v-if="!filteredPools.length">
               <td colspan="8" class="muted" style="text-align: center; height: 110px">
-                暂无清洗池，点击右上角「+ 新建清洗任务」即可发起零拷贝清洗与 TSR 标牌检测
+                暂无挖掘池，点击右上角「+ 新建挖掘任务」即可发起零拷贝挖掘与 TSR 标牌检测
               </td>
             </tr>
             <tr v-for="p in filteredPools" :key="p.pool_id" style="cursor: pointer" @click="openPoolConfirm(p)">
@@ -827,7 +827,7 @@ onUnmounted(() => {
     <!-- 右侧滑出：全量分页质量确认抽屉（不挤占主表格） -->
     <SlideDrawer
       :open="Boolean(inspectPool)"
-      :title="inspectPool?.name || '清洗池质检'"
+      :title="inspectPool?.name || '挖掘池质检'"
       :subtitle="inspectPool ? `${inspectPool.pool_id} · 共 ${inspectPool.frame_count} 帧 · 去重 ${inspectPool.dedup_ratio || 0}%` : ''"
       width="860px"
       @close="inspectPool = null"

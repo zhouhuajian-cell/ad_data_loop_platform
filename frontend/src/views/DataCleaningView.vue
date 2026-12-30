@@ -26,10 +26,10 @@ function sendSelection(project: string, ids: string[]) {
   <div class="page">
     <div class="page-head">
       <div class="head-actions">
-        <h1>数据清洗</h1>
+        <h1>数据挖掘</h1>
         <div class="tabs">
           <button :class="{active:!special}" @click="special && router.push('/cleaning?tab=clips')">Clip 场景挖掘</button>
-          <button :class="{active:special&&mode==='object'}" @click="(!special||mode!=='object') && router.push('/cleaning?tab=objects&mode=object')">指定物体清洗</button>
+          <button :class="{active:special&&mode==='object'}" @click="(!special||mode!=='object') && router.push('/cleaning?tab=objects&mode=object')">指定物体挖掘</button>
           <button :class="{active:special&&mode==='image'}" @click="(!special||mode!=='image') && router.push('/cleaning?tab=objects')">以图搜图</button>
         </div>
       </div>
