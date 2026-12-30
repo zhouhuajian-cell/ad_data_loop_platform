@@ -143,7 +143,10 @@ def predict(row, eng, mode, names, version, country):
     if im is None or im.shape[:2] != (row.get("height", im.shape[0]), row.get("width", im.shape[1])):
         raise ValueError("invalid source dimensions")
     try:
-        predictions = eng.classify(im, boxes, country=country_for(row, country), mode=mode)
+        extra = {}
+        if isinstance(eng, RC16SemanticEngine) and mode == "lite":
+            extra["qualities"] = [float(h.get("score") or 0) for h in row["hits"]]
+        predictions = eng.classify(im, boxes, country=country_for(row, country), mode=mode, **extra)
     except Exception as exc:
         raise InferenceError("model inference failed") from exc
     if len(predictions) != len(boxes) or not boxes:
@@ -217,7 +220,7 @@ def report(folder, **values):
 
 def publish(folder, rows, detector, country, engine, mode, automatic):
     names = load_35_classes()
-    version = f"rc16sem-{mode}-v2" if engine == "rc16" else "signnet-base-v1"
+    version = ("rc16sem-lite-v3" if mode == "lite" else "rc16sem-full-v2") if engine == "rc16" else "signnet-base-v1"
     fingerprint = hashlib.sha256(json.dumps([rows, country, detector, version],
                                             sort_keys=True).encode()).hexdigest()
     tmp = folder / f".fine35-{fingerprint}.partial"

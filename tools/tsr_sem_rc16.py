@@ -13,6 +13,7 @@ import gc
 import json
 import sys
 from contextlib import contextmanager
+from tsr_lite_v3 import refine_lite, regional, recover_zone
 from pathlib import Path
 import cv2
 import numpy as np
@@ -150,7 +151,7 @@ class RC16SemanticEngine:
                 self.release_giant()
 
     @torch.inference_mode()
-    def classify(self, image_bgr: np.ndarray, boxes: list, country: str = "AT", mode: str = None):
+    def classify(self, image_bgr: np.ndarray, boxes: list, country: str = "AT", mode: str = None, qualities=None):
         """Classify detected sign boxes on a BGR image.
 
         Returns list of dicts: [{"box": [x0,y0,x1,y1], "code": str, "conf": float, "mode": "lite"|"full"}]
@@ -226,12 +227,19 @@ class RC16SemanticEngine:
         final_labels = rc16_rare.refine(row_stub, sc, style, raw_labels, crops)
 
         from rc16_abstain import bank, decide
-        similarity = (emb_s.cpu().numpy() @ bank().T).max(axis=1)
+        features = emb_s.cpu().numpy()
+        similarity = (features @ bank().T).max(axis=1)
         blend_prob = 0.35 * sc["extended"] + 0.35 * sc["control"] + 0.30 * sc["real"]
         results = []
         for i, (b, code) in enumerate(zip(boxes, final_labels)):
             proposed = code
             code, reason = decide(code, self.codes, sc, i, similarity[i], style=style[i])
+            if use_mode == "lite":
+                code, reason = refine_lite(code, reason, self.codes, sc, i, b)
+                if qualities is not None:
+                    code, reason = regional(code, reason, country, image_bgr, b,
+                                            features[i], qualities[i])
+                    code, reason = recover_zone(code, reason, self.codes, features[i], qualities[i], country)
             cidx = self.codes.index(code) if code in self.codes else self.codes.index("Other")
             conf = float(max(blend_prob[i, cidx], sc["base"][i, cidx]))
             results.append({"box": [float(v) for v in b], "code": code, "conf": round(conf, 4),

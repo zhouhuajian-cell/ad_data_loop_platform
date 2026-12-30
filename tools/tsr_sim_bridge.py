@@ -23,7 +23,7 @@ from tsr_qc3_cpu import SHA as QC_SHA
 
 FRAME_ROOT = Path("/data/avsynth/state/frame_screen")
 POLICIES = {loop.VERSION + "+qc3-075" + suffix for suffix in ("", "-b2")}
-FINE = {"rc16sem-lite-v2", "rc16sem-full-v2"}
+FINE = {"rc16sem-lite-v3", "rc16sem-lite-v2", "rc16sem-full-v2"}
 
 
 def _read(path):
