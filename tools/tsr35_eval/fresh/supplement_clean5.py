@@ -1,6 +1,8 @@
 from scan import *
 import csv
-out=Path('v5');(out/'images').mkdir(exist_ok=True)
+out=Path('v5')
+if (out/'test.json').exists():raise FileExistsError('Use an isolated run directory to preserve the frozen panel')
+(out/'images').mkdir(exist_ok=True)
 keys={r['编码'] for r in csv.DictReader(open('pe-real.csv',encoding='utf-8-sig')) if r['真值']=='0'}
 seen=used()
 for d in ['real35','r2']:
