@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import vm from 'node:vm'
-import {registryModule, registryId, shortRegistryId, registryTerms, registryPolicy, registryVersion, tsrModeText} from '../frontend/src/taskIdentity.js'
+import {registryModule, registryId, shortRegistryId, registryTerms, registryPolicy, registryVersion, taskTarget, tsrModeText} from '../frontend/src/taskIdentity.js'
 import {fitTaskPage} from '../frontend/src/taskPageFit.js'
 
 const full = '0123456789abcdef0123456789abcdef'
@@ -104,4 +104,11 @@ test('TSR route, switch and operating thresholds remain distinct',()=>{
   assert.match(tsrModeText({screen:{...screen,tsr_switch:true}}),/开关已开启/)
   assert.match(tsrModeText({screen:{...screen,tsr_switch:false}}),/目标触发/)
   assert.equal(tsrModeText({screen:{tsr_active:false,tsr_switch:false}}),'已关闭')
+})
+
+test('only active TSR adds a compact target suffix',()=>{
+  const screen={mode:'object',target:'交通标识',policy:'rc10m-front-v1',tsr_active:true}
+  assert.equal(taskTarget({screen}),'交通标识 · TSR 已启用 · 34 类 + Other')
+  assert.equal(taskTarget({screen:{...screen,tsr_active:false,target:'路桩'}}),'路桩')
+  assert.equal(taskTarget({screen:{...screen,mode:'image'}}),'交通标识')
 })

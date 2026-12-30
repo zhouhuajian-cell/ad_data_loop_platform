@@ -24,6 +24,13 @@ export function tsrModeText(task) {
   return how+(/rc10m-front/i.test(s.policy||"")?" · 34 类 + Other":"");
 }
 
+export function taskTarget(task) {
+  const s=task.screen || {};
+  const target=s.target || "";
+  if(s.mode!=="object" || !(s.tsr_active ?? !!s.qc_cut))return target;
+  return [target,"TSR 已启用",/rc10m-front/i.test(s.policy||"")?"34 类 + Other":""].filter(Boolean).join(" · ");
+}
+
 export function registryPolicy(task) {
   const s=task.screen || {};
   const info=[s.runtime_version || s.policy,s.router];

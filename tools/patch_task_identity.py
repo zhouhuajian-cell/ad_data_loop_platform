@@ -61,8 +61,8 @@ def build(source, script, css):
     edit('s("th",null,"任务名称")','s("th",null,"任务名称"),s("th",null,"版本")')
     edit('colspan:"7",class:"empty"','colspan:"10",class:"empty"')
     edit('s("td",null,o(We(t)),1)','''s("td",{class:S(["task-version",{unknown:registryVersion(t)==="未记录"}]),title:registryPolicy(t)||registryVersion(t)},o(registryVersion(t)),11,["title"]),s("td",null,o(We(t)),1)''')
-    marker='e[68]||(e[68]=s("dt",null,"检测策略",-1))'
-    edit(marker,'...(r.value.screen.mode==="object"?[s("dt",null,"TSR 挖掘"),s("dd",null,o(tsrModeText(r.value)),1)]:[]),'+marker)
+    edit('s("dd",null,o(r.value.screen.target),1)',
+         's("dd",{title:r.value.screen.mode==="object"?tsrModeText(r.value):void 0},o(taskTarget(r.value)),9,["title"])')
     script.write_bytes(text.encode("utf8"))
     css.write_bytes((UI / "taskIdentity.css").read_bytes())
 

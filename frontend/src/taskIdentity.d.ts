@@ -6,3 +6,4 @@ export function shortRegistryId(task: TaskRow): string;
 export function registryTerms(task: TaskRow): string;
 export function registryModule(task: TaskRow): string;
 export function tsrModeText(task: TaskRow): string;
+export function taskTarget(task: TaskRow): string;

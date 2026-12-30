@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tsrModeText, registryModule, registryPolicy, registryId, registryVersion, shortRegistryId, registryTerms } from "../taskIdentity";
+import { taskTarget, tsrModeText, registryModule, registryPolicy, registryId, registryVersion, shortRegistryId, registryTerms } from "../taskIdentity";
 import "../taskIdentity.css";
 import { fitTaskPage } from "../taskPageFit";
 import "../taskPageFit.css";
@@ -1010,12 +1010,11 @@ onUnmounted(() => {
           <dt>进度</dt><dd>{{progressText(overview)}} · {{taskOutput(overview)}}</dd>
           <template v-if="overview.screen">
             <dt>清洗项目</dt><dd>{{overview.screen.groupName}}</dd>
-            <dt>目标</dt><dd>{{overview.screen.target}}</dd>
+            <dt>目标</dt><dd :title="overview.screen.mode==='object'?tsrModeText(overview):undefined">{{taskTarget(overview)}}</dd>
             <dt>抽帧</dt><dd>{{overview.screen.per_second?'每秒 1 帧':'每 '+overview.screen.stride+' 帧取 1 帧'}}</dd>
             <template v-if="savedScans[overview.job]?.frames!=null"><dt>断点</dt><dd>已保存 {{savedScans[overview.job].frames}} 帧</dd></template>
             <template v-if="overview.screen.fps"><dt>速度</dt><dd>{{timingText(liveTiming[overview.job]||overview.screen,overview.done,overview.state==='running')}}</dd></template>
             <dt>不可读</dt><dd>{{overview.screen.unreadable||0}} 帧 · 跳过 {{overview.screen.unreadable_videos||savedScans[overview.job]?.skipped||0}} 个文件</dd>
-            <template v-if="overview.screen.mode==='object'"><dt>TSR 挖掘</dt><dd>{{tsrModeText(overview)}}</dd></template>
             <dt>检测策略</dt><dd>{{registryPolicy(overview)}}</dd>
             <template v-for="(n,k) in overview.screen.goals" :key="k"><dt>{{k}}</dt><dd>{{overview.screen.counts?.[k]||0}} / {{n}} 张</dd></template>
           </template>
