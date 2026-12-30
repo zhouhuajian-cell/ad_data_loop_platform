@@ -22,7 +22,7 @@ def keyframes(event):
     return sorted(selected)
 
 
-def marked_frame(frame,marks,key=False):
+def marked_frame(frame,marks,key=False,show_ids=True):
     if __package__:
         from .clip_evidence import read_matching_frame
     else:
@@ -50,8 +50,9 @@ def marked_frame(frame,marks,key=False):
         if not (0<=l<r<=1 and 0<=t<b<=1):
             raise ValueError("invalid normalized box")
         xy=(l*im.width,t*im.height,r*im.width,b*im.height)
-        draw.rectangle(xy,outline=(255,192,0,190),width=1)
-        draw.text((xy[0],max(0,xy[1]-13)),str(mark["track"]),fill="white",stroke_width=1,stroke_fill="black")
+        draw.rectangle(xy,outline=(255,192,0,150 if not show_ids else 190),width=1)
+        if show_ids:
+            draw.text((xy[0],max(0,xy[1]-13)),str(mark["track"]),fill="white",stroke_width=1,stroke_fill="black")
     return im
 
 
@@ -72,10 +73,14 @@ def review_event(index,event,judge,description):
     ids=keyframes(event)
     if len(ids)<3 or len({rec["frames"][i].get("source_sha256") for i in ids})<3:
         raise ValueError("insufficient distinct evidence")
-    views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
-                        i==event["keyframe"]) for i in ids]
+    if event.get("semantic"):
+        views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
+                            i==event["keyframe"],show_ids=False) for i in ids]
+    else:
+        views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
+                            i==event["keyframe"]) for i in ids]
     opts={}
-    if event.get("code")=="back_truck" and event.get("review_question"):
+    if (event.get("code") in ("back_truck","semantic_probe") or event.get("semantic")) and event.get("review_question"):
         description=event["review_question"]
         opts["semantic"]=True
     first=judge.vote(views,description,**opts)

@@ -57,34 +57,51 @@ def _measure(d,front):
 
 def _joint(clip,event,targets,front):
     ids=event.get("tracks",[])
-    if not targets or len(ids)!=len(targets) or len(set(ids))!=len(ids):
+    homogeneous=len(set(targets))==1 and len(ids)>=len(targets)
+    if not targets or (not homogeneous and len(ids)!=len(targets)) or len(set(ids))!=len(ids):
         return None
     sampled=bool(event.get("sampled_review"))
     observed=set(event.get("sampled_review") or event["observed_frames"])
     matches=defaultdict(dict)
     seen=set()
-    for tid,name in zip(ids,targets):
-        for d in clip["tracks"][tid]:
-            i=d["frame"]
-            if i not in observed or (name!="any" and not lang._is(d,name)):
-                continue
-            measure=_measure(d,front)
-            if measure is not None:
-                matches[i][tid]=(d,measure)
+    if homogeneous:
+        kind=targets[0]
+        for tid in ids:
+            for d in clip["tracks"][tid]:
+                i=d["frame"]
+                if i not in observed or (kind!="any" and not lang._is(d,kind)):
+                    continue
+                measure=_measure(d,front)
+                if measure is not None:
+                    matches[i][tid]=(d,measure)
+    else:
+        for tid,name in zip(ids,targets):
+            for d in clip["tracks"][tid]:
+                i=d["frame"]
+                if i not in observed or (name!="any" and not lang._is(d,name)):
+                    continue
+                measure=_measure(d,front)
+                if measure is not None:
+                    matches[i][tid]=(d,measure)
     frames=[]
+    required=len(targets)
     for i,items in sorted(matches.items()):
         f=clip["frames"][i]
         sha=f.get("source_sha256")
-        if len(items)!=len(ids) or not f.get("readable") or not sha or sha in seen:
+        if (len(items)<required if homogeneous else len(items)!=len(ids)) or not f.get("readable") or not sha or sha in seen:
             continue
         seen.add(sha)
         # A group is only as visible as its least visible participant.
-        ds,measures=zip(*(items[j] for j in ids))
+        ordered=[items[j] for j in ids if j in items]
+        if homogeneous:
+            ordered=sorted(ordered,key=lambda p:p[1][0],reverse=True)[:max(required,min(len(ordered),6))]
+        ds,measures=zip(*ordered)
+        top_req=measures[:required]
         clarity=min(.08,f.get("sharpness",0)/2500)
         frames.append(dict(frame=ds[0]["sample_index"] if sampled else i,source_frame=i,
-                           rank=min(v[0] for v in measures)+clarity,clear=all(v[1] for v in measures),
-                           metric=all(v[2] for v in measures),boxes=[d["box"] for d in ds],
-                           confidence=min(d["score"] for d in ds)))
+                           rank=min(v[0] for v in top_req)+clarity,clear=all(v[1] for v in top_req),
+                           metric=all(v[2] for v in top_req),boxes=[d["box"] for d in ds],
+                           confidence=min(d["score"] for d in ds[:required])))
     if not frames:
         return None
     runs=list(mining._runs([f for f in frames if f["clear"]]))
@@ -175,6 +192,11 @@ def apply_vote(event):
     f=event["focus"]
     if event.get("vote") in ("reject","unclear") or event.get("order_agreement") is False:
         f.update(priority=False,grade="uncertain",reason=f["reason"]+" · 模型分歧或反对")
+    elif (event.get("semantic") or event.get("code")=="semantic_probe") and event.get("vote")=="support":
+        if not f.get("observations") and len(event.get("review_frames",()))>=3:
+            f.update(observations=len(event["review_frames"]),frame=event["keyframe"],span=event["trigger"])
+        f.update(grade="priority" if f.get("priority") or event.get("log_odds",0)>=1.6 else "standard",
+                 reason=f["reason"]+" · 7B双序复核通过")
     return event
 
 

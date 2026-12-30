@@ -156,7 +156,8 @@ def search_page(root,body,*,ground=None,judge=None):
                     return _page(Path(root),body,adapter if mode!="vote" else None,
                                  adapter if mode=="vote" else None)
             except GpuBusy as exc:
-                if request.get("tsr_route") or mode in ("hybrid","indexed") or body.get("queued_mining") or body.get("fill") or not auto or body.get("cursor"):
+                no_anchor=any(b.get("semantic") and not b["targets"] for b in request["branches"])
+                if request.get("tsr_route") or no_anchor or mode in ("hybrid","indexed") or body.get("queued_mining") or body.get("fill") or not auto or body.get("cursor"):
                     raise
                 deferred=str(exc)+"，本轮只查询已有证据"
                 body=dict(body,mode="evidence")
@@ -218,22 +219,29 @@ def _page(root,body,ground,judge):
     if mode=="ground" or (mode in ("hybrid","raw","indexed") and labels):
         warnings.add("已指定路径抽帧策略时按选中帧补检；旧项目默认约 0.5 秒抽一帧，无时间戳时每 5 帧一次")
     next_id=""
+    scan_limit=64 if (body.get("queued_mining") and mode=="vote") else size
+    vote_budget=max(size,4)
+    votes_used=0
     source=(root/"clips.db").resolve()
     with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
         db.row_factory=sqlite3.Row
         # Bound the DB snapshot lifetime; never wait on GPU inside a read transaction.
-        rows=list(_read(db,project,cursor,size))
+        rows=list(_read(db,project,cursor,scan_limit))
         weak={}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='weak_facet'").fetchone():
-            for r in rows[:size]:
+            for r in rows[:scan_limit]:
                 facets={}
                 for k,v in db.execute("SELECT dim,val FROM weak_facet WHERE id=? AND src=?",(r["id"],r["src_hash"])):
                     facets.setdefault(k,[]).append(v)
                 weak[r["id"]]=facets
-    if len(rows)>size:
+    has_more=len(rows)>scan_limit
+    if has_more:
         rows.pop()
-        next_id=rows[-1]["id"]
+    consumed=0
+    last_id=""
     for row in rows:
+        consumed+=1
+        last_id=row["id"]
         counts["visited"]+=1
         if row["id"] in uids or digest(row["video"]) in videos:
             counts["reserved"]+=1
@@ -324,6 +332,10 @@ def _page(root,body,ground,judge):
         if not events:
             continue
         best=quality.choose(clip,events,plan,None if raw else weak.get(row["id"]))
+        if mode!="vote" and best["code"]=="semantic_probe":
+            warnings.add("开放语义场景需要多帧视觉模型复核，仅查已有标签时已跳过无结构锚点片段")
+            counts["skipped_unverified_semantic"]+=1
+            continue
         if mode=="vote":
             # Environment is already filtered. Keep the precise truck question,
             # including the exclusions for passenger cars and adjacent traffic.
@@ -331,14 +343,18 @@ def _page(root,body,ground,judge):
                 from .scene_review import review_event
             else:
                 from scene_review import review_event
+            semantic_gate=best["code"] in ("visual_probe","semantic_probe") or bool(best.get("semantic"))
             if len({clip["frames"][i].get("source_sha256") for i in best["observed_frames"]}-{None})>=3:
                 best=review_event({clip["uid"]:clip},best,judge,plan["query"])
+                votes_used+=1
                 counts["vote_"+best["vote"]]+=1
-                if best["code"]=="visual_probe" and best["vote"]!="support":
+                if semantic_gate and best["vote"]!="support":
+                    if body.get("queued_mining") and votes_used>=vote_budget:
+                        break
                     continue
             else:
                 counts["insufficient_vote_frames"]+=1
-                if best["code"]=="visual_probe":
+                if semantic_gate:
                     continue
         # Never accept an event that changed while the user was waiting on the model.
         with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
@@ -379,5 +395,9 @@ def _page(root,body,ground,judge):
         fields=("uid","trigger","keyframe","start","end","difficulty","complete","needs","routes","focus","raw_ref","match_sha",
                 "evidence_revision","vote","order_agreement","branch","code","training_eligible")
         result.append({k:best[k] for k in fields if k in best})
+        if body.get("queued_mining") and mode=="vote" and (len(result)>=size or votes_used>=vote_budget):
+            break
+    if last_id and (consumed<len(rows) or has_more):
+        next_id=last_id
     return dict(ok=True,model=model,plan=plan,plan_id=identity,label=label_for(plan),coverage=dict(counts),
                 mode=mode,warnings=sorted(warnings),items=result,next=next_id,review_only=True)

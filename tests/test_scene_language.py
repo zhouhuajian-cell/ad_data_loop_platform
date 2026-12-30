@@ -62,9 +62,91 @@ class Plans(unittest.TestCase):
         self.assertTrue(engine.language_events(c,engine.plan_scene("雪天")))
         self.assertEqual(engine.plan_scene("雪天大货车"),engine.plan_scene(" 雪天大货车 "))
         for invalid in ["白天夜间行人","货车排除货车","前方货车超过10秒","行人10米到5米",
-                        "货车逆行","行人-3米内","雪天或","夜间摩托车或自行车","不要雪天"," "]:
+                        "行人-3米内","雪天或","夜间摩托车或自行车","不要雪天"," "]:
             with self.subTest(query=invalid),self.assertRaises(ValueError):
                 engine.plan_scene(invalid)
+
+    def test_generalized_natural_language_scenes(self):
+        crowd=engine.plan_scene("很多人集中在一起")
+        b0=crowd["branches"][0]
+        self.assertEqual(b0["open"],"")
+        self.assertEqual(b0["targets"],["person"])
+        self.assertEqual(b0["rule"]["count"],4)
+        self.assertTrue(b0["rule"]["cluster"])
+        self.assertTrue(b0["semantic"])
+        self.assertEqual(crowd["recommended"],"vote")
+
+        # 0-person or scattered pedestrians must NOT pass Stage-1 crowd geometry.
+        empty_clip=example()
+        for t in empty_clip["tracks"]:
+            for d in t:
+                d.update(label="car",raw_label="car")
+        self.assertEqual(engine.language_events(empty_clip,crowd),[])
+
+        scattered=example()
+        scattered["tracks"]=[]
+        for tid,x in enumerate((.06,.34,.68,.94)):
+            scattered["tracks"].append([
+                dict(frame=f,label="person",raw_label="person",score=.85,box=[x-.02,.48,x+.02,.64])
+                for f in range(2,6)
+            ])
+        self.assertEqual(engine.language_events(scattered,crowd),[])
+
+        # Clustered crowd (>=4 people close in x, ground y, and scale, even with partial track swap) matches.
+        clustered=example()
+        clustered["tracks"]=[]
+        offsets=[(.48,.50,.66),(.52,.51,.67),(.56,.49,.66),(.60,.50,.67),(.54,.50,.66)]
+        for tid,(cx,top,bot) in enumerate(offsets):
+            frames=range(2,5) if tid==3 else range(3,6) if tid==4 else range(2,6)
+            clustered["tracks"].append([
+                dict(frame=f,label="person",raw_label="person",score=.86,box=[cx-.02,top,cx+.02,bot])
+                for f in frames
+            ])
+        hit,=engine.language_events(clustered,crowd)
+        self.assertEqual(hit["routes"],["cluster_tracks"])
+        self.assertTrue(hit["semantic"])
+        self.assertIn("很多人集中在一起",hit["review_question"])
+        ranked=search.quality.choose(clustered,[hit],crowd)
+        self.assertNotEqual(ranked["focus"]["grade"],"uncertain")
+
+        # Diverse generalized natural-language queries compile to structured anchors + 7B semantic review.
+        motos=engine.plan_scene("路边停着很多摩托车")
+        self.assertEqual(motos["branches"][0]["targets"],["motorcycle"])
+        self.assertEqual(motos["branches"][0]["rule"]["zone"],"side")
+        self.assertEqual(motos["branches"][0]["rule"]["count"],4)
+        self.assertEqual(motos["recommended"],"vote")
+
+        wrong_way=engine.plan_scene("货车逆行")
+        self.assertEqual(wrong_way["branches"][0]["targets"],["truck"])
+        self.assertTrue(wrong_way["branches"][0]["semantic"])
+        self.assertEqual(wrong_way["recommended"],"vote")
+
+        umbrella=engine.plan_scene("下雨天有人打伞过马路")
+        self.assertEqual(umbrella["branches"][0]["tags"],{"weather":"雨天"})
+        self.assertEqual(umbrella["branches"][0]["targets"],["person"])
+        self.assertTrue(umbrella["branches"][0]["rule"]["crossing"])
+        self.assertEqual(umbrella["recommended"],"vote")
+
+        cross_plan=engine.plan_scene("有人过马路")
+        stationary=example()
+        stationary["tracks"]=[[dict(frame=f,label="person",raw_label="person",score=.9,box=[.28,.45,.34,.70]) for f in range(2,6)]]
+        self.assertEqual(engine.language_events(stationary,cross_plan),[])
+        moving=example()
+        moving["tracks"]=[[dict(frame=f,label="person",raw_label="person",score=.9,box=[.28+.03*(f-2),.45,.34+.03*(f-2),.70]) for f in range(2,6)]]
+        self.assertEqual(len(engine.language_events(moving,cross_plan)),1)
+
+        junction_crowd=engine.plan_scene("十字路口多个人聚集")
+        c_no_junc=deepcopy(clustered)
+        c_no_junc["tags"]={"junction":["无路口"]}
+        self.assertEqual(engine.language_events(c_no_junc,junction_crowd),[])
+        c_unlabeled_junc=deepcopy(clustered)
+        c_unlabeled_junc["tags"]={"junction":[]}
+        self.assertEqual(len(engine.language_events(c_unlabeled_junc,junction_crowd)),1)
+
+        water=engine.plan_scene("路面积水反光")
+        self.assertEqual(water["branches"][0]["targets"],[])
+        self.assertTrue(water["branches"][0]["semantic"])
+        self.assertEqual(water["recommended"],"vote")
 
 
 class Api(unittest.TestCase):
@@ -165,6 +247,43 @@ class Api(unittest.TestCase):
             engine.search_page(self.root,dict(self.body,source="other"))
         with patch.dict("os.environ",SCENE_HUB_REGISTRY=""),self.assertRaises(RuntimeError):
             engine.search_page(self.root,dict(self.body,mode="vote"))
+
+    def test_semantic_vlm_gate_blocks_false_positives_and_accepts_support(self):
+        # Populate clip 'a' with a 4-person cluster and clip 'b' with 0 persons.
+        crowd_frames=deepcopy(self.frames)
+        for f in crowd_frames:
+            f["objects"]=[
+                dict(label="person",score=.88,box=[.45+.04*k,.48,.49+.04*k,.66])
+                for k in range(4)
+            ]
+        with closing(sqlite3.connect(self.db)) as c,c:
+            c.execute("UPDATE evidence_records SET evidence=? WHERE id='a'",
+                      (m._pack(dict(detection=dict(frames=crowd_frames))),))
+        im=np.zeros((32,32,3),np.uint8)
+        judge=Mock(identity="qwen2-vl-7b")
+        with patch.object(search.ce,"read_matching_frame",return_value=im):
+            # Rejected by 7B VLM -> excluded from items so quota is never polluted.
+            judge.vote.side_effect=[[.05,.95,0.],[.95,.05,0.]]
+            rej=engine.search_page(self.root,dict(project="p",query="很多人集中在一起",mode="vote",size=2),judge=judge)
+            self.assertEqual(rej["items"],[])
+            self.assertEqual(rej["coverage"]["vote_reject"],1)
+            # AB/BA order disagreement -> unclear -> also excluded from items.
+            judge.vote.side_effect=[[.85,.15,0.],[.80,.20,0.]]
+            unc=engine.search_page(self.root,dict(project="p",query="很多人集中在一起",mode="vote",size=2),judge=judge)
+            self.assertEqual(unc["items"],[])
+            self.assertEqual(unc["coverage"]["vote_unclear"],1)
+            # Supported consistently across AB and BA -> accepted and eligible for quota!
+            judge.vote.side_effect=[[.92,.08,0.],[.06,.94,0.]]
+            acc=engine.search_page(self.root,dict(project="p",query="很多人集中在一起",mode="vote",size=2),judge=judge)
+            self.assertEqual(len(acc["items"]),1)
+            self.assertEqual(acc["items"][0]["uid"],"a")
+            self.assertEqual(acc["items"][0]["vote"],"support")
+            self.assertTrue(acc["items"][0]["order_agreement"])
+            self.assertNotEqual(acc["items"][0]["focus"]["grade"],"uncertain")
+            # Zero-target open semantic query never dumps unverified hits in evidence mode.
+            ev_only=engine.search_page(self.root,dict(project="p",query="路面积水反光",mode="evidence",size=2))
+            self.assertEqual(ev_only["items"],[])
+            self.assertEqual(ev_only["coverage"]["skipped_unverified_semantic"],2)
 
     def test_opt_in_discovery(self):
         plan=dict(profiles=[],clips=self.root,scene_language=dict(threshold=.5,lr=.001,min_each=10,epochs=1))
