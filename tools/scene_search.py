@@ -208,21 +208,32 @@ def shortlist(rows, plan, judge, held, uids, videos, counts, warnings):
         base = language.scene_lidar.local_experiment() if build else None
         keys = [digest(["siglip-v1",build,prompt,uid,[f.get("source_sha256") for f in pair]])
                 for uid,pair in candidates]
+        if __package__:
+            from . import scene_vector_cache
+        else:
+            import scene_vector_cache
         if not offline:
             if base is None:
                 return set()
-            scores = [float((base/("score-"+key)).read_text()) for key in keys]
+            try:
+                scores = [float((base/("score-"+key)).read_text()) for key in keys]
+            except FileNotFoundError:
+                scores = scene_vector_cache.score(base,build,candidates,prompt,None,ce.read_matching_frame)
             if not np.isfinite(scores).all():
                 raise ValueError("invalid cached scores")
         else:
-            scores = _score_pairs(judge.rank_client(), candidates, prompt)
+            model=judge.rank_client()
+            if base and isinstance(getattr(model,"capabilities",None),dict) and "vectors" in model.capabilities:
+                scores=scene_vector_cache.score(base,build,candidates,prompt,model,ce.read_matching_frame)
+            else:
+                scores=_score_pairs(model,candidates,prompt)
             if base:
                 import tempfile
                 for key,score in zip(keys,scores):
                     with tempfile.NamedTemporaryFile(dir=base, delete=False) as tmp:
                         tmp.write(str(float(score)).encode())
                     os.replace(tmp.name,base/("score-"+key))
-    except (RuntimeError,OSError,ValueError,KeyError,TypeError,EOFError):
+    except (RuntimeError,OSError,ValueError,KeyError,TypeError,EOFError,sqlite3.Error):
         counts["siglip_fallback"] += 1
         warnings.add("图文粗排不可用，回退全量复核")
         return set()
