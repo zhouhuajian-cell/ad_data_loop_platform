@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSR V3.3 · 牌面对照</title>
+<style>
+body{margin:5vh auto;max-width:1050px;padding:0 22px;font:16px/1.6 system-ui;color:#153651;background:#fff}
+header,nav,section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,section{justify-content:space-between}
+h1{font-size:25px}button,select{font:inherit;border:1px solid #bbcbd8;border-radius:7px;padding:7px 12px;background:white;color:inherit;cursor:pointer}
+button:hover{background:#eaf3f7}button:disabled{opacity:.4}
+#pic{width:100%;margin:18px 0;border-radius:8px}#detail{font-variant-numeric:tabular-nums}p,small{color:#546979}b{color:#00685f}
+</style>
+<header><h1>TSR V3.3 · 牌面对照</h1><small>奥地利 / 捷克　·　2M 实采　·　仅供实验</small></header>
+<nav>
+<select id="shape" aria-label="牌形"><option value="">全部牌形</option><option value="circle">圆牌</option><option value="triangle">三角牌</option></select>
+<select id="filter" aria-label="质检"><option value="">全部结果</option><option>通过</option><option>新增通过</option><option>失去通过</option><option>语义冲突</option><option>拒识或未覆盖</option><option>定位或像素未通过</option><option>大类不符</option></select>
+<select id="pick" aria-label="样本"></select><button id="back">上一组</button><button id="next">下一组</button><small id="count"></small>
+</nav>
+<img id="pic" alt="实采、V3.2 和 V3.3 同牌位等比例对照">
+<section><b id="target"></b><span id="detail"></span></section>
+<p>两版使用同一替换目标，保留原牌位置。通过表示定位、像素、大类与独立语义检查均符合要求。IoU 衡量位置重叠程度。方向键可切换样本。</p>
+<script>
+const data=/*CASES*/
+const get=id=>document.getElementById(id)
+let items=[],i=0
+function show(delta){
+ if(!items.length)return
+ i=(i+delta+items.length)%items.length
+ const r=items[i]
+ get('pick').selectedIndex=i
+ get('count').textContent=(i+1)+' / '+items.length
+ get('pic').src=r.idx+'.png'
+ get('target').textContent=r.cc+' · '+r.code+(r.target?' · '+r.target:'')
+ get('detail').textContent='V3.2 '+r.before+'　→　V3.3 '+r.after+'　|　IoU '+r.iou
+}
+function list(){
+ const s=get('shape').value,f=get('filter').value
+ items=data.filter(r=>(!s||s===r.shape)&&(!f||r.after===f||r.change===f))
+ get('pick').replaceChildren(...items.map(r=>new Option(r.idx+' · '+r.code,r.idx)))
+ get('pic').hidden=!items.length
+ for(const k of ['pick','back','next'])get(k).disabled=!items.length
+ get('target').textContent=get('detail').textContent=''
+ get('count').textContent='无匹配样本'
+ i=0;show(0)
+}
+get('filter').onchange=get('shape').onchange=list
+get('pick').onchange=e=>{i=e.target.selectedIndex;show(0)}
+get('back').onclick=()=>show(-1)
+get('next').onclick=()=>show(1)
+document.onkeydown=e=>{if(e.target.tagName==='SELECT')return;if(e.key==='ArrowLeft')show(-1);if(e.key==='ArrowRight')show(1)}
+list()
+</script></html>
