@@ -1157,7 +1157,8 @@ def directory_roots(body):
 def create_project(body):
     import fcntl
     editing=body.get("action")=="update_project"
-    deleting=body.get("action")=="delete_project"
+    from screen_project_removal import preview,remove,source_key
+    deleting=body.get("action") in ("delete_project","preview_delete_project")
     name=str(body.get("name") or "").strip()
     directories=directory_list(body)
     project=str(body.get("project") or "").strip()
@@ -1175,11 +1176,15 @@ def create_project(body):
             if key=="legacy" or key not in data or data[key].get("deleted"):
                 raise ValueError("该项目不存在或不可修改")
         if deleting:
-            data[key]=dict(id=key,deleted=True)
-            dump(ROOT/"projects.json",data)
-            return data[key]
+            if body["action"]=="preview_delete_project":return preview(ROOT,data[key])
+            return remove(ROOT,data,key,body.get("confirmation"),dump)
         if any(k!=key and not p.get("deleted") and p["name"].casefold()==name.casefold() for k,p in data.items()):raise ValueError("已存在同名项目")
         item=dict(id=key,name=name,directory=directories[0] if directories else "",directories=directories,project=project)
+        if not editing:
+            # Scan-history and multi-root frame tags use the project id in their keys.
+            previous=next((k for k,v in reversed(list(data.items())) if v.get("deleted")
+                           and v.get("cache_source")==source_key(item)),None)
+            if previous:item.update(id=previous,generation=uuid.uuid4().hex)
         data[item["id"]]=item
         dump(ROOT/"projects.json",data)
         return item
@@ -1427,7 +1432,7 @@ def detail(d,page,label=""):
 def command(body):
     import fcntl
     action=body.get("action")
-    if action in ("new_project","update_project","delete_project"):return create_project(body)
+    if action in ("new_project","update_project","delete_project","preview_delete_project"):return create_project(body)
     if action=="search":return create(body)
     d=job(body.get("id"))
     with (d/"review.lock").open("a") as lock:

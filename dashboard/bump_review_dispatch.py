@@ -185,16 +185,20 @@ def endpoint(handler, screen):
         if int(handler.headers.get("Content-Length") or 0) > 7500000:
             raise ValueError("请求过大")
         body = handler._body()
-        road=road_profile(body,screen)
-        if road:
-            state=launch(body,road)
-        elif applies(body,screen):
-            if PROFILE.is_file():
-                state = launch(body,json.loads(PROFILE.read_bytes()))
+        from contextlib import nullcontext
+        from screen_project_removal import submission
+        creating=body.get("action") in ("search","continue_remaining","resume")
+        with (submission(screen.ROOT) if creating else nullcontext()):
+            road=road_profile(body,screen)
+            if road:
+                state=launch(body,road)
+            elif applies(body,screen):
+                if PROFILE.is_file():
+                    state = launch(body,json.loads(PROFILE.read_bytes()))
+                else:
+                    raise RuntimeError("缺少减速带复核版本配置，禁止使用旧版扫描")
             else:
-                raise RuntimeError("缺少减速带复核版本配置，禁止使用旧版扫描")
-        else:
-            state = scheduled_command(screen,body)
+                state = scheduled_command(screen,body)
         return handler._send(200,dict(ok=True,job=state))
     except Exception as exc:
         return handler._send(400,dict(ok=False,error=str(exc)[:200]))

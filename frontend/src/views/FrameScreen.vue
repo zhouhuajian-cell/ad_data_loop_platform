@@ -440,14 +440,30 @@ function editGroup(edit=false){
  directory.value=paths(item).join("\n");
  creating.value=true;
 }
+const deletionPreview=ref<{id:string;count:number;confirmation:string}|null>(null);
+function openNewProject(){
+ if(busy.value)return;
+ pathMode.value=false;editGroup()
+}
+async function previewDelete(){
+ if(deleting.value){deleting.value=false;return}
+ if(!current.value||busy.value||group.value==="legacy")return;
+ busy.value=true;error.value="";
+ try{
+  const r=await api("",{action:"preview_delete_project",group:group.value});
+  if(r.job.id===group.value){deletionPreview.value=r.job;deleting.value=true}
+ }catch(e:any){error.value=e.message}
+ finally{busy.value=false}
+}
 async function deleteGroup(){
  if(!current.value||group.value==="legacy"||busy.value)return;
  busy.value=true;
  try{
-  await api("",{action:"delete_project",group:group.value});
+  if(deletionPreview.value?.id!==group.value)return;
+  await api("",{action:"delete_project",group:group.value,confirmation:deletionPreview.value.confirmation});
   group.value="";localStorage.removeItem("screen-group");
   await init();
- }catch(e:any){error.value=e.message}
+ }catch(e:any){deleting.value=false;error.value=e.message}
  finally{busy.value=false}
 }
 async function createGroup(){
@@ -700,7 +716,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
   <MiningControls class="object-controls" :title="imageMode?'以图搜图':'物体挖掘'" :start-label="extraGroups.length?'提交 '+(extraGroups.length+1)+' 个项目':imageMode?'开始搜图':'开始挖掘'"
    :disabled="busy||!samplingValid||!goalsValid||!goalKeys.length||(imageMode&&(!picture||similarity<.5||similarity>1))||(pathMode?!sourcePaths.length:!current||group==='legacy')"
    :advanced="advanced" :adjusted="incremental||!!taskName||!!extraGroups.length||separateGoals||(imageMode?expand||similarity!==.72:!reuseTags||!expand||confidence!==.35||!!(custom&&(condition||exclude)))"
-   :tasks="taskCenter" :task-label="imageMode?'搜图任务':'物体清洗任务'" @toggle="advanced=!advanced" @start="closePicker();action('search')">
+   :tasks="taskCenter" :new-project="imageMode?undefined:openNewProject" :task-label="imageMode?'搜图任务':'物体清洗任务'" @toggle="advanced=!advanced" @start="closePicker();action('search')">
    <select aria-label="数据来源" :disabled="busy" :value="pathMode?'path':'project'"
      @change="($event.target as HTMLSelectElement).value==='path'?beginPath():returnToProjects()">
     <option value="project">当前项目</option><option value="path">数据路径</option>
@@ -778,10 +794,10 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </div>
    <small class="muted">{{samplingHint}}。{{incremental?'同一条件下仅扫描新增或变化的帧。':''}}支持图片、VIN 和视频目录，不复制源文件。</small>
    <div class="line">
-    <button class="btn secondary" :disabled="busy" @click="pathMode=false;editGroup()">新建项目</button>
+    <button v-if="imageMode" class="btn secondary" :disabled="busy" @click="openNewProject">新建项目</button>
     <template v-if="!pathMode&&current&&group!=='legacy'">
      <button class="btn secondary" :disabled="busy" @click="editGroup(true)">编辑项目</button>
-     <button class="remove-project" :disabled="busy" @click="deleting=!deleting">删除项目</button>
+     <button class="remove-project" :disabled="busy" @click="previewDelete">删除项目</button>
      <details v-if="groups.filter(g=>g.id!=='legacy').length>1">
       <summary>同时提交其他项目 {{extraGroups.length?'· 已选 '+extraGroups.length:''}}</summary>
       <div class="line"><label v-for="g in groups.filter(g=>g.id!==group&&g.id!=='legacy')" :key="g.id">
@@ -791,7 +807,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
     </template>
    </div>
    <div v-if="deleting" class="line delete-confirm" role="alert">
-    删除「{{current?.name}}」？源文件和已有任务保留。
+    删除「{{current?.name}}」及全部 {{deletionPreview?.count}} 个任务和任务结果？不可恢复。保留源文件、索引和缓存。
     <button class="btn secondary" @click="deleting=false">取消</button>
     <button class="btn confirm-remove" :disabled="busy" @click="deleteGroup">确认删除</button>
    </div>

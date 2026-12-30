@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{title:string;startLabel:string;disabled:boolean;advanced:boolean;adjusted:boolean;tasks:string;taskLabel:string}>();
+defineProps<{title:string;startLabel:string;disabled:boolean;advanced:boolean;adjusted:boolean;tasks:string;taskLabel:string;newProject?:()=>void}>();
 defineEmits<{start:[];toggle:[]}>();
 </script>
 <template>
@@ -10,7 +10,8 @@ defineEmits<{start:[];toggle:[]}>();
   <button type="button" class="mining-more" :aria-expanded="advanced" @click="$emit('toggle')">
    {{advanced?'收起':'更多选项'}}{{!advanced&&adjusted?' · 已调整':''}} {{advanced?'▴':'▾'}}
   </button>
-  <router-link :to="tasks">{{taskLabel}}</router-link>
+  <button v-if="newProject" type="button" class="mining-more" @click="newProject">新建项目</button>
+  <router-link v-else :to="tasks">{{taskLabel}}</router-link>
  </form>
 </template>
 <style scoped>

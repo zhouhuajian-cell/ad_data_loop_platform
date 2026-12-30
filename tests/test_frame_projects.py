@@ -46,12 +46,15 @@ class ProjectTests(unittest.TestCase):
             Image.new("RGB", (64, 64)).save(p / "same.png")
         patches = contextlib.ExitStack()
         self.addCleanup(patches.close)
+        if sys.platform=="win32":
+            # Linux flock permits renaming a directory while its lock is open.
+            patches.enter_context(patch("screen_project_removal._lock"))
         patches.enter_context(patch.object(fs, "ROOT", self.root))
         patches.enter_context(
             patch.object(fs, "source_dir", side_effect=lambda x: Path(x).resolve())
         )
         patches.enter_context(
-            patch.dict(sys.modules, {"fcntl": Mock(), "mining_bridge": Mock()})
+            patch.dict(sys.modules, {"fcntl": Mock(LOCK_EX=2,LOCK_NB=4,LOCK_SH=1), "mining_bridge": Mock()})
         )
 
     def test_project_snapshot_and_removal(self):
@@ -81,18 +84,58 @@ class ProjectTests(unittest.TestCase):
         self.assertTrue(job["config"]["incremental"])
         job["state"] = "empty"
         fs.dump(fs.job(job["id"]) / "status.json", job)
-        fs.command(dict(action="delete_project", group=gid))
+        with self.assertRaises(ValueError):
+            fs.command(dict(action="delete_project",group=gid))
+        plan=fs.command(dict(action="preview_delete_project",group=gid))
+        self.assertEqual(plan["count"],1)
+        fs.command(dict(action="delete_project",group=gid,confirmation=plan["confirmation"]))
         handler = Mock()
         fs.endpoint(handler, {"group": ["legacy"]})
         response = handler._send.call_args.args[1]
-        self.assertEqual([g["id"] for g in response["projects"]], ["legacy"])
-        self.assertEqual(response["jobs"][0]["config"]["group_name"], "night")
+        self.assertEqual(response["projects"],[])
+        self.assertEqual(response["jobs"],[])
+        self.assertFalse(fs.job(job["id"]).exists())
         self.assertTrue((self.a / "same.png").exists())
         for action in ("delete_project", "search"):
             with self.assertRaises(ValueError):
                 fs.command(dict(action=action, group=gid))
         with self.assertRaises(ValueError):
             fs.command(dict(action="delete_project", group="legacy"))
+
+    def test_delete_rechecks_members_and_reuses_only_matching_source(self):
+        key=fs.command(dict(action="new_project",name="a",directory=str(self.a)))["id"]
+        def plan():
+            r=fs.command(dict(action="preview_delete_project",group=key))
+            return dict(action="delete_project",group=key,confirmation=r["confirmation"])
+        def job(name,owner,mode):
+            d=fs.job(name*32)
+            d.mkdir()
+            cfg=dict(group=owner,mode=mode)
+            fs.dump(d/"config.json",cfg)
+            fs.dump(d/"status.json",dict(id=d.name,state="review",config=cfg))
+            return d
+        original=job("a",key,"object")
+        other=job("b","unrelated","image")
+        stale=plan()
+        image=job("c",key,"image")
+        with self.assertRaises(ValueError):fs.command(stale)
+        active=fs.load(image/"status.json")
+        fs.dump(image/"status.json",dict(active,state="running"))
+        with self.assertRaises(ValueError):fs.command(plan())
+        fs.dump(image/"status.json",active)
+        request=plan()
+        with patch.object(fs,"dump",side_effect=OSError("test")):
+            with self.assertRaises(OSError):fs.command(request)
+        self.assertTrue(original.exists() and image.exists())
+        cache=self.root/"scan-history.sqlite3"
+        cache.write_bytes(b"unchanged")
+        fs.command(request)
+        self.assertFalse(original.exists() or image.exists())
+        self.assertTrue(other.exists())
+        self.assertEqual(cache.read_bytes(),b"unchanged")
+        self.assertNotEqual(fs.command(dict(action="new_project",name="b",directory=str(self.b)))["id"],key)
+        self.assertEqual(fs.command(dict(action="new_project",name="a-new",directory=str(self.a)))["id"],key)
+        with self.assertRaises(ValueError):fs.command(request)
 
     def test_directory_selection_per_root(self):
         (self.a / "2M").mkdir()
