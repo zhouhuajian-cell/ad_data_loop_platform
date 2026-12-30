@@ -154,3 +154,18 @@ def rank_tracks(rows):
     return dict(version="tsr-track-rank-v1", box_count=count, tracks=[
         dict(track_id=i, members=[m for m,_ in entries], best=_best(entries))
         for i,entries in enumerate(tracks)])
+
+def annotate_tracks(rows):
+    """Store stable track membership on each hit before the table is sorted by score."""
+    plan = rank_tracks(rows)
+    multi = 0
+    for track in plan["tracks"]:
+        count = len(track["members"])
+        multi += int(count > 1)
+        for pos in track["members"]:
+            hit = rows[pos["row_index"]]["hits"][pos["hit_index"]]
+            hit["tsr_track"] = dict(id=track["track_id"], count=count, best=pos==track["best"])
+    return dict(version=plan["version"], tracks=len(plan["tracks"]), linked=multi,
+                boxes=plan["box_count"], suggested_frames=sum(
+                    any(h["tsr_track"]["count"]>1 and h["tsr_track"]["best"] for h in r["hits"])
+                    for r in rows))

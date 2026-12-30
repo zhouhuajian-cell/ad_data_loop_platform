@@ -9,6 +9,7 @@ from collections import Counter
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -109,7 +110,27 @@ def _image(row):
 
 def _geometry(image, box):
     from batch_replace import std_shape
-    return std_shape(image, box)
+    import cv2
+    import numpy as np
+    shape = std_shape(image, box)
+    if shape != "square":
+        return shape
+    # A dark digit at the ROI center can invert the luminance mask. Reject
+    # square fits when a near-full-size round red rim independently contradicts it.
+    x,y,r,b = map(round,box)
+    roi = image[y:b,x:r]
+    h,w = roi.shape[:2]
+    hue,sat,val = cv2.split(cv2.cvtColor(roi,cv2.COLOR_BGR2HSV))
+    rim = ((sat>60) & (val>40) & ((hue<12) | (hue>168))).astype(np.uint8)
+    for c in cv2.findContours(rim,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]:
+        left,top,rw,rh = cv2.boundingRect(c)
+        if rw < .87*w or rh < .87*h or not .87 <= rw/rh <= 1.15:
+            continue
+        area = cv2.contourArea(c)
+        circularity = 4*math.pi*area / max(1,cv2.arcLength(c,True)**2)
+        if .69 <= area/(rw*rh) <= .84 and circularity >= .80:
+            return "unknown"
+    return shape
 
 
 def _record(row, number, task, country, cfg, min_px, selected, rules, info):
@@ -166,7 +187,41 @@ def _record(row, number, task, country, cfg, min_px, selected, rules, info):
     return record, slots
 
 
-def build_candidates(job_dir, country, tracks=None, min_px=24):
+def _ranked_slots(rows, records, slots, counts, audit):
+    """Pick one eligible observation per track, never promote a rejected frame."""
+    by_sha = {row["sha256"]: row for row in rows}
+    winners = {}
+    for slot in slots:
+        row = by_sha[slot["sha256"]]
+        hit = next(h for j,h in enumerate(row["hits"]) if h.get("source_index",j)==slot["hit_index"])
+        track = hit.get("tsr_track")
+        if not track:
+            raise ValueError("missing embedded tracking data")
+        # Do not merge different reviewed labels even when their geometry matches.
+        key = (track["id"], slot["fine_code"])
+        x,y,r,b = slot["box"]
+        quality = (bool(track["best"]), min(r-x,b-y), hit["score"], slot["sha256"])
+        if key not in winners or quality > winners[key][0]:
+            winners[key] = (quality,slot)
+    keep = {(v["stem"],v["hit_index"]) for _,v in winners.values()}
+    retained = []
+    for record in records:
+        for det in record["dets"]:
+            if det["usable"] and (record["stem"],det["source_index"]) not in keep:
+                det.update(usable=False,hold="same_track")
+                counts["same_track"]+=1
+        record["usable"]=sum(d["usable"] for d in record["dets"])
+        if record["usable"]:
+            retained.append(record)
+        else:
+            counts["held_frames"]+=1
+            audit.append(dict(sha256=record["sha"],reason="same_track"))
+    counts["eligible_frames"]=len(retained)
+    counts["eligible_boxes"]=len(keep)
+    return retained,[v for v in slots if (v["stem"],v["hit_index"]) in keep]
+
+
+def build_candidates(job_dir, country, tracks=None, min_px=24, best_per_track=False):
     """Create an in-memory plan. Other can be a replacement slot, never a target class."""
     folder = _local(job_dir)
     if not re.fullmatch("[0-9a-f]{32}", folder.name) or not 16 <= min_px <= 512:
@@ -190,6 +245,8 @@ def build_candidates(job_dir, country, tracks=None, min_px=24):
         raise ValueError("duplicate or invalid frame digest")
     approved = set(_read(folder / "approved.json"))
     excluded = set(_read(folder / "excluded.json")) if "excluded.json" in stamp else set()
+    if best_per_track and (tracks is not None or not state.get("tsr_tracks")):
+        raise ValueError("embedded track mode requires a tracked job and no external tracks")
     selected = _selection(rows, tracks)
     _attach(folder, state, rows)
     fine = state.get("fine35") or {}
@@ -199,6 +256,8 @@ def build_candidates(job_dir, country, tracks=None, min_px=24):
     info = dict(source_job=folder.name, model=fine["version"], classes=fine["classes"])
     key = [folder.name, route, country, min_px, info["model"],
            sorted(selected) if selected is not None else None]
+    if best_per_track:
+        key.extend(["tracked",sorted(approved-excluded),stamp])
     task = hashlib.sha256(_encode(key)).hexdigest()[:10]
     records, slots, audit = [], [], []
     counts = Counter(total_frames=len(indices), eligible_frames=0, eligible_boxes=0,
@@ -224,12 +283,18 @@ def build_candidates(job_dir, country, tracks=None, min_px=24):
         if reason:
             counts["held_frames"] += 1
             audit.append(dict(row_index=i, sha256=sha, reason=reason))
+    if best_per_track:
+        records,slots=_ranked_slots(rows,records,slots,counts,audit)
     if _stamp(folder) != stamp:
         raise RuntimeError("review changed during planning")
+    # Clean2D rejects either side below 32px. Do not count 24-31px legacy
+    # slots as eligible V2 inputs. Geometry and mask checks still run later.
+    v2 = [s for s in slots if min(s["box"][2]-s["box"][0],s["box"][3]-s["box"][1])>=32]
+    counts["v2_slots"]=len(v2)
     return dict(task=task, country=country, source_job=folder.name, model=info["model"],
                 summary=dict(counts), audit=audit, records=records,
                 render_list=[dict(path=r["path"], stem=r["stem"]) for r in records],
-                pool=dict(country=country, items=slots, count=len(slots), source_job=folder.name,
+                pool=dict(country=country, items=v2, count=len(slots), source_job=folder.name,
                           shape_counts=dict(Counter(x["shape"] for x in slots)),
                           review_only=True, training_eligible=False))
 
@@ -251,7 +316,7 @@ def _register(records):
                     raise ValueError("existing RC10M record conflict")
 
 
-def export(job_dir, country, out, tracks=None, min_px=24, register=False):
+def export(job_dir, country, out, tracks=None, min_px=24, register=False, best_per_track=False):
     out = Path(out).absolute()
     parent = _local(out.parent)
     if os.path.lexists(out):
@@ -260,7 +325,7 @@ def export(job_dir, country, out, tracks=None, min_px=24, register=False):
         raise ValueError("register only approved platform tasks")
     job = _local(job_dir)
     before = _stamp(job)
-    plan = build_candidates(job, country, tracks, min_px)
+    plan = build_candidates(job, country, tracks, min_px, best_per_track)
     temp = Path(tempfile.mkdtemp(dir=parent))
     try:
         (temp / "jobs").mkdir()
@@ -289,7 +354,8 @@ if __name__ == "__main__":
     parser.add_argument("--tracks", type=Path)
     parser.add_argument("--min-px", type=int, default=24)
     parser.add_argument("--register", action="store_true")
+    parser.add_argument("--best-per-track", action="store_true")
     args = parser.parse_args()
     print(json.dumps(export(args.job_dir, args.country, args.out,
                             _read(args.tracks) if args.tracks else None,
-                            args.min_px, args.register), ensure_ascii=False))
+                            args.min_px, args.register, args.best_per_track), ensure_ascii=False))

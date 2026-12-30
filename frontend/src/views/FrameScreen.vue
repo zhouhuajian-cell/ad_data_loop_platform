@@ -954,6 +954,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <template v-else>
    <div class="line">
     <b>{{imageMode?'相似度':job.filter_label||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
+    <span v-if="r.hits.some((h:any)=>h.tsr_track?.best && h.tsr_track.count>1 && (!job.filter_label||h.label===job.filter_label))" title="同一标牌在相邻帧中的推荐画面，仍需人工确认">跨帧优选</span>
     <span v-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
     <span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span>
    </div>

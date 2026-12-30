@@ -124,6 +124,35 @@ class BridgeTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.plan()
 
+    def test_rank_approved_observations_only(self):
+        from copy import deepcopy
+        self.state["tsr_tracks"]={"tracks":2}
+        for i,hit in enumerate(self.hits):
+            hit["tsr_track"]=dict(id=i,best=True,count=2)
+        self.flush()
+        other=deepcopy(self.row)
+        other["sha256"]="c"*64
+        for hit in other["hits"]:
+            hit["tsr_track"]["best"]=False
+        self.write("rows",[self.row,other])
+        self.write("approved",[self.sha,other["sha256"]])
+        a=self.plan(best_per_track=True)
+        self.assertEqual(a["summary"]["eligible_boxes"],2)
+        self.assertEqual(a["summary"]["same_track"],2)
+        self.assertEqual(a["records"][0]["sha"],self.sha)
+        self.write("excluded",[self.sha])
+        b=self.plan(best_per_track=True)
+        self.assertEqual(b["records"][0]["sha"],other["sha256"])
+        self.assertEqual(b["summary"]["eligible_boxes"],2)
+
+    def test_v2_geometry_minimum(self):
+        self.hits[0]["box"]=self.hits[0]["review_box"]=[1,1,30,30]
+        self.flush()
+        plan=self.plan()
+        self.assertEqual(plan["summary"]["eligible_boxes"],2)
+        self.assertEqual(plan["summary"]["v2_slots"],1)
+        self.assertEqual(plan["pool"]["items"][0]["fine_code"],"max_speed")
+
     def test_register_preserves_existing_sidecar(self):
         jobs=self.base/"jobs"
         jobs.mkdir()

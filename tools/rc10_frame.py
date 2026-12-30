@@ -15,13 +15,13 @@ import tsr_qc3_cpu as qc
 
 BASE = Path(__file__).resolve().parent
 RULES = BASE / "rc10_countries.json"
-VERSION = rc.VERSION + "+qc3-075"
+VERSION = rc.VERSION + "+qc3-075-b2"
 WEIGHTS = (rc.ARM / "fit/fit/weights/best.pt", qc.WEIGHT)
 
 
 def contract():
     files = ["frame_screen.py", "rc10_frame.py", "rc10_frame_gpu.py", "tsr_mining.py",
-             "rc10m_countries.py", "rc10m_infer.py", "tsr_qc3_cpu.py", RULES.name]
+             "tsr_track_rank.py", "rc10m_countries.py", "rc10m_infer.py", "tsr_qc3_cpu.py", RULES.name]
     return dict(policy=VERSION, sha256=rc.WEIGHT, fusion_sha256=rc.POLICY,
                 qc3_sha256=qc.SHA, qc3_cut=.75, qc3_iou=.5,
                 code=hashlib.sha256(b"".join((BASE / f).read_bytes() for f in files)).hexdigest())
@@ -58,13 +58,12 @@ def read(process):
     line = process.stdout.readline()
     if not line:
         raise RuntimeError("RC10M stopped, see worker.log")
-    return line.strip()
+    return line.decode().strip()
 
 
 class Detector:
-    def __init__(self, cfg, process, reviewer, folder, adapter):
-        self.cfg, self.process, self.qc = cfg, process, reviewer
-        self.png = folder / "frame.png"
+    def __init__(self, cfg, process, adapter):
+        self.cfg, self.process = cfg, process
         self.adapter = adapter
         self.rules = json.loads(RULES.read_bytes())
         self.stats = dict(frames=0, primary=0, checked=0, matched=0)
@@ -72,40 +71,47 @@ class Detector:
                        + (cfg.get("condition") or "none") + ". Reject if present: "
                        + (cfg.get("exclude") or "none") + ". Answer A for yes, B for no, C for unclear.")
 
-    def one(self, image, path):
-        codes = countries.path_codes(path, self.rules)
-        country = next(iter(codes)) if len(codes) == 1 else ""
-        cut = max(countries.threshold(country, self.rules), self.cfg["confidence"])
-        image.convert("RGB").save(self.png, compress_level=1)
-        sha = hashlib.sha256(self.png.read_bytes()).hexdigest()
-        self.process.stdin.write(json.dumps(sha) + "\n")
-        self.process.stdin.flush()
-        results = json.loads(read(self.process))
-        self.stats["frames"] += 1
-        out = []
-        for hit in results:
-            x, y, r, b = hit["box"]
-            if not (cut <= hit["score"] <= 1 and 0 <= x < r <= image.width and 0 <= y < b <= image.height):
-                continue
-            self.stats["primary"] += 1
-            check = self.qc.check(self.png, sha, hit["box"])
-            if check["unavailable"]:
-                raise RuntimeError("QC3 unavailable, refusing incomplete detection")
-            self.stats["checked"] += 1
-            self.stats["matched"] += int(check["matched"])
-            hit.update(label=self.cfg["labels"][0], detection=hit["score"], country=country,
-                       source=rc.VERSION, cut=cut, priority=True, expanded=False, qc3_check=check,
-                       needs_review=True, training_eligible=False)
-            out.append(hit)
-        if out and self.adapter and not self.adapter.call(
-                "rc10_condition", [image], prompt=self.prompt)["accepted"]:
-            return []
-        return out
-
     def match_frames(self, pending):
-        out = [self.one(im, meta["path"]) for im, meta in pending]
-        print(VERSION, self.stats, flush=True)
-        return out
+        if not pending:
+            return []
+        if len(pending)>6:
+            raise ValueError("unexpected frame batch")
+        requests, payloads, countries_found = [], [], []
+        for image,meta in pending:
+            codes = countries.path_codes(meta["path"], self.rules)
+            country = next(iter(codes)) if len(codes)==1 else ""
+            cut = max(countries.threshold(country,self.rules),self.cfg["confidence"])
+            data = image.convert("RGB").tobytes("raw","BGR")
+            requests.append((image.width,image.height,cut,hashlib.sha256(data).hexdigest()))
+            payloads.append(data)
+            countries_found.append(country)
+        pipe = self.process.stdin
+        pipe.write((json.dumps(requests)+"\n").encode())
+        for payload in payloads:
+            pipe.write(payload)
+        pipe.flush()
+        response = json.loads(read(self.process))
+        rows = response["rows"]
+        if len(rows)!=len(pending):
+            raise RuntimeError("missing GPU results")
+        self.stats["peak_mib"] = response["peak_mib"]
+        self.stats["frames"] += len(rows)
+        for hits,req,country,(image,_) in zip(rows,requests,countries_found,pending):
+            for hit in hits:
+                check = hit["qc3_check"]
+                if check["unavailable"]:
+                    raise RuntimeError("QC3 unavailable")
+                self.stats["primary"] += 1
+                self.stats["checked"] += 1
+                self.stats["matched"] += int(check["matched"])
+                hit.update(label=self.cfg["labels"][0],detection=hit["score"],country=country,
+                           source=rc.VERSION,cut=req[2],priority=True,expanded=False,
+                           needs_review=True,training_eligible=False)
+            if hits and self.adapter and not self.adapter.call(
+                    "rc10_condition",[image],prompt=self.prompt)["accepted"]:
+                hits.clear()
+        print(VERSION,self.stats,flush=True)
+        return rows
 
 
 @contextmanager
@@ -123,15 +129,13 @@ def frame_signs(cfg):
         env = dict(os.environ, YOLO_CONFIG_DIR=tmp, TMPDIR=tmp, XDG_CACHE_HOME=tmp,
                    MPLCONFIGDIR=tmp, YOLO_OFFLINE="true", YOLO_AUTOINSTALL="false", HF_HUB_OFFLINE="1")
         child = subprocess.Popen([sys.executable, "-Bu", str(BASE / "rc10_frame_gpu.py"), *map(str, leases())],
-                                 pass_fds=leases(), cwd=tmp, env=env, text=True,
+                                 pass_fds=leases(), cwd=tmp, env=env, text=False,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             if read(child) != "READY":
                 raise RuntimeError("RC10M initialization error")
-            reviewer = qc.Client()
-            stack.callback(reviewer.close)
             print("verified RC10M", rc.WEIGHT, rc.POLICY, "QC3", qc.SHA, flush=True)
-            yield Detector(cfg, child, reviewer, Path(tmp), adapter)
+            yield Detector(cfg, child, adapter)
         finally:
             child.stdin.close()
             try:
