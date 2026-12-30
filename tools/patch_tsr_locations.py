@@ -4,7 +4,7 @@ import hashlib,sys
 def build(source,out):
     ui=Path(__file__).resolve().parents[1]/"frontend/src"
     raw=source.read_bytes()
-    assert hashlib.sha256(raw).hexdigest()=="3f023370e0b6109a28b6db6abcdf801c1e7d0c32d31072cbc9d09ef6619be394"
+    assert hashlib.sha256(raw).hexdigest() in {"3f023370e0b6109a28b6db6abcdf801c1e7d0c32d31072cbc9d09ef6619be394","6bd25efd819b1d9caa66165577e0c69c5f8a4ab83704829435e5177cdf29f1eb"}
     s=raw.decode()
     helper=(ui/"tsrLocations.js").read_text(encoding="utf8").replace("export function","function")
     s=helper+"\n"+s

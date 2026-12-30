@@ -5,11 +5,7 @@ import sys,json,os
 base=Path(__file__).resolve().parent
 
 
-def build():
-    raw=(base/"TaskCenterView-BfQQqxqH.js").read_bytes()
-    assert sha256(raw).hexdigest()=="f5fe8608507c630f2106e12643c6813b853db0730c4fe1bcab800292b5b9d9d8"
-    js=raw.decode()
-    helper=(base/"taskPageFit.js").read_text(encoding="utf8").replace("export function fitTaskPage", "function fitTaskPage")
+def patch_pager(js):
     for old,new in [
         (',ze=15,_o=sn(', ',_o=sn('),
         ('setup(wo){const ve=', 'setup(wo){const taskRows=k(15);let disconnectTaskFit;const ve='),
@@ -27,6 +23,15 @@ def build():
     ]:
         if js.count(old)!=1:raise ValueError(old)
         js=js.replace(old,new)
+    return js
+
+
+def build():
+    raw=(base/"TaskCenterView-BfQQqxqH.js").read_bytes()
+    assert sha256(raw).hexdigest()=="f5fe8608507c630f2106e12643c6813b853db0730c4fe1bcab800292b5b9d9d8"
+    js=raw.decode()
+    helper=(base/"taskPageFit.js").read_text(encoding="utf8").replace("export function fitTaskPage", "function fitTaskPage")
+    js=patch_pager(js)
     (base/"pager.mjs").write_bytes((helper+"\n"+js).encode())
 
 

@@ -9,7 +9,10 @@ UI = Path(__file__).resolve().parents[1] / "frontend" / "src"
 
 def build(source, script, css):
     raw = source.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != PIN:
+    if hashlib.sha256(raw).hexdigest()=="2e1a709615ee582e2b06ded7dd78baf73b04169353b1e33608b80c351b8eae6e":
+        from task_pager_release import patch_pager
+        raw=patch_pager(raw.decode()).encode()
+    if hashlib.sha256(raw).hexdigest() not in {PIN,"79e888419b511b0615e12641d8b512546cd442624171fe2a5628428e83885ad1"}:
         raise ValueError("unexpected TaskPager release")
     if script.exists() or css.exists() or css.resolve()==script.resolve():
         raise FileExistsError("new output paths required")

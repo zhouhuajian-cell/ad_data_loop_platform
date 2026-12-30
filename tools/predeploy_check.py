@@ -34,6 +34,11 @@ def main():
     v2_html_path = os.path.join(root, "dashboard", "v2", "index.html")
     try:
         v2_html = open(v2_html_path, encoding="utf-8").read()
+        if __package__:
+            from .check_review_views import verify_views
+        else:
+            from check_review_views import verify_views
+        verify_views(v2_html_path,v2_html)
         if "/v2/assets/" not in v2_html:
             errors.append("missing /v2/assets/ in dashboard/v2/index.html")
     except Exception as exc:
