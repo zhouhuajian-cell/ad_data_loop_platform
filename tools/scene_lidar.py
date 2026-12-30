@@ -4,6 +4,9 @@ Strictly uses raw point clouds (.bin/.las), camera-LiDAR calibration, and ego po
 NEVER reads human <LabelInfo> 3D GT annotations, preserving 100% generalization to unannotated cars.
 """
 import bisect
+import hashlib
+import json
+import tempfile
 import math
 import os
 from pathlib import Path
@@ -177,7 +180,61 @@ def _read_ego_pose(xml_path):
         return None
 
 
+def local_experiment():
+    # The isolated replay directory is the only permitted cache location.
+    base = Path("/data/avsynth/experiments/scene-p0-20261230")
+    if os.name != "posix" or not base.is_dir() or base.resolve() != base:
+        return None
+    try:
+        device = base.stat().st_dev
+        with open("/proc/self/mountinfo") as mounts:
+            for line in mounts:
+                if line.split()[2] == "%d:%d" % (os.major(device), os.minor(device)):
+                    if line.split(" - ")[1].split()[0] in ("ext4","xfs"):
+                        return base
+    except OSError:
+        return None
+
+
 def measure_frames(clip, frame_indices, need_pose=True):
+    # Cache only completed range-only projections. Motion needs fresh poses.
+    base = local_experiment()
+    if need_pose or not enabled() or not clip.get("source_hash") or base is None:
+        return _measure(clip, frame_indices, need_pose)
+    frames = sorted(set(frame_indices))
+    dets = [d for t in clip["tracks"] for d in t if d["frame"] in frames]
+    hashes = [clip["frames"][i].get("source_sha256") for i in frames]
+    if not all(hashes):
+        return _measure(clip, frames, False)
+    key = [2, clip["source_hash"], hashes, clip.get("sensor_source"),
+           [(d["frame"], d["box"], d.get("raw_label"), d.get("label")) for d in dets]]
+    path = base / (hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()+".json")
+    fields = ("range_m", "x_m", "y_m", "z_m", "lidar_points")
+    try:
+        values = json.loads(path.read_bytes())
+        if isinstance(values,list) and len(values) == len(dets) and all(
+                isinstance(v,dict) and set(v)<=set(fields) and all(
+                    isinstance(x,(int,float)) and math.isfinite(x) for x in v.values()) for v in values):
+            for d, v in zip(dets, values):
+                d.update(v)
+            clip["_range_cache_hit"] = True
+            _update_kinematics(clip)
+            return True
+    except (OSError, ValueError, TypeError):
+        pass
+    ok = _measure(clip, frames, False)
+    if ok and set(frames) <= clip.get("_projected", set()):
+        values = [{k:d[k] for k in fields if k in d} for d in dets]
+        try:
+            with tempfile.NamedTemporaryFile(dir=base, delete=False) as out:
+                out.write(json.dumps(values).encode())
+            os.replace(out.name, path)
+        except OSError:
+            pass
+    return ok
+
+
+def _measure(clip, frame_indices, need_pose):
     """Lazily project raw LiDAR point clouds onto 2D detections for selected frames."""
     info = _sensor_index(clip)
     if not info:
@@ -252,6 +309,8 @@ def measure_frames(clip, frame_indices, need_pose=True):
         v_obj = v_fov[non_ground]
         if len(pts_obj) < 10:
             continue
+        clip.setdefault("_projected", set()).add(i)
+        ground = np.abs(pts_fov[:, 2] - ground_z) <= .15
         ranges_obj = np.hypot(pts_obj[:, 0], pts_obj[:, 1])
 
         for d in dets:
@@ -284,6 +343,15 @@ def measure_frames(clip, frame_indices, need_pose=True):
             xm = float(np.median(cluster[:, 0]))
             ym = float(np.median(cluster[:, 1]))
             zm = float(np.median(cluster[:, 2]))
+            if not need_pose and is_vuln and y2 < .985:
+                feet = pts_fov[ground & (np.abs(u_fov-(x1+x2)/2) <= bw*.45)
+                               & (np.abs(v_fov-y2) <= min(.018, bh*.1))]
+                if len(feet) >= 3:
+                    ranges = np.hypot(feet[:, 0], feet[:, 1])
+                    radius = np.median(ranges)
+                    # Require body returns at the same depth, even against walls.
+                    if np.ptp(ranges) < 1.6 and np.sum(abs(sub_rng-radius)<.9) >= 2:
+                        xm, ym = map(float, np.median(feet[:, :2], axis=0))
             rm = float(math.hypot(xm, ym))
             if not (0.4 <= rm <= 150.0):
                 continue
@@ -356,11 +424,13 @@ def verify_crowd_3d(clip, frame_groups, frames, count):
     best_3d = 0
     best_span = None
     best_rng = None
-    any_measured_group = False
+    separated = 0
     for i in ranked_frames:
         pts_3d = [(d["x_m"], d["y_m"]) for _, d in frame_groups.get(i, ()) if "x_m" in d and "y_m" in d]
-        if len(pts_3d) >= 3:
-            any_measured_group = True
+        if len(pts_3d) >= count and len(pts_3d) == len(frame_groups[i]):
+            depths = [math.hypot(x,y) for x,y in pts_3d]
+            if max(depths)-min(depths) > 15:
+                separated += 1
         for x0, y0 in pts_3d:
             near = [(x, y) for x, y in pts_3d if math.hypot(x - x0, y - y0) <= 6.8]
             if len(near) > best_3d:
@@ -370,8 +440,7 @@ def verify_crowd_3d(clip, frame_groups, frames, count):
                 best_span = round(math.hypot(max(xs) - min(xs), max(ys) - min(ys)), 1)
                 best_rng = (round(min(math.hypot(x, y) for x, y in near), 1),
                             round(max(math.hypot(x, y) for x, y in near), 1))
-    # Reject false 2D perspective overlaps when >=3 boxes have valid LiDAR depth but scatter >6.8m apart!
-    if any_measured_group and best_3d < min(3, count):
+    if separated >= 2 and best_3d < min(3, count):
         return False, ""
     if best_3d >= min(3, count) and best_rng:
         return True, "Calibrated 3D LiDAR: %d targets clustered within %.1fm span at %.1f-%.1fm range." % (
