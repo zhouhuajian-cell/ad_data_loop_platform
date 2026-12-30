@@ -1,0 +1,59 @@
+/* Only the object search tab owns these controls. Keep review and error actions visible. */
+.screen:has(.object-controls) {
+  --rc-rule:var(--border,#293747);
+  --rc-soft:var(--muted,#99aabe);
+  gap:10px;
+}
+.screen:has(.object-controls) > .panel.form {padding:12px 14px;gap:10px;margin:0}
+.screen .object-controls > strong {display:none}
+.screen .object-controls .source-project {max-width:min(30vw,410px);text-overflow:ellipsis}
+.screen .object-options .line input[aria-label="任务名称"] {flex:1;max-width:450px}
+.screen .rc-project {font-size:13px;color:var(--rc-soft)}
+.screen .rc-project summary {cursor:pointer;padding:3px 0}
+.screen .rc-project[open] {border-top:1px solid var(--rc-rule);padding-top:8px}
+.screen .rc-project[open] > *+* {margin-top:8px;display:flex;flex-wrap:wrap}
+.screen .rc-project .path {word-break:break-all}
+.screen>.rc-main:has(.rc-summary) {margin:0;padding:4px 0;gap:12px;align-items:center}
+.rc-summary {display:flex;flex:1;align-items:center;flex-wrap:wrap;gap:12px 20px;min-width:0}
+.rc-summary select {width:clamp(270px,28vw,510px);max-width:100%;min-width:0;text-overflow:ellipsis;font-weight:600}
+.rc-summary .rc-state {display:inline-flex;align-items:center;gap:6px;color:#75b6ff;font-weight:600}
+.rc-state:before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.rc-summary .rc-state[data-state="review"],.rc-summary .rc-state[data-state="ready"] {color:#54ccaa}
+.rc-summary .rc-state[data-state="failed"],.rc-summary .rc-warn {color:#ff987c}
+.rc-summary .rc-stat {color:var(--rc-soft);display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
+.rc-stat b {font-variant-numeric:tabular-nums;color:var(--text,#e4ecf7)}
+.rc-summary .rc-toggle {margin-left:auto;font:inherit;background:transparent;border:0;color:var(--rc-soft);padding:6px;cursor:pointer}
+.rc-summary .rc-toggle:hover,.rc-summary .rc-toggle[aria-expanded=true] {color:var(--text,#e4ecf7)}
+.rc-main:has(.rc-summary) > strong,.rc-main:has(.rc-summary)>span,.rc-main:has(.rc-summary)>details {order:3;color:var(--rc-soft);font-size:13px}
+.rc-main:has(.rc-summary)>strong {flex-basis:100%;border-top:1px solid var(--rc-rule);padding-top:10px}
+.rc-route {display:block;overflow-wrap:anywhere}
+.rc-main:has(.rc-toggle[aria-expanded=false]) > :is(strong,span:not([key]),details),
+.rc-main:has(.rc-toggle[aria-expanded=false]) ~ :is(.rc-meta,.muted.task-sources),
+.rc-main:has(.rc-toggle[aria-expanded=false]) ~ .rc-fine:not(:has(button,.danger)) {display:none}
+.screen:has(.object-controls)>.class-filter-panel {display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 12px;margin:0}
+.screen:has(.object-controls) .class-filter-bar {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0}
+.screen:has(.object-controls) .class-filter-grid {display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.screen:has(.object-controls) .class-filter-grid button.class-pill {width:auto;min-width:0;gap:8px;min-height:30px;padding:4px 10px}
+.screen:has(.object-controls) .class-meta:not(:has(b)) {display:none}
+.screen:has(.object-controls) .review-tools {margin:0;padding:8px 12px}
+@media(max-width:1000px){
+  .screen .rc-summary {flex-basis:100%;gap:8px 14px}
+  .screen .rc-summary select {width:100%}
+  .screen .object-controls .source-project {max-width:100%}
+}
+.screen:has(.object-controls) .review-tools>.line>.rc-output:disabled,
+.screen:has(.object-controls) .review-tools>.line>button.right:disabled {display:none}
+@media(min-width:1460px){
+  .screen:has(.object-controls):has(>.class-filter-panel + .review-tools) {
+    grid-template-columns:minmax(0,1fr) auto;column-gap:0;align-items:stretch
+  }
+  .screen:has(.object-controls):has(>.class-filter-panel + .review-tools)>* {grid-column:1/-1;min-width:0}
+  .screen:has(.object-controls):has(>.class-filter-panel + .review-tools)>.class-filter-panel {
+    grid-column:1;border-right:0;border-radius:9px 0 0 9px;gap:8px 12px
+  }
+  .screen:has(.object-controls):has(>.class-filter-panel + .review-tools)>.review-tools {
+    grid-column:2;border-radius:0 9px 9px 0;align-content:center;max-width:49vw
+  }
+  .screen:has(.object-controls) .class-filter-bar .class-search {width:112px}
+  .screen:has(.object-controls) .class-filter-bar .mining-sort select {max-width:145px}
+}
