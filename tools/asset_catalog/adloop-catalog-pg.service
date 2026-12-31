@@ -1,0 +1,15 @@
+[Unit]
+Description=ADLoop local inventory Postgres
+After=local-fs.target
+[Service]
+User=postgres
+ExecStart=/usr/lib/postgresql/16/bin/postgres -D /opt/ue5_releases/adloop-catalog-20261231/pg/db -k /opt/ue5_releases/adloop-catalog-20261231/pg -p 55439 -c listen_addresses= -c shared_buffers=64MB -c max_connections=12
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=30
+Nice=10
+ReadOnlyPaths=/mnt
+ProtectSystem=strict
+ReadWritePaths=/opt/ue5_releases/adloop-catalog-20261231/pg
+[Install]
+WantedBy=multi-user.target

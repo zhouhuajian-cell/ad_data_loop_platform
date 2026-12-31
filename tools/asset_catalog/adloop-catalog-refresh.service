@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh ADLoop inventory
+After=adloop-catalog-pg.service
+Requires=adloop-catalog-pg.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ue5_releases/adloop-catalog-20261231
+ExecStart=/bin/bash refresh.sh
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=80%
+MemoryMax=1500M
+ReadOnlyPaths=/mnt
+ProtectSystem=strict
+ReadWritePaths=/opt/ue5_releases/adloop-catalog-20261231/data
+TimeoutStartSec=600
