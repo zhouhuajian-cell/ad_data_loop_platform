@@ -10,7 +10,7 @@ import numpy as np
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,"/opt/ue5_synth/tools")
 import frame_screen as screen,frame_time as sampling,mining_queue as queue
-from classify_common import GLOSS,VERSION,load,put,selected,summarize,row_labels,digest
+from classify_common import GLOSS,VERSION,UNMATCHED,sibling_negatives,load,put,selected,summarize,row_labels,digest
 
 def bind():
     cfg=load(Path("/opt/ue5_synth/dashboard/scene_panel.json"))
@@ -51,13 +51,42 @@ def inputs(cfg):
         yield from islice(screen.directory_frames(root,part),0,None,cfg["stride"])
 
 
-def prompts(model,cfg):
+def build_prompts(model,cfg):
+    """Return (positive_or_class_prompts, contrast_negative_prompts_for_single_target)."""
+    cache_tr={}
     def english(value):
         if value in GLOSS:return GLOSS[value]
         if value.isascii():return value
-        return model.call("translate",text=value)["value"]
-    scope="" if cfg["scheme"] in ("道路类型","天气","交通密度","光照","道路结构","特殊场景") else english(cfg["scheme"])+" : "
-    return ["a dashcam photograph showing "+scope+english(k) for k in cfg["labels"]]
+        if value not in cache_tr:
+            cache_tr[value]=model.call("translate",text=value)["value"]
+        return cache_tr[value]
+    known_schemes=("道路类型","天气","交通密度","光照","道路结构","特殊场景")
+    scope="" if (cfg["scheme"] in known_schemes or cfg.get("single_target") and cfg["scheme"]==cfg["labels"][0]) else english(cfg["scheme"])+" : "
+    if cfg.get("single_target"):
+        target=cfg["labels"][0]
+        t_en=english(target)
+        pos_prompt="a dashcam photograph showing "+scope+t_en
+        sibs,exhaustive=sibling_negatives(target)
+        neg_list=["a dashcam photograph showing "+english(sib) for sib in sibs]
+        if not exhaustive:
+            # Never embed t_en inside negative prompts (SigLIP treats negated nouns as positive signal)
+            neg_list.append("a dashcam photograph showing an unobstructed regular asphalt road with standard lane markings and routine traffic")
+            neg_list.append("a dashcam photograph showing a clear routine street or motorway without any roadworks, crash or special facility")
+        neg_list=list(dict.fromkeys(neg_list))[:6]
+        return [pos_prompt,"not "+t_en],neg_list
+    return ["a dashcam photograph showing "+scope+english(k) for k in cfg["labels"]],[]
+
+
+def prompts(model,cfg):
+    return build_prompts(model,cfg)[0]
+
+
+def encode_texts(model,items):
+    parts=[np.asarray(model.texts(items[k:k+8]),dtype=np.float32) for k in range(0,len(items),8)]
+    out=np.concatenate(parts,axis=0) if len(parts)>1 else parts[0]
+    if out.ndim!=2 or len(out)!=len(items) or not np.isfinite(out).all():
+        raise ValueError("分类文本向量无效")
+    return out
 
 
 def collect(model,db,items,pin,state):
@@ -92,6 +121,8 @@ def scores_to_labels(scores,multi):
 
 
 def vote(judge,images,question):
+    if not images:
+        return None
     ab=judge.vote(images,question,semantic=True)
     ba=judge.vote(images,question,swap=True,semantic=True)
     if not all(len(v)==3 and all(math.isfinite(s) and 0<=s<=1 for s in v) for v in (ab,ba)):
@@ -155,6 +186,17 @@ def refine(judge,rows,i,text,cfg):
     if not views:
         row["review7b"]="相邻帧不足"
         return
+    if cfg.get("single_target"):
+        response=vote(judge,views,"Does the target driving scene match this description? "+text[0][:400]+"? Use only visible evidence.")
+        if response is True:
+            row_labels(row,cfg["labels"],[cfg["labels"][0]])
+            row.update(ambiguous=False,review7b="支持")
+        elif response is False:
+            row_labels(row,cfg["labels"],[UNMATCHED])
+            row.update(ambiguous=False,review7b="排除")
+        else:
+            row["review7b"]="分歧或证据不足"
+        return
     order=sorted(range(len(text)),key=lambda j:-row["scores"][j])
     positive=[]
     for j in order[:min(4,len(text)) if cfg["multi"] else 2]:
@@ -200,6 +242,7 @@ def execute(folder,st,paths=None,cache=None):
     if cache.is_symlink() or cache.parent.resolve()!=cache.parent:raise ValueError("缓存路径异常")
     rows=[]
     labels=cfg["labels"]
+    single_target=bool(cfg.get("single_target"))
     corrections={}
     if cfg["feedback"]:
         for other in sorted(folder.parent.glob("*/config.json")):
@@ -210,17 +253,21 @@ def execute(folder,st,paths=None,cache=None):
             except (ValueError,OSError):continue
     with closing(sqlite3.connect(cache,timeout=20)) as db,adapter.bound_models("ground") as model,ThreadPoolExecutor(4) as pool:
         db.execute("CREATE TABLE IF NOT EXISTS embeddings(id TEXT PRIMARY KEY, vector BLOB NOT NULL)")
-        # Reuse human feedback only from an identical classification scheme.
         examples=[]
         for sha,names in list(corrections.items())[-256:]:
             cached=db.execute("SELECT vector FROM embeddings WHERE id=?",(digest([pin,"siglip-rgb-384",sha]),)).fetchone()
             if cached and set(names)<=set(labels):
                 examples.append((np.frombuffer(cached[0],dtype=np.float32),names))
-        text=prompts(model,cfg)
-        cfg.update(prompts=text,model_pin=pin)
+        text,neg_prompts=build_prompts(model,cfg)
+        cfg.update(prompts=text,neg_prompts=neg_prompts,model_pin=pin)
         put(folder/"config.json",cfg)
-        text_vectors=np.asarray(model.texts(text),dtype=np.float32)
-        if text_vectors.ndim!=2 or len(text_vectors)!=len(labels) or not np.isfinite(text_vectors).all():raise ValueError("分类文本向量无效")
+        if single_target:
+            encode_list=[text[0]]+neg_prompts
+            all_vecs=encode_texts(model,encode_list)
+            pos_vec=all_vecs[:1]
+            neg_vecs=all_vecs[1:]
+        else:
+            text_vectors=encode_texts(model,text)
         last=None
         prev=0
         for offset in range(0,len(paths),8):
@@ -230,7 +277,12 @@ def execute(folder,st,paths=None,cache=None):
             st["scanned"]+=len(batch);st["unreadable"]+=len(batch)-len(items)
             if not items:continue
             vectors=collect(model,db,items,pin,st)
-            scores=vectors@text_vectors.T
+            if single_target:
+                s_pos=(vectors@pos_vec.T)[:,0]
+                s_neg=(vectors@neg_vecs.T).max(axis=1)
+                scores=np.column_stack([s_pos,s_neg])
+            else:
+                scores=vectors@text_vectors.T
             for (_,meta),raw,vec in zip(items,scores,vectors):
                 if not np.isfinite(raw).all():raise ValueError("模型分数无效")
                 smoothed=.85*raw+.15*last[1] if last and adjacent(last[0],meta) else raw

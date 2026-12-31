@@ -8,6 +8,8 @@ from collections import Counter
 import tempfile
 
 VERSION="classification-v1"
+UNMATCHED="未命中"
+FALLBACKS={UNMATCHED,"其他"}
 PRESETS={
     "道路类型":["城市道路","非城市道路","高速"],
     "天气":["晴天","阴天","雨天","雪天","雾天"],
@@ -27,7 +29,26 @@ GLOSS=dict(zip(
      "light traffic on a free-flowing road","moderate slow moving traffic","a dense traffic jam with queuing cars",
      "roadworks with construction equipment","a traffic collision or crashed vehicle","temporary traffic control with barriers and cones","ordinary traffic without an unusual event"]))
 GLOSS["高速道路"]=GLOSS["高速"]
+GLOSS["高速公路"]=GLOSS["高速"]
 GLOSS["乡村道路"]="a local road in the countryside"
+
+
+TARGET_ALIASES={
+    "高速公路":"高速","高速道路":"高速","城市":"城市道路","市区":"城市道路","市区道路":"城市道路",
+    "乡村":"非城市道路","乡村道路":"非城市道路","郊外":"非城市道路","下雨":"雨天","夜间":"夜晚","黑夜":"夜晚","堵车":"拥堵",
+}
+
+
+def sibling_negatives(target):
+    """Return (sibling_classes, is_exhaustive_partition) for a target class."""
+    canon=TARGET_ALIASES.get(target,target)
+    for items in PRESETS.values():
+        if canon in items:
+            sibs=[x for x in items if x!=canon and x!=target and x not in FALLBACKS]
+            exhaustive="其他" not in items
+            return sibs,exhaustive
+    return [],False
+
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -53,31 +74,92 @@ def text(s,limit):
 
 
 def config(body):
-    labels=body.get("labels")
-    if not isinstance(labels,list) or not 2<=len(labels)<=24:
-        raise ValueError("请填写 2 到 24 个分类")
-    labels=[text(v,40) for v in labels]
-    if len({v.casefold() for v in labels})!=len(labels):
+    raw_labels=body.get("labels")
+    if not isinstance(raw_labels,list) or not 1<=len(raw_labels)<=24:
+        raise ValueError("请填写 1 到 24 个分类")
+    raw_labels=[text(v,40) for v in raw_labels]
+    if len({v.casefold() for v in raw_labels})!=len(raw_labels):
         raise ValueError("类别名称不能重复")
-    scheme=text(body.get("scheme"),100)
+
+    single_target=bool(body.get("single_target")) or len(raw_labels)==1
+    if single_target:
+        biz=[x for x in raw_labels if x!=UNMATCHED]
+        if len(biz)!=1 or biz[0] in FALLBACKS:
+            raise ValueError("单类挖掘请指定 1 个具体目标类别（不能为‘其他’或‘未命中’）")
+        target_name=biz[0]
+        labels=[target_name,UNMATCHED]
+        multi=False
+    else:
+        if UNMATCHED in raw_labels:
+            raise ValueError("多类模式请使用‘其他’作为兜底类别")
+        labels=raw_labels
+        multi=body.get("multi",False)
+        if type(multi)!=bool:
+            raise ValueError("分类策略无效")
+
+    scheme=text(body.get("scheme") or (labels[0] if single_target else ""),100)
     strategy=body.get("strategy","all")
-    multi=body.get("multi",False)
-    if strategy not in ("all","balanced","quota") or type(multi)!=bool:
+    if strategy not in ("all","balanced","quota"):
         raise ValueError("分类策略无效")
-    targets=body.get("targets",{})
-    if strategy=="quota" and (not isinstance(targets,dict) or set(targets)!=set(labels) or
-            any(type(n)!=int or not 1<=n<=1000000 for n in targets.values())):
-        raise ValueError("请逐类填写正整数目标数")
+    if single_target and strategy=="balanced":
+        raise ValueError("单类挖掘请选择‘全量命中’或‘指定目标数量’")
+
+    exclude_other=bool(body.get("exclude_other",False)) and ("其他" in labels) and len(labels)>2
+    raw_targets=body.get("targets",{})
+    clean_targets={}
+    if strategy=="quota":
+        if not isinstance(raw_targets,dict):
+            raise ValueError("请逐类填写正整数目标数")
+        if single_target:
+            n=raw_targets.get(labels[0])
+            if type(n)!=int or not 1<=n<=1000000:
+                raise ValueError("请填写 1 到 100 万的目标张数")
+            clean_targets={labels[0]:n,UNMATCHED:0}
+        else:
+            allowed=set(labels)
+            if not set(raw_targets)<=allowed:
+                raise ValueError("目标配额包含未知类别")
+            for k in labels:
+                if k=="其他" and exclude_other and k not in raw_targets:
+                    clean_targets[k]=0
+                    continue
+                n=raw_targets.get(k)
+                if k=="其他" and exclude_other and n==0:
+                    clean_targets[k]=0
+                    continue
+                if type(n)!=int or not 1<=n<=1000000:
+                    raise ValueError("请逐类填写正整数目标数")
+                clean_targets[k]=n
+            if not any(v>0 for v in clean_targets.values()):
+                raise ValueError("至少需要一个正整数目标配额")
+
     spec=body.get("interval")
     if not isinstance(spec,dict) or spec.get("unit") not in ("frame","s","min","h") or type(spec.get("value"))!=int or not 1<=spec["value"]<=9007199254740991:
         raise ValueError("请填写正整数抽帧间隔")
+
     multi_spec=dict(scheme=scheme,labels=labels,multi=multi)
-    return dict(multi_spec,policy=VERSION,task_name=text(body.get("name") or "分类挖掘 · "+scheme,120),
-                strategy=strategy,targets=targets if strategy=="quota" else {},
-                review7b=body.get("review7b",True) is True,feedback=body.get("feedback",True) is True,
-                scheme_id=digest([VERSION,multi_spec]),interval=spec,stride=spec["value"] if spec["unit"]=="frame" else 1,
-                per_second=False,limit=0,goals={},target="",mode="object",project="",group="",group_name="分类挖掘",
-                reuse_tags=False,expand=False,incremental=False,confidence=None)
+    if single_target:
+        multi_spec["single_target"]=True
+    default_title=("单类挖掘 · "+labels[0]) if single_target else ("分类挖掘 · "+scheme)
+    out=dict(multi_spec,policy=VERSION,task_name=text(body.get("name") or default_title,120),
+             single_target=single_target,exclude_other=exclude_other,
+             strategy=strategy,targets=clean_targets if strategy=="quota" else {},
+             review7b=body.get("review7b",True) is True,feedback=body.get("feedback",True) is True,
+             scheme_id=digest([VERSION,multi_spec]),interval=spec,stride=spec["value"] if spec["unit"]=="frame" else 1,
+             per_second=False,limit=0,goals={},target="",mode="object",project="",group="",group_name="分类挖掘",
+             reuse_tags=False,expand=False,incremental=False,confidence=None)
+    return out
+
+
+def active_business_labels(cfg):
+    labels=cfg["labels"]
+    if cfg.get("single_target"):
+        return [labels[0]]
+    if cfg.get("exclude_other"):
+        biz=[k for k in labels if k not in FALLBACKS]
+        if biz:
+            return biz
+    return labels
 
 
 def selected(rows,cfg):
@@ -85,13 +167,35 @@ def selected(rows,cfg):
     pools={name:[] for name in names}
     for i,r in enumerate(rows):
         for name in r["classes"]:
-            pools[name].append(i)
+            if name in pools:
+                pools[name].append(i)
+    if cfg.get("single_target"):
+        target=names[0]
+        indices=pools[target]
+        if cfg["strategy"]=="all":
+            return {i:[target] for i in indices}
+        take=min(cfg["targets"].get(target,0),len(indices))
+        chosen={}
+        for j in range(take):
+            idx=indices[((2*j+1)*len(indices))//(2*take)]
+            chosen[idx]=[target]
+        return chosen
     if cfg["strategy"]=="all":
+        if cfg.get("exclude_other"):
+            biz=set(active_business_labels(cfg))
+            return {i:[c for c in r["classes"] if c in biz] for i,r in enumerate(rows)
+                    if any(c in biz for c in r["classes"])}
         return {i:r["classes"] for i,r in enumerate(rows)}
-    cap=min(map(len,pools.values()))
+    biz_names=active_business_labels(cfg)
+    cap=min(len(pools[k]) for k in biz_names) if cfg["strategy"]=="balanced" else 0
     chosen={}
-    for label,indices in pools.items():
-        take=cap if cfg["strategy"]=="balanced" else min(cfg["targets"][label],len(indices))
+    iter_names=biz_names if cfg["strategy"]=="balanced" else names
+    for label in iter_names:
+        indices=pools[label]
+        goal_n=cap if cfg["strategy"]=="balanced" else cfg["targets"].get(label,0)
+        take=min(goal_n,len(indices))
+        if take<=0:
+            continue
         for j in range(take):
             idx=indices[((2*j+1)*len(indices))//(2*take)]
             chosen.setdefault(idx,[]).append(label)
@@ -101,9 +205,11 @@ def selected(rows,cfg):
 def summarize(state,rows):
     cfg=state["config"]
     picked=selected(rows,cfg)
-    state.update(matched=len(rows),published=len(rows),selected_count=len(picked),
-                 candidate_counts=dict(Counter(k for r in rows for k in r["classes"])),
-                 selected_counts=dict(Counter(k for labels in picked.values() for k in labels)),
+    cand_counts=dict(Counter(k for r in rows for k in r["classes"]))
+    sel_counts=dict(Counter(k for labels in picked.values() for k in labels))
+    hit_count=(cand_counts.get(cfg["labels"][0],0) if cfg.get("single_target") else len(rows))
+    state.update(matched=len(rows),hit_count=hit_count,published=len(rows),selected_count=len(picked),
+                 candidate_counts=cand_counts,selected_counts=sel_counts,
                  review_count=sum(bool(r.get("ambiguous")) for r in rows),
                  corrected=sum("corrected" in r for r in rows))
     return picked

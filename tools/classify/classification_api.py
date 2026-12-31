@@ -3,7 +3,7 @@ import csv,fcntl,hashlib,io,json,os,re,subprocess,sys,time,uuid,zipfile
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
-from classify_common import VERSION,PRESETS,config,load,put,selected,summarize,row_labels
+from classify_common import VERSION,PRESETS,UNMATCHED,config,load,put,selected,summarize,row_labels
 
 def local(root):
     if root.resolve()!=root:raise ValueError("本地目录不可用")
@@ -22,6 +22,24 @@ def job(screen,key):
     return folder
 
 
+def _known_sources(screen):
+    """Collect deduplicated existing source directories from platform projects for quick UI fill."""
+    sources=[]
+    seen=set()
+    try:
+        listing=screen.listing() if hasattr(screen,"listing") else {}
+        for p in (listing.get("projects") or []):
+            dirs=[d for d in (p.get("directories") or ([p.get("directory")] if p.get("directory") else [])) if isinstance(d,str) and d.strip()]
+            if not dirs:continue
+            sig=tuple(dirs)
+            if sig in seen:continue
+            seen.add(sig)
+            sources.append(dict(name=str(p.get("name") or p.get("id") or dirs[0])[:80],directories=dirs))
+    except Exception:
+        pass
+    return sources[:40]
+
+
 def create(screen,body):
     from screen_project_removal import submission
     cfg=config(body)
@@ -38,8 +56,8 @@ def create(screen,body):
         key=uuid.uuid4().hex
         folder=screen.job(key)
         folder.mkdir(mode=0o700)
-        state=dict(id=key,config=cfg,created=time.time(),state="queued",scanned=0,matched=0,planned=0,
-                   unreadable=0,duplicates=0,phase_name="排队中")
+        state=dict(id=key,config=cfg,created=time.time(),state="queued",scanned=0,matched=0,hit_count=0,
+                   planned=0,unreadable=0,duplicates=0,phase_name="排队中")
         put(folder/"config.json",cfg)
         put(folder/"approved.json",[])
         put(folder/"rows.json",[])
@@ -64,11 +82,19 @@ def view(screen,key,label="",subset=False,uncertain=False):
     picks=summarize(state,rows)
     def visible():
         for i,row in enumerate(rows):
-            labels=picks.get(i,[]) if subset else row["classes"]
+            # If user explicitly clicked '未命中' or '其他', always inspect all rows of that fallback class
+            use_sub=subset and label!=UNMATCHED and not (cfg.get("exclude_other") and label=="其他")
+            labels=picks.get(i,[]) if use_sub else row["classes"]
             if not labels or (label and label not in labels) or (uncertain and not row.get("ambiguous")):
                 continue
             yield dict(row,number=i,export_classes=labels if not label else [label])
     return state,list(visible())
+
+
+def _validate_classes(cfg,names):
+    if (not isinstance(names,list) or not names or any(k not in cfg["labels"] for k in names)
+        or len(set(names))!=len(names) or (not cfg["multi"] and len(names)!=1)):
+        raise ValueError("类别数量或名称不符合当前任务")
 
 
 def correct(screen,body):
@@ -79,9 +105,7 @@ def correct(screen,body):
         if state["state"] not in ("review","stopped"):raise ValueError("请在分类结束后纠正")
         cfg=state["config"]
         names=body.get("classes")
-        if (not isinstance(names,list) or not names or any(k not in cfg["labels"] for k in names)
-            or len(set(names))!=len(names) or (not cfg["multi"] and len(names)!=1)):
-            raise ValueError("类别数量或名称不符合当前任务")
+        _validate_classes(cfg,names)
         rows=load(folder/"rows.json")
         i=body.get("number")
         if type(i)!=int or not 0<=i<len(rows) or rows[i]["sha256"]!=body.get("sha256"):
@@ -98,6 +122,39 @@ def correct(screen,body):
         put(folder/"classification-feedback.json",feedback)
         put(folder/"status.json",state)
     return {}
+
+
+def batch_correct(screen,body):
+    folder=job(screen,body["id"])
+    items=body.get("items")
+    if not isinstance(items,list) or not 1<=len(items)<=200:
+        raise ValueError("请选择 1 至 200 张图片进行批量改判")
+    with (folder/"review.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        state=screen.status(folder)
+        if state["state"] not in ("review","stopped"):raise ValueError("请在分类结束后纠正")
+        cfg=state["config"]
+        names=body.get("classes")
+        _validate_classes(cfg,names)
+        rows=load(folder/"rows.json")
+        feedback=load(folder/"classification-feedback.json",{})
+        now=time.time()
+        updated=0
+        for it in items:
+            if not isinstance(it,dict):continue
+            i=it.get("number")
+            if type(i)!=int or not 0<=i<len(rows) or rows[i]["sha256"]!=it.get("sha256"):
+                raise ValueError("选中帧状态已更新，请刷新后重试")
+            row=rows[i]
+            row_labels(row,cfg["labels"],names)
+            row.update(corrected=now,ambiguous=False)
+            feedback[row["sha256"]]=names
+            updated+=1
+        summarize(state,rows)
+        put(folder/"rows.json",rows)
+        put(folder/"classification-feedback.json",feedback)
+        put(folder/"status.json",state)
+    return dict(updated=updated)
 
 
 def download(h,screen,state,rows,kind):
@@ -143,6 +200,7 @@ def api(h,screen,q):
         body=h._body()
         if body.get("action")=="start":return create(screen,body)
         if body.get("action")=="correct":return correct(screen,body)
+        if body.get("action")=="batch_correct":return batch_correct(screen,body)
         if body.get("action")=="stop":
             job(screen,body["id"])
             screen.command({"action":"stop","id":body["id"]})
@@ -152,16 +210,27 @@ def api(h,screen,q):
         jobs=[]
         for p in screen.ROOT.glob("*/status.json"):
             try:
-                if load(p).get("config",{}).get("policy")==VERSION:
+                st_raw=load(p)
+                if st_raw.get("config",{}).get("policy")==VERSION:
                     s=screen.status(job(screen,p.parent.name))
-                    jobs.append(dict(id=s["id"],name=s["config"]["task_name"],created=s["created"],state=s["state"]))
+                    scfg=s["config"]
+                    jobs.append(dict(
+                        id=s["id"],name=scfg["task_name"],created=s["created"],state=s["state"],
+                        single_target=bool(scfg.get("single_target")),
+                        multi=bool(scfg.get("multi")),
+                        label_count=1 if scfg.get("single_target") else len(scfg.get("labels",[])),
+                        matched=s.get("matched",0),
+                        hit_count=s.get("hit_count",s.get("matched",0)),
+                        selected_count=s.get("selected_count",0),
+                    ))
             except (ValueError,OSError,KeyError):continue
-        return dict(presets=PRESETS,jobs=sorted(jobs,key=lambda x:-x["created"]))
+        return dict(presets=PRESETS,sources=_known_sources(screen),jobs=sorted(jobs,key=lambda x:-x["created"]))
     state,rows=view(screen,param("id"),param("label"),param("subset")=="1",param("uncertain")=="1")
     if param("download"):
         return download(h,screen,state,rows,param("download"))
-    page=max(1,min(int(param("page","1")),max(1,(len(rows)+11)//12)))
-    return dict(job=state,filtered=len(rows),page=page,rows=rows[(page-1)*12:page*12])
+    ps=min(48,max(12,int(param("size","12"))))
+    page=max(1,min(int(param("page","1")),max(1,(len(rows)+ps-1)//ps)))
+    return dict(job=state,filtered=len(rows),page=page,page_size=ps,rows=rows[(page-1)*ps:page*ps])
 
 
 def endpoint(h,screen,q):
