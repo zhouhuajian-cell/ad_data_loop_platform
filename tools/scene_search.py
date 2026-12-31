@@ -184,7 +184,7 @@ def shortlist(rows, plan, judge, held, uids, videos, counts, warnings):
     if len(plan["branches"]) != 1 or (not offline and not build):
         return set()
     branch = plan["branches"][0]
-    if not branch.get("semantic") or branch["rule"] or branch["relation"]:
+    if branch.get("motion") or not branch.get("semantic") or branch["rule"] or branch["relation"]:
         return set()
     prompt = next((g.split(" (")[0] for pat,g in language.SEMANTIC_GLOSS
                    if re.search(pat, plan["query"])), plan["query"])
@@ -318,7 +318,10 @@ def _page(root,body,ground,judge):
         raise ValueError("此查询请使用已有证据或多帧复核")
     if any(b["exclude"] for b in plan["branches"]):
         warnings.add("排除条件仅核对已有检测和标签，未检出不代表实际不存在")
-    if any(b["relation"] or b["front"] for b in plan["branches"]):
+    dynamic=any(b.get("motion") for b in plan["branches"])
+    if dynamic:
+        warnings.add("动态候选按时序物理证据筛选，7B 仅辅助复核；证据不足不代表事件未发生")
+    if any((b["relation"] or b["front"]) and not b.get("motion") for b in plan["branches"]):
         warnings.add("画面中心和框底部位置仅用于粗筛，跟随关系需人工确认")
     if plan["recommended"]=="ground" and mode=="evidence":
         warnings.add("当前只查已记录目标和标签，缺少对应检测时请使用开放词汇补检")
@@ -346,7 +349,7 @@ def _page(root,body,ground,judge):
             rows=list(_read(db,project,country.unpack_cursor(cursor)[1],country.WINDOW))
         else:
             sq8_page=(clip_sq8.read_ranked_page(db,cache_base,build_pin,project,plan,cursor,scan_limit,uids,counts)
-                      if body.get("queued_mining") else None)
+                      if body.get("queued_mining") and not dynamic else None)
             if sq8_page is not None:
                 rows,sq8_cursors,sq8_more=sq8_page
                 sq8_mode=True
@@ -369,7 +372,7 @@ def _page(root,body,ground,judge):
             rows.pop()
     skipped = shortlist(rows,plan,judge,held,uids,videos,counts,warnings) if mode=="vote" else set()
     suppressor = (diversity.build_suppressor(root,cache_base,project,label_for(plan),build_pin)
-                  if body.get("queued_mining") else diversity.FeedbackSuppressor([],[]))
+                  if body.get("queued_mining") and not dynamic else diversity.FeedbackSuppressor([],[]))
     consumed=0
     last_id=""
     for row in rows:
@@ -474,7 +477,7 @@ def _page(root,body,ground,judge):
                 if track and "sample_index" in track[0]:
                     event["sampled_review"]=[d["frame"] for d in track if language._is(d,b["targets"][0])]
         counts.update(stats)
-        if mode=="vote" and not events and plan["recommended"]=="ground":
+        if mode=="vote" and not dynamic and not events and plan["recommended"]=="ground":
             # Fallback is explicitly marked as a proposal, never as a detection.
             frames=[i for i,f in enumerate(clip["frames"]) if f.get("readable") and f.get("source_sha256")]
             for i,b in enumerate(plan["branches"]):
@@ -502,7 +505,7 @@ def _page(root,body,ground,judge):
                 best=review_event({clip["uid"]:clip},best,judge,plan["query"])
                 votes_used+=1
                 counts["vote_"+best["vote"]]+=1
-                if semantic_gate and best["vote"]!="support":
+                if semantic_gate and not best.get("motion") and best["vote"]!="support":
                     if body.get("queued_mining") and votes_used>=vote_budget:
                         break
                     continue
@@ -531,6 +534,10 @@ def _page(root,body,ground,judge):
                 counts["stale"]+=1
                 continue
         quality.apply_vote(best)
+        if best.get("motion"):
+            best["motion_status"]="physical_candidate" if best.get("vote")=="support" else "manual_review"
+            best["focus"].update(priority=False,grade="standard" if best["motion_status"]=="physical_candidate"
+                                 else "uncertain",reason=best["needs"]+" · 7B 仅辅助复核")
         if (root/"model-feedback.sqlite3").is_file():
             if __package__:
                 from .model_feedback import latest
@@ -547,7 +554,7 @@ def _page(root,body,ground,judge):
             start=min(max(0,best["keyframe"]-1),len(clip["frames"])-3)
             best=dict(best,start=start,end=start+2)
         fields=("uid","trigger","keyframe","start","end","difficulty","complete","needs","routes","focus","raw_ref","match_sha",
-                "evidence_revision","vote","order_agreement","branch","code","training_eligible")
+                "evidence_revision","vote","order_agreement","motion","motion_status","motion_context","branch","code","training_eligible")
         result.append({k:best[k] for k in fields if k in best})
         if body.get("queued_mining") and mode=="vote" and (len(result)>=size or votes_used>=vote_budget):
             break

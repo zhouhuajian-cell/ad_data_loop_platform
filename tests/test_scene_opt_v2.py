@@ -246,14 +246,14 @@ class SceneOptV2Tests(unittest.TestCase):
         frames = [dict(index=i, readable=True, source_sha256=f"f{i}") for i in range(4)]
         mk = lambda u, tr: dict(uid=u, group="g", source_hash="s", revision="r", frames=frames, tracks=tr, tags={}, presets=[], context={})
 
-        # 1. Cut-in (车辆变道加塞): straight lane car rejected vs converging car accepted
+        # 1. Cut-in (车辆变道加塞): image movement without a clock and physical references is insufficient
         straight_car = [[dict(frame=i, label="car", score=0.9, box=[0.18, 0.45, 0.30, 0.62]) for i in range(4)]]
         cutin_car = [[dict(frame=i, label="car", score=0.9, box=[0.18 + 0.08 * i, 0.45, 0.31 + 0.085 * i, 0.63 + 0.01 * i]) for i in range(4)]]
         p_cutin = language.plan_scene("前方车辆变道加塞")
         self.assertEqual(language.language_events(mk("a", straight_car), p_cutin), [])
-        self.assertEqual(len(language.language_events(mk("b", cutin_car), p_cutin)), 1)
+        self.assertEqual(language.language_events(mk("b", cutin_car), p_cutin), [])
 
-        # 2. Dart-out (行人从车后冲出): isolated person rejected vs person emerging beside occluding car accepted
+        # 2. Dart-out (行人从车后冲出): insufficient frames or unknown timing cannot establish velocity
         ped_cross = [dict(frame=i, label="person", score=0.85, box=[0.34 + 0.04 * i, 0.44, 0.38 + 0.04 * i, 0.62]) for i in range(4)]
         occ_car = [dict(frame=i, label="car", score=0.92, box=[0.16, 0.40, 0.33, 0.64]) for i in range(4)]
         p_dart = language.plan_scene("行人从车后冲出")
@@ -263,7 +263,7 @@ class SceneOptV2Tests(unittest.TestCase):
         late = [dict(d,frame=d["frame"]+2) for d in ped_cross]
         frames.extend(dict(index=i,readable=True,source_sha256=f"f{i}") for i in (4,5))
         occluder = occ_car + [dict(occ_car[-1],frame=i) for i in (4,5)]
-        self.assertEqual(len(language.language_events(mk("d2",[occluder,late]),p_dart)),1)
+        self.assertEqual(language.language_events(mk("d2",[occluder,late]),p_dart),[])
 
         # 3. Hard braking (前车急刹亮刹车灯): require closing motion AND onset of visible brake lights
         receding = [[dict(frame=i, label="car", score=0.9, box=[0.44 + 0.005 * i, 0.46, 0.56 - 0.005 * i, 0.58 - 0.01 * i]) for i in range(4)]]
@@ -275,7 +275,7 @@ class SceneOptV2Tests(unittest.TestCase):
         with patch.object(ego_flow,"brake_lamp_score",return_value=.05):
             self.assertEqual(language.language_events(mk("steady",looming),p_brake),[])
         with patch.object(ego_flow,"brake_lamp_score",side_effect=lambda c,i,b: .04 if i>=1 else .0):
-            self.assertEqual(len(language.language_events(mk("lit",looming),p_brake)),1)
+            self.assertEqual(language.language_events(mk("lit",looming),p_brake),[])
             self.assertEqual(language.language_events(mk("light_only",straight_car),p_brake),[])
 
     def test_bilateral_lamps(self):
@@ -292,7 +292,7 @@ class SceneOptV2Tests(unittest.TestCase):
     def test_following_or_side_lane_not_cutin(self):
         for xs in ([.41,.45,.47,.49],[.12,.18,.22,.27],[.1,.2,.48,.49]):
             pts=[dict(frame=i,box=[x-.06,.42,x+.06,.6]) for i,x in enumerate(xs)]
-            self.assertEqual(language._cutin_window({},pts),[])
+            self.assertIsNone(language.scene_motion.cut_proposal(pts,[0,.1,.2,.3]))
 
     def test_same_source_diversity_cap_and_negative_feedback_suppression(self):
         # 1. Same-video slice normalization & continuous camera folder 45s epoch bucketing

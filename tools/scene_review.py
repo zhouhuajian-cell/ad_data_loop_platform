@@ -101,9 +101,22 @@ def review_event(index,event,judge,description,*,zoom=None):
     if rec["revision"]!=event["evidence_revision"] or rec["source_hash"]!=event["source_hash"]:
         raise ValueError("stale event")
     ids=keyframes(event)
+    if event.get("motion_context"):
+        # Include the occluder before first detection without creating a fake trigger.
+        prior=event["motion_context"]
+        focus=sorted({ids[0],ids[-1],event["keyframe"]})
+        if len(focus)<3:
+            focus=sorted(set(focus+[ids[len(ids)//2]]))
+        ids=prior+focus
+        if not 1<=len(prior)<=2 or ids!=sorted(set(ids)) or any(i<event["start"] or i>event["end"] for i in ids):
+            raise ValueError("invalid motion context")
+    if event.get("motion"):
+        zoom=False  # preserve temporal order and equal framing
     if len(ids)<3 or len({rec["frames"][i].get("source_sha256") for i in ids})<3:
         raise ValueError("insufficient distinct evidence")
-    if event.get("semantic"):
+    if event.get("motion"):
+        views=[marked_frame(rec["frames"][i],event["marks"].get(i,[]),False,show_ids=False) for i in ids]
+    elif event.get("semantic"):
         views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
                             i==event["keyframe"],show_ids=False) for i in ids]
     else:

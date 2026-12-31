@@ -6,11 +6,11 @@ import re
 import unicodedata
 
 if __package__:
-    from . import tsr_mining, scene_mining as mining, scene_lidar, scene_ego_flow
+    from . import tsr_mining, scene_mining as mining, scene_lidar, scene_ego_flow, scene_motion
     from .perception_scenarios import TITLES
     from .perception_validation import digest
 else:
-    import tsr_mining, scene_mining as mining, scene_lidar, scene_ego_flow
+    import tsr_mining, scene_mining as mining, scene_lidar, scene_ego_flow, scene_motion
     from perception_scenarios import TITLES
     from perception_validation import digest
 
@@ -382,6 +382,19 @@ def plan_scene(query):
     if len(parts) > 4 or any(not s.strip() for s in parts):
         raise ValueError("每次最多四组完整的备选条件")
     branches = [_branch(s.strip()) for s in parts]
+    for text,branch in zip(parts,branches):
+        actions=[mode for mode,pattern in (
+            ("cut","变道|加塞|切入|并线|强行并入|抢道"),
+            ("dart","鬼探头|窜出|冲出|车缝穿出"),
+            ("brake","急刹|急停|急减速")) if re.search(pattern,text)]
+        if not actions:
+            continue
+        if len(actions)!=1:
+            raise ValueError("请拆分不同动态动作，分别核对时序证据")
+        mode=actions[0]
+        if not branch["targets"] or branch["open"] in ("车切入","车加塞","车并线"):
+            branch["targets"]=["person" if mode=="dart" else "vehicle"]
+        branch.update(motion=mode,motion_query=text.strip(),semantic=True,preset="",open="")
     if len(parts) > 1 and len({str(b["tags"]) for b in branches}) > 1 and any(not b["tags"] for b in branches):
         raise ValueError("请为每个备选场景分别写明环境条件")
     semantic = any(b.get("semantic") for b in branches)
@@ -527,64 +540,6 @@ def _continuous(window):
     return all(0 < y["frame"]-x["frame"] <= 2 for x,y in zip(window,window[1:]))
 
 
-def _cutin_window(clip, pts):
-    # This is a perspective corridor proposal. A lane change still needs visual verification.
-    for end in range(3,len(pts)):
-        for start in range(max(0,end-20),end-2):
-            w=pts[start:end+1]
-            if not _continuous(w):
-                continue
-            side=1 if _cx(w[0])>.5 else -1
-            offsets=[side*(_cx(d)-.5) for d in w]
-            widths=[d["box"][2]-d["box"][0] for d in w]
-            bound=[min(.19,max(.075,.85*width)) for width in widths]
-            if not (offsets[0]>bound[0]+.035 and offsets[1]>bound[1]
-                    and abs(offsets[-1])<bound[-1] and abs(offsets[-2])<bound[-2]+.025):
-                continue
-            if offsets[0]-offsets[-1]<.1 or w[-1]["box"][3]<.52:
-                continue
-            if widths[-1]<.86*widths[0] or min(widths)<.045:
-                continue
-            if any(abs(a-b)>.11 for a,b in zip(offsets,offsets[1:])):
-                continue
-            if sum(abs(a-b) for a,b in zip(offsets,offsets[1:]))>1.55*(offsets[0]-offsets[-1]):
-                continue
-            metric=[d for d in w if "y_m" in d and "x_m" in d]
-            if len(metric)>=2 and not (abs(metric[0]["y_m"])>1.8 and abs(metric[-1]["y_m"])<1.6
-                                       and 0<metric[-1]["x_m"]<=42):
-                continue
-            return w
-    return []
-
-
-def _dart_window(clip,pts,observed):
-    first=pts[0]
-    f=first["frame"]
-    if f-1 not in observed or f-2 not in observed:
-        return []
-    l,t,r,b=first["box"]
-    for tr in clip["tracks"]:
-        cars={d["frame"]:d for d in tr if _is(d,"vehicle") and d.get("score",1)>=.4}
-        if f not in cars or f-1 not in cars:
-            continue
-        x,y,z,v=cars[f]["box"]
-        if (z-x)*(v-y)<1.8*(r-l)*(b-t) or not y<b<=v+.06 or abs(v-b)>.14:
-            continue
-        side=1 if _cx(first)>_cx(cars[f]) else -1
-        edge=2 if side==1 else 0
-        if abs(_cx(first)-cars[f]["box"][edge])>max(.018,.75*(r-l)):
-            continue
-        for j,d in enumerate(pts[2:9],2):
-            if d["frame"] not in cars or not _continuous(pts[:j+1]):
-                continue
-            motion=side*(_cx(d)-_cx(first))
-            separation=side*(_cx(d)-cars[d["frame"]]["box"][edge])
-            if (motion>=max(.038,r-l) and separation>max(.035,r-l) and
-                    abs(_cx(d)-.5)<abs(_cx(first)-.5)-.025 and abs(_cx(d)-.5)<.23):
-                return pts[:j+1]
-    return []
-
-
 def _brake_window(clip,pts,hard,lamp):
     lead=[d for d in pts if abs(_cx(d)-.5)<=.15 and d["box"][3]>=.48
           and d["box"][3]-d["box"][1]>=.075]
@@ -613,7 +568,7 @@ def _brake_window(clip,pts,hard,lamp):
     return []
 
 
-def _interaction_windows(clip,observed,targets,cut,dart,hard,lamp,lidar):
+def _light_windows(clip,observed,targets,hard,lamp,lidar):
     if hard and lidar:
         scene_lidar.ensure_metric_tracks(clip,["vehicle"],{"ttc_s":5.5})
     windows={}
@@ -622,13 +577,7 @@ def _interaction_windows(clip,observed,targets,cut,dart,hard,lamp,lidar):
                     and any(_is(d,k) for k in targets)),key=lambda d:d["frame"])
         if len(pts)<3:
             continue
-        w=pts
-        if cut:
-            w=_cutin_window(clip,w)
-        if dart and w:
-            w=_dart_window(clip,w,observed)
-        if (hard or lamp) and w:
-            w=_brake_window(clip,w,hard,lamp)
+        w=_brake_window(clip,pts,hard,lamp)
         if w:
             windows[tid]={d["frame"] for d in w}
     return windows
@@ -643,10 +592,8 @@ def _semantic_group_events(clip, branch, query, observed):
     want_cluster = bool(rule.get("cluster"))
     want_crossing = bool(rule.get("crossing"))
     want_congestion = bool(rule.get("congestion"))
-    q_hint = query + " " + branch.get("semantic_hint", "")
-    want_cutin = bool(re.search(r"变道|加塞|切入|并线|强行并入|抢道", q_hint))
-    want_dartout = bool(re.search(r"鬼探头|窜出|冲出|车缝穿出|车后冲出", q_hint))
-    want_hard_brake = bool(re.search(r"急刹|急停|急减速|追尾", q_hint))
+    q_hint = branch.get("semantic_hint", "") or query
+    want_hard_brake = "追尾" in q_hint
     want_lamp = bool(re.search(r"刹车灯|双闪", q_hint))
     lidar_active = scene_lidar.has_lidar(clip)
     if not lidar_active and (want_congestion or want_crossing) and roadside_context(clip):
@@ -656,8 +603,8 @@ def _semantic_group_events(clip, branch, query, observed):
         if speeds and min(speeds) > 4.8:
             return []
     interaction_tracks = None
-    if want_cutin or want_dartout or want_hard_brake or want_lamp:
-        interaction_tracks=_interaction_windows(clip,observed,targets,want_cutin,want_dartout,
+    if want_hard_brake or want_lamp:
+        interaction_tracks=_light_windows(clip,observed,targets,
                                                 want_hard_brake,want_lamp,lidar_active)
         if not interaction_tracks:
             return []
@@ -792,6 +739,14 @@ def _semantic_group_events(clip, branch, query, observed):
 def _match(clip, b, stats, query=""):
     if not _common(clip, b, stats):
         return []
+    if b.get("motion"):
+        observed={i for i,f in enumerate(clip["frames"]) if f.get("readable") and f.get("source_sha256")}
+        text=b["motion_query"]
+        events=scene_motion.find_events(clip,b,b["motion"],observed,_is,
+            bool(re.search("刹车灯|亮灯|尾灯",text)),stats,mining)
+        for e in events:
+            e["review_question"]=review_question(text,b)
+        return events
     if b["preset"]:
         return mining.mine_events(clip, dict(code=b["preset"]))
     rule = b["rule"]
