@@ -61,7 +61,8 @@ def observe(profile, folder, state, history, now, road_build=None, road=False):
             continue
         key = path.parent.name
         cfg = job.get("config",{})
-        build=(cfg.get("perception_release") or {}).get("build")
+        release=cfg.get("perception_release")
+        build=release.get("build") if isinstance(release,dict) else release
         if road_build and (build==road_build)!=road:
             continue
         if cfg.get("mode")!="object" or ("减速带" not in cfg.get("labels",[]) and not road):
