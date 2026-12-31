@@ -49,8 +49,10 @@ def marked_frame(frame,marks,key=False,show_ids=True):
         l,t,r,b=mark["box"]
         if not (0<=l<r<=1 and 0<=t<b<=1):
             raise ValueError("invalid normalized box")
-        xy=(l*im.width,t*im.height,r*im.width,b*im.height)
-        draw.rectangle(xy,outline=(255,192,0,150 if not show_ids else 190),width=1)
+        xy=[l*im.width,t*im.height,r*im.width,b*im.height]
+        if not show_ids and min(xy[2]-xy[0],xy[3]-xy[1])<26:
+            xy=[max(0,xy[0]-3),max(0,xy[1]-3),min(im.width-1,xy[2]+3),min(im.height-1,xy[3]+3)]
+        draw.rectangle(tuple(xy),outline=(255,192,0,150 if not show_ids else 190),width=1)
         if show_ids:
             draw.text((xy[0],max(0,xy[1]-13)),str(mark["track"]),fill="white",stroke_width=1,stroke_fill="black")
     return im
@@ -108,16 +110,17 @@ def review_event(index,event,judge,description,*,zoom=None):
         views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
                             i==event["keyframe"]) for i in ids]
     zoomed=False
-    fine_attr=any(word in description for word in ("打伞","撑伞","手持","手拿","刹车灯","双闪","转向灯"))
+    i_key=event["keyframe"]
+    key_marks=event["marks"].get(i_key,event["marks"].get(str(i_key),[])) if event.get("marks") else []
+    fine_attr=any(word in description for word in ("打伞","撑伞","手持","手拿","刹车灯","双闪","转向灯","急刹","倒地","摔倒","散落物"))
+    distant_small=bool(key_marks and max(m["box"][3]-m["box"][1] for m in key_marks)<.095)
     crowd_zoom=zoom is True and any(word in description for word in ("人群","很多人","聚集"))
-    use_zoom=(fine_attr if zoom is None else bool(zoom and (fine_attr or crowd_zoom)))
+    use_zoom=((fine_attr or distant_small) if zoom is None else bool(zoom and (fine_attr or crowd_zoom)))
     if use_zoom and event.get("semantic"):
-        i=event["keyframe"]
-        marks=event["marks"].get(i,event["marks"].get(str(i),[]))
-        if marks and i in ids:
-            closeup=target_view(rec["frames"][i],marks,any(w in description for w in ("伞","手持","手拿")))
-            pos=ids.index(i)
-            if fine_attr and zoom is None:
+        if key_marks and i_key in ids:
+            closeup=target_view(rec["frames"][i_key],key_marks,any(w in description for w in ("伞","手持","手拿")))
+            pos=ids.index(i_key)
+            if zoom is None:
                 # Preserve full-frame street context AND append closeup within the 5-image specialist budget.
                 if len(views)>=5:
                     drop=1 if pos!=1 else 3

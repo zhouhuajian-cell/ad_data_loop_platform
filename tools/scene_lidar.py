@@ -457,7 +457,15 @@ def _measure(clip, frame_indices, need_pose):
             if int(inside.sum()) < min_pts:
                 inside = (u_obj >= x1) & (u_obj <= x2) & (v_obj >= y1) & (v_obj <= y2)
                 if int(inside.sum()) < min_pts:
-                    continue
+                    # At 12-26m range, a narrow upright pedestrian may intersect only 2 laser scanlines
+                    if is_vuln and int(inside.sum()) == 2:
+                        two_rng = ranges_obj[inside]
+                        if float(np.ptp(two_rng)) <= 0.85 and 4.0 <= float(np.median(two_rng)) <= 26.0:
+                            min_pts = 2
+                        else:
+                            continue
+                    else:
+                        continue
             sub_pts = pts_obj[inside]
             sub_rng = ranges_obj[inside]
             # Foreground depth percentile avoids background walls behind narrow pedestrians.
@@ -521,6 +529,182 @@ def _update_kinematics(clip):
                 curr["world_speed_mps"] = round(math.hypot(dwx, dwy) / dt, 3)
 
 
+def propose_near_pedestrians_3d(clip, max_m=25.0):
+    """3D-to-2D frustum proposal for near-range upright pedestrians missed by 2D detector.
+
+    Strictly uses raw point clouds + calibration (never <LabelInfo>), requiring upright human
+    geometry (height 1.25-1.95m, footprint 0.22-0.85m, ground contact) across >=3 consecutive steps.
+    """
+    if clip.get("_lidar_proposed_peds") or not enabled() or not clip.get("sensor_source"):
+        return False
+    clip["_lidar_proposed_peds"] = True
+    info = _sensor_index(clip)
+    if not info or len(info["frames"]) < 3:
+        return False
+    f_keys = sorted(info["frames"])
+    # Pick a contiguous 5-frame window near clip center plus start/end check
+    mid = len(f_keys) // 2
+    sample_idx = sorted(set(f_keys[max(0, mid - 2):min(len(f_keys), mid + 3)] + f_keys[:3]))
+    K, D, rvec, tvec, R = info["K"], info["D"], info["rvec"], info["tvec"], info["R"]
+    im_w, im_h = info["im_w"], info["im_h"]
+    lim_r = min(float(max_m), 25.0)
+
+    # Collect existing 2D boxes per frame so we neither duplicate 2D persons nor split vehicles/signs
+    veh_boxes = {}
+    ped_boxes = {}
+    for tr in clip.get("tracks", ()):
+        for d in tr:
+            kind = d.get("raw_label") or d.get("label", "")
+            if kind in ("car", "bus", "truck", "motorcycle", "bicycle", "rider"):
+                veh_boxes.setdefault(d["frame"], []).append(d["box"])
+            elif kind == "person":
+                ped_boxes.setdefault(d["frame"], []).append(d["box"])
+
+    per_frame_clusters = {}
+    for fi in sample_idx:
+        ts, cloud_path, _ = info["frames"][fi]
+        try:
+            pts = _load_xyz(cloud_path)
+        except Exception:
+            continue
+        if len(pts) < 40:
+            continue
+        # Near-range forward corridor filter first for fast <8ms CPU execution
+        rng_all = np.hypot(pts[:, 0], pts[:, 1])
+        near = (pts[:, 0] > 1.8) & (rng_all <= lim_r + 0.5) & (np.abs(pts[:, 1]) <= 11.0)
+        sub = pts[near]
+        if len(sub) < 20:
+            continue
+        road_band = sub[(sub[:, 0] > 3.0) & (sub[:, 0] < 24.0) & (np.abs(sub[:, 1]) < 4.5)]
+        ground_z = float(np.percentile(road_band[:, 2], 22)) if len(road_band) >= 25 else -1.65
+
+        obj_mask = (sub[:, 2] > ground_z + 0.20) & (sub[:, 2] < ground_z + 2.25)
+        obj_pts = sub[obj_mask]
+        if len(obj_pts) < 12:
+            continue
+        cam_pts = (obj_pts @ R.T) + tvec.T
+        in_front = cam_pts[:, 2] > 0.6
+        obj_pts = obj_pts[in_front]
+        if len(obj_pts) < 12:
+            continue
+        uv = cv2.projectPoints(obj_pts, rvec, tvec, K, D)[0].reshape(-1, 2)
+        un = uv[:, 0] / im_w
+        vn = uv[:, 1] / im_h
+        fov = np.isfinite(un) & np.isfinite(vn) & (un >= 0.005) & (un <= 0.995) & (vn >= 0.08) & (vn <= 0.98)
+        obj_pts = obj_pts[fov]
+        un = un[fov]
+        vn = vn[fov]
+        if len(obj_pts) < 12:
+            continue
+
+        # 0.38m XY grid connected components
+        gx = np.floor(obj_pts[:, 0] / 0.38).astype(np.int32)
+        gy = np.floor(obj_pts[:, 1] / 0.38).astype(np.int32)
+        cells = {}
+        for p_idx, (cx_i, cy_i) in enumerate(zip(gx.tolist(), gy.tolist())):
+            cells.setdefault((cx_i, cy_i), []).append(p_idx)
+
+        visited = set()
+        cands = []
+        for cell in cells:
+            if cell in visited:
+                continue
+            stack = [cell]
+            visited.add(cell)
+            comp_idx = []
+            comp_cells = 0
+            while stack:
+                cur = stack.pop()
+                comp_cells += 1
+                comp_idx.extend(cells[cur])
+                if comp_cells > 16:
+                    break
+                for dx_c in (-1, 0, 1):
+                    for dy_c in (-1, 0, 1):
+                        nb = (cur[0] + dx_c, cur[1] + dy_c)
+                        if nb in cells and nb not in visited:
+                            visited.add(nb)
+                            stack.append(nb)
+            if comp_cells > 9 or not (10 <= len(comp_idx) <= 180):
+                continue
+            cpts = obj_pts[comp_idx]
+            z_min, z_max = float(cpts[:, 2].min()), float(cpts[:, 2].max())
+            height = z_max - z_min
+            # Strict upright human physical envelope: 1.25-1.95m tall, standing near ground, 0.22-0.82m wide
+            if not (1.25 <= height <= 1.95) or (z_min - ground_z) > 0.38 or (z_max - ground_z) > 2.08:
+                continue
+            dx_m = float(np.percentile(cpts[:, 0], 95) - np.percentile(cpts[:, 0], 5))
+            dy_m = float(np.percentile(cpts[:, 1], 95) - np.percentile(cpts[:, 1], 5))
+            if not (0.20 <= max(dx_m, dy_m) <= 0.82) or math.hypot(dx_m, dy_m) > 0.95:
+                continue
+            # Reject thin vertical poles whose horizontal std is tiny (<0.065m)
+            if max(float(np.std(cpts[:, 0])), float(np.std(cpts[:, 1]))) < 0.068:
+                continue
+            xm, ym, zm = float(np.median(cpts[:, 0])), float(np.median(cpts[:, 1])), float(np.median(cpts[:, 2]))
+            rm = math.hypot(xm, ym)
+            if rm > lim_r:
+                continue
+            cu = un[comp_idx]
+            cv = vn[comp_idx]
+            box = [
+                round(max(0.0, float(np.percentile(cu, 3)) - 0.008), 4),
+                round(max(0.0, float(np.percentile(cv, 2)) - 0.010), 4),
+                round(min(1.0, float(np.percentile(cu, 97)) + 0.008), 4),
+                round(min(1.0, float(np.percentile(cv, 98)) + 0.010), 4),
+            ]
+            bw, bh = box[2] - box[0], box[3] - box[1]
+            if bw < 0.012 or bh < 0.035 or bh < 1.15 * bw:
+                continue
+            cx_b, cy_b = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+            if any(vb[0] - 0.02 <= cx_b <= vb[2] + 0.02 and vb[1] - 0.02 <= cy_b <= vb[3] + 0.02
+                   for vb in veh_boxes.get(fi, ())):
+                continue
+            if any(pb[0] - 0.02 <= cx_b <= pb[2] + 0.02 and pb[1] - 0.02 <= cy_b <= pb[3] + 0.02
+                   for pb in ped_boxes.get(fi, ())):
+                continue
+            cands.append(dict(
+                frame=fi, label="person", raw_label="person", score=0.58, box=box,
+                range_m=round(rm, 3), x_m=round(xm, 3), y_m=round(ym, 3), z_m=round(zm, 3),
+                lidar_points=len(comp_idx), lidar_proposal=True, obs_ts=ts,
+            ))
+        if cands:
+            per_frame_clusters[fi] = cands
+
+    if len(per_frame_clusters) < 3:
+        return False
+    # Link persistent 3D clusters across >=3 consecutive sampled frames
+    ordered_f = sorted(per_frame_clusters)
+    tracks_3d = []
+    for f0_pos, fi in enumerate(ordered_f):
+        for seed in per_frame_clusters[fi]:
+            if seed.get("_used"):
+                continue
+            chain = [seed]
+            for fj in ordered_f[f0_pos + 1:]:
+                if fj - chain[-1]["frame"] > 2:
+                    break
+                best_nb = None
+                best_d = 2.2
+                for cand in per_frame_clusters[fj]:
+                    if cand.get("_used"):
+                        continue
+                    d3 = math.hypot(cand["x_m"] - chain[-1]["x_m"], cand["y_m"] - chain[-1]["y_m"])
+                    if d3 < best_d:
+                        best_d = d3
+                        best_nb = cand
+                if best_nb is not None:
+                    chain.append(best_nb)
+            if len(chain) >= 3:
+                for item in chain:
+                    item["_used"] = True
+                tracks_3d.append(chain)
+    for tr in tracks_3d:
+        for item in tr:
+            item.pop("_used", None)
+        clip.setdefault("tracks", []).append(tr)
+    return bool(tracks_3d)
+
+
 def ensure_metric_tracks(clip, targets, rule):
     """Populate raw LiDAR ranges & TTC on candidate tracks when stored ranges are absent."""
     if not enabled() or not clip.get("sensor_source"):
@@ -537,9 +721,14 @@ def ensure_metric_tracks(clip, targets, rule):
                     frames.add(d["frame"])
                     if need_ttc and d["frame"] > 0:
                         frames.add(d["frame"] - 1)
-    if not frames:
-        return False
-    return measure_frames(clip, sorted(frames), need_pose=False)
+    measured = measure_frames(clip, sorted(frames), need_pose=False) if frames else False
+    # Only scan raw 3D point clouds for unanchored clusters when the clip has no 2D tracks or explicitly opts in
+    if ("person" in (targets or ()) and rule.get("max_m", 999.0) <= 25.0 and "ttc_s" not in rule
+            and (not clip.get("tracks") or clip.get("allow_lidar_propose"))):
+        max_m = float(rule["max_m"])
+        if propose_near_pedestrians_3d(clip, max_m=max_m):
+            measured = True
+    return measured
 
 
 def verify_crowd_3d(clip, frame_groups, frames, count):

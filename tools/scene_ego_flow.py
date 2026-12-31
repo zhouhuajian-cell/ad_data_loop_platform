@@ -185,4 +185,71 @@ def verify_camera_congestion(clip, frame_groups, frames):
     # Cruising highways (> ~30-35 km/h) exhibit strong positive outward radial flow (> 0.115 screen-widths/s).
     if radial_rates and min(radial_rates) > 0.115:
         return False
+
+    # 3. Consecutive-frame Sobel-X lane-marking / roadside perspective downward slip check
+    persp_slips = []
+    for base_pos in (0, len(frames) // 3, (2 * len(frames)) // 3):
+        if base_pos + 1 >= len(frames):
+            continue
+        i0, i1 = frames[base_pos], frames[base_pos + 1]
+        if i1 - i0 > 2:
+            continue
+        g0 = _gray_frame(clip["frames"][i0])
+        g1 = _gray_frame(clip["frames"][i1])
+        if g0 is None or g1 is None:
+            continue
+        mask = _bg_mask(clip, i0, 0.52, 0.90)
+        for d_tr in clip.get("tracks", ()):
+            for d in d_tr:
+                if d["frame"] == i1:
+                    l, t, r, b = d["box"]
+                    mask[max(0, int(t * H_SMALL - 3)):min(H_SMALL, int(b * H_SMALL + 3)),
+                         max(0, int(l * W_SMALL - 3)):min(W_SMALL, int(r * W_SMALL + 3))] = 0
+        gx = np.abs(cv2.Sobel(g0, cv2.CV_32F, 1, 0, ksize=3))
+        band = gx[int(0.52 * H_SMALL):int(0.90 * H_SMALL), :]
+        if band.size == 0:
+            continue
+        thr = max(18.0, float(np.percentile(band, 82)))
+        edge_mask = np.where((mask > 0) & (gx >= thr), np.uint8(255), np.uint8(0))
+        pair = _track_shift(g0, g1, edge_mask)
+        if pair is None:
+            continue
+        p0, p1 = pair
+        vy = (p1[:, 1] - p0[:, 1]) / float(H_SMALL)
+        yn = np.maximum(0.08, (p0[:, 1] / float(H_SMALL)) - 0.40)
+        dt_step = (times[i1] - times[i0]) if (times and i1 < len(times) and times[i1] > times[i0]) else (0.1 * (i1 - i0))
+        if 0.04 <= dt_step <= 1.2:
+            persp_slips.append(float(np.median(vy / yn)) / dt_step)
+    if len(persp_slips) >= 2 and float(np.median(persp_slips)) > 0.36:
+        return False
     return True
+
+
+def brake_lamp_score(clip, frame_idx, box):
+    """Estimate normalized red/amber tail-lamp intensity inside rear vehicle ROI on CPU."""
+    if frame_idx >= len(clip.get("frames", ())):
+        return 0.0
+    frame = clip["frames"][frame_idx]
+    if not frame.get("readable") or not frame.get("source_sha256"):
+        return 0.0
+    try:
+        bgr = ce.read_matching_frame(frame)
+    except Exception:
+        return 0.0
+    if bgr is None or bgr.ndim != 3:
+        return 0.0
+    h, w = bgr.shape[:2]
+    l, t, r, b = box
+    x0 = max(0, min(w - 2, int(round(l * w))))
+    x1 = max(x0 + 2, min(w, int(round(r * w))))
+    y0 = max(0, min(h - 2, int(round((t + 0.25 * (b - t)) * h))))
+    y1 = max(y0 + 2, min(h, int(round((t + 0.82 * (b - t)) * h))))
+    roi = bgr[y0:y1, x0:x1]
+    if roi.size < 36:
+        return 0.0
+    b_ch = roi[:, :, 0].astype(np.float32)
+    g_ch = roi[:, :, 1].astype(np.float32)
+    r_ch = roi[:, :, 2].astype(np.float32)
+    # Bright luminous red or amber tail/hazard pixels (R >> B, high R)
+    glow = (r_ch >= 165.0) & ((r_ch - b_ch) >= 65.0) & ((r_ch - 0.65 * g_ch) >= 45.0)
+    return float(np.mean(glow))

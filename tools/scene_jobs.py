@@ -13,9 +13,9 @@ import uuid
 if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 if __package__:
-    from . import mining_queue
+    from . import mining_queue, scene_diversity as diversity
 else:
-    import mining_queue
+    import mining_queue, scene_diversity as diversity
 
 VERSION="scene-jobs-2"
 PAGE=24
@@ -167,13 +167,28 @@ def save_batch(db,row,data,initial,continuous):
         raise ValueError("无效的续查位置")
     count=row["found"]
     goal=spec.get("goal",0)
-    amounts={k:previous.get(k,0) for k in ("candidates","confirmed","rejected","duplicates")}
+    amounts={k:previous.get(k,0) for k in ("candidates","confirmed","rejected","duplicates","diverse_skipped")}
+    max_per_src=diversity.max_per_source(goal,spec)
+    src_counts={}
+    item_groups={}
+    if max_per_src>0 and data["items"]:
+        db_list=db.execute("PRAGMA database_list").fetchone()
+        job_root=Path(db_list[2]).parent if (db_list and db_list[2]) else None
+        if job_root is not None:
+            src_counts=diversity.count_existing_groups(db,job_root,row["id"])
+            item_groups=diversity.lookup_clip_groups_batch(job_root,[e["uid"] for e in data["items"]])
     for e in data["items"]:
         if goal:
             key=e.get("match_sha") or e["uid"]
             if not db.execute("INSERT OR IGNORE INTO goal_keys VALUES(?,?)",(row["id"],key)).rowcount:
                 amounts["duplicates"]+=1
                 continue
+            if max_per_src>0 and item_groups:
+                grp=item_groups.get(e["uid"],e["uid"])
+                if src_counts.get(grp,0)>=max_per_src:
+                    amounts["diverse_skipped"]+=1
+                    continue
+                src_counts[grp]=src_counts.get(grp,0)+1
         for name,value in credit(e).items():
             amounts[name]+=value
         db.execute("INSERT INTO hits VALUES(?,?,?,?)",(row["id"],e["uid"],count,json.dumps(e)))
@@ -257,11 +272,24 @@ def run(root,job,token):
         request=dict(queued_mining=True,project=spec["project"],query=spec["query"],mode=previous.get("mode",spec["mode"]),
                      cursor=row["cursor"],plan_id=previous.get("plan_id"))
         if spec.get("country_index"):request["country_index"]=1
+        if spec.get("tile_crowds"):request["tile_crowds"]=True
         if spec.get("goal"):
             remaining=spec["goal"]-previous.get(spec["basis"],0)
             request["size"]=min(100 if request["mode"]=="evidence" else 2,max(1,remaining))
             request["fill"]=True
         try:
+            hub_pin=os.environ.get("SCENE_HUB_SHA256","")
+            if hub_pin and request["mode"] in ("auto","vote"):
+                if __package__:
+                    from . import scene_lidar as lidar, scene_two_pass as two_pass
+                else:
+                    import scene_lidar as lidar, scene_two_pass as two_pass
+                c_base=lidar.local_experiment()
+                if c_base is not None:
+                    req_plan=plan_scene(spec["query"])
+                    if req_plan.get("recommended")=="vote":
+                        two_pass.stage_window(Path(root),c_base,hub_pin,spec["project"],req_plan,
+                                              row["cursor"],window=32,tile_crowds=bool(spec.get("tile_crowds")))
             data=search_page(root,request)
         except GpuBusy:
             with transaction(root) as db:

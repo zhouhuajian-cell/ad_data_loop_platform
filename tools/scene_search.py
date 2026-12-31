@@ -9,11 +9,13 @@ from contextlib import closing
 from pathlib import Path
 
 if __package__:
-    from . import scene_quality as quality, scene_raw
+    from . import scene_quality as quality, scene_raw, scene_clip_sq8 as clip_sq8
+    from . import scene_diversity as diversity, scene_two_pass as two_pass
     from . import scene_language as language, scene_mining as mining, clip_evidence as ce
     from .clip_calibration import FROZEN, digest, cohort
 else:
-    import scene_quality as quality, scene_raw
+    import scene_quality as quality, scene_raw, scene_clip_sq8 as clip_sq8
+    import scene_diversity as diversity, scene_two_pass as two_pass
     import scene_language as language, scene_mining as mining, clip_evidence as ce
     from clip_calibration import FROZEN, digest, cohort
 
@@ -134,9 +136,14 @@ def search_page(root,body,*,ground=None,judge=None):
                 if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
                     raise RuntimeError("共享索引需要绑定统一感知服务")
             elif _needs_inference(root,body.get("project"),plan) and (ground is None or hasattr(ground,"objects")):
-                mode="hybrid"
-                if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
-                    raise RuntimeError("项目缺少证据，原始帧挖掘需要绑定统一感知服务")
+                if (body.get("queued_mining") and mode=="vote"
+                        and language.scene_lidar.local_experiment() is not None
+                        and (judge or os.getenv("SCENE_HUB_REGISTRY"))):
+                    mode="vote"
+                else:
+                    mode="hybrid"
+                    if not ground and not os.getenv("SCENE_HUB_REGISTRY"):
+                        raise RuntimeError("项目缺少证据，原始帧挖掘需要绑定统一感知服务")
             if mode!="evidence" and not (ground or judge or os.getenv("SCENE_HUB_REGISTRY")):
                 if plan.get("tsr_route"):
                     raise RuntimeError("TSR 专项未绑定感知服务，禁止降级")
@@ -271,7 +278,7 @@ def _score_pairs(model, candidates, prompt):
 
 
 def _page(root,body,ground,judge):
-    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining","country_index"}:
+    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining","country_index","tile_crowds"}:
         raise ValueError("未知查询参数")
     plan=language.plan_scene(body.get("query"))
     project=body.get("project")
@@ -327,6 +334,10 @@ def _page(root,body,ground,judge):
     if country_mode:
         if __package__:from . import country_reuse as country
         else:import country_reuse as country
+    cache_base=language.scene_lidar.local_experiment()
+    build_pin=os.getenv("SCENE_HUB_SHA256","")
+    sq8_mode=False
+    sq8_cursors=[]
     source=(root/"clips.db").resolve()
     with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
         db.row_factory=sqlite3.Row
@@ -334,7 +345,13 @@ def _page(root,body,ground,judge):
         if country_mode:
             rows=list(_read(db,project,country.unpack_cursor(cursor)[1],country.WINDOW))
         else:
-            rows=list(_read(db,project,cursor,scan_limit))
+            sq8_page=(clip_sq8.read_ranked_page(db,cache_base,build_pin,project,plan,cursor,scan_limit,uids,counts)
+                      if body.get("queued_mining") else None)
+            if sq8_page is not None:
+                rows,sq8_cursors,sq8_more=sq8_page
+                sq8_mode=True
+            else:
+                rows=list(_read(db,project,cursor,scan_limit))
         weak={}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='weak_facet'").fetchone():
             for r in (rows[:country.WINDOW] if country_mode else rows[:scan_limit]):
@@ -344,10 +361,15 @@ def _page(root,body,ground,judge):
                 weak[r["id"]]=facets
     if country_mode:
         rows,country_next=country.clip_page(rows,cursor,scan_limit,mining._unpack,plan,ground,counts)
-    has_more=len(rows)>scan_limit
-    if has_more:
-        rows.pop()
+    if sq8_mode:
+        has_more=sq8_more
+    else:
+        has_more=len(rows)>scan_limit
+        if has_more:
+            rows.pop()
     skipped = shortlist(rows,plan,judge,held,uids,videos,counts,warnings) if mode=="vote" else set()
+    suppressor = (diversity.build_suppressor(root,cache_base,project,label_for(plan),build_pin)
+                  if body.get("queued_mining") else diversity.FeedbackSuppressor([],[]))
     consumed=0
     last_id=""
     for row in rows:
@@ -359,6 +381,9 @@ def _page(root,body,ground,judge):
             continue
         if row["id"] in uids or digest(row["video"]) in videos:
             counts["reserved"]+=1
+            continue
+        if suppressor.active and suppressor.should_suppress(clip_sq8.lookup_clip_vector(cache_base,project,row["id"],build_pin)):
+            counts["feedback_suppressed"]+=1
             continue
         if not row["payload"]:
             counts["missing_source"]+=1
@@ -379,14 +404,29 @@ def _page(root,body,ground,judge):
             if clip is None:
                 continue
         elif not row["evidence"] or not row["confirmed"]:
-            counts["missing_evidence"]+=1
-            continue
+            staged=(two_pass.load_staged_clip(cache_base,row,build_pin,plan,held,counts,
+                                              tile_crowds=bool(body.get("tile_crowds")))
+                    if mode=="vote" else None)
+            if staged=="RESERVED":
+                continue
+            if isinstance(staged,dict):
+                clip=staged
+                raw=True
+            else:
+                counts["missing_evidence"]+=1
+                continue
         else:
             try:
                 if plan.get("tsr_route") and mode in ("evidence","vote"):
                     clip=mining._record(row,stored_signs=True)
                 else:
                     clip=mining._record(row)
+                if mode=="vote" and cache_base is not None and build_pin:
+                    extra_tr=two_pass.load_staged_extras(cache_base,row,build_pin,plan,
+                                                         tile_crowds=bool(body.get("tile_crowds")))
+                    if extra_tr:
+                        clip["tracks"].extend(extra_tr)
+                        counts["two_pass_extras"]+=1
             except (ValueError,KeyError,IndexError,TypeError,zlib.error):
                 counts["invalid_evidence"]+=1
                 continue
@@ -513,6 +553,8 @@ def _page(root,body,ground,judge):
             break
     if last_id and (consumed<len(rows) or has_more):
         next_id=last_id
+    if sq8_mode and consumed:
+        next_id=sq8_cursors[consumed-1] if (consumed<len(rows) or has_more) else ""
     if country_mode and consumed:next_id=country_next[consumed-1]
     return dict(ok=True,model=model,plan=plan,plan_id=identity,label=label_for(plan),coverage=dict(counts),
                 mode=mode,warnings=sorted(warnings),items=result,next=next_id,review_only=True)

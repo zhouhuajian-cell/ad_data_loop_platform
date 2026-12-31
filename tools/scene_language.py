@@ -1,6 +1,7 @@
 """Generalized Chinese scene compiler. Plans contain data only, never executable expressions."""
 from collections import defaultdict
 from itertools import combinations, product
+import os
 import re
 import unicodedata
 
@@ -74,7 +75,8 @@ SEMANTIC_GLOSS = (
     (r"变道|加塞", "actively cutting in or changing lanes across lane boundaries"),
     (r"摔倒|倒地", "fallen down or lying on the ground"),
     (r"积水|反光|湿滑", "standing water, puddles, or clear wet specular reflections on the road surface"),
-    (r"刹车灯|双闪", "visibly illuminated rear brake lights or hazard lights on the vehicle"),
+    (r"急刹|急停|急减速|刹车灯|双闪", "a lead vehicle braking sharply or showing visibly illuminated rear red brake lights or hazard lights"),
+    (r"鬼探头|冲出|窜出|车缝", "a pedestrian or rider suddenly emerging/darting out from beside or behind an occluding vehicle into the driving lane"),
 )
 TAG_ALIASES = {
     "time": {"夜晚": "夜间|晚上|夜里|夜晚|夜景|黑夜", "白天": "白天|日间"},
@@ -154,6 +156,8 @@ def _branch(text):
     if text in PRESETS:
         opts["preset"] = PRESETS[text]
         return opts
+    if "前车" in text:
+        text = text.replace("前车", "前方车辆")
     if re.search(r"不超过|至少|不小于|超过|小于|大于|低于|高于", text):
         text = re.sub(r"(不超过|至少|不小于|超过|小于|大于|低于|高于)" + NUM + "米",
                       lambda m: m[2] + "米" + ("以内" if m[1] in ("不超过", "小于", "低于") else "以上"), text)
@@ -198,6 +202,9 @@ def _branch(text):
         notes.append("道路拥堵排队")
         implied_targets.append("vehicle")
         text = re.sub(r"道路拥堵|交通拥堵|堵车|车流密集|很多车排队", " 车辆 ", text)
+    if re.search(r"鬼探头|窜出|冲出", text):
+        opts["semantic"] = True
+        implied_targets.append("person")
 
     for field, values in TAG_ALIASES.items():
         keys, text = _extract(text, _patterns(values))
@@ -508,6 +515,136 @@ def roadside_context(clip):
                                   and o["sidewalk"] > o["road"] for o in obs) >= .75*len(obs)
 
 
+def _cutin_tracks(clip, observed, lidar_active):
+    """Identify vehicles/riders laterally cutting into the ego lane corridor while approaching/close."""
+    matched = set()
+    for tid, track in enumerate(clip.get("tracks", ())):
+        pts = [
+            d for d in track
+            if d["frame"] in observed and (_is(d, "vehicle") or _is(d, "rider") or _is(d, "motorcycle"))
+            and d.get("score", 1.0) >= 0.36
+        ]
+        if len(pts) < 3:
+            continue
+        pts.sort(key=lambda d: d["frame"])
+        cxs = [(d["box"][0] + d["box"][2]) / 2.0 for d in pts]
+        bs = [d["box"][3] for d in pts]
+        areas = [max(1e-5, (d["box"][2] - d["box"][0]) * (d["box"][3] - d["box"][1])) for d in pts]
+        if max(bs) < 0.44:
+            continue
+        # Require lateral convergence toward ego lane center (x = 0.5) and non-receding apparent size
+        inward = abs(cxs[0] - 0.5) - abs(cxs[-1] - 0.5)
+        total_lat = max(cxs) - min(cxs)
+        enters_center = abs(cxs[-1] - 0.5) <= 0.24 or min(abs(cx - 0.5) for cx in cxs[len(cxs) // 2:]) <= 0.20
+        if inward >= 0.042 and total_lat >= 0.050 and enters_center and max(areas[len(areas) // 2:]) >= 0.82 * areas[0]:
+            if lidar_active:
+                with_3d = [d for d in pts if "x_m" in d and "y_m" in d]
+                if len(with_3d) >= 2:
+                    if min(d["x_m"] for d in with_3d) > 42.0:
+                        continue
+                    if abs(with_3d[0]["y_m"]) - abs(with_3d[-1]["y_m"]) < 0.35 and abs(with_3d[-1]["y_m"]) > 2.2:
+                        continue
+            matched.add(tid)
+    return matched
+
+
+def _dartout_tracks(clip, observed):
+    """Identify VRUs suddenly emerging adjacent to an occluding vehicle with rapid lateral motion."""
+    veh_by_frame = defaultdict(list)
+    for tr in clip.get("tracks", ()):
+        for d in tr:
+            if d["frame"] in observed and _is(d, "vehicle") and d.get("score", 1.0) >= 0.40:
+                veh_by_frame[d["frame"]].append(d)
+    if not veh_by_frame:
+        return set()
+    matched = set()
+    for tid, track in enumerate(clip.get("tracks", ())):
+        pts = [
+            d for d in track
+            if d["frame"] in observed and (_is(d, "person") or _is(d, "rider") or _is(d, "bicycle")
+                                           or _is(d, "motorcycle") or _is(d, "dog"))
+            and d.get("score", 1.0) >= 0.35 and d["box"][3] >= 0.38
+        ]
+        if len(pts) < 3:
+            continue
+        pts.sort(key=lambda d: d["frame"])
+        cxs = [(d["box"][0] + d["box"][2]) / 2.0 for d in pts]
+        if max(cxs) - min(cxs) < 0.032:
+            continue
+        # Early sighting of VRU must sit immediately beside or slightly overlapping a larger vehicle
+        early = pts[:min(3, len(pts))]
+        near_occluder = False
+        for d in early:
+            l1, t1, r1, b1 = d["box"]
+            a1 = max(1e-5, (r1 - l1) * (b1 - t1))
+            for df in range(d["frame"] - 1, d["frame"] + 2):
+                for vd in veh_by_frame.get(df, ()):
+                    l2, t2, r2, b2 = vd["box"]
+                    a2 = max(1e-5, (r2 - l2) * (b2 - t2))
+                    gap_x = max(0.0, l1 - r2, l2 - r1)
+                    if a2 >= 1.8 * a1 and gap_x <= 0.075 and abs(b2 - b1) <= 0.18:
+                        near_occluder = True
+                        break
+                if near_occluder:
+                    break
+            if near_occluder:
+                break
+        if near_occluder:
+            matched.add(tid)
+    return matched
+
+
+def _braking_tracks(clip, observed, lidar_active, hard_brake=False, require_lamp=False):
+    """Identify central-corridor lead vehicles closing rapidly or illuminating rear brake/hazard lamps."""
+    if lidar_active:
+        scene_lidar.ensure_metric_tracks(clip, ["vehicle"], {"ttc_s": 5.5})
+    matched = set()
+    for tid, track in enumerate(clip.get("tracks", ())):
+        pts = [
+            d for d in track
+            if d["frame"] in observed and (_is(d, "vehicle") or _is(d, "motorcycle"))
+            and d.get("score", 1.0) >= 0.40
+        ]
+        if len(pts) < 3:
+            continue
+        pts.sort(key=lambda d: d["frame"])
+        in_lane = [
+            d for d in pts
+            if 0.28 <= (d["box"][0] + d["box"][2]) / 2.0 <= 0.72
+            and d["box"][3] >= 0.48
+            and (d["box"][3] - d["box"][1]) >= 0.075
+        ]
+        if len(in_lane) < 2:
+            continue
+        # Measure rapid short-window closing loom (within <=6 frames), not slow 15s cruising approach
+        short_loom = 1.0
+        for a_idx, d0 in enumerate(pts):
+            a0 = max(1e-5, (d0["box"][2] - d0["box"][0]) * (d0["box"][3] - d0["box"][1]))
+            for d1 in pts[a_idx + 1:]:
+                if d1["frame"] - d0["frame"] > 6:
+                    break
+                a1 = max(1e-5, (d1["box"][2] - d1["box"][0]) * (d1["box"][3] - d1["box"][1]))
+                short_loom = max(short_loom, a1 / a0)
+        lidar_closing = any(
+            d.get("longitudinal_ttc_s", 99.0) <= 5.0 or d.get("relative_vx", 0.0) <= -1.8
+            for d in pts
+        )
+        sample_dets = [in_lane[0], in_lane[len(in_lane) // 2], in_lane[-1]]
+        max_lamp = max(scene_ego_flow.brake_lamp_score(clip, d["frame"], d["box"]) for d in sample_dets)
+        has_readable_img = any(
+            clip["frames"][d["frame"]].get("path") and os.path.isfile(str(clip["frames"][d["frame"]].get("path", "")))
+            for d in sample_dets if d["frame"] < len(clip.get("frames", ()))
+        )
+        if require_lamp and has_readable_img and max_lamp < 0.024:
+            continue
+        if hard_brake and not (short_loom >= 1.32 or lidar_closing or max_lamp >= 0.032):
+            continue
+        if require_lamp and not hard_brake and has_readable_img and max_lamp < 0.024:
+            continue
+        matched.add(tid)
+    return matched
+
+
 def _semantic_group_events(clip, branch, query, observed):
     """Fast O(F * M^2) multi-object / spatial-cluster / behavioral Stage-1 matcher with 3D LiDAR fusion."""
     rule = branch["rule"]
@@ -517,12 +654,32 @@ def _semantic_group_events(clip, branch, query, observed):
     want_cluster = bool(rule.get("cluster"))
     want_crossing = bool(rule.get("crossing"))
     want_congestion = bool(rule.get("congestion"))
+    q_hint = query + " " + branch.get("semantic_hint", "")
+    want_cutin = bool(re.search(r"变道|加塞|切入|并线|强行并入|抢道", q_hint))
+    want_dartout = bool(re.search(r"鬼探头|窜出|冲出|车缝穿出|车后冲出", q_hint))
+    want_hard_brake = bool(re.search(r"急刹|急停|急减速|追尾", q_hint))
+    want_lamp = bool(re.search(r"刹车灯|双闪", q_hint))
     lidar_active = scene_lidar.has_lidar(clip)
     if not lidar_active and (want_congestion or want_crossing) and roadside_context(clip):
         return []
     if want_congestion and lidar_active:
         speeds = scene_lidar.ego_speeds(clip)
         if speeds and min(speeds) > 4.8:
+            return []
+    interaction_tracks = None
+    if want_cutin:
+        interaction_tracks = _cutin_tracks(clip, observed, lidar_active)
+        if not interaction_tracks:
+            return []
+    if want_dartout:
+        dt_set = _dartout_tracks(clip, observed)
+        interaction_tracks = dt_set if interaction_tracks is None else (interaction_tracks & dt_set)
+        if not interaction_tracks:
+            return []
+    if want_hard_brake or want_lamp:
+        br_set = _braking_tracks(clip, observed, lidar_active, hard_brake=want_hard_brake, require_lamp=want_lamp)
+        interaction_tracks = br_set if interaction_tracks is None else (interaction_tracks & br_set)
+        if not interaction_tracks:
             return []
     crossing_tracks = set()
     if want_crossing:
@@ -538,6 +695,8 @@ def _semantic_group_events(clip, branch, query, observed):
     by_frame = defaultdict(dict)
     for tid, track in enumerate(clip["tracks"]):
         if want_crossing and tid not in crossing_tracks:
+            continue
+        if interaction_tracks is not None and tid not in interaction_tracks:
             continue
         for d in track:
             i = d["frame"]
