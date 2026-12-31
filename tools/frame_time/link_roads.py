@@ -27,10 +27,10 @@ else:
     def fetch(x):return urllib.request.urlopen("http://127.0.0.1:8010"+x,timeout=8).read()
     folder=P/("es-roads-"+job[:8])
     folder.mkdir(exist_ok=False)
-    for filename in ["roads.json","index.html"]+["%02d.jpg"%i for i in range(1,72)]:
+    for filename in ["classes.json","index.html"]+["%02d.jpg"%i for i in range(1,72)]:
         shutil.copyfile("roads/"+filename,folder/filename)
     assert fetch(url)==Path("roads/index.html").read_bytes()
-    assert len(json.loads(fetch(url.replace("index.html","roads.json"))))==71
+    assert len(json.loads(fetch(url.replace("index.html","classes.json"))))==71
     for kind in ("TaskCenter","FrameScreen"):
         name=Path(kind+".name").read_text()
         code=Path(kind+".mjs").read_bytes()
