@@ -748,8 +748,6 @@ onUnmounted(()=>{distributionRequest?.abort();stopPlay();resetPreview();document
     <button class="btn secondary" @click="changeScene('')">返回项目全部 Clip</button>
   </div>
   <div v-if="!truckBatch" class="bar">
-    <a v-if="!sceneId" href="/v2/cleaning?tab=clips&review_batch=truck100">前方货车 · 独立测试 100 条</a>
-    <a v-if="!sceneId" href="/v2/cleaning?tab=clips&review_batch=truck50">前方货车 · 校准 50 条</a>
     <strong>{{loading?'加载中…':(data?.total||0).toLocaleString()+' 段'}}</strong>
     <span v-if="productionModule" class="muted">{{productionModule}} 生产选段 · {{sensorSelection?'选择一段已判定且具备所需标定的数据':'勾选已判定片段后建立挖掘池'}}</span>
     <button v-if="!sceneId&&!sensorSelection" class="btn secondary" @click="data.items.forEach((x:any)=>{if(!selected[x.id])pick(x)})" :disabled="!data||loading">选本页</button>
