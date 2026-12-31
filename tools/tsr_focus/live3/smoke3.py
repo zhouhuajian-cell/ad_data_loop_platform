@@ -16,7 +16,7 @@ subset=[r for r in rows if any(abs(when(r)-t)<5500 for t in times)]
 state=json.load(open(D/RO/'status.json'))
 mode=sys.argv[1]
 if mode=='full':subset=subset[:2]
-path=W/('test-'+mode)/RO
+path=W/('verified-'+mode)/RO
 path.mkdir(parents=True,exist_ok=True)
 result=candidate.run_job(path,subset,state['config']['tsr_route']['sha256'],mode=mode)
 print(result)

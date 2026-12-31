@@ -17,6 +17,8 @@ def apply(image,boxes,eng,prior):
         tiles.append(image[max(0,int(y-dy)):int(np.ceil(b+dy)),max(0,int(x-dx)):int(np.ceil(r+dx))])
     X=np.vstack([rc2.encode(tiles[j:j+32],eng._dino_s,eng.device) for j in range(0,len(tiles),32)])
     base=rc2.rerank(X,tiles,prior)
+    for result,seed in zip(base,prior):
+        result['fine_model']=seed['fine_model']
     return base,X,tiles
 def store(db,token,result,X,tiles):
     # Temporary per-box vectors and scores are only kept in the partial database.

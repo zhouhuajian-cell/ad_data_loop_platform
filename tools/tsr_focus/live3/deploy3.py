@@ -38,10 +38,12 @@ def run(rollback=False):
  assert W==Path.cwd()
  for p in [T,W,D,D/RO,D/ID,P/'configs',P/'dashboard/static/rc16']:local(p)
  assert sha(W/'candidate.py')=='b322314b2ed810411950b30a0a7d06a931843522b7d2e8df18cb041e5a248172'
- assert sha(W/'manifest.json')=='5fd17c143bae9d427b7bc01fb4fc51a4d781b34da42735bbd75288b132fc13c0'
- assert sha(W/'bridge.py')=='12e9d488b76f0a4fb914ce387aafd53c921039158215279e380a21d9410ba653'
+ assert sha(W/'manifest.json')=='d80a6d8a4b1d7f2b3319d109463d9eddb0a092bb65e44a10c7163cb6d8887591'
+ assert sha(W/'bridge.py')=='8f7a09eb55f8f638cd0c645af3c17a5cd4ebf30ce6086d53fe426920f0861a75'
  assert sha(W/'config.json')=='dd2bd8a0e56be036a561510ae68f5a1fc59c24ac7632801fda0f421b74969de7'
  paths=[(T/'tsr_sim_bridge.py',W/'before-tsr_sim_bridge.py',W/'bridge.py'),(P/'configs/tsr_sem_live.json',W/'before-tsr_sem_live.json',W/'config.json'),(T/'run_fine35_rc16.py',W/'before-run_fine35_rc16.py',W/'candidate.py')]
+ assert sha(W/'render.py')=='c9d9646d82e0da8480bee25cc265613a4995c13522b6f3c349f06d2471bf3f9e'
+ paths.append((T/'render_selected.py',W/'before-render_selected.py',W/'render.py'))
  from register3 import cat,report
  assert sha(W/'catalog-next.py')=='b3d6f761b65c46df76c3472e775c581e860bd645584449b35e6b58929b072152'
  local(cat.parent)

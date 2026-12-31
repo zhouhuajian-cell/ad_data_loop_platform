@@ -1,5 +1,5 @@
 # Semantic35 RC3 production
-2026-12-31. Base 9f4cda9, previous production 1cec57d. Release /opt/ue5_releases/semantic35-rc3-1231. The SHA-256 of manifest.json is 5fd17c143bae9d427b7bc01fb4fc51a4d781b34da42735bbd75288b132fc13c0. Keep the release directory on local ext4.
+2026-12-31. Base 9f4cda9, previous production 1cec57d. Release /opt/ue5_releases/semantic35-rc3-1231. The SHA-256 of manifest.json is d80a6d8a4b1d7f2b3319d109463d9eddb0a092bb65e44a10c7163cb6d8887591. Keep the release directory on local ext4.
 
 The worker retains the RC10M b2 + QC3 detector and the existing 35-class review contract. Lite and Full both invoke the RC2 semantic heads, then the RC3 frame pass. The old explicit legacy engine remains available for rollback only. Frames containing any specific class stay unchanged by the RC3 pass. Non-sign and rock attributes are protected. New recoveries use review flags and do not inherit an unrelated score. Only reliable millisecond source timestamps support the optional neighbour cue. Others use the visual classifier alone.
 
@@ -12,3 +12,8 @@ Use the live baseline hashes in stage3.py. Keep the frozen RC2 weights and sourc
 - To roll back with no intervening data or reviews, use deploy3.py rollback from the release directory after approval. If hashes or review state have changed, preserve new data and reconcile before rollback. The guard rejects stale replacement files.
 - The paused AT task is intentionally not resumed. Existing detections and its resume checkpoint stay intact. Automatic classification runs when an eligible task reaches review or ready with no published DB.
 - The 110 proposals include two uncertain pedestrian-sign candidates. The 108 matches include training examples. The grouped diagnostic recovered 48 boxes and is not an independent country-level accuracy estimate.
+
+## Final validation
+Apply vin3.py after staging the base files. It keeps the original guards on regular files and accepts versioned VIN references only for canonical containers below /mnt/logs_new, with byte hash and dimension checks. rebind3.py was a one-time migration of staged metadata before release. It is not part of normal inference.
+The initial staged pass caught an RC2 per-box version in the underlying helper. The wrapper now propagates the caller version and every output is checked. Lite 199 frames / 513 boxes matched the replay. Full 2 frames passed. The 36-frame restart test resumed from frame 33. In-memory simulation planning produced 4 eligible RO and 3 eligible ID boxes using isolated fixtures. No delivery, render submission or training registration was sent.
+RO 7932 frames, 20289 boxes, 110 recovered by the final pass. ID 2333 frames, 4579 boxes, 2 recovered by the final pass after the underlying classification upgrade. Production filtering, version registry, recovery status and paused AT file integrity verified at 15:48 CST.
