@@ -1,0 +1,10 @@
+const fs=require("node:fs"),assert=require("node:assert/strict");
+const src=fs.readFileSync(process.argv[2],"utf8");
+const k={};let resolve,calls=0;
+const fetch=()=>{calls++;return new Promise(r=>resolve=r)};
+const update=new Function("k","fetch",src.slice(src.indexOf("const clipTotals="),src.indexOf("async function c(l,e=!1)",src.indexOf("const clipTotals=")))+";return backgroundTotals")(k,fetch);
+const params=new URLSearchParams("dim=time"),first={project:"a",scope:"accepted"},second={...first},signal={aborted:false};
+update(params,k.value=first,signal);signal.aborted=true;
+update(params,k.value=second,{aborted:false});
+resolve({json:async()=>({...second,ok:true,jobs:{done:88}})});
+setImmediate(()=>{assert.equal(calls,1);assert.equal(first.jobs,undefined);assert.equal(second.jobs.done,88);assert.equal(second.totalsPending,false);console.log("merged request, stale response protection OK")});
