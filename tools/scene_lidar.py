@@ -173,11 +173,37 @@ def _read_ego_pose(xml_path):
         wy = float(pose.findtext("wy"))
         wz = float(pose.findtext("wz"))
         yaw = float(pose.findtext("yaw"))
+        roll = float(pose.findtext("roll") or 0.0)
         if not all(math.isfinite(v) for v in (wx, wy, wz, yaw)):
             return None
+        # When Euler decomposition uses the roll≈±pi, pitch≈±pi branch (e.g. HS5002/E5001),
+        # raw Euler yaw is reflected: true heading in XY is (pi - yaw).
+        if math.isfinite(roll) and abs(roll) > 2.2:
+            yaw = math.atan2(math.sin(math.pi - yaw), math.cos(math.pi - yaw))
         return (wx, wy, wz, yaw)
     except Exception:
         return None
+
+
+def _refine_poses_heading(poses):
+    """Derive gimbal-free true world heading from ego XY trajectory whenever ego is moving."""
+    if len(poses) < 2:
+        return
+    keys = sorted(poses)
+    pts = [(k, poses[k][0], poses[k][1]) for k in keys]
+    for idx, (k, ts, (wx, wy, wz, yaw)) in enumerate(pts):
+        best_heading = None
+        for span in (1, 2, len(pts) - 1):
+            j0 = max(0, idx - span)
+            j1 = min(len(pts) - 1, idx + span)
+            if j1 > j0:
+                dx = pts[j1][2][0] - pts[j0][2][0]
+                dy = pts[j1][2][1] - pts[j0][2][1]
+                if math.hypot(dx, dy) >= 0.45:
+                    best_heading = math.atan2(dy, dx)
+                    break
+        if best_heading is not None:
+            poses[k] = (ts, (wx, wy, wz, best_heading))
 
 
 from functools import lru_cache
@@ -337,6 +363,14 @@ def _measure(clip, frame_indices, need_pose):
                 pose = _read_ego_pose(xml_path)
                 if pose is not None:
                     poses[i] = (ts, pose)
+        # Ensure at least start and end clip poses exist so moving ego trajectory heading is exact
+        for boundary in (min(info["frames"]), max(info["frames"])):
+            if boundary not in poses:
+                ts_b, _, xp_b = info["frames"][boundary]
+                pb = _read_ego_pose(xp_b)
+                if pb is not None:
+                    poses[boundary] = (ts_b, pb)
+        _refine_poses_heading(poses)
     todo = [i for i in sorted(set(frame_indices)) if i not in done and i in info["frames"]]
     if not todo:
         if need_pose:
@@ -544,21 +578,25 @@ def verify_crowd_3d(clip, frame_groups, frames, count):
 
 
 def verify_crossing_3d(clip, track_ids, frames):
-    """Subtract ego turning via EgoPoseParam world coordinates to verify true roadway crossing."""
+    """Multi-frame world-trajectory regression to verify true pedestrian roadway crossing."""
     if not has_lidar(clip):
         return True, ""
-    sample = sorted({frames[0], frames[len(frames) // 2], frames[-1]})
     if clip.get("sensor_source"):
+        step = max(1, (len(frames) - 1) // 5)
+        sample = sorted(set(frames[::step]) | {frames[0], frames[len(frames) // 2], frames[-1]})
         measure_frames(clip, sample)
     checked_world = 0
+    has_raw_clouds = bool(_sensor_index(clip))
     for tid in track_ids:
         if tid >= len(clip["tracks"]):
             continue
         obs = [d for d in clip["tracks"][tid] if "world_xy" in d and "obs_ts" in d]
-        if len(obs) < 2:
+        if len(obs) < 3 and clip.get("sensor_source"):
             obs_all = [d["frame"] for d in clip["tracks"][tid]]
-            if len(obs_all) >= 2 and clip.get("sensor_source"):
-                measure_frames(clip, [obs_all[0], obs_all[len(obs_all) // 2], obs_all[-1]])
+            if len(obs_all) >= 2:
+                st = max(1, (len(obs_all) - 1) // 5)
+                extra = sorted(set(obs_all[::st]) | {obs_all[0], obs_all[len(obs_all) // 2], obs_all[-1]})
+                measure_frames(clip, extra)
                 obs = [d for d in clip["tracks"][tid] if "world_xy" in d and "obs_ts" in d]
         if len(obs) < 2:
             continue
@@ -566,20 +604,40 @@ def verify_crossing_3d(clip, track_ids, frames):
         if dt < 0.3:
             continue
         checked_world += 1
-        dwx = obs[-1]["world_xy"][0] - obs[0]["world_xy"][0]
-        dwy = obs[-1]["world_xy"][1] - obs[0]["world_xy"][1]
-        v_world = math.hypot(dwx, dwy) / dt
         psi = obs[len(obs) // 2]["ego_yaw"]
-        lat_cross = abs(-dwx * math.sin(psi) + dwy * math.cos(psi))
-        in_roadway = any(1.2 < d["x_m"] < 42.0 and abs(d["y_m"]) <= 5.4 for d in obs)
-        if v_world >= 0.42 and lat_cross >= 0.65 and in_roadway:
+        c_p, s_p = math.cos(psi), math.sin(psi)
+        wx0, wy0 = obs[0]["world_xy"]
+        ts0 = obs[0]["obs_ts"]
+        # Project world trajectory onto local road longitudinal (s) and lateral (l) axes
+        ts_arr = np.array([d["obs_ts"] - ts0 for d in obs], dtype=np.float64)
+        s_arr = np.array([(d["world_xy"][0] - wx0) * c_p + (d["world_xy"][1] - wy0) * s_p for d in obs], dtype=np.float64)
+        l_arr = np.array([-(d["world_xy"][0] - wx0) * s_p + (d["world_xy"][1] - wy0) * c_p for d in obs], dtype=np.float64)
+        if len(obs) >= 4:
+            # Median-of-slopes (Theil-Sen) resists single-frame background depth spikes
+            v_lats = [(l_arr[j] - l_arr[i]) / (ts_arr[j] - ts_arr[i])
+                      for i in range(len(obs)) for j in range(i + 1, len(obs)) if ts_arr[j] - ts_arr[i] >= 0.2]
+            v_lons = [(s_arr[j] - s_arr[i]) / (ts_arr[j] - ts_arr[i])
+                      for i in range(len(obs)) for j in range(i + 1, len(obs)) if ts_arr[j] - ts_arr[i] >= 0.2]
+            if not v_lats:
+                continue
+            v_lat = abs(float(np.median(v_lats)))
+            v_lon = abs(float(np.median(v_lons)))
+            v_world = math.hypot(v_lat, v_lon)
+            lat_cross = v_lat * dt
+            along_road = v_lon * dt
+        else:
+            lat_cross = abs(float(l_arr[-1] - l_arr[0]))
+            along_road = abs(float(s_arr[-1] - s_arr[0]))
+            v_world = math.hypot(lat_cross, along_road) / dt
+        # Pedestrians on foot move at ~0.4-5.2 m/s; >5.5 m/s indicates a fast vehicle/motorcycle rider or depth spike
+        in_roadway = any(1.2 < d["x_m"] < 42.0 and abs(d["y_m"]) <= 4.6 for d in obs)
+        if 0.42 <= v_world <= 5.5 and lat_cross >= 0.68 and lat_cross >= 0.38 * along_road and in_roadway:
             min_r = min(d["range_m"] for d in obs)
             return True, "Calibrated 3D LiDAR: target true world speed %.1f m/s, lateral road crossing %.1fm at %.1fm range." % (
                 v_world, lat_cross, min_r
             )
-    if checked_world > 0:
+    if checked_world > 0 or has_raw_clouds:
         return False, ""
-    # Fallback if world pose unavailable but ego_geometry shows strong ego turn without LiDAR track confirmation:
     le = (clip.get("context") or {}).get("lidar_events") or {}
     geo = le.get("ego_geometry") or {}
     if abs(geo.get("heading_change_deg", 0.0)) >= 18.0:

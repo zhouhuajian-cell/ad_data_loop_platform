@@ -5,11 +5,11 @@ import re
 import unicodedata
 
 if __package__:
-    from . import tsr_mining, scene_mining as mining, scene_lidar
+    from . import tsr_mining, scene_mining as mining, scene_lidar, scene_ego_flow
     from .perception_scenarios import TITLES
     from .perception_validation import digest
 else:
-    import tsr_mining, scene_mining as mining, scene_lidar
+    import tsr_mining, scene_mining as mining, scene_lidar, scene_ego_flow
     from perception_scenarios import TITLES
     from perception_validation import digest
 
@@ -606,6 +606,14 @@ def _semantic_group_events(clip, branch, query, observed):
                     continue
                 if note:
                     lidar_notes.append(note)
+        else:
+            if want_crossing:
+                run_tids = sorted({tid for i in frames for tid, _ in frame_groups[i]} & crossing_tracks)
+                if not scene_ego_flow.verify_camera_crossing(clip, run_tids, frames):
+                    continue
+            if want_congestion:
+                if not scene_ego_flow.verify_camera_congestion(clip, frame_groups, frames):
+                    continue
         freq = defaultdict(int)
         for i in frames:
             for tid, _ in frame_groups[i]:

@@ -94,7 +94,7 @@ def target_view(frame,marks,overhead=False):
     return roi.resize((max(1,round(roi.width*scale)),max(1,round(roi.height*scale))),Image.BICUBIC)
 
 
-def review_event(index,event,judge,description,*,zoom=False):
+def review_event(index,event,judge,description,*,zoom=None):
     rec=index.get(event["uid"])
     if rec["revision"]!=event["evidence_revision"] or rec["source_hash"]!=event["source_hash"]:
         raise ValueError("stale event")
@@ -108,11 +108,25 @@ def review_event(index,event,judge,description,*,zoom=False):
         views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
                             i==event["keyframe"]) for i in ids]
     zoomed=False
-    if zoom and event.get("semantic") and any(word in description for word in ("打伞","撑伞","手持","手拿","人群","很多人","聚集")):
+    fine_attr=any(word in description for word in ("打伞","撑伞","手持","手拿","刹车灯","双闪","转向灯"))
+    crowd_zoom=zoom is True and any(word in description for word in ("人群","很多人","聚集"))
+    use_zoom=(fine_attr if zoom is None else bool(zoom and (fine_attr or crowd_zoom)))
+    if use_zoom and event.get("semantic"):
         i=event["keyframe"]
         marks=event["marks"].get(i,event["marks"].get(str(i),[]))
         if marks and i in ids:
-            views[ids.index(i)]=target_view(rec["frames"][i],marks,any(w in description for w in ("伞","手持","手拿")))
+            closeup=target_view(rec["frames"][i],marks,any(w in description for w in ("伞","手持","手拿")))
+            pos=ids.index(i)
+            if fine_attr and zoom is None:
+                # Preserve full-frame street context AND append closeup within the 5-image specialist budget.
+                if len(views)>=5:
+                    drop=1 if pos!=1 else 3
+                    views.pop(drop)
+                    if drop<pos:
+                        pos-=1
+                views.insert(pos+1,closeup)
+            else:
+                views[pos]=closeup
             zoomed=True
     opts={}
     if (event.get("code") in ("back_truck","semantic_probe") or event.get("semantic")) and event.get("review_question"):
