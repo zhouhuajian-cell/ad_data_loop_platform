@@ -6,12 +6,12 @@ import {registryModule, registryId, shortRegistryId, registryTerms, registryPoli
 import {fitTaskPage} from '../frontend/src/taskPageFit.js'
 
 const full = '0123456789abcdef0123456789abcdef'
-const task = {job:'legacy', version:'fallback', screen:{task_id:full,release:"perception-v5.7-rc1",strategy_version:"V17", runtime_version:'RC10M b2 · QC3 · RC16 Lite v2'}}
+const task = {job:'legacy', version:'fallback', screen:{task_id:full,release:"perception-v5.7-rc1",strategy_name:"标牌挖掘",strategy_version:"v1.2.0", runtime_version:'RC10M b2 · QC3 · RC16 Lite v2'}}
 
 test('screen metadata controls the copied id and the searchable version', () => {
   assert.equal(registryId(task), full)
   assert.equal(shortRegistryId(task), '0123456789')
-  assert.equal(registryVersion(task), "V17")
+  assert.equal(registryVersion(task), "标牌挖掘 · v1.2.0")
   for (const q of [full,'#0123456789','012345','rc16 lite']) {
     assert.ok(registryTerms(task).toLowerCase().includes(q))
   }

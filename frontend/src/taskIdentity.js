@@ -5,7 +5,11 @@ export function registryId(task) {
 }
 
 export function registryVersion(task) {
-  if(task.screen)return task.screen.strategy_version || "未记录";
+  if(task.screen){
+    const r=task.screen;
+    if(!r.strategy_name||!/^v\d+\.\d+\.\d+$/.test(r.strategy_version))return "未记录";
+    return r.strategy_name+" · "+r.strategy_version;
+  }
   const version = task.version || task.versions?.[String(task.module).toLowerCase()];
   const raw=String(version || task.screen?.policy || "").trim();
   const m=raw.match(/(?:^|[-_])v?(\d+(?:\.\d+)+|\d+(?=-[a-f\d]{12}$))(?:-?(rc\d+))?(?:$|-[a-f\d]{12})/i);

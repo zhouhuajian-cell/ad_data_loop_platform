@@ -797,7 +797,7 @@ onUnmounted(() => {
           <col style="width:8%"/><col style="width:15%"/>
         </colgroup>
         <thead><tr>
-          <th></th><th>任务名称</th><th>版本</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
+          <th></th><th>任务名称</th><th>策略 / 版本</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
         </tr></thead>
         <tbody>
           <tr
@@ -820,7 +820,7 @@ onUnmounted(() => {
                 <button type="button" class="task-link" :title="taskName(t)" @click.stop="t.screen?openBusiness(t):showOverview(t)">{{taskName(t)}}</button>
               </div>
             </td>
-            <td class="task-version" :class="{unknown:registryVersion(t)==='未记录'}" :title="registryPolicy(t) || registryVersion(t)">{{registryVersion(t)}}</td>
+            <td class="task-version" style="white-space:normal;overflow-wrap:anywhere;line-height:17px" :class="{unknown:registryVersion(t)==='未记录'}" :title="registryPolicy(t) || registryVersion(t)">{{registryVersion(t)}}</td>
             <td>{{taskModule(t)}}</td>
             <td><span class="state-text" :class="rowBadgeClass(t)"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{rowBadgeText(t)}}</span></td>
             <td :title="t.created ? new Date(t.created * 1000).toLocaleString() : ''">{{formatTime(t.created)}}</td>
@@ -1002,7 +1002,7 @@ onUnmounted(() => {
         <strong v-else>{{taskName(overview)}}</strong>
         <dl>
           <dt>任务 ID</dt><dd>{{registryId(overview)}} <button class="copy-id" @click="ui.copyText(registryId(overview),'任务 ID')">复制</button></dd>
-          <dt>运行版本</dt><dd>{{registryVersion(overview)}}</dd>
+          <dt>策略 / 版本</dt><dd>{{registryVersion(overview)}}</dd>
           <dt>模块</dt><dd>{{taskModule(overview)}}</dd>
           <dt>创建时间</dt><dd>{{formatTime(overview.created)}}</dd>
           <dt>耗时</dt><dd>{{durationText(overview)}}</dd>

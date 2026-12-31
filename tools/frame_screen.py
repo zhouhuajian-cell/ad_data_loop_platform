@@ -1626,37 +1626,32 @@ def _strategy_key(c, runtime):
     return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
-def _assign_strategy_versions(rows, registry):
-    """Allocate once per strategy. Keep retired numbers and never depend on list order."""
-    import fcntl
-    def read():
-        keys=load(registry)
-        if not isinstance(keys,list) or any(not re.fullmatch("[0-9a-f]{64}",k) for k in keys) or len(keys)!=len(set(keys)):
-            raise ValueError("invalid strategy registry")
-        return keys
-    keys=read()
-    requested=list(dict.fromkeys(t["screen"]["strategy_key"] for t in sorted(rows,key=lambda t:str(t["created"]))))
-    if set(requested).difference(keys):
-        # Directory lock stays stable when the registry is atomically replaced.
-        fd=os.open(registry.parent,os.O_RDONLY|os.O_DIRECTORY)
-        try:
-            fcntl.flock(fd,fcntl.LOCK_EX)
-            keys=read()
-            extra=[k for k in requested if k not in keys]
-            if extra:
-                keys.extend(extra)
-                tmp=registry.with_suffix("."+uuid.uuid4().hex+".tmp")
-                with tmp.open("x") as fp:
-                    json.dump(keys,fp)
-                    fp.flush()
-                    os.fsync(fp.fileno())
-                os.replace(tmp,registry)
-                os.fsync(fd)
-        finally:
-            os.close(fd)
-    for t in rows:
-        sc=t["screen"]
-        sc["strategy_version"]="V"+str(keys.index(sc["strategy_key"])+1)
+# Published contracts only. Task parameters and post-run classifiers are separate.
+_STRATEGY_RELEASES = {
+    ('rc10m-front-v1-4178ea42ca6b-acb72cb22996+qc3-075-b2', ''): ('标牌挖掘', 'v1.2.0'),
+    ('rc10m-front-v1-4178ea42ca6b-acb72cb22996+qc3-075', ''): ('标牌挖掘', 'v1.1.0'),
+    ('rc10m-front-v1-4178ea42ca6b-acb72cb22996', ''): ('标牌挖掘', 'v1.0.0'),
+    ('tsr-mining-1.0-rc3', ''): ('标牌挖掘', 'v0.0.3'),
+    ('siglip-road3-v1-55329f0f58af', ''): ('道路三类', 'v1.0.0'),
+    ('frame-screen-2.2-rc4', 'bump-router-1.1-rc3'): ('减速带路由', 'v1.1.0'),
+    ('frame-screen-2.2-rc4', ''): ('通用筛选', 'v2.2.0'),
+    ('lane-fork-1.0', ''): ('车道分叉', 'v1.0.0'),
+    ('double-yellow-rc36', ''): ('双黄线', 'v0.0.36'),
+    ('tricolor-rc40', ''): ('三色线', 'v0.0.40'),
+    ('gnd-multi-rc46', ''): ('多类标线', 'v0.0.46'),
+}
+
+
+def _strategy_release(config):
+    route = config.get("tsr_route") or {}
+    policy = route.get("policy") or config.get("policy") or ""
+    router = config.get("bump_router") or ""
+    if not isinstance(policy, str) or not isinstance(router, str):
+        return {}
+    item = _STRATEGY_RELEASES.get((policy, router))
+    if not item:
+        return {}
+    return dict(strategy_name=item[0], strategy_version=item[1])
 
 
 def _tsr_request(folder):
@@ -1706,7 +1701,7 @@ def task_rows():
                     tsr_active=bool(route),tsr_switch=_tsr_request(path.parent),
                     tsr_effective_cuts=s.get("tsr_effective_cuts") or {},
                     confidence=c.get("confidence"),qc_cut=route.get("qc3_cut"),qc_iou=route.get("qc3_iou"),
-                    runtime_version=runtime,strategy_key=_strategy_key(c,runtime),
+                    runtime_version=runtime,strategy_key=_strategy_key(c,runtime),**_strategy_release(c),
                     expand=c.get("expand"),reuse_tags=c.get("reuse_tags"),secondary_review=c.get("secondary_review"),
                     mode=c["mode"],group="legacy" if c.get("group") in removed else c.get("group") or "legacy",target=target,
                     groupName=group,phase=phase,unreadable=s["unreadable"],fps=s.get("fps"),
@@ -1720,12 +1715,6 @@ def task_rows():
                     per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):
             continue
-    registry=ROOT/"strategy-versions.json"
-    if registry.is_file() and not registry.is_symlink() and ROOT.resolve()==Path("/data/avsynth/state/frame_screen"):
-        try:
-            _assign_strategy_versions([r for r in rows if r["screen"]["runtime_version"]],registry)
-        except (OSError,ValueError,TypeError,ImportError):
-            pass
     return rows
 
 
