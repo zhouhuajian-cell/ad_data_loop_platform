@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""One process lease for platform object and Clip mining. Workers retain their own GPU lock."""
+"""Two GPU-aware process leases for platform object and Clip mining. Workers retain their own GPU lock."""
 import fcntl
 import json
 import os
@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 
 VERSION = "mining-queue-1.2"
 MONITOR_DOWN = "显存监测不可用，暂缓启动"
@@ -74,14 +74,15 @@ def snapshot(root, db=None):
         if item["state"]=="queued":
             waiting += 1
             item["position"] = waiting
-    if rows and rows[0]["state"]=="queued":
+    rows_waiting=[r for r in rows if r["state"]=="queued"]
+    if rows_waiting:
         now=time.time()
-        note=wait_note(root,rows[0]["job"],now)
+        note=wait_note(root,rows_waiting[0]["job"],now)
         if note:
-            rows[0]["reason"]=note["reason"]
+            rows_waiting[0]["reason"]=note["reason"]
             if note["reason"]==MONITOR_DOWN:
                 elapsed=int(now-note["since"])
-                rows[0].update(monitor_seconds=elapsed,monitor_alert=elapsed>=ALERT_SECONDS)
+                rows_waiting[0].update(monitor_seconds=elapsed,monitor_alert=elapsed>=ALERT_SECONDS)
     return rows
 
 
@@ -96,6 +97,47 @@ def hub_fraction(pid):
     return fraction
 
 
+def hub_residency(rows):
+    """Charge one shared model budget for a hub and its exclusive vote worker."""
+    hub = child = None
+    seen = set()
+    for line in rows.splitlines():
+        pid, mib = map(int, line.split(","))
+        if pid <= 0 or mib < 0 or pid in seen:
+            raise ValueError("invalid GPU process record")
+        seen.add(pid)
+        try:
+            argv = Path("/proc/%d/cmdline" % pid).read_bytes().split(b"\0")
+        except FileNotFoundError:
+            continue  # Process exited; its memory is not credited.
+        scripts = [i for i, arg in enumerate(argv) if arg.endswith(b"/perception_hub.py")]
+        if not scripts:
+            continue
+        if len(scripts) != 1:
+            raise ValueError("ambiguous hub invocation")
+        i = scripts[0]
+        if argv[i+1:i+2] == [b"--vote"]:
+            if child is not None:
+                raise ValueError("multiple vote workers")
+            child = (pid, argv[i], mib)
+        else:
+            if hub is not None:
+                raise ValueError("multiple independent hubs")
+            hub = (pid, argv[i], mib)
+
+    if child is None:
+        return (hub_fraction(hub[0]), hub[2]) if hub else (None, 0)
+    if hub is None or hub[1] != child[1]:
+        raise ValueError("unmatched vote worker")
+    status = Path("/proc/%d/status" % child[0]).read_bytes()
+    parents = [int(s[5:]) for s in status.splitlines() if s.startswith(b"PPid:")]
+    if parents != [hub[0]]:
+        raise ValueError("vote worker does not belong to hub")
+    # The hub serializes inference and closes the vote worker before switching
+    # to normal models. Both allocations are already excluded from free VRAM.
+    return hub_fraction(hub[0]), hub[2] + child[2]
+
+
 def memory_wait(vote):
     # Reserve the cold-start budget before a Hub PID appears in nvidia-smi.
     # Votes evict the normal models and need their own independent floor.
@@ -104,19 +146,11 @@ def memory_wait(vote):
             "--format=csv,noheader,nounits"],timeout=3,text=True).strip()
     try:
         total,free=map(int,query("gpu=memory.total,memory.free").split(","))
-        used=0
-        fraction=None
-        for line in query("compute-apps=pid,used_memory").splitlines():
-            pid,mib=map(int,line.split(","))
-            try:
-                cmd=Path("/proc/%d/cmdline"%pid).read_bytes().split(b"\0")
-            except FileNotFoundError:
-                continue
-            if any(p.endswith(b"/perception_hub.py") for p in cmd):
-                if fraction is not None:
-                    return MONITOR_DOWN
-                fraction=hub_fraction(pid)
-                used+=mib
+        if total <= 0 or not 0 <= free <= total:
+            return MONITOR_DOWN
+        fraction,used=hub_residency(query("compute-apps=pid,used_memory"))
+        if used > total:
+            return MONITOR_DOWN
         budget=max(fraction or .78, .78 if vote else 0)
         required=max(2048,int(total*budget)+1536-used)
         return "" if free>=required else "等待显存 · 可用 %d / 需 %d MiB"%(free,required)
@@ -124,24 +158,50 @@ def memory_wait(vote):
         return MONITOR_DOWN
 
 
-@contextmanager
-def permit(root,key):
-    root=Path(root)
-    root.mkdir(parents=True,exist_ok=True)
-    with (root/".mining.lock").open("a") as lock:
+LIMIT = 2
+
+
+def slots(root, stack):
+    # A live kernel lock, not a PID or a stale status file, owns a slot.
+    owners = set()
+    free = []
+    for number in range(LIMIT):
+        slot = stack.enter_context((root / (".mining-slot-%d" % number)).open("a+"))
         try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            yield None
-            return
-        rows=snapshot(root)
-        if not rows or rows[0]["job"]!=key:
-            yield None
-            return
+            slot.seek(0)
+            owners.add(slot.read().strip())
+        else:
+            free.append(slot)
+    return owners, free
+
+
+def active_keys(root):
+    with ExitStack() as stack:
+        return slots(Path(root), stack)[0]
+
+
+def claim(root, key, stack):
+    # Shared compatibility fence waits for any pre-upgrade worker to exit.
+    fence = stack.enter_context((root / ".mining.lock").open("a"))
+    with (root / ".mining-admit").open("a") as gate:
+        try:
+            fcntl.flock(fence, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        owners, free = slots(root, stack)
+        if not free or key in owners:
+            return None
+        rows = snapshot(root)
+        waiting = [r for r in rows if r.get("state","queued")=="queued" and r["job"] not in owners]
+        if not waiting or waiting[0]["job"] != key:
+            return None
+        rows = waiting
         previous=wait_note(root,key,time.time())
         if previous.get("reason")==MONITOR_DOWN and time.time()<previous["retry_at"]:
-            yield None
-            return
+            return None
         reason=memory_wait(rows[0].get("vote",False))
         note=root/".mining-wait"
         if reason:
@@ -161,10 +221,34 @@ def permit(root,key):
                             monitor_seconds=elapsed,monitor_alert=elapsed>=ALERT_SECONDS)
             temp.write_text(json.dumps(data))
             os.replace(temp,note)
+            return None
+        note.unlink(missing_ok=True)
+        slot = free.pop(0)
+        for unused in free:
+            unused.close()
+        slot.seek(0)
+        slot.truncate()
+        slot.write(key)
+        slot.flush()
+        # launch() carries both locks through exec; scene workers keep them in-process.
+        slot.fence = fence
+        return slot
+
+
+@contextmanager
+def permit(root, key):
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        slot = claim(root, key, stack)
+        if slot is None:
             yield None
             return
-        note.unlink(missing_ok=True)
-        yield lock
+        os.environ["ADLOOP_MINING_SLOT"] = str(slot.fileno())
+        try:
+            yield slot
+        finally:
+            os.environ.pop("ADLOOP_MINING_SLOT", None)
 
 
 def launch():
@@ -184,6 +268,7 @@ def launch():
         with permit(root,key) as lock:
             if lock is not None:
                 os.set_inheritable(lock.fileno(),True)
+                os.set_inheritable(lock.fence.fileno(),True)
                 os.execv(PYTHON,args)  # preserve PID, pinned interpreter and original worker
         time.sleep(2)
 

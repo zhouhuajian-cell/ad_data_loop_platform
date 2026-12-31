@@ -150,6 +150,8 @@ class Jobs(TestCase):
         self.assertEqual((task["reason"],task["found"],task["remaining"]),("exhausted",3,4))
 
     def test_refill_on_reject(self):
+        # Keep the refill isolated from the unrelated setup job.
+        self.call("delete",jobs=[self.uid])
         self.quota(1)
         data=self.data(0,1,"next")
         data["items"][0]["evidence_revision"]="r"

@@ -257,7 +257,7 @@ def bound_models(mode,bump=False):
     with open("/data/render_hybrid/.objtask.lock","r+") as lock:
         def acquire():
             try:
-                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                fcntl.flock(lock,(fcntl.LOCK_SH if os.getenv("ADLOOP_MINING_SLOT") else fcntl.LOCK_EX)|fcntl.LOCK_NB)
             except BlockingIOError:
                 raise GpuBusy("扫描或生产任务正在使用 GPU，请先使用已有证据查询")
         if mode!="indexed":
