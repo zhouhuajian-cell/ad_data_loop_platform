@@ -36,11 +36,37 @@ def _audit(job, ok, msg):
         pass
 
 
+_CORRECTIONS = "review-corrections-v1.json"
+
+
+def _verify_corrections(path, key, binding, con):
+    doc = json.loads(path.read_bytes())
+    if (not isinstance(doc, dict) or doc.get("job") != key
+            or not doc.get("version") or doc["version"] != binding["version"]
+            or not isinstance(doc.get("changes"), dict)):
+        raise ValueError("修正记录未绑定当前分类任务")
+    for ref, change in doc["changes"].items():
+        if not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,8}", ref):
+            raise ValueError("修正记录索引异常")
+        token, index = ref.rsplit(":", 1)
+        row = con.execute("SELECT result FROM predictions WHERE id=?", (token,)).fetchone()
+        values = json.loads(row[0]) if row else None
+        if not isinstance(values, list) or int(index) >= len(values):
+            raise ValueError("修正记录无对应预测")
+        pred = values[int(index)]
+        if (not isinstance(pred, dict) or not isinstance(change, dict)
+                or pred.get("fine_model") != doc["version"]
+                or not change.get("from") or change["from"] != pred.get("fine_code")
+                or not isinstance(change.get("box"), list) or len(change["box"]) != 4
+                or change["box"] != pred.get("review_box")):
+            raise ValueError("修正记录与分类结果不一致")
+
+
 def _verify_screen_extras(folder,key,record,files):
     """Only completed classification records bound to this task may be removed."""
     from contextlib import closing
     import sqlite3
-    extras={p.name:p for p in files if p.name in ("fine35-2.sqlite3","face-review.json")}
+    extras={p.name:p for p in files if p.name in ("fine35-2.sqlite3","face-review.json",_CORRECTIONS)}
     if not extras:
         return
     if any(p.is_symlink() or not p.is_file() or p.stat().st_nlink!=1 for p in extras.values()):
@@ -52,6 +78,8 @@ def _verify_screen_extras(folder,key,record,files):
         with closing(sqlite3.connect(db.as_uri()+"?mode=ro&immutable=1",uri=True,timeout=0)) as con:
             con.execute("PRAGMA trusted_schema=OFF")
             meta={k:json.loads(v) for k,v in con.execute("SELECT name,value FROM metadata")}
+            if _CORRECTIONS in extras:
+                _verify_corrections(extras[_CORRECTIONS],key,meta["binding"],con)
         b=meta["binding"]
         sha=record["config"]["tsr_route"]["sha256"]
         if (not sha or b["job"]!=key or b["detector"]!=sha or len(b["classes"])!=35
@@ -78,7 +106,7 @@ def _delete_screen(key):
     allowed = {"status.json", "search-options.json", "config.json", "rows.json", "approved.json",
                "excluded.json", "worker.log", "stop", "pause", "review.lock",
                "resume.sqlite3", "resume.next", "resume.next-journal",
-               "fine35-2.sqlite3", "face-review.json"}
+               "fine35-2.sqlite3", "face-review.json", _CORRECTIONS}
     _assert_generated_delete_path(folder, (Path("/data/avsynth/state/frame_screen"), Path("/tmp")))
     if (folder / "status.json").is_symlink() or not (folder / "status.json").is_file():
         raise ValueError("清洗任务记录异常")
