@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>分类挖掘 · 数据闭环管理平台</title>
+<style>
+:root{color-scheme:dark;--bg:#0d141e;--card:#151f2c;--line:#2b394b;--muted:#9db0c7;--light:#dfeafa;--blue:#78aefa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--light);font:14px/1.58 system-ui,"Microsoft Yahei",sans-serif}main{max-width:1700px;margin:auto;padding:16px 22px}header,nav,.line,footer,.checks{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1,h2,h3,p{margin:0}h1{font-size:21px}h2{font-size:16px;margin-bottom:10px}h3{font-size:14px}header{margin-bottom:18px}button,input,textarea,select,a{border-radius:7px;border:1px solid var(--line);background:#0c141f;color:inherit;padding:8px 11px;font:inherit}a{text-decoration:none}button,select,a{cursor:pointer}button:hover,a:hover,select:hover{border-color:#548cdb}button.active,.active{background:#173963;border-color:#4384e6;color:#d4eaff}.primary{background:#2764c5;color:white;border-color:#3679ec;font-weight:600}button:disabled{opacity:.48;cursor:default}input:focus,textarea:focus,select:focus{outline:2px solid #528ce4;outline-offset:1px}input[type=checkbox]{accent-color:#498bf4}small,.muted{color:var(--muted);font-size:13px}.grow{flex:1}.box,dialog{background:var(--card);border:1px solid var(--line);padding:18px;border-radius:11px}#content{display:grid;grid-template-columns:minmax(360px,450px) minmax(0,1fr);gap:16px;align-items:start}label.field{display:block;margin:14px 0 6px;font-weight:550}input.full,textarea{display:block;width:100%}textarea{resize:vertical;min-height:86px}#categories{min-height:94px}#presets button{padding:5px 10px}#presets{gap:6px}#interval{width:90px}#jobs{max-width:420px}#start{width:100%;margin-top:18px;padding:10px}hr{border:0;border-top:1px solid var(--line);margin:18px 0}#quota{display:grid;grid-template-columns:1fr 1fr;gap:8px}#quota input{width:100%;min-width:0}#empty{min-height:380px;display:grid;place-content:center;text-align:center;padding:30px}#empty .sample{font-size:35px;color:var(--blue);letter-spacing:3px;margin-bottom:10px}#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr));gap:12px;margin:12px 0}article{border:1px solid var(--line);background:#101b29;border-radius:8px;overflow:hidden;cursor:pointer}article img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#080f17;display:block}article div{padding:8px 11px;overflow-wrap:anywhere}article b{color:#abd1fb}article em{color:#ffca74;font-style:normal}article:hover{border-color:#6197ef}progress{width:100%;height:12px;accent-color:#4e91ff}#counts{margin:14px 0}#counts button{padding:6px 10px}#error,#warning{color:#ffbd78;white-space:pre-wrap;overflow-wrap:anywhere}#error:not(:empty){margin-bottom:10px}#filters{margin-top:12px}dialog{max-width:min(1050px,96vw);max-height:96vh;width:100%;color:var(--light)}dialog::backdrop{background:#020811d9}#large{width:100%;max-height:60vh;object-fit:contain;background:#080f17;margin:10px 0}#path{display:block;overflow-wrap:anywhere;margin-bottom:12px}.checks{margin-top:10px}#editor{margin:12px 0}#editor label{border:1px solid var(--line);border-radius:6px;padding:6px 9px}#summary{overflow-wrap:anywhere}#status{color:#83d5cd}#refresh{padding:6px 10px}#info{word-break:break-word}#fold{margin-left:auto}body.focus #content{grid-template-columns:1fr}body.focus form{display:none}[hidden]{display:none!important}@media(max-width:930px){#content{grid-template-columns:1fr}main{padding:8px}#jobs{max-width:100%}}
+</style>
+<main>
+<header><h1>分类挖掘</h1><span class="grow"></span><select id="jobs" aria-label="分类任务"><option value="">新建任务</option></select><button id="refresh">刷新</button><button id="fold">收起配置</button><a href="/v2/tasks" target="_top">任务中心 ↗</a></header>
+<div id="error" role="alert"></div>
+<div id="content">
+<form id="setup" class="box">
+<h2>新建分类任务</h2>
+<label class="field" for="directories">原始数据目录</label>
+<textarea id="directories" required placeholder="每行一个路径，支持映射盘和服务器挂载目录"></textarea>
+<div class="line" style="margin-top:10px">每 <input id="interval" aria-label="抽取间隔" type="number" step="1" min="1" required value="300"><select id="unit" aria-label="间隔单位"><option value="frame">帧</option><option value="s">秒</option><option value="min">分钟</option><option value="h">小时</option></select> 取 1 帧</div>
+<small>各目录从首帧开始，优先 2M。按时间抽图需有拍摄时间。</small>
+<hr>
+<h3 style="margin-bottom:9px">分类模板</h3><nav id="presets"></nav>
+<label for="scheme" class="field">分类需求</label><input id="scheme" class="full" maxlength="100" value="道路类型" required placeholder="例如，按道路两侧的建筑和植被区分环境">
+<label for="categories" class="field">类别名称</label><textarea id="categories" required placeholder="每行一个，可自定义 2 至 24 类">城市道路
+非城市道路
+高速</textarea>
+<small>每张有效图片至少分入一类。允许不匹配时，请添加“其他”。</small>
+<div class="line" style="margin-top:12px"><select id="multi" aria-label="分类方式"><option value="single">单选分类</option><option value="multi">多标签分类</option></select>
+<select id="strategy" class="grow" aria-label="数量策略"><option value="all">全量分类</option><option value="balanced">均衡抽取</option><option value="quota">每类指定数量</option></select></div>
+<div id="quota"></div><small id="policy"></small>
+<div class="checks"><label><input id="judge" type="checkbox" checked> 低置信度交给 7B</label><label><input id="learn" type="checkbox" checked> 复用同类人工纠正</label></div>
+<small>同一分类方案复用已纠正原图。两张高度相似的纠正样本一致时，可提示近邻类别。原图只读。</small>
+<label for="name" class="field">任务名称（可选）</label><input class="full" id="name" maxlength="120" placeholder="默认使用分类需求">
+<button id="start" type="submit" class="primary">开始分类</button>
+</form>
+<section class="box"><div id="empty"><div class="sample">01 / 02 / 03</div><h2>每张抽样图都有归属</h2><p class="muted">填写原始路径并开始分类，或从上方打开已有任务。</p><p class="muted">全量结果始终保留，均衡和限量只改变选出清单。</p></div>
+<div id="result" hidden>
+<div class="line"><h2 id="title" class="grow"></h2><button id="stop">停止</button></div>
+<div id="info" class="muted"></div><div class="line"><b id="status"></b><span id="summary"></span></div>
+<progress id="progress" max="1"></progress><small id="detail"></small><p id="warning"></p>
+<div class="line" id="filters"><select id="subset" aria-label="结果范围"><option value="0">全量结果</option><option value="1">按策略选出</option></select><label><input type="checkbox" id="uncertain"> 仅待复核</label><span class="grow"></span><button id="paths">按类别导出原始路径</button><button id="images">导出原图 ZIP</button></div>
+<nav id="counts"></nav>
+<small>导出当前筛选范围的全部页。点击图片可查看或纠正。多标签图片按类分别计数。</small>
+<div id="grid"></div>
+<footer><button id="prev">上一页</button><b id="page"></b><button id="next">下一页</button></footer></div></section>
+</div>
+<dialog id="viewer"><div class="line"><b id="caption"></b><span class="grow"></span><button id="close">关闭</button></div><img id="large" alt="原始帧预览"><small id="path"></small><div id="editor" class="checks"></div><div class="line"><span id="reason" class="grow"></span><button id="save" class="primary">保存纠正</button></div></dialog>
+</main>
+<script src="classification.js"></script></html>
