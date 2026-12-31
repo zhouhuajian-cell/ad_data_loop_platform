@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch committed inventory snapshots
+[Path]
+PathChanged=/opt/ue5_releases/adloop-catalog-20261231/data/overview.html
+[Install]
+WantedBy=multi-user.target

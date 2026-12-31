@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish inventory snapshot to 8010
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/ue5_releases/adloop-catalog-20261231/publish.py
+ProtectSystem=strict
+ReadWritePaths=/opt/ue5_synth/dashboard/v2/data-management
+InaccessiblePaths=/mnt
+Nice=19

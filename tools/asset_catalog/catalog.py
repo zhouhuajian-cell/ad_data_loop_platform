@@ -9,8 +9,29 @@ EXP=STATE.parent/'experiments'
 PS=['runuser','-u','postgres','--','/usr/lib/postgresql/16/bin/psql','-XqAt','-v','ON_ERROR_STOP=1','-h',str(BASE/'pg'),'-p','55439','postgres']
 def pg(sql):
  return subprocess.run(PS,input=sql,text=True,check=True,stdout=subprocess.PIPE).stdout.strip()
+@contextlib.contextmanager
 def ro(p):
- return contextlib.closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=.4))
+ p=p.resolve()
+ uri=p.as_uri()+'?mode=ro'
+ def stamp():
+  st=p.stat()
+  return (st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+ def quiet():
+  return all(not Path(str(p)+suffix).exists() for suffix in ('-wal','-journal'))
+ with contextlib.closing(sqlite3.connect(uri,uri=True,timeout=.4)) as db:
+  try:
+   db.execute('select count(*) from sqlite_master').fetchone()
+  except sqlite3.OperationalError as error:
+   if 'unable to open database file' not in str(error) or not quiet():raise
+  else:
+   yield db
+   return
+ # Closed WAL databases without sidecars cannot create shared memory in the sandbox.
+ before=stamp()
+ if not quiet():raise RuntimeError('source became active')
+ with contextlib.closing(sqlite3.connect(uri+'&immutable=1',uri=True)) as db:
+  yield db
+ if not quiet() or before!=stamp():raise RuntimeError('source changed during read')
 def read(p):return json.loads(p.read_bytes())
 def identity(path):
  if not path.startswith('/mnt/logs_new/') or '..' in Path(path).parts:raise ValueError('source outside logs_new')
