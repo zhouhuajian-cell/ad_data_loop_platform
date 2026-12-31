@@ -5,7 +5,11 @@ export function registryId(task) {
 }
 
 export function registryVersion(task) {
-  if(task.screen)return task.screen.strategy_version || "未记录";
+  if(task.screen){
+    const r=task.screen;
+    if(!r.strategy_name||!/^v\d+\.\d+\.\d+$/.test(r.strategy_version))return "未记录";
+    return r.strategy_name+" · "+r.strategy_version;
+  }
   const version = task.version || task.versions?.[String(task.module).toLowerCase()];
   const raw=String(version || task.screen?.policy || "").trim();
   const m=raw.match(/(?:^|[-_])v?(\d+(?:\.\d+)+|\d+(?=-[a-f\d]{12}$))(?:-?(rc\d+))?(?:$|-[a-f\d]{12})/i);
@@ -33,7 +37,8 @@ export function taskTarget(task) {
 
 export function registryPolicy(task) {
   const s=task.screen || {};
-  const info=[s.runtime_version || s.policy,s.router];
+  const info=[s.semantic_version?"RC10M b2 + QC3 · "+s.detector_version:s.runtime_version || s.policy,s.router];
+  if(s.semantic_version)info.push("语义分类 "+s.semantic_version+" · Other 二次分类 RC3 · "+(s.classification_status==="published"?"已分类":"待分类"));
   const cuts=Object.entries(s.tsr_effective_cuts||{}).filter(([,v])=>Number.isFinite(v));
   if(Number.isFinite(s.confidence))info.push((s.tsr_active?"设置阈值 ":"检测阈值 ")+s.confidence);
   if(cuts.length)info.push("实际阈值 "+cuts.map(([cc,v])=>cc+" "+v).join(" / "));
@@ -61,4 +66,14 @@ export function registryModule(task) {
   if(task.screen?.mode==="object")return "OBJ_min";
   if(task.screen?.mode==="image")return "Image_min";
   return ({TSR:"TSR_sim",OBJ:"OBJ_sim",GND:"GND_sim",CLIP:"Clip_tag",CLEAN:"Data_clean"})[task.module] || task.module;
+}
+export function pipelineSpeed(task,fallback){
+ const s=task.screen||{}, live=task.state==="running", avg=Number(s.fps??fallback?.fps),recent=Number(s.recent_fps??fallback?.recent_fps)
+ const words=[]
+ if(live&&recent>0)words.push("近期 "+recent.toFixed(2)+" 帧/秒")
+ if(avg>0)words.push("平均 "+avg.toFixed(2)+" 帧/秒")
+ if(!words.length)words.push(live?"等待首批扫描统计":"暂无速度记录")
+ const h=Number(s.cache_hits),n=h+Number(s.cache_misses)
+ if(n>0)words.push("检测缓存命中 "+h.toLocaleString("zh-CN")+" / "+n.toLocaleString("zh-CN")+"（"+(100*h/n).toFixed(1)+"%）")
+ return words.join(" · ")
 }

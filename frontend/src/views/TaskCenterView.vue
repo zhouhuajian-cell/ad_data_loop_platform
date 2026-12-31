@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { taskTarget, tsrModeText, registryModule, registryPolicy, registryId, registryVersion, shortRegistryId, registryTerms } from "../taskIdentity";
+import { pipelineSpeed, taskTarget, tsrModeText, registryModule, registryPolicy, registryId, registryVersion, shortRegistryId, registryTerms } from "../taskIdentity";
 import "../taskIdentity.css";
 import { fitTaskPage } from "../taskPageFit";
 import "../taskPageFit.css";
@@ -797,7 +797,7 @@ onUnmounted(() => {
           <col style="width:8%"/><col style="width:15%"/>
         </colgroup>
         <thead><tr>
-          <th></th><th>任务名称</th><th>版本</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
+          <th></th><th>任务名称</th><th>策略 / 版本</th><th>模块</th><th>状态</th><th>创建时间</th><th>耗时</th><th>进度</th><th>产出</th><th>操作</th>
         </tr></thead>
         <tbody>
           <tr
@@ -820,7 +820,7 @@ onUnmounted(() => {
                 <button type="button" class="task-link" :title="taskName(t)" @click.stop="t.screen?openBusiness(t):showOverview(t)">{{taskName(t)}}</button>
               </div>
             </td>
-            <td class="task-version" :class="{unknown:registryVersion(t)==='未记录'}" :title="registryPolicy(t) || registryVersion(t)">{{registryVersion(t)}}</td>
+            <td class="task-version" style="white-space:normal;overflow-wrap:anywhere;line-height:17px" :class="{unknown:registryVersion(t)==='未记录'}" :title="registryPolicy(t) || registryVersion(t)">{{registryVersion(t)}}</td>
             <td>{{taskModule(t)}}</td>
             <td><span class="state-text" :class="rowBadgeClass(t)"><i class="status-lamp" :class="rowBadgeClass(t)"/>{{rowBadgeText(t)}}</span></td>
             <td :title="t.created ? new Date(t.created * 1000).toLocaleString() : ''">{{formatTime(t.created)}}</td>
@@ -1002,7 +1002,7 @@ onUnmounted(() => {
         <strong v-else>{{taskName(overview)}}</strong>
         <dl>
           <dt>任务 ID</dt><dd>{{registryId(overview)}} <button class="copy-id" @click="ui.copyText(registryId(overview),'任务 ID')">复制</button></dd>
-          <dt>运行版本</dt><dd>{{registryVersion(overview)}}</dd>
+          <dt>策略 / 版本</dt><dd>{{registryVersion(overview)}}</dd>
           <dt>模块</dt><dd>{{taskModule(overview)}}</dd>
           <dt>创建时间</dt><dd>{{formatTime(overview.created)}}</dd>
           <dt>耗时</dt><dd>{{durationText(overview)}}</dd>
@@ -1013,9 +1013,9 @@ onUnmounted(() => {
             <dt>目标</dt><dd :title="overview.screen.mode==='object'?tsrModeText(overview):undefined">{{taskTarget(overview)}}</dd>
             <dt>抽帧</dt><dd>{{overview.screen.per_second?'每秒 1 帧':'每 '+overview.screen.stride+' 帧取 1 帧'}}</dd>
             <template v-if="savedScans[overview.job]?.frames!=null"><dt>断点</dt><dd>已保存 {{savedScans[overview.job].frames}} 帧</dd></template>
-            <template v-if="overview.screen.fps"><dt>速度</dt><dd>{{timingText(liveTiming[overview.job]||overview.screen,overview.done,overview.state==='running')}}</dd></template>
+            <dt>速度</dt><dd>{{pipelineSpeed(overview,liveTiming[overview.job])}}</dd>
             <dt>不可读</dt><dd>{{overview.screen.unreadable||0}} 帧 · 跳过 {{overview.screen.unreadable_videos||savedScans[overview.job]?.skipped||0}} 个文件</dd>
-            <dt>检测策略</dt><dd>{{registryPolicy(overview)}}</dd>
+            <dt>策略明细</dt><dd>{{registryPolicy(overview)}}</dd>
             <template v-for="(n,k) in overview.screen.goals" :key="k"><dt>{{k}}</dt><dd>{{overview.screen.counts?.[k]||0}} / {{n}} 张</dd></template>
           </template>
           <template v-if="overview.sceneTask">
