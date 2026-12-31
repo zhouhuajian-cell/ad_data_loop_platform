@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>罗马尼亚 · 标牌复核</title>
+<style>
+*{box-sizing:border-box}body{background:#10171e;color:#e4edf5;font:14px/1.55 "Microsoft YaHei",sans-serif;margin:0}main{max-width:1400px;margin:auto;padding:25px}h1{margin:7px 0 3px;font-size:25px}small,p{color:#9eafbf}p{margin:6px 0 15px}b{color:#76dcc1}button,select,input,a{color:inherit;border:1px solid #374653;border-radius:7px;background:#202d38;padding:8px 12px;font:inherit;text-decoration:none}button,a{cursor:pointer}button:hover,a:hover,.on{color:#80edcf;border-color:#63c9ad}button:disabled{opacity:.35;cursor:default}nav,#filters,.line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}#list{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(232px,1fr))}article{background:#19252f;border-radius:10px;padding:13px;min-width:0}article .sign{width:144px;height:144px;border-radius:6px;margin:6px auto 12px;background-size:1440px 1440px}article strong{font-size:15px}article p{color:#ffcb89;min-height:22px}article small{overflow-wrap:anywhere;display:block}a{display:inline-block;padding:4px 8px;font-size:12px}#sum{color:#85e2c7;letter-spacing:1px}#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:20px 0}#stats button{text-align:left}#stats b{display:block;font-size:20px}#pages{margin-left:auto}.line{position:sticky;top:0;background:#10171e;padding:8px 0;z-index:2}input{width:210px}header{font-size:12px;color:#7fb6de;letter-spacing:1px}
+</style><main><header>RO　/　LYNK01　 ·　2026-09-16　 /　3511ea6c2dee49b592447f3f630197f4</header>
+<h1>罗马尼亚标牌　旧版与候选版对照</h1><div id="sum"></div>
+<p>原检测框 · RC16 Lite v3 → Semantic35 1.0.0-rc.1　｜　数字为预测框数，不是正确率。橙色是本轮看图复核意见，未改写模型结果。“其他标牌”含未能明确分类的候选。</p>
+<div id="stats"></div><nav id="modes"></nav>
+<div id="filters"><select id="before"></select><select id="after"></select><input id="search" placeholder="编号或文件名"><button id="clear">重置</button></div>
+<div class="line"><strong id="count"></strong><span id="pages"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
+<section id="list"></section><p>离线快照，原图链接需连接内网。编号对应明细表。缩略图来自原检测框，低分辨率放大可能模糊。仅供复核。</p></main>
+<script>
+const {D,labels,images,files}=__DATA__,notes=__NOTES__,get=id=>document.getElementById(id),focus=[6,3,30,20,21,35,36],job="3511ea6c2dee49b592447f3f630197f4"
+let page=0,mode=0,cat=-1
+const tabs=['重点复核','重点变化','全部变化','需复核','全部候选']
+const num=n=>n.toLocaleString('zh-CN')
+get('sum').textContent=num(files.length)+' 帧　/　'+num(D.length)+' 个检测框　/　'+num(D.filter(r=>r[2]!==r[3]).length)+' 个分类变化'
+function btn(box,title,action){const e=document.createElement('button');e.textContent=title;e.onclick=action;get(box).append(e);return e}
+function reset(m,c=-1){mode=m;cat=c;page=0;get('before').value=get('after').value='-1';get('search').value='';show()}
+focus.forEach(k=>{let e=btn('stats',labels[k],()=>reset(4,k));let n=document.createElement('b');n.textContent=D.filter(r=>r[2]===k).length+' → '+D.filter(r=>r[3]===k).length;e.append(n)})
+tabs.forEach((v,i)=>btn('modes',v,()=>reset(i)))
+for(const id of ['before','after']){const e=get(id);e.add(new Option(id==='before'?'旧版 · 全部类别':'新版 · 全部类别',-1));labels.forEach((n,i)=>e.add(new Option(n,i)));e.onchange=()=>{page=0;show()}}
+get('search').oninput=()=>{page=0;show()};get('clear').onclick=()=>reset(4)
+get('prev').onclick=()=>{page--;show()};get('next').onclick=()=>{page++;show()}
+const pins=Object.keys(notes).map(Number)
+function show(){
+ const a=+get('before').value,b=+get('after').value,q=get('search').value.trim()
+ const ids=(mode===0?pins:D.map((r,i)=>i)).filter(i=>{let [row,j,x,y,r]=D[i]
+ return (cat<0||x===cat||y===cat)&&(a<0||x===a)&&(b<0||y===b)&&(!q||String(i)===q||files[row][0].includes(q))&&(mode===0||mode===4||mode===3&&r||mode===2&&x!==y||mode===1&&x!==y&&(focus.includes(x)||focus.includes(y)))})
+ Array.from(get('modes').children).forEach((e,i)=>e.className=i===mode?'on':'')
+ Array.from(get('stats').children).forEach((e,i)=>e.className=focus[i]===cat?'on':'')
+ get('count').textContent=(cat<0?tabs[mode]:labels[cat]+' · 任一版本')+'　'+num(ids.length)+' 框'
+ get('pages').textContent=(ids.length?page+1:0)+' / '+Math.ceil(ids.length/36)
+ get('prev').disabled=page===0;get('next').disabled=(page+1)*36>=ids.length
+ const list=get('list');list.replaceChildren()
+ for(const id of ids.slice(page*36,page*36+36)){
+ const [row,j,x,y,r,box]=D[id],e=document.createElement('article')
+ const add=(tag,t)=>{let a=document.createElement(tag);a.textContent=t;e.append(a);return a}
+ add('small','#'+id+'　·　任务第 '+(row+1)+' 帧　/　框 '+(j+1))
+ const pic=add('div','');pic.className='sign';pic.style.backgroundImage='url(data:image/jpeg;base64,'+images[Math.floor(id/100)]+')';pic.style.backgroundPosition=(-144*(id%10))+'px '+(-144*(Math.floor(id/10)%10))+'px'
+ add('strong',labels[x]+' → ');add('b',labels[y]);add('p',notes[id]|| (r?'建议复核':''))
+ add('small',files[row][0]);add('small',box.join(', ')+'　·　'+(box[2]-box[0])+'×'+(box[3]-box[1])+' px')
+ const link=add('a','查看原图 ↗');link.href='http://10.2.248.34:8010/api/frame-screen?id='+job+'&image='+files[row][1];link.target='_blank';link.rel='noopener';list.append(e)
+ }
+}
+show()
+</script></html>

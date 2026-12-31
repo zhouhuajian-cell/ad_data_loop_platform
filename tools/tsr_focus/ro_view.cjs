@@ -1,0 +1,10 @@
+const vm=require("node:vm"),fs=require("node:fs"),assert=require("node:assert")
+const el=()=>({children:[],style:{},value:"",add(o){if(!this.children.length)this.value=o.value;this.children.push(o)},append(o){this.children.push(o)},replaceChildren(){this.children=[]}})
+const fields={},ctx={document:{getElementById:k=>fields[k]??=el(),createElement:el},Option:class{constructor(label,value){this.value=value}}}
+vm.runInNewContext(fs.readFileSync(process.argv[2],"utf8"),ctx)
+assert.equal(fields.list.children.length,33)
+fields.modes.children[2].onclick();assert(fields.count.textContent.includes("141"))
+fields.stats.children[1].onclick();assert.equal(fields.list.children.length,5)
+fields.clear.onclick();fields.next.onclick();assert.equal(fields.list.children.length,36)
+fields.search.value="6008";fields.search.oninput();assert(fields.list.children.length>0)
+console.log(fields.sum.textContent)
