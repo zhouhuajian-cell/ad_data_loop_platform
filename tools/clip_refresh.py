@@ -287,7 +287,11 @@ def publish(uid,src,payload,context,completed_revision=None):
             tags[dim]=sorted(set(verified[dim])|candidates)
         weak=finish_dimensions(context,verified,manual)
         for dim in evidence.DIMENSIONS:
-            pending_tags[dim]=[]
+            if dim=="traffic_sign" and dim not in manual:
+                reviews=context.get("production_recovery",{}).get("sign_review",[])
+                pending_tags[dim]=sorted(set(pending_tags[dim]) & {r["label"] for r in reviews})
+            else:
+                pending_tags[dim]=[]
         context["weak_tags"]=weak
         context["weak_publication_policy"]="accepted-with-strength-v1"
         for dim,values in weak.items():

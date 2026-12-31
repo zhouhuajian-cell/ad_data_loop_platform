@@ -142,6 +142,14 @@ def create(db,root,body):
               plan_id=plan["plan_id"],pin=os.environ.get("SCENE_HUB_SHA256",""))
     if path and mode=="indexed" and all(str(p).startswith("/mnt/logs_new/") for p in sources):
         spec["country_index"]=1
+
+    if __package__:
+        from .perception_fusion import contract
+    else:
+        from perception_fusion import contract
+    policy=contract()
+    if policy and mode not in ("evidence","vote"):
+        spec["shared_fusion"]=policy
     job=uuid.uuid4().hex
     now=time.time()
     db.execute("INSERT INTO jobs (id,spec,state,created,updated,total) VALUES (?,?,?,?,?,?)",
@@ -165,6 +173,15 @@ def save_batch(db,row,data,initial,continuous):
         raise ValueError("任务版本或执行条件变更，禁止混用")
     if data["next"] and data["next"]<=row["cursor"]:
         raise ValueError("无效的续查位置")
+    if data.get("fusion_shadow"):
+        if not spec.get("shared_fusion") or data.get("fusion_pin")!=spec["shared_fusion"]:
+            raise ValueError("影子融合版本不匹配")
+        db.execute("CREATE TABLE IF NOT EXISTS fusion_shadow(job TEXT,uid TEXT,item TEXT NOT NULL,PRIMARY KEY(job,uid))")
+        for event in data["fusion_shadow"]:
+            if (event.get("training_eligible") is not False or event.get("review_only") is not True
+                    or event.get("version")!=spec["shared_fusion"]["version"]):
+                raise ValueError("融合候选不得自动计入训练或交付")
+            db.execute("INSERT OR REPLACE INTO fusion_shadow VALUES(?,?,?)",(row["id"],event["uid"],json.dumps(event)))
     count=row["found"]
     goal=spec.get("goal",0)
     amounts={k:previous.get(k,0) for k in ("candidates","confirmed","rejected","duplicates","diverse_skipped")}
@@ -227,6 +244,12 @@ def run(root,job,token):
     spec=json.loads(row["spec"])
     if spec["version"]!=VERSION or spec["pin"]!=os.environ.get("SCENE_HUB_SHA256",""):
         raise ValueError("运行版本与任务不一致")
+    if spec.get("shared_fusion"):
+        if __package__:
+            from .perception_fusion import validate
+        else:
+            from perception_fusion import validate
+        validate(spec["shared_fusion"])
     # A changed query compiler or specialist must fail before indexing or GPU work.
     from perception_engine import plan_scene
     if plan_scene(spec["query"])["plan_id"]!=spec["plan_id"]:
@@ -273,6 +296,9 @@ def run(root,job,token):
                      cursor=row["cursor"],plan_id=previous.get("plan_id"))
         if spec.get("country_index"):request["country_index"]=1
         if spec.get("tile_crowds"):request["tile_crowds"]=True
+
+        if spec.get("shared_fusion"):
+            request["fusion_pin"]=spec["shared_fusion"]
         if spec.get("goal"):
             remaining=spec["goal"]-previous.get(spec["basis"],0)
             request["size"]=min(100 if request["mode"]=="evidence" else 2,max(1,remaining))
@@ -411,6 +437,8 @@ def handle(root,body):
                 if lookup(db,key)["state"] not in ("paused","done","failed","queued"):
                     raise ValueError("请先暂停正在运行的场景任务，再删除")
             for key in set(targets):
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fusion_shadow'").fetchone():
+                    db.execute("DELETE FROM fusion_shadow WHERE job=?",(key,))
                 db.execute("DELETE FROM hits WHERE job=?",(key,))
                 db.execute("DELETE FROM jobs WHERE id=?",(key,))
             return dict(ok=True,deleted=list(dict.fromkeys(targets)),tasks=[])

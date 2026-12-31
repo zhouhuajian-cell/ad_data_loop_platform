@@ -70,6 +70,15 @@ class Engine:
             if any(a.ndim != 3 or a.shape[2] != 3 or a.dtype != np.uint8 for a in arrays):
                 raise ValueError("invalid BGR")
 
+            if op=="detect" and "fusion_bundle" in p:
+                import perception_fastpath
+                if weight!=core.WORLD_SMALL or opts!={"imgsz":640,"conf":.25}:
+                    raise ValueError("incompatible fusion detector")
+                route=perception_fastpath.resolve(p["fusion_bundle"],prompts)
+                if route:
+                    from ultralytics import YOLO
+                    return perception_fastpath.detect(self,p["fusion_bundle"],route,arrays,YOLO)
+
             def create():
                 if prompts:
                     if weight not in (core.WORLD, core.WORLD_SMALL):

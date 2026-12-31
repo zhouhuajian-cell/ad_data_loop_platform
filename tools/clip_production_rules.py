@@ -13,6 +13,7 @@ class Recovery:
         self.verifier = verifier
         self.segmenter = segmenter
         self.sign_model = None
+        self.signs = E.ClipSigns()
         self.classifier = None
         self.panel_detector = None
 
@@ -20,6 +21,11 @@ class Recovery:
         confirmed = {dim: sorted(set(summary["confirmed"].get(dim, [])) | set(context["verified"].get(dim, [])))
                      for dim in E.DIMENSIONS}
         frames = detection["frames"]
+        routes = E.sign_routes([f.get("path") for f in frames])
+        reviews = E.sign_review_candidates(frames)
+        for f, route in zip(frames, routes):
+            if f.get("tsr_v4") and tuple(f["tsr_v4"]) != route:
+                raise ValueError("Clip TSR evidence version changed")
         recovery = dict(release=RELEASE, geometry={}, sign_tracks={}, candidate_tracks={}, events=[],
                         camera=motion.assess_camera_tracks(detection, None), sensor_state="camera_only")
         sign_presence = context.get("geometry", {}).get("semantic_presence", {}).get("traffic_sign", [])
@@ -30,13 +36,25 @@ class Recovery:
         if sign_gap:
             probe["traffic_sign"] = []
         if len(E.distinct_frames(frames)) >= 5 and any(not probe[d] for d in ("road_shape", "junction", "traffic_sign")):
-            if sign_gap and self.sign_model is None:
+            if sign_gap and self.sign_model is None and not all(routes):
                 if __package__:
                     from .perception_engine import detector as YOLO
                 else:
                     from perception_engine import detector as YOLO
                 self.sign_model = YOLO(SIGN_MODEL)
-            result = visual.analyze(self.segmenter, self.sign_model, detection, summary, context, probe)
+            options = {}
+            if any(routes):
+                def predict(model, frames, positions, images):
+                    # V4 already runs the detail and boundary passes on the original image.
+                    legacy = [i for i in positions if not routes[i]]
+                    out = visual.sign_tiles(model, frames, legacy, images) if legacy else {}
+                    for i in positions:
+                        if routes[i]:
+                            out[i] = self.signs.predict(images[i], routes[i])
+                    return out
+                options["sign_predict"] = predict
+            result = visual.analyze(self.segmenter, self.sign_model, detection, summary, context, probe, **options)
+            reviews.extend(result.get("sign_review", []))
             recovery["geometry"] = result["geometry"]
             recovery["geometry_observations"] = result["observations"]
             recovery["visual_policy"] = result["policy"]
@@ -63,15 +81,21 @@ class Recovery:
                         else:
                             recovery["candidate_tracks"].setdefault(label, []).append(track)
                 for label, tracks in classified.items():
-                    recovery["candidate_tracks"].setdefault(label, []).extend(tracks)
+                    # On V4 frames a crop can corroborate a detector track above, but
+                    # cannot restore a rejected sign as a separate candidate.
+                    keep = [t for t in tracks if label == "红绿灯" or not any(routes[i] for i in t["frames"])]
+                    if keep:
+                        recovery["candidate_tracks"].setdefault(label, []).extend(keep)
         # Presence of one label does not establish coverage of every physical
         # sign. Recover distinct mounted panels even when TSR already found signs.
-        if len(E.distinct_frames(frames)) >= 2:
+        panel_frames = [f for f, route in zip(frames, routes) if not route]
+        if len(E.distinct_frames(panel_frames)) >= 2:
             if self.classifier is None:
                 self.classifier = crops.Classifier(self.verifier)
             if self.panel_detector is None:
                 self.panel_detector = panels.Detector()
-            found = panels.novel_tracks(summary, panels.recover(self.classifier,self.panel_detector,detection))
+            panel_input = dict(detection, frames=panel_frames) if any(routes) else detection
+            found = panels.novel_tracks(summary, panels.recover(self.classifier,self.panel_detector,panel_input))
             recovery["panel_policy"] = panels.POLICY
             for label,tracks in found.items():
                 recovery["sign_tracks"].setdefault(label,[]).extend(tracks)
@@ -91,6 +115,15 @@ class Recovery:
                 else:
                     recovery["events"].append(event)
             recovery["negative_candidate"] = bool(evidence.get("negative"))
+        if reviews:
+            # Weak tags can be delivered. Face review stays in the pending facet only.
+            unique = {(item["frame"], item["label"], tuple(item["box"])): item for item in reviews}
+            recovery["sign_review"] = list(unique.values())
+            if "traffic_sign" not in summary.get("manual", {}):
+                candidates = context.setdefault("candidate", {}).setdefault("traffic_sign", [])
+                for label in sorted({r["label"] for r in reviews}):
+                    if label not in candidates:
+                        candidates.append(label)
         context["production_recovery"] = recovery
         context["perception_release"] = release_record("clip-context", OBJECT_MODEL, SIGN_MODEL)
         return recovery
@@ -106,6 +139,9 @@ def apply(summary, context, verified, manual):
             context["proof"][dim] = proof
     if "traffic_sign" not in manual:
         candidates = context["candidate"].setdefault("traffic_sign", [])
+        for item in recovery.get("sign_review", []):
+            if item["label"] not in candidates:
+                candidates.append(item["label"])
         for label in recovery["candidate_tracks"]:
             if label not in candidates:
                 candidates.append(label)
@@ -115,7 +151,7 @@ def apply(summary, context, verified, manual):
             for label, values in tracks.items():
                 summary["proof"].setdefault("traffic_sign", {}).setdefault(label, []).extend(values)
             context["proof"]["traffic_sign"] = dict(method="原图检测、连续轨迹和独立双模型局部分类", tracks=tracks)
-        elif recovery["candidate_tracks"] and verified["traffic_sign"] == ["无交通标志"]:
+        elif (recovery["candidate_tracks"] or recovery.get("sign_review")) and verified["traffic_sign"] == ["无交通标志"]:
             verified["traffic_sign"] = []
             context["proof"].pop("traffic_sign", None)
     if "events" not in manual:

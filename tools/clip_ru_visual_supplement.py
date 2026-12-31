@@ -97,9 +97,10 @@ def sign_tiles(model,frames,positions,images):
 
 def sign_recovery(detection,tiles,masks,ids):
     frames=[]
+    tiles={i:[d for d in hits if E.sign_decision(d)=="front"] for i,hits in tiles.items()}
     for f in detection["frames"]:
         additions=tiles.get(f["index"],[])
-        signs=list(f["signs"])
+        signs=[d for d in f["signs"] if E.sign_decision(d)=="front"]
         for d in additions:
             if any(E.overlap(d["box"],v["box"])>=.5 and v["score"]>=d["score"] for v in signs):continue
             signs=[v for v in signs if E.overlap(d["box"],v["box"])<.5];signs.append(d)
@@ -122,7 +123,7 @@ def sign_recovery(detection,tiles,masks,ids):
     return out
 
 
-def analyze(segmenter,model,detection,summary,context,confirmed):
+def analyze(segmenter,model,detection,summary,context,confirmed,sign_predict=None):
     frames=detection["frames"];n=len(frames);ids={name.lower():int(key) for key,name in segmenter.names.items()}
     old={o["frame"]:o for o in context.get("geometry",{}).get("observations",[])}
     # Additional independent observations between the original five samples.
@@ -143,17 +144,21 @@ def analyze(segmenter,model,detection,summary,context,confirmed):
         old[i]=dict(frame=i,**E.road_observation(cv2.resize(images[i],(640,360),interpolation=cv2.INTER_AREA),masks[i],ids))
     observations=[old[i] for i in sorted(old)]
     geometry=geometry_labels(context,confirmed,observations)
-    tiles=sign_tiles(model,frames,sign_positions,images) if sign_positions else {}
+    tiles={}
+    if sign_positions:
+        tiles=(sign_predict or sign_tiles)(model,frames,sign_positions,images)
     signs=sign_recovery(detection,tiles,masks,ids) if sign_positions else {}
+    review=E.sign_review_candidates([dict(index=i, signs=hits) for i,hits in tiles.items()])
     sign_presence=[]
     for i in sign_positions:
         m=masks[i];pixels=sum(int((m==ids[name]).sum()) for name in ("traffic sign (front)","traffic sign (back)","traffic light") if name in ids)
         sign_presence.append(dict(frame=i,semantic_pixels=pixels,tile_candidates=len(tiles.get(i,[]))))
     # A negative needs both a full original detection pass and dense independent sign pixels.
     native_plausible=sum(v.get("score",0)>=.4 for f in frames for v in E.sign_detections(f))
-    sign_negative=bool(sign_positions and not signs and len(sign_presence)>=10 and native_plausible==0 and
+    sign_negative=bool(sign_positions and not signs and not review and not E.sign_review_candidates(frames)
+        and len(sign_presence)>=10 and native_plausible==0 and
         all(x["semantic_pixels"]<6 and x["tile_candidates"]==0 for x in sign_presence) and
         sum(o.get("road_pixels",0)>=4500 for o in observations)>=4)
-    return dict(policy=POLICY,geometry=geometry,observations=observations,sign_tracks=signs,sign_frames=sign_positions,visual_geometry_frames=geometry_positions,
+    return dict(policy=POLICY,geometry=geometry,observations=observations,sign_tracks=signs,sign_review=review,sign_frames=sign_positions,visual_geometry_frames=geometry_positions,
                 sign_presence=sign_presence,sign_negative=sign_negative,native_plausible_sign=native_plausible)
 

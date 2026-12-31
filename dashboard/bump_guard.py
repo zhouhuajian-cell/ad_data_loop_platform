@@ -95,7 +95,8 @@ def standalone(cfg):
 
 def verify_config(cfg, profile):
     lock = cfg.get("bump_lock") or {}
-    if (cfg.get("perception_release",{}).get("build") != profile["build"]
+    release=cfg.get("perception_release")
+    if (not isinstance(release,dict) or release.get("build") != profile["build"]
             or not all(cfg.get(k) and lock.get(k)==cfg[k] for k in
                        ("expand","road_evidence","fusion_preview","inference_service"))):
         raise ValueError("构建或融合配置不一致")

@@ -62,7 +62,10 @@ def augment(clip,labels,ground,counts):
         hits[i]=[]
         detections=[]
         if "traffic sign" in labels:
-            detections.extend(ground.signs(im))
+            if hasattr(ground,"signs"):
+                detections.extend(ground.signs(im,source_path=frame.get("path","")))
+            else:
+                raise RuntimeError("标牌专项接口缺失，禁止通用替代")
             counts["tsr_frames"]=counts.get("tsr_frames",0)+1
         other={k:v for k,v in labels.items() if k!="traffic sign"}
         if other:
@@ -150,6 +153,13 @@ def search_page(root,body,*,ground=None,judge=None):
                 deferred="未绑定感知模型服务，本轮只查询已有证据"
                 mode="evidence"
             body=dict(body,mode=mode)
+        if mode=="evidence" and body.get("fusion_pin") and body.get("queued_mining") and ground is None:
+            if __package__:
+                from .scene_adapter import bound_models
+            else:
+                from scene_adapter import bound_models
+            with bound_models("ground") as adapter:
+                return _page(Path(root),body,adapter,None)
         if mode in ("ground","vote","hybrid","raw","indexed") and ground is None and judge is None:
             if __package__:
                 from .scene_adapter import bound_models,GpuBusy
@@ -278,7 +288,7 @@ def _score_pairs(model, candidates, prompt):
 
 
 def _page(root,body,ground,judge):
-    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining","country_index","tile_crowds"}:
+    if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining","country_index","tile_crowds","fusion_pin"}:
         raise ValueError("未知查询参数")
     plan=language.plan_scene(body.get("query"))
     project=body.get("project")
@@ -292,7 +302,24 @@ def _page(root,body,ground,judge):
     if type(size)!=int or not 1<=size<=(200 if mode=="evidence" else 4):
         raise ValueError("批量超出限制")
     model=getattr(ground or judge,"identity",None)
-    identity=digest([plan["plan_id"],project,mode,model,quality.VERSION,scene_raw.VERSION]+
+    pin=body.get("fusion_pin")
+    cascade=None
+    shadow=[]
+    if pin:
+        if __package__:
+            from .perception_engine import shared_fusion
+            from .fusion_clients import clip_review
+            from .perception_fusion import validate
+        else:
+            from perception_engine import shared_fusion
+            from fusion_clients import clip_review
+            from perception_fusion import validate
+        validate(pin)
+        if not body.get("queued_mining"):
+            raise ValueError("影子融合需要队列任务")
+        if mode in ("ground","raw","hybrid","indexed","evidence") and ground is not None:
+            cascade=shared_fusion(pin,ground)
+    identity=digest([plan["plan_id"],project,mode,model,quality.VERSION,scene_raw.VERSION]+([pin] if pin else [])+
                     (["fill-1"] if body.get("fill") else []))
     if not isinstance(cursor,str) or len(cursor)>160 or (cursor and body.get("plan_id")!=identity):
         raise ValueError("条件已变更，请重新开始")
@@ -463,6 +490,24 @@ def _page(root,body,ground,judge):
                     augment(clip,extra,ground,counts)
                 events=language.language_events(clip,plan,stats)
                 counts["supplemented_clips"]+=1
+        if cascade is not None:
+            review=clip_review(clip,plan,cascade,counts)
+            if review:
+                # A shadow-only result can exist when there is no ordinary event.
+                # Recheck the snapshot before the normal "no events" early return.
+                with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+                    db.row_factory=sqlite3.Row
+                    snapshot=db.execute("""SELECT e.evidence,e.context,e.policy,e.confirmed,d.payload
+                        FROM clips c LEFT JOIN detail d ON c.id=d.id LEFT JOIN evidence_records e
+                        ON c.id=e.id AND c.src_hash=e.source_hash
+                        WHERE c.id=? AND c.project=? AND c.src_hash=? AND c.active=1""",
+                        (row["id"],project,row["src_hash"])).fetchone()
+                fields=("payload",) if raw else ("evidence","context","policy","confirmed","payload")
+                if snapshot and all(snapshot[k]==row[k] for k in fields):
+                    review["baseline_hit"]=bool(events)
+                    shadow.append(review)
+                else:
+                    counts["fusion_stale"]+=1
         # Sparse detections support several observed instants, not unobserved frames.
         # Keep existing proposals. Extra grouping is for choosing a review view only.
         if events and labels and mode in ("ground","hybrid","raw","indexed"):
@@ -556,5 +601,8 @@ def _page(root,body,ground,judge):
     if sq8_mode and consumed:
         next_id=sq8_cursors[consumed-1] if (consumed<len(rows) or has_more) else ""
     if country_mode and consumed:next_id=country_next[consumed-1]
+    if cascade is not None:
+        counts.update({"fusion_"+k:n for k,n in cascade.counts.items()})
     return dict(ok=True,model=model,plan=plan,plan_id=identity,label=label_for(plan),coverage=dict(counts),
+                **(dict(fusion_shadow=shadow,fusion_pin=pin) if pin else {}),
                 mode=mode,warnings=sorted(warnings),items=result,next=next_id,review_only=True)

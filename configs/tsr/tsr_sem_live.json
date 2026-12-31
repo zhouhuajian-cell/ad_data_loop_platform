@@ -1,0 +1,18 @@
+{
+  "active_engine": "rc16",
+  "default_mode": "lite",
+  "offline_precision_mode": "full",
+  "rollback_env": "UE5_TSR_SEM_ENGINE=legacy",
+  "mode_override_env": "UE5_TSR_SEM_MODE=lite|full",
+  "module_path": "/opt/ue5_synth/tools/tsr_sem_rc16.py",
+  "runner_path": "/opt/ue5_synth/tools/run_fine35_rc16.py",
+  "detector_unchanged": "rc10m-front-v1-4178ea42ca6b-acb72cb22996 + QC3 0.75",
+  "verified_at": "2026-12-30",
+  "verified_metrics": {
+    "site_biz_pr_lite": "93.95 / 87.76 (vs SignNet 85.49 / 76.74)",
+    "site_biz_pr_full": "93.95 / 87.82",
+    "extended_weak3_full": "32/32 (vs SignNet 12/12)",
+    "lite_vram_mib": 115.3,
+    "full_vram_freed_mib": 2167.7
+  }
+}

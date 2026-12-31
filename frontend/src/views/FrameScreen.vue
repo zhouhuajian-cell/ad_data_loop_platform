@@ -12,6 +12,12 @@ const {images,failed,plan,retry}=useFrameImages();
 const route=useRoute();
 const router=useRouter();
 const taskCenter=computed(()=>"/tasks?module="+(imageMode.value?"IMAGE_FRAME":"OBJECT_FRAME"));
+import TsrQuickReview from "./TsrQuickReview.vue";
+const quickReview=ref(false)
+function leaveQuick(){
+ quickReview.value=false
+ if(job.value)void open(job.value.id,1,-1,"")
+}
 const props=defineProps<{projects:any[],mode:string,reviewBatch?:boolean}>();
 const split=ref("results")
 const category=ref("")
@@ -50,6 +56,7 @@ const options=["减速带",forkLabel,"锥桶","水马","路桩","防撞桶","施
 const forkOnly=computed(()=>!imageMode.value&&!custom.value&&labels.value.length===1&&labels.value[0]===forkLabel);
 const expand=ref(props.mode==='object');
 const advanced=ref(false);
+const jobDetailsOpen=ref(false);
 const useGoals=ref(false),quantities=ref<Record<string,number>>({});
 const typedTarget=computed({
  get:()=>custom.value?target.value:labels.value.join("、"),
@@ -166,14 +173,20 @@ const showBoxes=ref(localStorage.getItem(boxPreference)!=="0");
 watch(showBoxes,enabled=>localStorage.setItem(boxPreference,enabled?"1":"0"));
 const count=computed(()=>job.value?.filtered??job.value?.matched??0);
 const pages=computed(()=>Math.max(1,Math.ceil(count.value/15)));
-const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision).map((r:any)=>r.sha256));
-function hitName(h:any){return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
+function gradedSigns(row:any){return row?.hits?.some((h:any)=>h.decision==="front"||h.decision==="review")}
+function needsSignCheck(row:any){
+ return gradedSigns(row)&&(row.hits.some((h:any)=>h.decision==="review"&&!["yes","no"].includes(h.review))
+  ||row.hits.every((h:any)=>h.review==="no"))
+}
+const pending=computed<string[]>(()=> (job.value?.rows||[]).filter((r:any)=>!r.decision&&!needsSignCheck(r)).map((r:any)=>r.sha256));
+function className(code:string){return job.value?.fine35?.classes?.[code]||code}
+function hitName(h:any){if(h.fine_name)return h.fine_name;return h.label===forkLabel&&h.direction?(h.direction==="left"?"左分叉":"右分叉"):h.label}
 function hitNames(row:any){return [...new Set(row.hits.map(hitName))].join("、")}
 function hitColorClass(h:any){
  if(h?.region)return "region";
- if(h?.label==="OTHER")return "other-box";
+ if(["OTHER","Other"].includes(h?.label))return "other-box";
  const fl=job.value?.filter_label;
- if(fl && fl!=="OTHER" && h?.label && h.label!==fl)return "peer-box";
+ if(fl && !["OTHER","Other"].includes(fl) && h?.label && h.label!==fl)return "peer-box";
  return "";
 }
 const paintPresets: Record<string,string> = {[forkLabel]:"fork",分岔点:"fork",汇入点:"merge",虚实变化点:"transition",三色线:"tricolor",双黄线:"double_yellow",纵向减速标线:"longitudinal",斑马线:"zebra",黄实线:"solid",停止线:"stop"};
@@ -183,13 +196,14 @@ const labelsExpanded=ref(false);
 const labelOnlyNonZero=ref(false);
 const allLabelEntries=computed<[string,number][]>(()=>{
  const lc=job.value?.label_counts||{};
- return Object.entries(lc).map(([k,v])=>[k,Number(v||0)] as [string,number]);
+ const entries=Object.entries(lc).filter(([code])=>!job.value?.faces||!["Other·背面","非交通牌","待核实"].includes(code)).map(([k,v])=>[k,Number(v||0)] as [string,number]);
+ return job.value?.fine35?entries.sort((a,b)=>b[1]-a[1]):entries;
 });
 const filteredLabelEntries=computed<[string,number][]>(()=>{
  const q=labelFilterQuery.value.trim().toLowerCase();
  let list=allLabelEntries.value;
  if(labelOnlyNonZero.value)list=list.filter(([,n])=>n>0);
- if(q)list=list.filter(([k])=>k.toLowerCase().includes(q));
+ if(q)list=list.filter(([k])=>k.toLowerCase().includes(q)||className(k).includes(q));
  return list;
 });
 const visibleLabelEntries=computed<[string,number][]>(()=>{
@@ -305,7 +319,7 @@ async function reviewFrame(label:string,answer:string){
 function batchExport(){
  if(window.confirm("导出此任务所有类别、所有页面已确认的 "+job.value.confirmed+" 张原图和清单？校验通过后将锁定复核结果。"))void action("export")
 }
-const locked=computed(()=>!job.value?.rows || !["review","failed"].includes(job.value.state));
+const locked=computed(()=>!!job.value?.faces?.section || !job.value?.rows || !["review","failed"].includes(job.value.state));
 const statuses:Record<string,string>={paused:"已暂停",queued:"等待 GPU",running:"检索中",empty:"无匹配",review:"人工确认",ready:"已校验，待下载",packing:"核验原图中",delivered:"已交付",failed:"失败",stopped:"已停止"};
 const reuseTags=ref(true);
 function manualTag(t?:any,add?:string){
@@ -508,6 +522,7 @@ async function init(){
  const previous=localStorage.getItem(taskStorage());
  if(jobs.value.length)await open(String(requested||jobs.value.find((v:any)=>v.id===previous)?.id||jobs.value[0].id));
  else syncTaskLink("");
+ if(requested&&job.value?.id===requested&&job.value?.faces?.annotation&&route.query.quick==="1")quickReview.value=true;
  }catch(e:any){error.value=e.message}
 }
 watch(()=>props.mode,init);
@@ -623,7 +638,7 @@ async function action(name:string,data:any={}){
 function decide(row:any,d:string){return action("review",{sha256:row.sha256,decision:row.decision===d?"":d})}
 function reclassifyHit(hitIndex:number,newLabel:string){
  if(!selected.value||!newLabel)return;
- return action("reclassify_hit",{sha256:selected.value.sha256,hit_index:hitIndex,new_label:newLabel});
+ return action("reclassify_hit",{sha256:selected.value.sha256,hit_index:hitIndex,previous_label:selected.value.hits[hitIndex].label,new_label:newLabel});
 }
 async function exportSimPool(){
  if(busy.value||!job.value)return;
@@ -644,6 +659,7 @@ async function move(step:number){
  else if(page.value+step>=1&&page.value+step<=pages.value)await open(job.value.id,page.value+step,step<0?14:0);
 }
 function keys(e:KeyboardEvent){
+ if(quickReview.value)return;
  if(!selected.value||busy.value)return;
  if(e.key==="Escape")closeViewer();
  if(e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLElement&&e.target.closest('textarea,select,input:not([type=checkbox]),[contenteditable=true]'))return;
@@ -710,12 +726,13 @@ function copy(text:string){
 }
 onMounted(()=>{
  void init();window.addEventListener("paste",paste);window.addEventListener("keydown",keys);
- timer=window.setInterval(()=>{if(!pathMode.value&&!request&&!document.hidden&&idx.value<0&&!busy.value&&["running","queued","packing"].includes(job.value?.state))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
+ timer=window.setInterval(()=>{if(!quickReview.value&&!pathMode.value&&!request&&!document.hidden&&idx.value<0&&!busy.value&&(["running","queued","packing"].includes(job.value?.state)||(job.value?.fine35&&!job.value.fine35.completed)))void open(job.value.id,page.value,-1,job.value.filter_label||"",true)},3000);
 });
 onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListener("paste",paste);window.removeEventListener("keydown",keys)});
 </script>
 <template>
 <section class="screen">
+<TsrQuickReview v-if="quickReview&&job?.faces?.annotation" :id="job.id" @close="leaveQuick" />
 <div class="panel form" v-if="reviewBatch">
  <div class="line">
   <button v-for="(title,k) in splitNames" :key="k" class="btn secondary" :class="{activeSplit:split===k}" :disabled="busy||!!targetPage" @click="changeSplit(String(k))">
@@ -877,49 +894,103 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 <p v-if="error" class="alert-box danger">{{error}}</p>
 <template v-if="job && !creating && !pathMode">
  <template v-if="!reviewBatch">
- <div class="line">
-  <span class="source-count">{{job.config.per_second?"每秒 1 帧":job.config.stride===1?"逐帧检测":"1/"+job.config.stride}}</span>
-  <span v-if="job.config.source_format">{{job.config.source_format.replace('image','图片')}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</span>
-  <span v-if="job.config.incremental" class="source-count">增量遍历 · 跳过 {{job.skipped_unchanged||0}} 帧</span>
-  <span v-if="job.config.feedback_counts">反馈校准 · 确认 {{job.config.feedback_counts[0]}} / 排除 {{job.config.feedback_counts[1]}}</span>
-  <span v-else-if="job.config.expand&&job.config.condition">扩展召回 · 冷启动</span>
-  <span>{{job.stopping?'正在保存进度':job.state==='paused'?'已暂停':statuses[job.state]}} · 已扫描 {{job.scanned}} · 不可读 {{job.unreadable||0}} · 候选 {{job.matched}} · 已确认 {{job.confirmed||0}} · 已排除 {{job.excluded||0}}</span>
-  <button v-if="job.state==='running'" class="btn secondary" :disabled="busy||job.stopping" @click="action('pause')">暂停扫描</button>
-  <button v-if="(job.resumable&&['paused','review','stopped','failed'].includes(job.state))||(job.state==='failed'&&job.checkpoint_scanned!=null)" class="btn primary" :disabled="busy" @click="action('resume')">{{job.state==='failed'?'从断点继续':'继续扫描'}}</button>
-  <span v-if="['running','failed'].includes(job.state)&&job.checkpoint_scanned!=null">断点已保存至 {{job.checkpoint_scanned}} 帧{{job.state==='failed'?'，恢复时重新检测未保存部分':''}}</span>
-  <button v-else-if="job.legacy_resume" class="btn primary" :disabled="busy" @click="action('continue_remaining')">续扫剩余</button>
-  <button v-if="job.state==='paused'" class="btn secondary" :disabled="busy" @click="action('stop')">结束并复核</button>
-  <small v-if="job.config.previous_job" class="muted">原任务已扫 {{job.config.previous_scanned}} 帧，本任务单独统计续扫结果。</small>
-  <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">在仓库查看已确认帧</router-link>
-  <details v-if="job.fps||job.reused||job.rejected_repeat||job.cache_hits||job.cache_misses||job.cache_unavailable"><summary>检测详情</summary>
+ <div class="job-summary-card">
+  <div class="job-summary-bar">
+   <div class="job-summary-main">
+    <strong class="job-title">{{job.config.task_name||(imageMode?'以图搜图':job.config.labels.join(' / '))}}</strong>
+    <span class="job-badge" :class="job.state">{{job.stopping?'保存中':job.state==='paused'?'已暂停':statuses[job.state]}}</span>
+    <span v-if="job.fine35" class="job-badge sem" :title="(job.fine35.version||'通用 35 类')+' · 候选 '+job.fine35.done+'/'+job.fine35.rows+' 张 · 细分 '+job.fine35.classified+'/'+job.fine35.boxes+' 框 · 修正 '+job.fine35.corrected+' 框'">35类 {{job.fine35.completed?'已完成':'分类中'}}</span>
+    <span v-if="job.finish_reason" class="job-badge done">{{job.finish_reason==='unchanged'?'无新增':reasons[job.finish_reason]}}</span>
+    <div class="job-kpis">
+     <span class="job-kpi">已扫 <b>{{job.scanned}}</b><template v-if="job.config.source_files">/{{job.config.source_files}}</template></span>
+     <span class="job-kpi">候选 <b>{{job.matched}}</b></span>
+     <span class="job-kpi">已确认 <b>{{job.confirmed||0}}</b></span>
+     <span v-if="job.excluded" class="job-kpi muted">排除 {{job.excluded}}</span>
+     <span v-if="job.unreadable" class="job-kpi warn">不可读 {{job.unreadable}}</span>
+     <span v-if="job.fine35" class="job-kpi">细分 <b>{{job.fine35.classified}}</b>/{{job.fine35.boxes}} 框</span>
+     <span v-if="job.faces?.annotation" class="job-kpi">人工 <b>{{job.faces.annotation.done}}</b>/{{job.faces.annotation.total}}</span>
+    </div>
+   </div>
+   <div class="job-summary-actions">
+    <button v-if="job.faces?.annotation" class="btn sm primary" @click="quickReview=true">快速标注</button>
+    <button v-if="job.state==='running'" class="btn sm secondary" :disabled="busy||job.stopping" @click="action('pause')">暂停</button>
+    <button v-if="(job.resumable&&['paused','review','stopped','failed'].includes(job.state))||(job.state==='failed'&&job.checkpoint_scanned!=null)" class="btn sm primary" :disabled="busy" @click="action('resume')">{{job.state==='failed'?'断点继续':'继续扫描'}}</button>
+    <button v-else-if="job.legacy_resume" class="btn sm primary" :disabled="busy" @click="action('continue_remaining')">续扫剩余</button>
+    <button v-if="job.state==='paused'" class="btn sm secondary" :disabled="busy" @click="action('stop')">结束并复核</button>
+    <router-link v-if="job.confirmed&&!job.config.validation_only&&!job.config.paint_trial" class="btn sm secondary" :to="{path:'/warehouse',query:{tab:'tags',deliveryJob:job.id}}">仓库查看</router-link>
+    <a class="btn sm primary" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载 ({{job.delivered}})</a>
+    <button class="btn sm secondary" type="button" @click="jobDetailsOpen=!jobDetailsOpen">{{jobDetailsOpen?'收起详情 ▴':'详情 ▾'}}</button>
+   </div>
+  </div>
   <small v-if="tsrStatus(job)">TSR 34 类 + Other · {{tsrStatus(job)}} · 非 34 类正面标牌及背面牌可转仿真池</small>
   <small v-if="job.cache_unavailable">缓存不可用，已转实时检测</small>
   <small v-else-if="job.cache_hits||job.cache_misses">检测缓存命中 {{job.cache_hits||0}} 帧 · 新推理 {{job.cache_misses||0}} 帧</small>
-  <small v-if="job.fps" class="mono">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router || ''}}</small>
-  <small v-if="job.reused || job.rejected_repeat" title="按扫描帧统计，复用部分标签的帧仍需检测其他类别">复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤已驳回目标 {{job.rejected_repeat||0}} 个</small>
-  </details>
-  <small v-if="job.config.paint_trial">试验候选 · 打开图片逐目标复核，不可交付</small>
-  <a class="btn right" v-if="['delivered','ready'].includes(job.state)" :href="base+'?id='+job.id+'&download=1'">下载已确认包 · {{job.delivered}} 帧</a>
+  <div v-if="jobDetailsOpen" class="job-summary-details">
+   <div class="detail-row">
+    <span class="detail-k">任务配置</span>
+    <span class="detail-v">
+     {{job.config.road_sampling?'高速 '+job.config.road_sampling.highway+' 抽 1 · 城区 '+job.config.road_sampling.urban+' 抽 1':job.config.per_second?'每秒 1 帧':job.config.stride===1?'逐帧检测':'1/'+job.config.stride}}
+     <template v-if="job.config.source_format"> · {{job.config.source_format.replace('image','图片')}}{{job.config.selected_2m?' · 2M':''}} · {{job.config.source_files}} 个文件</template>
+     <template v-if="job.config.target"> · 目标：{{job.config.target}} {{job.config.condition}}{{job.config.exclude?'（排除 '+job.config.exclude+'）':''}}</template>
+     <template v-if="job.config.expand&&job.config.condition&&!job.config.feedback_counts"> · 扩展召回（冷启动）</template>
+     <template v-if="quotaSummary"> · {{quotaSummary}}</template>
+    </span>
+   </div>
+   <div v-if="job.candidate_counts&&Object.keys(job.label_counts||{}).length<=1" class="detail-row">
+    <span class="detail-k">分类候选</span>
+    <span class="detail-v"><span v-for="(n,k) in job.candidate_counts" :key="k">{{className(String(k))}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张　</span></span>
+   </div>
+   <div v-if="job.fine35" class="detail-row">
+    <span class="detail-k">35 类语义</span>
+    <span class="detail-v">
+     {{job.fine35.version||'通用 35 类'}} · 已发布候选 {{job.fine35.done}}/{{job.fine35.rows}} 张 · 已细分 {{job.fine35.classified}}/{{job.fine35.boxes}} 框 · 修正 {{job.fine35.corrected}} 框
+     <template v-if="job.faces"> · 按框分流，背面仅用于仿真复核，非交通牌不入池</template>
+    </span>
+   </div>
+   <div v-if="job.faces?.annotation" class="detail-row">
+    <span class="detail-k">人员进度</span>
+    <span class="detail-v">
+     <span v-for="p in job.faces.annotation.people" :key="p.actor" style="margin-right:10px">{{p.actor}} {{p.count}} 框（待定 {{p.unsure}}）</span>
+     <a :href="'/api/frame-screen?id='+job.id+'&sort=score_desc&tsr_labels=1'">导出人工标注 JSONL</a>
+    </span>
+   </div>
+   <div v-if="job.fps||job.reused||job.rejected_repeat" class="detail-row">
+    <span class="detail-k">检测详情</span>
+    <span class="detail-v mono">
+     <template v-if="job.fps">{{timingText(job,job.scanned,job.state==='running')}} {{job.config?.bump_router||''}}</template>
+     <template v-if="job.reused||job.rejected_repeat"> · 复用 {{job.reused||0}} 帧 · 跳过推理 {{job.inference_skipped||0}} 帧 · 过滤驳回 {{job.rejected_repeat||0}} 个</template>
+    </span>
+   </div>
+   <div v-if="job.config.incremental||job.config.feedback_counts||job.config.previous_job||job.config.paint_trial||(['running','failed'].includes(job.state)&&job.checkpoint_scanned!=null)" class="detail-row">
+    <span class="detail-k">运行说明</span>
+    <span class="detail-v">
+     <template v-if="job.config.incremental">增量遍历 · 跳过 {{job.skipped_unchanged||0}} 帧 · </template>
+     <template v-if="job.config.feedback_counts">反馈校准 确认 {{job.config.feedback_counts[0]}}/排除 {{job.config.feedback_counts[1]}} · </template>
+     <template v-if="job.config.previous_job">原任务已扫 {{job.config.previous_scanned}} 帧 · </template>
+     <template v-if="['running','failed'].includes(job.state)&&job.checkpoint_scanned!=null">断点保存至 {{job.checkpoint_scanned}} 帧 · </template>
+     <template v-if="job.config.paint_trial">试验候选不可交付</template>
+    </span>
+   </div>
+   <div v-if="(job.sign_back_pools||[]).length" class="detail-row">
+    <span class="detail-k">背面仿真池</span>
+    <span class="detail-v"><span v-for="pool in job.sign_back_pools" :key="pool.pool_id" style="margin-right:10px">{{pool.country}} · {{pool.frame_count}} 张 / {{pool.box_count}} 框</span></span>
+   </div>
+   <div class="detail-row">
+    <span class="detail-k">来源目录</span>
+    <span class="detail-v">
+     <template v-if="paths(job.config).length">
+      <div class="path" v-for="p in paths(job.config)" :key="p">{{p}}</div>
+     </template>
+     <template v-else>{{job.config.project}}</template>
+    </span>
+   </div>
+   <div v-if="skippedVideos.count" class="detail-row">
+    <span class="detail-k">不可读文件</span>
+    <span class="detail-v">已跳过 {{skippedVideos.count}} 个：<span v-for="item in skippedVideos.examples" :key="item.path" class="path">{{item.path}}（{{item.reason}}）</span></span>
+   </div>
+  </div>
  </div>
- <details v-if="paths(job.config).length" class="muted task-sources">
-  <summary>任务来源 · {{paths(job.config).length}} 个目录 · {{job.config.group_name||'历史任务'}}</summary>
-  <div class="path" v-for="p in paths(job.config)" :key="p">{{p}}</div>
- </details>
- <div v-else class="path muted">来源 · {{job.config.project}}</div>
- <details v-if="skippedVideos.count" class="task-sources">
-  <summary>已跳过 {{skippedVideos.count}} 个不可读文件，扫描范围不完整（每个目录最多展示 5 个）</summary>
-  <div v-for="item in skippedVideos.examples" :key="item.path" class="path">{{item.path}} · {{item.reason}}</div>
- </details>
-
- <div v-if="job.config.target" class="muted">目标 · {{job.config.target}} {{job.config.condition}} {{job.config.exclude?' · 排除 '+job.config.exclude:''}}</div>
- <div class="line" v-if="job.candidate_counts && (!Object.keys(job.label_counts||{}).length || Object.keys(job.label_counts||{}).length<=1)">
-  <b v-if="job.finish_reason">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
-  <span v-for="(n,k) in job.candidate_counts" :key="k">{{k}} {{n}}{{job.config.goals?.[k]?' / '+job.config.goals[k]:''}} 张</span>
- </div>
- <div class="line muted" v-else-if="job.finish_reason||quotaSummary">
-  <b v-if="job.finish_reason" style="color:var(--text)">{{job.finish_reason==='unchanged'?'暂无新增或变更':reasons[job.finish_reason]}}</b>
-  <span v-if="quotaSummary">{{quotaSummary}}</span>
- </div>
+ <div v-if="job.fine35?.errors" class="alert-box danger" style="margin:6px 0">{{job.fine35.errors}} 张细分类待重试</div>
  <p v-if="job.error" class="alert-box danger">{{job.error}}</p>
  <p v-if="job.state==='running'&&!job.rows?.length" class="muted">扫描中，首批候选发布后即可复核和导出。</p>
  <p v-if="job.state==='stopped'&&job.matched&&!job.rows" class="muted">扫描已停止，候选清单未保存。</p>
@@ -929,21 +1000,25 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <MiningSort :model-value="resultOrder" :disabled="busy||!!targetPage" @update:model-value="sortResults"/>
    <span v-if="job.pending_clocks" class="muted">{{job.pending_clocks}} 个录像暂按分段和帧号排序</span>
    <template v-if="!imageMode&&allLabelEntries.length>1">
-    <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">全部 · {{job.published??job.matched}}</button>
-    <input v-if="allLabelEntries.length>6" class="class-search" v-model.trim="labelFilterQuery" placeholder="搜类别…" aria-label="筛选类别"/>
-    <label v-if="allLabelEntries.length>6" class="class-nonzero"><input type="checkbox" v-model="labelOnlyNonZero"/> 仅看有图</label>
-    <span class="muted class-meta" v-if="allLabelEntries.length>6">共 {{allLabelEntries.length}} 类<template v-if="job.filter_label"> · 当前：<b>{{job.filter_label}}</b></template></span>
-    <button v-if="filteredLabelEntries.length>10&&!labelFilterQuery" class="btn sm secondary right" @click="labelsExpanded=!labelsExpanded">{{labelsExpanded?'收起类别 ▴':'展开全部 '+filteredLabelEntries.length+' 类 ▾'}}</button>
+    <button class="btn sm" :class="{secondary:job.filter_label}" :disabled="busy" @click="open(job.id,1,-1,'')">{{job.faces?'正面候选':'全部'}} · {{job.faces?.counts[''].frames??job.published??job.matched}}</button>
+    <template v-if="job.faces">
+     <button v-for="group in ['Other·背面','待核实','非交通牌']" :key="group" class="btn sm" :class="{secondary:job.filter_label!==group}"
+       :disabled="busy||!!targetPage||!job.faces.counts[group].frames" @click="open(job.id,1,-1,group)">{{group==='Other·背面'?'Other · 背面仿真':group}} · {{job.faces.counts[group].frames}}</button>
+    </template>
+    <input v-if="allLabelEntries.length>6&&!job.faces?.section" class="class-search" v-model.trim="labelFilterQuery" placeholder="搜类别…" aria-label="筛选类别"/>
+    <label v-if="allLabelEntries.length>6&&!job.faces?.section" class="class-nonzero"><input type="checkbox" v-model="labelOnlyNonZero"/> 仅看有图</label>
+    <span class="muted class-meta" v-if="allLabelEntries.length>6&&!job.faces?.section">共 {{allLabelEntries.length}} 类<template v-if="job.filter_label"> · 当前：<b>{{className(job.filter_label)}}</b></template></span>
+    <button v-if="filteredLabelEntries.length>10&&!labelFilterQuery&&!job.faces?.section" class="btn sm secondary right" @click="labelsExpanded=!labelsExpanded">{{labelsExpanded?'收起类别 ▴':'展开全部 '+filteredLabelEntries.length+' 类 ▾'}}</button>
    </template>
   </div>
-  <div v-if="!imageMode&&allLabelEntries.length>1" class="class-filter-grid">
+  <div v-if="!imageMode&&allLabelEntries.length>1&&!job.faces?.section" class="class-filter-grid">
    <button v-for="[label,num] in visibleLabelEntries" :key="label"
     class="class-pill"
-    :class="{active:job.filter_label===label, other:label==='OTHER', met:job.config.goals?.[label]&&num>=job.config.goals[label]}"
+    :class="{active:job.filter_label===label, other:['OTHER','Other'].includes(label), met:job.config.goals?.[label]&&num>=job.config.goals[label]}"
     :disabled="busy||!num"
     :title="label+'：'+num+(job.config.goals?.[label]?' / '+job.config.goals[label]:'')+' 张'"
     @click="open(job.id,1,-1,label)">
-    <span class="class-name">{{label}}</span>
+    <span class="class-name">{{className(label)}}</span>
     <span class="class-cnt">{{num}}<template v-if="job.config.goals?.[label]">/{{job.config.goals[label]}}</template></span>
    </button>
   </div>
@@ -1005,15 +1080,16 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <div v-if="reviewBatch" class="line">{{prefilled?predictionTitle(r):r.path}} · {{r.marked===3?"已复核":r.marked?r.marked+" / 3 类":"待复核"}}</div>
    <template v-else>
    <div class="line">
-    <b>{{imageMode?'相似度':job.filter_label||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
+    <b>{{imageMode?'相似度':className(job.filter_label)||hitNames(r)}} {{r.display_score==null?'—':(100*r.display_score).toFixed(1)+(job.config.target||(!imageMode&&r.hits.find((h:any)=>!job.filter_label||h.label===job.filter_label)?.region)?' 分':'%')}}</b>
     <span v-if="r.hits.some((h:any)=>h.tsr_track?.best && h.tsr_track.count>1 && (!job.filter_label||h.label===job.filter_label))" title="同一标牌在相邻帧中的推荐画面，仍需人工确认">跨帧优选</span>
-    <span v-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
+    <span v-if="needsSignCheck(r)">待逐框复核</span>
+    <span v-else-if="r.review_kind&&r.review_kind!=='普通候选'" :class="{muted:r.review_kind!=='优先复核'}">{{r.review_kind}}</span>
     <span v-if="r.decision">{{r.decision==='yes'?'已确认':'已排除'}}</span>
    </div>
    <div v-if="canLearn&&reviewed(r)" class="review-note">{{reviewed(r)}}</div>
    <div v-if="r.capture_time && r.capture_time !== r.path.split('/').pop()" class="review-note" style="overflow-wrap:anywhere">{{r.capture_time}}</div>
    <div class="file muted" :title="r.path">{{r.path.split('/').pop()}}</div>
-   <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="decide(r,'yes')">{{r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
+   <div class="line" v-if="!locked&&!job.config.paint_trial"><button class="btn sm" :disabled="busy||!!targetPage" @click="needsSignCheck(r)?idx=i:decide(r,'yes')">{{needsSignCheck(r)?'逐框复核':r.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn sm secondary" :disabled="busy||!!targetPage" @click="decide(r,'no')">{{r.decision==='no'?'撤销排除':'排除'}}</button></div>
    </template>
   </article>
  </div>
@@ -1034,13 +1110,13 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </template>
    <button v-if="reviewBatch" class="btn secondary" :disabled="busy" @click="if(canLeave()){editingBoxes=!editingBoxes;loadBoxes()}">{{editingBoxes?'返回帧复核':'调整框（可选）'}}</button>
    <div class="box-legend" v-if="showBoxes&&!reviewBatch">
-    <span v-for="(h,i) in selected.hits" :key="i"><b :class="hitColorClass(h)">框 {{Number(i)+1}}</b> {{hitName(h)}} {{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
+    <span v-for="(h,i) in selected.hits" :key="i"><b :class="hitColorClass(h)">框 {{Number(i)+1}}</b> {{hitName(h)}} <template v-if="h.human_answer">· 人工复核 </template><template v-else-if="h.fine_name&&!job.faces?.section">· 分类 {{(100*h.fine_score).toFixed(1)}}%{{h.fine_score<.7?' 待复核':''}}{{h.detector_box?' · 修正框':''}} · 检测 </template>{{(100*h.score).toFixed(1)}}{{job.config.target||(!imageMode&&h.region)?' 分':'%'}}</span>
    </div>
    <button class="btn secondary right" @click="closeViewer()">关闭</button>
   </div>
   <p v-if="error" class="alert-box danger">{{error}}</p>
   <div v-if="!reviewBatch" class="muted box-help">{{showBoxes?'图中编号对应上方同号框，分数越高表示匹配度越高。':'原图 · 按 B 显示检测框'}}<template v-if="showBoxes&&selected.hits.some((h:any)=>h.region)">黄色虚线仅表示检索区域。</template></div>
-  <div v-if="job.config.target && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
+  <div v-if="job.config.target && !job.fine35 && !gradedSigns(selected) && !selected.hits[0].region" class="muted">{{selected.hits[0].priority?'优先复核':'补充复核'}} · 检测 {{selected.hits[0].detection}} · 局部 {{selected.hits[0].visual_support}} · 周边 {{selected.hits[0].context_support}}</div>
   <div v-if="reviewBatch&&!editingBoxes" class="review-votes line">
    <div class="line" v-for="c in boxClasses" :key="c">
     <b>{{c}}</b>
@@ -1106,13 +1182,18 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    </div>
    <span class="muted">不确定可留空，再点撤销</span>
   </div>
-  <div class="hit-actions" v-if="!locked&&!imageMode&&!job.config.target">
+  <div class="hit-actions" v-if="!locked&&!imageMode&&(!job.config.target||gradedSigns(selected))">
    <div v-for="(h,i) in selected.hits" :key="i" class="line">
     <b>框 {{Number(i)+1}} {{hitName(h)}}</b>
-    <select v-if="(job.config.labels||[]).length>1" :value="h.label" aria-label="改类" :disabled="busy||!!targetPage" @change="reclassifyHit(Number(i),($event.target as HTMLSelectElement).value)" style="height:28px;font-size:12px">
+    <span v-if="h.decision==='review'">{{h.review==='yes'?'人工已确认':h.review==='no'?'已驳回':'待核实正面'}}</span>
+    <span v-else-if="h.decision==='front'">{{h.needs_review?'正面 · 类别待核实':'正面'}}</span>
+    <span v-if="h.detail">远距补检</span>
+    <span v-if="h.country">{{h.country}} · {{h.manual_label||h.fine_code}} · 模型 {{Math.round(h.fine_score*100)}}%</span>
+    <span v-if="h.manual_reclassified">人工改类 · 原 {{h.prediction?.label}}</span>
+    <select v-if="!job.config.target&&(job.config.labels||[]).length>1" :value="h.label" aria-label="改类" :disabled="busy||!!targetPage" @change="reclassifyHit(Number(i),($event.target as HTMLSelectElement).value)" style="height:28px;font-size:12px">
      <option v-for="lbl in job.config.labels" :key="lbl" :value="lbl">改类 → {{lbl}}</option>
     </select>
-    <router-link v-if="h.review==='yes' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
+    <router-link v-if="h.review==='yes' && h.decision!=='review' && recipe(h)" class="btn sm secondary" :to="previewRoute(h)">用此类型仿真</router-link>
     <button class="btn sm" :class="{secondary:h.review!=='yes'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'yes')">{{h.review==='yes'?'撤销标签':'确认标签'}}</button>
     <button class="btn sm" :class="{secondary:h.review!=='no'}" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="tagHit(h,Number(i),'no')">{{h.review==='no'?'撤销驳回':'驳回目标'}}</button>
    </div>
@@ -1134,7 +1215,7 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
    <button class="btn secondary" aria-label="放大" :disabled="scale>=8" @click="zoom(1.25)">＋</button>
    <button v-if="failed.has(url(selected))" class="btn secondary" @click="retry(url(selected))">重试原图</button>
    <span v-else-if="!images.has(url(selected))" class="muted">原图加载中</span>
-   <template v-if="!locked&&!job.config.paint_trial"><button class="btn" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
+   <template v-if="!locked&&!job.config.paint_trial"><button class="btn" :disabled="busy||!!targetPage||needsSignCheck(selected)||!images.has(url(selected))" @click="decide(selected,'yes')">{{selected.decision==='yes'?'撤销确认':'确认交付'}}</button><button class="btn secondary" :disabled="busy||!!targetPage||!images.has(url(selected))" @click="decide(selected,'no')">{{selected.decision==='no'?'撤销排除':'排除'}}</button></template>
    <button class="btn secondary" :disabled="busy||!!targetPage||(page===pages&&idx===job.rows.length-1)" @click="move(1)">下一张 →</button></div>
  </div>
 </template>
@@ -1243,4 +1324,22 @@ onUnmounted(()=>{seq++;cancelPage();clearInterval(timer);window.removeEventListe
 .class-cnt{flex:none;font-variant-numeric:tabular-nums;font-size:11px;padding:2px 6px;border-radius:999px;background:#0d141e;color:#9cc2ea}
 .class-pill.active .class-cnt{background:#0e2544;color:#ffffff}
 .class-pill.met .class-cnt{color:#5eead4}
+.job-summary-card{margin:8px 0 10px;padding:10px 14px;border-radius:10px;border:1px solid #243247;background:#111927}
+.job-summary-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.job-summary-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.job-title{font-size:14px;color:#f1f5f9;white-space:nowrap}
+.job-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;background:#1e293b;color:#cbd5e1;border:1px solid #334155}
+.job-badge.running{background:#172554;color:#93c5fd;border-color:#2563eb}
+.job-badge.review,.job-badge.done{background:#0f2922;color:#5eead4;border-color:#0f766e}
+.job-badge.sem{background:#1e1b4b;color:#c4b5fd;border-color:#4f46e5}
+.job-badge.failed{background:#450a0a;color:#fca5a5;border-color:#dc2626}
+.job-kpis{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:4px}
+.job-kpi{font-size:12px;color:#94a3b8;padding:2px 8px;border-radius:6px;background:#0c1320;border:1px solid #1e2a3b;font-variant-numeric:tabular-nums}
+.job-kpi b{color:#e2e8f0;font-weight:600}
+.job-kpi.warn{color:#fbbf24;border-color:#78350f}
+.job-summary-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.job-summary-details{margin-top:10px;padding-top:10px;border-top:1px solid #1f2c40;display:flex;flex-direction:column;gap:6px;font-size:12px;color:#94a3b8}
+.detail-row{display:grid;grid-template-columns:76px 1fr;gap:8px;align-items:baseline}
+.detail-k{color:#64748b;font-weight:600;white-space:nowrap}
+.detail-v{color:#cbd5e1;word-break:break-all}
 </style>

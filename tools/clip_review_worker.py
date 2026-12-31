@@ -24,7 +24,7 @@ _verifier = None
 def detect(rows):
     global _detector
     detector=_detector
-    expected_models=[evidence.revision(evidence.COCO_MODEL),evidence.revision(evidence.SIGN_MODEL)]
+    base_models=[evidence.revision(evidence.COCO_MODEL),evidence.revision(evidence.SIGN_MODEL)]
     static_model,static_names=static_obstacles.load_static_model()
     road=None
     from concurrent.futures import ThreadPoolExecutor
@@ -96,6 +96,7 @@ def detect(rows):
         if (result.get("perception_release") or {}).get("build") != core.release_id():
             return None
         frames=result.get("frames",[])
+        expected_models=evidence.detection_models(base_models,evidence.sign_routes(paths))
         if result.get("policy")!=evidence.POLICY or result.get("models")!=expected_models or len(frames)!=len(paths):
             return None
         try:
@@ -146,7 +147,9 @@ def detect(rows):
             frames=combined["frames"][start:end]
             for i,frame in enumerate(frames):frame["index"]=i
             future=sensor_pool.submit(clip_xml_objects.evidence,source,frames) if has_native_annotations(source) else None
-            prepared.append((row,source,dict(policy=combined["policy"],models=combined["models"],frames=frames),future))
+            models=evidence.detection_models(detector.models,
+                (tuple(f["tsr_v4"]) for f in frames if f.get("tsr_v4")))
+            prepared.append((row,source,dict(policy=combined["policy"],models=models,frames=frames),future))
             start=end
         for row,source,result,future in prepared:
             try:publish(row,source,result,cache,future)

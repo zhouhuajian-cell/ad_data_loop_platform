@@ -43,14 +43,26 @@ def detail(screen,d,page,label,order):
     if not (d/"approved.json").exists():
         return state
     rows=screen.load(d/"rows.json")
-    counts=Counter(dict.fromkeys(state["config"].get("labels") or [],0))
+    if __package__:
+        from .fine35 import attach
+    else:
+        from fine35 import attach
+    attach(d,state,rows,label)
+    classes=state["fine35"]["classes"] if state.get("fine35") else state["config"].get("labels") or []
+    counts=Counter(dict.fromkeys(classes,0))
+    if state.get("fine35"):
+        counts["待细分"]=0
     for r in rows:
         hit_labels={h["label"] for h in r["hits"]}
-        if len(hit_labels)>1 and "OTHER" in hit_labels:
-            hit_labels.discard("OTHER")
+        if len(hit_labels)>1:
+            hit_labels.difference_update(("OTHER","Other"))
         counts.update(hit_labels)
+    if state.get("faces") and state["faces"]["section"]:
+        counts[state["faces"]["section"]]=len(rows)
     if label and label not in counts:
         raise ValueError("无效的目标类别")
+    if state.get("fine35") and label=="Other":
+        rows=[r for r in rows if all(h["label"]=="Other" for h in r["hits"])]
     clock=ordering.Timeline()
     items=ordering.frames(rows,order,label,clock)
     if clock.missing:
@@ -85,6 +97,12 @@ def detail(screen,d,page,label,order):
 def endpoint(handler,screen,query):
     try:
         d=screen.job(query["id"][0])
+        if "tsr_labels" in query:
+            import tsr_label
+            return tsr_label.export_labels(handler,d)
+        if "tsr_image" in query:
+            import tsr_label
+            return tsr_label.image(handler,screen,d,query["tsr_image"][0])
         job=detail(screen,d,query.get("page",[1])[0],query.get("filter_label",[""])[0],query["sort"][0])
         return handler._send(200,dict(ok=True,job=job))
     except (ValueError,OSError,KeyError,sqlite3.Error) as exc:
@@ -96,6 +114,8 @@ def command(screen,body):
     order=ordering.validate(body["sort"])
     d=screen.job(body["id"])
     args=screen,d,body.get("page",1),body.get("filter_label",""),order
+    if (d/"face-review.json").is_file() and body.get("filter_label") in ("Other·背面","非交通牌","待核实"):
+        raise ValueError("此分组仅供核对，不允许整帧交付或排除")
     if body["action"]=="approve_page":
         with (d/"review.lock").open("a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
@@ -103,7 +123,7 @@ def command(screen,body):
             cfg=current["config"]
             if current["state"] not in ("review","failed") or cfg.get("paint_trial") or cfg.get("validation_only"):
                 raise ValueError("当前任务不可修改")
-            keys=[r["sha256"] for r in current["rows"] if not r["decision"]]
+            keys=[r["sha256"] for r in current["rows"] if not r["decision"] and not screen.sign_review_pending(r)]
             if not keys or body.get("pending")!=keys:
                 raise ValueError("本页复核状态已变化，请刷新后重试")
             approved=screen.load(d/"approved.json")

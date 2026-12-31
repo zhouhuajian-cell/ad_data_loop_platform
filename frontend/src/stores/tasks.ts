@@ -137,12 +137,12 @@ export function buildDefaultTaskName(row: Partial<TaskRow>): string {
   if (row.module === "OBJ") {
     const traj = row.trajectory ? TRAJ_CN[row.trajectory] || row.trajectory : "";
     const clsCount = row.asset_classes?.length || 0;
-    const suffix = traj || (clsCount > 1 ? `多目标(${clsCount})` : "目标障碍物仿真");
+    const suffix = traj || (clsCount > 1 ? `多目标(${clsCount})` : "OBJ 仿真");
     return `${cName || "实拍道路"} · ${suffix}`;
   }
   if (row.module === "GND") {
     const mName = row.mat ? MAT_CN[row.mat] || row.mat : row.marking_mode === "replace" ? "擦除重绘" : "标线叠加";
-    return `${cName || "道路标线"} · ${mName}`;
+    return `${cName || "GND"} · ${mName}`;
   }
   return row.job || "未命名仿真任务";
 }

@@ -10,7 +10,7 @@ import sys
 import time
 from contextlib import closing, contextmanager, ExitStack
 
-VERSION = "mining-queue-1.2"
+VERSION = "mining-queue-1.3"
 MONITOR_DOWN = "显存监测不可用，暂缓启动"
 ALERT_SECONDS = 30
 PYTHON = "/opt/ad_mining/venv/bin/python"
@@ -257,9 +257,13 @@ def launch():
     if folder.name!=key or Path(worker).name!="frame_screen.py":
         raise ValueError("invalid frame worker")
     args=[PYTHON,worker,key,action]
-    if action!="search" or json.loads((folder/"config.json").read_bytes())["mode"]!="object":
+    cfg=json.loads((folder/"config.json").read_bytes()) if action=="search" else {}
+    if cfg.get("mode")!="object":
         os.execv(PYTHON,args)
-    if os.getenv("FRAME_INFERENCE_CACHE","1")!="0":
+    if cfg.get("road_sampling"):
+        args.insert(1,str(Path(__file__).resolve().with_name("road_sampling.py")))
+    # Both wrappers own the worker entry point. Road sampling uses its pinned worker.
+    elif os.getenv("FRAME_INFERENCE_CACHE","1")!="0":
         args.insert(1,str(Path(__file__).resolve().with_name("frame_cached_worker.py")))
     root=folder.parent.parent/"clip_flow"
     while True:

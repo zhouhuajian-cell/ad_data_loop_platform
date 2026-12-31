@@ -5,6 +5,7 @@ import math
 import os
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 
 if __package__:
     from . import perception_visual as visual
@@ -14,8 +15,10 @@ else:
     from perception_pipeline import OBJECT_MODEL as COCO_MODEL, SIGN_MODEL, model_identity, valid_detection, resolve_overlaps, representatives
 if __package__:
     from . import perception_pipeline as core
+    from . import tsr_country
 else:
     import perception_pipeline as core
+    import tsr_country
 
 OBJECTS = {"person": "行人", "car": "小车", "truck": "大车", "bus": "公交车",
            "bicycle": "两轮车", "motorcycle": "两轮车", "train": "火车",
@@ -45,6 +48,70 @@ def revision(path):
     return model_identity(path)
 
 
+def sign_routes(paths):
+    """Resolve only approved V4 routes with unambiguous source paths."""
+    release = tsr_country.active_release()
+    routes = []
+    for path in paths:
+        route = None
+        if release is not None and path:
+            try:
+                cc = tsr_country.country(path)
+            except ValueError:
+                cc = ""
+            signed = tsr_country.selected(release, cc) if cc else None
+            if (signed is not None and not signed.evaluation
+                    and signed.data["routes"].get(cc, {}).get("detector") == "v4"):
+                route = (cc, signed.pin)
+        routes.append(route)
+    return routes
+
+
+def detection_models(base, routes):
+    """Per-Clip cache key, including negative V4 results. Preserve old keys elsewhere."""
+    return base + [["tsr-v4", cc, pin] for cc, pin in sorted({r for r in routes if r})]
+
+
+def sign_decision(hit):
+    """Only a front decision can feed automatic coarse-class evidence."""
+    if hit.get("simulation_only"):
+        return "back"
+    # Earlier policies did not grade the sign face.
+    return hit.get("decision", "front" if hit.get("sign_policy") in (None,"tsr-global-4.0-rc1") else "review")
+
+
+class ClipSigns:
+    def __init__(self):
+        self.miner = None
+
+    def predict(self, bgr, route):
+        from PIL import Image
+        if self.miner is None:
+            if __package__:
+                from . import perception_engine as engine
+            else:
+                import perception_engine as engine
+            self.miner = engine.traffic_sign_miner(dict(expand=False, confidence=.35))
+        cc, pin = route
+        signed = tsr_country.selected(self.miner.release, cc)
+        if signed is None or signed.pin != pin or signed.evaluation:
+            raise ValueError("Clip TSR release changed")
+        h, w = bgr.shape[:2]
+        hits, = self.miner.match([Image.fromarray(bgr[:, :, ::-1])], cc)
+        signs = []
+        for hit in hits:
+            if hit.get("expanded") or hit.get("tsr_release") != pin:
+                raise ValueError("unverified Clip TSR result")
+            decision = sign_decision(hit)
+            if decision not in ("front", "review"):
+                continue
+            if decision == "review":
+                hit = dict(hit, decision="review", priority=False, needs_review=True)
+            box = [round(x / scale, 5) for x, scale in zip(hit["box"], (w, h, w, h))]
+            signs.append(dict(hit, label=hit["tsr_class"], box=box))
+        return signs
+
+
 def frame_version(path):
     source=str(path).split("/.ad-ref-v1/",1)[0]
     stat=os.stat(source)
@@ -66,12 +133,20 @@ class Detector:
         half = self.device != "cpu"
         self.precision = {"quantize": 16 if half else 32} if "quantize" in DEFAULT_CFG_DICT else {"half":half}
         self.obj = YOLO(COCO_MODEL)
-        self.tsr = YOLO(SIGN_MODEL)
+        self.signs = ClipSigns()
         self.models = [revision(COCO_MODEL), revision(SIGN_MODEL)]
         self.workers = ThreadPoolExecutor(max_workers=12)
 
     def close(self):
         self.workers.shutdown(wait=True)
+
+    @cached_property
+    def tsr(self):
+        if __package__:
+            from .perception_engine import detector
+        else:
+            from perception_engine import detector
+        return detector(SIGN_MODEL)
 
     @staticmethod
     def read(path):
@@ -172,6 +247,7 @@ class Detector:
     def run(self, paths, frame_cache=None, cache_paths=None):
         if not paths:
             raise ValueError("Clip 没有帧")
+        routes = sign_routes(paths)
         out=[]
         pending=[self.workers.submit(self.read_versioned,p) for p in paths[:self.batch]]
         for i in range(0,len(paths),self.batch):
@@ -180,12 +256,17 @@ class Detector:
             pending=[self.workers.submit(self.read_versioned,p) for p in paths[i+self.batch:i+2*self.batch]]
             decoded=[image for image,version,digest in observed]
             ok=[j for j,im in enumerate(decoded) if im is not None]
-            obj,sign=[],[]
+            obj, signs = [], {}
             if ok:
                 imgs=[decoded[j] for j in ok]
                 obj=self._detect(self.obj,imgs,[0,1,2,3,5,6,7,9,11,14,15,16,17,18,19])
-                sign=self._detect(self.tsr,imgs)
-            actual={j:(obj[k],sign[k]) for k,j in enumerate(ok)}
+                legacy = [j for j in ok if not routes[i+j]]
+                if legacy:
+                    signs.update(zip(legacy, self._detect(self.tsr, [decoded[j] for j in legacy])))
+                for j in ok:
+                    if routes[i+j]:
+                        signs[j] = self.signs.predict(decoded[j], routes[i+j])
+            actual={j:(obj[k],signs[j]) for k,j in enumerate(ok)}
             for j,path in enumerate(group):
                 if j not in actual:
                     out.append(dict(index=i+j,path=path,readable=False,objects=[],signs=[]))
@@ -205,7 +286,10 @@ class Detector:
                                 support = visual.corroborate(proof,det["box"],kind or det["label"])
                                 if support:
                                     det["visual_support_score"] = support["score"]
-        return dict(policy=POLICY,models=self.models,frames=out)
+        for frame, route in zip(out, routes):
+            if route:
+                frame["tsr_v4"] = list(route)
+        return dict(policy=POLICY,models=detection_models(self.models, routes),frames=out)
 
 
 def read_matching_frame(frame):
@@ -356,7 +440,7 @@ def sign_detections(frame):
         return False
 
     for d in frame["signs"]:
-        if not valid_detection(d) or on_vehicle(d):continue
+        if sign_decision(d)!="front" or not valid_detection(d) or on_vehicle(d):continue
         label=d["label"]
         if label=="signal":
             # A generic signal from one detector alone is insufficient.
@@ -372,6 +456,8 @@ def sign_detections(frame):
     for d in coco:
         if d["label"]=="traffic light" and on_vehicle(d):continue
         if d.get("blue_lane_panel"):
+            if frame.get("tsr_v4"):
+                continue
             if not any(overlap(d["box"],x["box"])>=.35 for x in good):
                 good.append(dict(d,label="指示标志",visual_panel=True))
             continue
@@ -382,13 +468,21 @@ def sign_detections(frame):
             continue
         if any(overlap(d["box"],x["box"])>=.25 for x in good):
             continue
-        if any(x["label"] in SIGNS and x["score"]>=.45 and overlap(d["box"],x["box"])>=.25 for x in frame["signs"]):
+        if any(sign_decision(x)=="front" and x["label"] in SIGNS and x["score"]>=.45 and overlap(d["box"],x["box"])>=.25 for x in frame["signs"]):
             continue
         good.append(dict(d,label="红绿灯",single_model=True))
     return [d for d in resolve_overlaps(good,overlap,exclusive=True) if not d.get("ambiguous")]
 
 
 RAW_SIGN_LABEL = dict(SIGNS, crosswalk="人行横道类")
+
+
+def sign_review_candidates(frames):
+    """Keep even a single small sign for review, without creating a confirmed track."""
+    return [dict(d, frame=f["index"], label=RAW_SIGN_LABEL[d["label"]], decision="review",
+                 priority=False, needs_review=True)
+            for f in frames for d in f.get("signs", [])
+            if sign_decision(d)=="review" and d.get("label") in RAW_SIGN_LABEL and valid_detection(d)]
 
 
 def raw_sign_evidence(frames):
@@ -620,12 +714,17 @@ def summarize(evidence, proposed=None, road_verifier=None):
         confirmed[dim]=[]
     proposed=proposed or {}
     pending={dim:sorted(set(proposed.get(dim,[]))-set(confirmed[dim])) for dim in DIMENSIONS}
+    reviews=sign_review_candidates(frames)
+    if reviews:
+        pending["traffic_sign"]=sorted((set(pending["traffic_sign"]) | {r["label"] for r in reviews})
+                                       - set(confirmed["traffic_sign"]))
     return dict(policy=evidence["policy"],fusion_policy="clip-target-fusion-v1",selection_policy="observed-v5",
                 scenario_candidates=candidates(object_tracks, t),
                 speed_bump_candidates=[dict(frame=f["index"], **hit) for f in frames
                                        for hit in f.get("speed_bumps", {}).get("candidates", [])],
                 keyframes=dict(objects=representatives(object_tracks),signs=representatives(tracks(frames,sign_detections))),negative_checks=dict(
-                plausible_sign=sum(d.get("score",0)>=.40 for f in frames for d in f.get("signs",[]))+
+                plausible_sign=sum(sign_decision(d)=="review" or (sign_decision(d)=="front" and d.get("score",0)>=.40)
+                                   for f in frames for d in f.get("signs",[]))+
                     sum(d.get("label")=="traffic light" and d.get("score",0)>=.33 and bool(d.get("lamp")) for f in frames for d in f.get("objects",[]))),
                 object_policy=OBJECT_POLICY,sign_policy=SIGN_POLICY,event_policy=EVENT_POLICY,models=evidence["models"],frames=read_count,unique_frames=len(distinct_frames(frames)),
                 confirmed=confirmed,pending=pending,proof=proof,motion_candidates=motion)
@@ -1073,9 +1172,9 @@ def semantic_box_support(detection,frames,masks,ids,sign_observations=()):
                    "horse":["ground animal"],"sheep":["ground animal"],"cow":["ground animal"]}.get(raw,[])
             if d["score"]>=.60 and names:options.append(("objects",d["label"],d,names))
         for d in frame.get("signs",[]):
-            if d["label"] in RAW_SIGN_LABEL and d["score"]>=.55:
+            if sign_decision(d)=="front" and d["label"] in RAW_SIGN_LABEL and d["score"]>=.55:
                 options.append(("traffic_sign",RAW_SIGN_LABEL[d["label"]],d,["traffic sign (front)"]))
-        for obs in sign_observations or []:
+        for obs in (() if frame.get("tsr_v4") else sign_observations or ()):
             for b in obs.get("boxes",[]):
                 if b.get("frame_index")==frame["index"]:
                     options.append(("traffic_sign","指路标志",dict(box=b["box_norm"],score=b["score"],open_vocabulary=True),["traffic sign (front)"]))
@@ -1123,7 +1222,7 @@ def semantic_box_support(detection,frames,masks,ids,sign_observations=()):
             for b in obs.get("boxes",[]):
                 by_frame.setdefault(b["frame_index"],[]).append(dict(label="指路标志",box=b["box_norm"],score=b["score"]))
         def panel_candidates(frame):
-            return by_frame.get(frame["index"],[])
+            return [] if frame.get("tsr_v4") else by_frame.get(frame["index"],[])
         dense=[]
         for track in tracks(detection["frames"],panel_candidates):
             hits=[support for support in confirmed_guides if any(

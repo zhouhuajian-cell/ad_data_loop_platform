@@ -37,17 +37,21 @@ def _base_render(image, bbox, asset_rgba, dst_shape, jpeg_quality=60,
             original=recover_panel(image,dict(shape=dst_shape,bbox=original,**{'class':''}))["bbox"]
             import os
             if os.environ.get("TSR_ENGINE_LEGACY", "") != "1":
-                try:
-                    import tsr_sim_v2
-                    v2_res, _ = tsr_sim_v2.clean_2d_render(image, list(map(round, original)), FAMILY[dst_shape], asset_rgba)
-                    if v2_res is not None:
-                        out_v2, box_v2, _mask_v2, _giou, miou = v2_res
-                        if not footprint_guard(original, box_v2, dst_shape):
-                            return out_v2, dict(ok=True, bbox=box_v2, blend_bbox=box_v2,
-                                fit_mode="tsr_sim_v2", mask_iou=miou,
-                                renderer="TSR " + tsr_sim_v2.VERSION)
-                except Exception:
-                    pass
+                import tsr_sim_v2
+                v2_res, reason = tsr_sim_v2.clean_2d_render(image, list(map(round, original)), FAMILY[dst_shape], asset_rgba)
+                def reject(why):
+                    return image.copy(),dict(ok=False,reason=why,renderer=tsr_sim_v2.VERSION)
+                if v2_res is None:
+                    return reject(reason)
+                out_v2, box_v2, mask_v2, giou, miou = v2_res
+                guard=footprint_guard(original,box_v2,dst_shape)
+                if guard:
+                    return reject(guard)
+                for l,t,r,b in neighbors:
+                    if np.any(mask_v2[max(0,int(t)):int(b),max(0,int(l)):int(r)]):
+                        return reject("neighbor_overlap")
+                return out_v2,dict(ok=True,bbox=box_v2,blend_bbox=box_v2,geometry_iou=giou,
+                                  fit_mode="tsr_sim_v2",mask_iou=miou,renderer="TSR "+tsr_sim_v2.VERSION)
             norm=normalize_asset(asset_rgba)
             for refine in (False,True):
                 plan=fit(image,list(map(round,original)),FAMILY[dst_shape],norm,refine)

@@ -12,6 +12,11 @@ import sqlite3
 import time
 import uuid
 
+if __package__:
+    from .tsr_v4_backs import is_back_pool
+else:
+    from tsr_v4_backs import is_back_pool
+
 MINING_DB = "/opt/ad_mining/workspace/mining.db"
 DET_DB = "/opt/ad_mining/workspace/detections.db"
 POOLS_DIR = "/data/avsynth/state/clean_pools"
@@ -111,10 +116,14 @@ def list_clean_pools():
                 d = json.load(f)
             pid = d.get("pool_id") or os.path.splitext(os.path.basename(fp))[0]
             raw_st = d.get("state") or "done"
+            back_review = is_back_pool(d)
             if raw_st == "running" and (task_meta.get(pid) or {}).get("paused"):
                 raw_st = "paused"
             pools.append({
                 "pool_id": pid,
+                "read_only": back_review,
+                "review_only": bool(d.get("review_only")),
+                "pool_type": d.get("pool_type"),
                 "name": d.get("name") or "",
                 "project": d.get("project") or "",
                 "module": d.get("module") or "TSR",
@@ -125,7 +134,7 @@ def list_clean_pools():
                 "clip_count": d.get("clip_count"),
                 "reference_clip_uid": (d.get("clip_entries") or [{}])[0].get("clip_uid"),
                 "error": d.get("error") or "",
-                "frame_count": int(d.get("frame_count") or len(d.get("frames") or [])),
+                "frame_count": len(d.get("items") or []) if back_review else int(d.get("frame_count") or len(d.get("frames") or [])),
                 "scanned_count": int(d.get("scanned_count") or 0),
                 "dedup_dropped": int(d.get("dedup_dropped") or 0),
                 "dedup_ratio": float(d.get("dedup_ratio") or (round((int(d.get("dedup_dropped") or 0) / float(max(1, int(d.get("scanned_count") or 1)))) * 100.0, 1) if d.get("scanned_count") else 0.0)),
@@ -150,7 +159,9 @@ def get_clean_pool(pool_id, page=1, page_size=48, time_filter=""):
         return {"ok": False, "error": "清洗池不存在"}
     with open(fp, "r", encoding="utf-8") as f:
         d = json.load(f)
-    all_frames = d.get("frames") or []
+    # Only the preview API receives these items. Keep the executable frames list absent.
+    back_review = is_back_pool(d)
+    all_frames = d.get("items" if back_review else "frames") or []
     tf = str(time_filter or "").strip()
     if tf == "day":
         filtered = [x for x in all_frames if x.get("time_tag") == "白天"]
@@ -163,10 +174,17 @@ def get_clean_pool(pool_id, page=1, page_size=48, time_filter=""):
     page = max(1, min(total_pages, int(page or 1)))
     start = (page - 1) * page_size
     page_items = filtered[start:start + page_size]
+    if back_review:
+        page_items = [dict(item,boxes=[dict(box,engine="TSR",label="Other · 背面",confidence=box.get("confidence",0.))
+                                       for box in item.get("boxes",[]) if box.get("subtype")=="back"])
+                      for item in page_items]
     return {
         "ok": True,
         "pool": {
             "pool_id": d.get("pool_id"),
+            "read_only": back_review,
+            "review_only": bool(d.get("review_only")),
+            "pool_type": d.get("pool_type"),
             "name": d.get("name"),
             "project": d.get("project"),
             "module": d.get("module"),
@@ -201,6 +219,8 @@ def delete_clean_pool(pool_id):
             pool = json.load(f)
     except (OSError, ValueError):
         return {"ok": False, "error": "无法读取清洗池状态，请检查后重试"}
+    if is_back_pool(pool):
+        return {"ok": False, "error": "标牌背面复核池只读"}
     if pool.get("state") in ("running", "queued"):
         return {"ok": False, "error": "清洗任务仍在运行，无法删除"}
     os.remove(fp)
@@ -1044,6 +1064,8 @@ def start_tsr_detect_pool(pool_id, conf=0.25, filter_empty=False):
         return {"ok": False, "error": "清洗池不存在"}
     with open(fp, encoding="utf8") as stream:
         pool = json.load(stream)
+    if pool.get("review_only") or is_back_pool(pool):
+        return {"ok": False, "error": "复核池不能用于正面检测"}
     if pool.get("tsr_policy") or pool.get("state") in ("running", "queued"):
         return {"ok": False, "error": "运行中或已按替换标准质检的清洗池不能覆盖检测，请新建任务"}
     import subprocess
@@ -1065,6 +1087,10 @@ def stop_clean_pool(pool_id):
     fp = os.path.join(POOLS_DIR, pool_id + ".json")
     if not os.path.isfile(fp):
         return {"ok": False, "error": "清洗池不存在"}
+
+    with open(fp, encoding="utf8") as stream:
+        if is_back_pool(json.load(stream)):
+            return {"ok": False, "error": "标牌背面复核池只读"}
 
     # Signal graceful stop file first, then terminate worker process if still running
     stop_flag = fp + ".stop"

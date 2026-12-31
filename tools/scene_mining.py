@@ -284,15 +284,25 @@ def _record(row, *, stored_signs=False):
         tracks.extend(ce.tracks(frames,lambda f:f["bumps"]))
     if stored_signs:
         def recorded(frame):
-            return [dict(d,label="traffic sign",raw_label="traffic sign",tsr_class=d["label"],
-                         source="stored_sign",expanded=True)
-                    for d in frame.get("signs",[]) if d["label"] in ce.RAW_SIGN_LABEL
-                    and d["label"]!="signal" and d["score"]>=.45 and ce.valid_detection(d)]
+            hits=[]
+            for d in frame.get("signs",[]):
+                tier=ce.sign_decision(d)
+                if tier not in ("front","review") or d.get("label") not in ce.RAW_SIGN_LABEL or not ce.valid_detection(d):
+                    continue
+                if tier!="review" and d["score"]<.45:
+                    continue
+                item=dict(d,label="traffic sign",raw_label="traffic sign",tsr_class=d["label"],
+                          source="stored_sign",expanded=True)
+                if tier=="review":
+                    item.update(decision="review",needs_review=True,priority=False)
+                hits.append(item)
+            return hits
         tracks.extend(ce.tracks(frames,recorded))
     depth,pos=_positions(ctx)
     fields={"frame","box","label","raw_label","score","lane_id","rider_support","scale"}
     if stored_signs:
-        fields.update(("source","tsr_class","expanded"))
+        fields.update(("source","tsr_class","expanded","sign_policy","tsr_release","country","fine_code",
+                       "fine_score","decision","needs_review","priority","detail"))
     tracks=[[{k:v for k,v in d.items() if k in fields} for d in t] for t in tracks]
     for track in tracks:
         _motion(track,times,depth,pos)

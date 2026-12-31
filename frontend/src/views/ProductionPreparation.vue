@@ -159,7 +159,7 @@ const tsrOnlyBoxes = ref(true);
 const selectedProject = ref("");
 const rawDir = ref("");
 const targetModule = ref<"TSR" | "OBJ" | "GND">("TSR");
-const moduleName = computed(()=>({TSR:"交通标牌",OBJ:"三维目标",GND:"道路标线"}[targetModule.value]));
+
 function chooseModule(module:"TSR"|"OBJ"|"GND") {
   if(targetModule.value===module)return;
   targetModule.value=module;

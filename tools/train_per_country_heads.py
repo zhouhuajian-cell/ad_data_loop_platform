@@ -4,6 +4,10 @@ Trains one dedicated lightweight (~5 MB) 3-head classifier per 2-letter ISO coun
 (e.g. AT, BR, CZ, DE, ID, RU, SK, TH) on top of the shared frozen SigLIP-SO400M + DINOv2-Small backbone.
 Strictly holds out unseen real batches per country for honest P/R validation.
 """
+if __package__:
+    from .tsr_geometry import bounds as sign_bounds
+else:
+    from tsr_geometry import bounds as sign_bounds
 import argparse
 import hashlib
 import json
@@ -28,11 +32,37 @@ OUT_ROOT = Path("/data/models/tsr_heads")
 BASE_CKPT = Path("/data/models/sk_tsr_v3/sk_tsr_v3.pt")
 
 
+def _traffic_reduce_subtype(attrib):
+    """Read both GT and historical simulation dialects without picking a conflicting label."""
+    fields = ("trafficReduceSubType", "TrafficReduceSubType", "trafficReduceSubtype",
+              "TrafficReduceSubtype", "TrafficReduceType", "trafficReduceType",
+              "LimitTypeOverseasTrafficReduce", "limitTypeOverseasTrafficReduce")
+    values = set()
+    for field in fields + ("secondAttribute", "subType"):
+        raw = (attrib.get(field) or "").strip().upper()
+        value = re.sub(r"[-_\s]", "", raw)
+        if value in ("", "UNKNOWN", "NONE", "NO"):
+            continue
+        if "RESIDENTIAL" in value:
+            value = "RESIDENTIAL"
+        elif "PEDESTRIAN" in value or "CHILD" in value:
+            value = "PEDESTRIAN"
+        elif "NONMOTOR" in value or "BICYCLE" in value:
+            value = "NONMOTOR"
+        elif field not in fields and value != "OTHER":
+            # Generic attributes may describe a different level of the GT hierarchy.
+            continue
+        values.add(value)
+    if len(values) > 1:
+        raise ValueError("Conflicting TrafficReduce subtypes: " + ", ".join(sorted(values)))
+    return next(iter(values), "")
+
+
 def map_xml_object_to_class(attrib):
     """Map company XML TrafficSign/Object attributes to the official 35-class network labels
     (34 target classes + 'Other'), aligned 1:1 with 海外标识牌需求明细.
     """
-    fa = (attrib.get("firstAttribute") or "").upper()
+    fa = (attrib.get("firstAttribute") or "").strip().upper()
     if fa == "OTHER" or not fa:
         return "Other"
     lt = (attrib.get("LimitType") or "").upper()
@@ -62,11 +92,12 @@ def map_xml_object_to_class(attrib):
         if "ALLRESTRICTIONS" in lto or "ALL_RESTRICTIONS" in lto or "ALL" in lto:
             return "E_SIGN_ALL_RESTRICTIONS_END"
         if "TRAFFICREDUCE" in lto or "TRAFFICREDUCE" in all_vals:
-            if "RESIDENTIAL" in all_vals:
+            subtype = _traffic_reduce_subtype(attrib) or all_vals
+            if "RESIDENTIAL" in subtype:
                 return "E_SIGN_RESIDENTIAL_ZONE_END" if is_rel else "E_SIGN_RESIDENTIAL_ZONE_START"
-            if "PEDESTRIAN" in all_vals or "CHILD" in all_vals:
+            if "PEDESTRIAN" in subtype or "CHILD" in subtype:
                 return "E_SIGN_PEDESTRIAN_ZONE_END" if is_rel else "E_SIGN_PEDESTRIAN_ZONE_START"
-            if "NONMOTOR" in all_vals or "BICYCLE" in all_vals:
+            if "NONMOTOR" in subtype or "BICYCLE" in subtype:
                 return "E_SIGN_BICYCLE_STREET_END" if is_rel else "E_SIGN_BICYCLE_STREET_START"
             return "E_SIGN_REGULATED_ZONE_END" if is_rel else "E_SIGN_REGULATED_ZONE_START"
         if "CITY" in lto:
@@ -83,7 +114,7 @@ def map_xml_object_to_class(attrib):
             return "non_speed" if is_rel else "max_speed"
         return "Other"
 
-    if fa in ("BAN", "PROHIBITION"):
+    if fa in ("BAN", "PROHIBITION", "PROHIBIT"):
         s = f"{lt}_{tp}_{tr}"
         if "CANCEL_OVERTAK" in s or ("OVERTAK" in s and ("RELEASE" in s or "CANCEL" in s)):
             return "Ban_Cancel_Overtaking"
@@ -180,16 +211,21 @@ def collect_crops_from_batches(batch_dirs, max_per_cls=300, max_other=900, rng=N
                 if not objs:
                     continue
                 for o in objs:
+                    if (o.get("labelType", "").strip().upper() != "POS"
+                            or o.get("isVirtualScene", "false").strip().lower() != "false"):
+                        continue
                     cls = map_xml_object_to_class(o.attrib)
                     cap = max_other if cls == "Other" else max_per_cls
                     if len(by_cls[cls]) >= cap:
                         continue
-                    x0, y0 = float(o.attrib["edgePts00X"]), float(o.attrib["edgePts00Y"])
-                    x1, y1 = float(o.attrib["edgePts01X"]), float(o.attrib["edgePts01Y"])
+                    try:
+                        x0, y0, x1, y1 = sign_bounds(o.attrib)
+                    except (ValueError, KeyError):
+                        continue
                     if x1 - x0 < 18 or y1 - y0 < 18:
                         continue
                     by_cls[cls].append((str(jp), [x0, y0, x1, y1]))
-            except Exception:
+            except (ET.ParseError, OSError):
                 continue
     return by_cls
 
@@ -235,7 +271,7 @@ def extract_features(items, sig_proc, sig_model, dino_proc, dino_model, device, 
                         batch_y.append(y)
                         if len(batch_crops) >= 8:
                             flush()
-        except Exception:
+        except (OSError,ValueError):
             continue
     flush()
     if not feats:
@@ -250,6 +286,14 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     tr_map = collect_crops_from_batches(train_batches, max_per_cls=600, max_other=2500, rng=rng)
     va_map = collect_crops_from_batches(val_batches, max_per_cls=120, max_other=400, rng=rng) if val_batches else {}
 
+    from tsr_training_guard import grouped, provenance, run_dir
+    if not va_map:
+        train,valid=grouped([(label,pair) for label,items in tr_map.items() for pair in items],lambda x:x[1][0])
+        tr_map,va_map=defaultdict(list),defaultdict(list)
+        for label,pair in train:
+            tr_map[label].append(pair)
+        for label,pair in valid:
+            va_map[label].append(pair)
     # Keep classes with >= 3 train samples
     valid_labels = sorted(c for c, v in tr_map.items() if c != "Other" and len(v) >= 3)
     if "Other" in tr_map and len(tr_map["Other"]) >= 10:
@@ -262,15 +306,8 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     tr_items, va_items = [], []
     raw_train_counts = {}
     for c in valid_labels:
-        if va_map:
-            tr_list = list(tr_map[c])
-            va_list = list(va_map.get(c, []))
-        else:
-            arr = list(tr_map[c])
-            rng.shuffle(arr)
-            cut = max(1, int(len(arr) * 0.15))
-            va_list = arr[:cut]
-            tr_list = arr[cut:]
+        tr_list = list(tr_map[c])
+        va_list = list(va_map.get(c, []))
         raw_train_counts[c] = len(tr_list)
         # Train-only realistic road-degradation augmentation for rare tail classes (< 80 samples, capped at 5x)
         n_aug = 0
@@ -281,6 +318,11 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         for jp, box in va_list:
             va_items.append((jp, box, lbl2id[c], 0))
 
+    cal_items,va_items=grouped(va_items,lambda x:x[0],.5)
+    out_dir=run_dir(OUT_ROOT/cc)
+    provenance(out_dir,{key:[x[0] for x in values] for key,values in
+                        (("train",tr_items),("calibration",cal_items),("validation",va_items))})
+    X_cal,y_cal=extract_features(cal_items,sig_proc,sig_model,dino_proc,dino_model,device,rng=None)
     X_tr, y_tr = extract_features(tr_items, sig_proc, sig_model, dino_proc, dino_model, device, rng=rng)
     X_va, y_va = extract_features(va_items, sig_proc, sig_model, dino_proc, dino_model, device, rng=None)
     d_in, n_cls = X_tr.shape[1], len(valid_labels)
@@ -316,10 +358,12 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
     m1.eval(); m2.eval()
     with torch.inference_mode():
         val_logits = 0.48 * m1(X_va_g) + 0.37 * m2(X_va_g) + 0.15 * (X_va_g @ protos.T) * 14.0
-        # Fit scalar temperature on validation
+        xc=X_cal.to(device)
+        cal_logits=.48*m1(xc)+.37*m2(xc)+.15*(xc@protos.T)*14
+        # Fit on separate source groups. Never tune the operating point on validation.
         best_t, best_nll = 1.0, 1e9
         for t in np.linspace(0.45, 1.4, 20):
-            nll = float(F.cross_entropy(val_logits / t, y_va_g))
+            nll = float(F.cross_entropy(cal_logits / t, y_cal.to(device)))
             if nll < best_nll:
                 best_nll, best_t = nll, float(t)
         probs = (val_logits / best_t).softmax(dim=1).cpu().numpy()
@@ -348,8 +392,6 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
                 f1s.append(f1_c)
         macro_f1 = float(np.mean(f1s)) if f1s else 0.0
 
-    out_dir = OUT_ROOT / cc
-    out_dir.mkdir(parents=True, exist_ok=True)
     out_p = out_dir / "head_v1.pt"
     metrics_obj = dict(
         val_samples=len(y_np),
@@ -362,11 +404,11 @@ def train_country(cc, train_batches, val_batches, sig_proc, sig_model, dino_proc
         per_class=per_class,
     )
     torch.save(dict(
-        version=f"{cc.lower()}-tsr-head-v1.0.0",
+        version=f"{cc.lower()}-tsr-head-{out_dir.name}",
         country=cc,
         labels=valid_labels,
         d_in=d_in,
-        temp=best_t,
+        temp=float(best_t),
         siglip_path=base_meta["siglip_path"],
         dino_path=base_meta["dino_path"],
         m1=m1.cpu().state_dict(),
@@ -423,10 +465,13 @@ def main():
         if device == "cuda":
             torch.cuda.empty_cache()
 
-    rep_p = OUT_ROOT / "per_country_training_report.json"
+    from tsr_training_guard import run_dir
+    rep_p = run_dir(OUT_ROOT) / "per_country_training_report.json"
     rep_p.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"ALL PER-COUNTRY HEADS DONE -> {rep_p}", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    from tsr_training_guard import training_lease
+    with training_lease():
+        main()

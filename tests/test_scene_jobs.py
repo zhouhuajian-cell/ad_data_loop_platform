@@ -25,6 +25,27 @@ class Jobs(TestCase):
         with patch.object(jobs.subprocess,"Popen"):
             self.uid=jobs.handle(self.root,dict(self.spec,job_action="start"))["task"]["id"]
 
+    def test_shadow_rows_are_not_counted_and_delete_with_job(self):
+        import json
+        import perception_fusion
+        env={"PERCEPTION_FUSION_MODE":"shadow","SCENE_HUB_SHA256":"1"*64}
+        with patch.dict("os.environ",env),patch.object(jobs.subprocess,"Popen"):
+            self.uid=jobs.handle(self.root,dict(self.spec,job_action="start",mode="auto"))["task"]["id"]
+            pin=perception_fusion.contract()
+            batch=dict(self.data(0,1,""),fusion_pin=pin,fusion_shadow=[
+                dict(uid="other",version=pin["version"],training_eligible=False,review_only=True)])
+            call=self.run_worker(batch)
+            self.assertEqual(call.call_args.args[1]["fusion_pin"],pin)
+            with jobs.transaction(self.root) as db:
+                job=jobs.lookup(db,self.uid)
+                self.assertEqual(job["found"],1)
+                self.assertEqual(json.loads(job["spec"])["shared_fusion"],pin)
+                self.assertEqual(db.execute("select uid from fusion_shadow where job=?",(self.uid,)).fetchone()[0],"other")
+                self.assertEqual(db.execute("select uid from hits where job=?",(self.uid,)).fetchone()[0],"0")
+            self.call("delete")
+            with jobs.transaction(self.root) as db:
+                self.assertIsNone(db.execute("select uid from fusion_shadow where job=?",(self.uid,)).fetchone())
+
     def test_changed_plan_stops_before_inference(self):
         with jobs.transaction(self.root) as db:
             token=jobs.lookup(db,self.uid)["token"]

@@ -3,7 +3,12 @@ import hashlib
 import unicodedata
 from pathlib import Path
 
-VERSION = "tsr-mining-1.0-rc3"
+if __package__:
+    from . import tsr_country
+else:
+    import tsr_country
+
+VERSION = "tsr-mining-1.0-rc3" if not tsr_country.active_pin() else tsr_country.VERSION
 SHA256 = "4fe725a134cbfd4812912fc4a788a4b803527b4b8c245c0d1ef728e5b25258cd"
 LABEL = "traffic sign"
 CLASSES = ("speed_limit", "prohibition", "warning", "mandatory", "guide", "signal", "crosswalk")
@@ -18,7 +23,9 @@ def is_sign(text):
 
 
 def contract():
-    return dict(policy=VERSION, sha256=SHA256,
+    bundle=tsr_country.active_release()
+    pins={k:v.pin for k,v in bundle.entries.items()} if isinstance(bundle,tsr_country.RouteTable) else {}
+    return dict(policy=VERSION, sha256=SHA256, country_release=tsr_country.active_pin(),country_pins=pins,
                 code=hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest())
 
 
@@ -67,6 +74,10 @@ class SignMiner:
         self.primary = engine.detector(path)
         if self.primary.names != dict(enumerate(CLASSES)):
             raise RuntimeError("TSR 类别顺序不匹配")
+        self.release = tsr_country.active_release()
+        self.specialists = {}
+        self.v4_pipelines = {}
+        self.fine = None
         self.world = None
         self.semantic = None
         self.prompt = None
@@ -101,11 +112,59 @@ class SignMiner:
         support = max(d["score"] for d in decisions)
         return [dict(h, scene_support=support) for h in proposals]
 
-    def match(self, images):
+    def match_sources(self,images,paths):
+        if not self.release:
+            return self.match(images)
+        if len(paths)!=len(images):
+            raise ValueError("TSR 帧和来源不匹配")
+        return [self.match([im],tsr_country.country(path,self.cfg.get("country")))[0]
+                for im,path in zip(images,paths)]
+
+    def match(self, images, cc="", *, verification=False, audit=None):
         cut = self.cfg.get("confidence", .35)
-        hits = [candidates(row, cut) for row in self.predict(self.primary, images, 960, .25)]
+        release=tsr_country.selected(getattr(self,"release",None),cc)
+        if cc and release is None and isinstance(getattr(self,"release",None),tsr_country.RouteTable):
+            cc=""  # Explicitly designated production route.
+        detector=self.primary
+        floor=None
+        name=None
+        if cc:
+            if not release or cc not in tsr_country.COUNTRIES:
+                raise ValueError("标牌国家模型不可用")
+            route=release.data["routes"][cc]
+            floor=route.get("addition_floor")
+            name=route["detector"]
+            model_id=(release.pin,name)
+            if model_id not in self.specialists:
+                path,_=release.detector(cc)
+                model=self.engine.detector(path)
+                if model.names!=dict(enumerate(CLASSES)):
+                    raise ValueError("国家检测器类别不匹配")
+                self.specialists[model_id]=model
+            detector=self.specialists[model_id]
+        is_v4=bool(cc and name=="v4")
+        if is_v4:
+            if floor is not None:
+                raise ValueError("V4 cannot mix legacy fusion and primary-only verification")
+            if model_id not in self.v4_pipelines:
+                if __package__:
+                    from .tsr_v4 import Signs
+                else:
+                    from tsr_v4 import Signs
+                self.v4_pipelines[model_id]=Signs.from_release(release,detector)
+            if audit is None:
+                hits=self.v4_pipelines[model_id].match(images,cut)
+            else:
+                evidence=[]
+                hits=self.v4_pipelines[model_id].match(images,cut,audit=evidence)
+                for raw in evidence:
+                    audit.append([dict(h,tsr_release=release.pin,country=cc,source_index=i)
+                                  for i,h in enumerate(raw)])
+        else:
+            main=self.primary if floor is not None else detector
+            hits = [candidates(row, cut) for row in self.predict(main, images, 960, .25)]
         missing = [i for i, row in enumerate(hits) if not row]
-        if missing and self.cfg.get("expand", True):
+        if not is_v4 and missing and self.cfg.get("expand", True):
             if self.world is None:
                 self.world = self.engine.detector(self.engine.core.WORLD, PROMPTS)
             views = [images[i].copy() for i in missing]
@@ -116,9 +175,31 @@ class SignMiner:
                 if proposals:
                     grounded = self.engine.ground(images[i], {LABEL: LABEL}, threshold=.25)
                     hits[i] = self.verify_expansion(images[i], supplement(proposals, grounded, cut))
+        if floor is not None and floor<1:
+            if __package__:
+                from .tsr_fusion import merge
+            else:
+                from tsr_fusion import merge
+            extra=self.predict(detector,images,960,.25)
+            source=release.data["detectors"][name]["file"]
+            hits=[merge(row,candidates(other,cut),floor,source,verification=verification)
+                  for row,other in zip(hits,extra)]
         for im, row in zip(images, hits):
             if row and self.prompt and not self.vlm.verify(im, self.prompt) >= .65:
                 row.clear()
+            if cc and row:
+                if self.fine is None or self.fine.release is not release:
+                    encoder=(self.v4_pipelines[model_id].verifier.encoder.context if is_v4
+                             else self.engine.ObjectEncoder({}))
+                    self.fine=tsr_country.FineHeads(release,lambda ims:encoder.features(ims).float().cpu())
+                self.fine.classify(cc,im,row)
+                for hit in row:
+                    if floor is None and not hit["expanded"]:
+                        hit["source"]=release.data["detectors"][name]["file"]
+                    if hit["needs_review"]:
+                        hit["priority"]=False
+                if is_v4:
+                    row.sort(key=lambda h:(not h["priority"], h["decision"]!="front",-h["score"]))
             for hit in row:
                 if self.cfg.get("labels"):
                     hit["label"] = self.cfg["labels"][0]

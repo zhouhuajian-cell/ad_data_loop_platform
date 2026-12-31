@@ -258,10 +258,10 @@ onUnmounted(() => {
           交通标牌 TSR
         </button>
         <button type="button" :class="{ active: activeTab === 'obj' }" @click="activeTab = 'obj'">
-          目标障碍物 OBJ
+          OBJ
         </button>
         <button type="button" :class="{ active: activeTab === 'gnd' }" @click="activeTab = 'gnd'">
-          道路标线 GND
+          GND
         </button>
       </div>
     </div>

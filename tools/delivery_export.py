@@ -87,18 +87,46 @@ def _asset_meta(country,cls,material=None):
 def sign_attributes(obj,country=None):
  # Prefer explicit verified schema attributes supplied by the material.
  supplied=obj.get('label_attributes') or obj.get('xml_attributes')
+ if supplied and 'xml' in obj:
+  raise ValueError('标牌导出不能同时提供两套属性')
  if supplied:
   attrs={str(k):str(v) for k,v in supplied.items()}
   if not attrs.get('shape') or not attrs.get('firstAttribute'):raise ValueError('标牌素材缺少形状/语义属性')
   return attrs
  cls=str(obj.get('class') or '')
- meta=_asset_meta(country,cls,obj.get('material'))
+ meta=None if 'xml' in obj else _asset_meta(country,cls,obj.get('material'))
  # Curated TH materials have verified circular regulatory silhouettes. Other
  # countries must provide explicit material shape/schema instead of inheriting
  # TH/CN defaults (e.g. US speed-limit signs are rectangular).
  shape=str(obj.get('target_shape') or obj.get('shape') or '').upper()
  aliases={'ROUND':'CIRCLE','RECT':'RECTANGLE','SQUARE':'RECTANGLE'}
  shape=aliases.get(shape,shape)
+ if 'xml' in obj:
+  # Quota simulation embeds the verified country attributes, not a legacy class string.
+  if __package__:
+   from .tsr_country import taxonomy, xml_attributes
+  else:
+   from tsr_country import taxonomy, xml_attributes
+  attrs=obj['xml']
+  entry=taxonomy().get(cls)
+  hit=obj.get('verification') or {}
+  if (not entry or cls=='Other' or not isinstance(attrs,dict)
+      or not obj.get('tsr_release') or not obj.get('country') or obj['country']!=country
+      or hit.get('country')!=country or hit.get('tsr_release')!=obj['tsr_release']
+      or hit.get('fine_code')!=cls or hit.get('needs_review') is not False
+      or hit.get('simulation_only') or hit.get('decision','front')!='front'):
+   raise ValueError('缺少对应国家、版本或类别的复检证据')
+  expected=xml_attributes(entry)
+  if cls=='max_speed':
+   speed=attrs.get('fValue','')
+   if not str(speed).isdigit() or not 0<int(speed)<=200:
+    raise ValueError('限速数值无效')
+   expected['fValue']=str(int(speed))
+  if attrs!=expected or shape not in ('CIRCLE','TRIANGLE','RECTANGLE','DIAMOND','OCTAGON','HEXAGON'):
+   raise ValueError('仿真标牌与官方 XML 类别或形状不一致')
+  if 'TrafficReduceType' in expected:
+   expected['trafficReduceSubType']=expected['TrafficReduceType']
+  return dict(expected,shape=shape)
  if not shape and country=='TH':shape='CIRCLE'
  if not shape and meta and meta[0]:
   shape={'circle':'CIRCLE','triangle':'TRIANGLE','square':'RECTANGLE','rect':'RECTANGLE','diamond':'DIAMOND','octagon':'OCTAGON'}.get(meta[0],'')

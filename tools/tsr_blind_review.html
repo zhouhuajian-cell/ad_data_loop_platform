@@ -1,0 +1,38 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<title>海外八国 · 原帧盲审</title>
+<style>
+body{margin:0 auto;padding:16px;background:#101923;color:#edf3ff;font:15px system-ui}
+header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+select,button,label{font:inherit;padding:7px 14px;color:white;background:#25364a;border:1px solid #536a85;border-radius:6px;cursor:pointer}
+b{margin-right:auto}main{height:70vh;overflow:auto;margin:12px 0;text-align:center;background:#050b11}
+img{max-width:100%;max-height:100%;cursor:zoom-in}img.full{max-width:none;max-height:none;cursor:zoom-out}
+small{color:#b0c4db}button.on{background:#0866aa;border-color:#569bea}
+</style>
+<header><b>海外八国 · 原帧盲审</b><select id="country"><option value="">全部国家</option></select>
+<span id="count"></span><label>载入记录<input id="load" type="file" accept=".json" hidden></label>
+<button id="save">导出记录</button></header>
+<main><img id="photo" alt="原图加载中，点击查看原尺寸"></main>
+<footer><button id="prev">← 上一张</button><button data-v="present">1 有牌</button><button data-v="absent">2 无牌</button>
+<button data-v="unclear">3 不确定</button><button id="next">下一张 →</button><button id="pending">下个未审</button>
+<small>只判断道路交通标牌。远处、遮挡、背面无法辨认时选不确定。关闭前导出记录。</small></footer>
+<script>
+const allRows=__ROWS__,freeze="__FREEZE__",el=id=>document.getElementById(id),photo=el("photo");
+let rows=allRows,pos=0,decisions={},dirty=false;
+for(const cc of new Set(rows.map(r=>r.country)))el("country").add(new Option(cc,cc));
+const buttons=[...document.querySelectorAll("[data-v]")];
+function show(){
+ const r=rows[pos];photo.className="";photo.src=r.image;
+ el("count").textContent=r.country+" · "+(pos+1)+" / "+rows.length+"　总复核 "+Object.keys(decisions).length+" / "+allRows.length;
+ buttons.forEach(b=>b.classList.toggle("on",decisions[r.sha]===b.dataset.v));
+}
+function move(n){pos=Math.max(0,Math.min(pos+n,rows.length-1));show()}
+function pending(){for(let n=1;n<=rows.length;n++){const i=(pos+n)%rows.length;if(!decisions[rows[i].sha]){pos=i;show();return}}alert("本组已审完，请导出记录")}
+el("country").onchange=e=>{rows=allRows.filter(r=>!e.target.value||r.country===e.target.value);pos=0;show()};
+buttons.forEach(b=>b.onclick=()=>{if(!photo.complete||!photo.naturalWidth)return;decisions[rows[pos].sha]=b.dataset.v;dirty=true;move(1)});
+photo.onclick=()=>photo.classList.toggle("full");
+el("prev").onclick=()=>move(-1);el("next").onclick=()=>move(1);el("pending").onclick=pending;
+document.onkeydown=e=>{if(e.repeat||e.target.tagName==="SELECT")return;if(["1","2","3"].includes(e.key))buttons[Number(e.key)-1].click();if(e.key==="ArrowLeft")move(-1);if(e.key==="ArrowRight")move(1)};
+el("save").onclick=()=>{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({freeze,decisions})],{type:"application/json"}));a.download="tsr-review-"+freeze.slice(0,8)+".json";a.click();dirty=false;setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+el("load").onchange=async e=>{try{const doc=JSON.parse(await e.target.files[0].text());if(doc.freeze!==freeze)throw Error();const valid=new Set(allRows.map(x=>x.sha));for(const [k,v] of Object.entries(doc.decisions))if(!valid.has(k)||!buttons.some(b=>b.dataset.v===v))throw Error();decisions={...doc.decisions,...decisions};show()}catch{alert("文件格式或批次不匹配")}};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=""}};show();
+</script></html>

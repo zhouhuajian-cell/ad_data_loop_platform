@@ -46,6 +46,182 @@ def local_world(weight, prompts):
             os.chdir(previous)
 
 
+def load_country_head(release,cc):
+    import torch
+    if __package__:
+        from .tsr_country import checked
+    else:
+        from tsr_country import checked
+    path=checked(release.root,release.data["routes"][cc]["head"])
+    return torch.load(path,map_location="cpu",weights_only=True)
+
+
+def local_face_encoder(path,device):
+    from transformers import AutoModel
+    return AutoModel.from_pretrained(str(path),local_files_only=True,use_safetensors=True).eval().to(device)
+
+
+def country_dino(release):
+    from transformers import AutoImageProcessor,AutoModel
+    path=release.data["backbones"][1]
+    return (AutoImageProcessor.from_pretrained(path,local_files_only=True),
+            AutoModel.from_pretrained(path,local_files_only=True).cpu().eval())
+
+
+def country_signs(source, images, cfg=None):
+    miner=traffic_sign_miner(cfg)
+    return miner.match_sources(images,source)
+
+
+def simulate_country_sign(*args,**kwargs):
+    if __package__:
+        from .tsr_production import produce
+    else:
+        from tsr_production import produce
+    return produce(*args,**kwargs)
+
+
+def offline_sign_candidate(weight, expected_sha):
+    """Trusted validation runners only. Keep all production and country pins unchanged."""
+    import sys
+    if __package__:
+        from .tsr_v3 import OfflineSigns
+    else:
+        from tsr_v3 import OfflineSigns
+    return OfflineSigns(sys.modules[__name__], weight, expected_sha)
+
+
+def offline_v4_signs(release):
+    """Replay the same pinned V4 sign pipeline without publishing routes or changing fine heads."""
+    if core.service_endpoint() or not release.evaluation:
+        raise ValueError("offline V4 evaluation requires an isolated process")
+    if __package__:
+        from .tsr_v4 import Signs
+    else:
+        from tsr_v4 import Signs
+    paths={release.detector(cc) for cc in release.data["routes"]}
+    if len(paths)!=1 or any(r["detector"]!="v4" for r in release.data["routes"].values()):
+        raise ValueError("inconsistent V4 package")
+    weight,_=paths.pop()
+    return Signs.from_release(release,detector(weight),device="cuda")
+
+
+def distillation_loss(student,teacher):
+    """Training-only. The student owns its vocabulary and supervised criterion."""
+    if __package__:
+        from .perception_distill import Distill
+    else:
+        from perception_distill import Distill
+    names=[student.names[i] for i in range(len(student.names))]
+    return Distill(student.init_criterion(),teacher,names)
+
+
+def fusion_contract():
+    if __package__:
+        from .perception_fusion import contract
+    else:
+        from perception_fusion import contract
+    return contract()
+
+
+def _calibrated_verifier(pin,adapter):
+    if not pin.get("calibration"):
+        return None
+    import os
+    if __package__:
+        from . import fusion_calibration as fc
+        from .tsr_country import digest
+    else:
+        import fusion_calibration as fc
+        from tsr_country import digest
+    model=fc.load(os.environ["PERCEPTION_FUSION_CALIBRATION"],pin["calibration"])
+    if core.SIGLIP!="google/siglip-so400m-patch14-384":
+        raise RuntimeError("unexpected fusion image encoder")
+    weights=[Path(r[0]) for r in core.artifacts_for(core.DINO) if Path(r[0]).name=="model.safetensors"]
+    if len(weights)!=1 or digest(weights[0])!=model["dino"]:
+        raise RuntimeError("unverified fusion patch encoder")
+    if adapter is not None:
+        return fc.Verifier(model,adapter.fusion_features)
+    from perception_objects import ObjectEncoder
+    encoder=ObjectEncoder({})
+    def extract(image):
+        return encoder.features([image])[0].float().cpu().numpy(),rpc.describe([image])[0]
+    return fc.Verifier(model,extract)
+
+
+def shared_fusion(pin,adapter=None):
+    """Bind one per-task state machine to the existing, version-checked Hub."""
+    if __package__:
+        from .perception_fusion import Fusion, validate, GROUND_CUT, fast_operator
+    else:
+        from perception_fusion import Fusion, validate, GROUND_CUT, fast_operator
+    validate(pin)
+    if not pin:
+        return None
+    if adapter is not None:
+        if (getattr(adapter,"fusion_hub",None)!=pin["hub"] or
+                getattr(adapter,"fusion_fast_pin","")!=pin["fast"]):
+            raise RuntimeError("Clip 融合调用缺少匹配的统一感知服务或共享缓存")
+        return Fusion(adapter.fusion_ground,adapter.fusion_fast,_calibrated_verifier(pin,adapter))
+    if not core.service_endpoint():
+        raise RuntimeError("通用融合只支持统一感知服务")
+    hub=rpc.call("health")[0]["hub"]
+    if hub.get("config")!=pin["hub"] or hub.get("policy")!="production" or not hub.get("frame_results") or hub.get("quarantined"):
+        raise RuntimeError("未绑定匹配的生产感知服务和共享推理缓存")
+    def supplemental(image,labels):
+        import numpy as np
+        return rpc.call("ground",[np.asarray(image)],labels=labels,threshold=GROUND_CUT)[0]["hits"]
+    return Fusion(supplemental,lambda im,labels:fast_operator(im,labels,rpc,core.WORLD_SMALL),
+                  _calibrated_verifier(pin,None))
+
+
+def binary_signs(hits,vectors,params):
+    """First stage for isolated TSR candidates. Neither consumes nor emits a fine class decision."""
+    if __package__:
+        from .tsr_binary import split
+    else:
+        from tsr_binary import split
+    return split(hits,vectors,params)
+
+
+def sign_front_evidence(frames, encoder, params):
+    """Extract class-independent face evidence for RC8 calibration and replay."""
+    if __package__:
+        from .tsr_rc8 import attach
+    else:
+        from tsr_rc8 import attach
+    return attach(frames, encoder, params)
+
+
+def recover_sign_fronts(hits, policy, identity):
+    """Isolated RC8 decisions. Production model routing is unchanged."""
+    if __package__:
+        from .tsr_rc8 import select
+    else:
+        from tsr_rc8 import select
+    return select(hits, policy, identity)
+
+
+def calibrated_signs(hits,policy):
+    """Version-bound offline proposal routing. Never selected by production defaults."""
+    if __package__:
+        from .tsr_class_calibration import select
+    else:
+        from tsr_class_calibration import select
+    if policy.get("diagnostic_only") is not True or policy.get("approved")!=[]:
+        raise ValueError("expected diagnostic sign policy")
+    return select(hits,policy)
+
+
+def traffic_sign_cascade(small, teacher, version, identity):
+    """Per-stream experimental cascade. Never overrides the signed production miner."""
+    if __package__:
+        from .tsr_cascade import Cascade
+    else:
+        from tsr_cascade import Cascade
+    return Cascade(small, teacher, version, identity)
+
+
 def traffic_sign_miner(cfg=None):
     import sys
     if __package__:

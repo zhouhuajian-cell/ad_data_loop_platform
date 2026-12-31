@@ -335,6 +335,8 @@ def cleaning_evidence(manifest):
     """Enrich only selected frames, after the fast production quality gate."""
     manifest = Path(manifest)
     pool = read_json(manifest)
+    if pool.get("review_only") or pool.get("pool_type") == "tsr-back-review":
+        raise ValueError("复核池不能直接参与生产感知")
     paths = [frame["path"] for frame in pool.get("frames", [])]
     if not paths:
         raise ValueError("cleaning pool has no selected frames")

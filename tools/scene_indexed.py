@@ -124,6 +124,8 @@ def augment(root,clip,labels,model,counts,refresh,detect):
         else:
             import tsr_mining
         params.append(assets.evidence_key("tsr",model,tsr_mining.contract()))
+        if tsr_mining.tsr_country.active_pin():
+            params.append([tsr_mining.tsr_country.country(f["path"]) for f in clip["frames"]])
     version=assets.evidence_key("ground",model,params)
     tracks=None if refresh else db.get(key,"ground",version)
     if tracks is None:

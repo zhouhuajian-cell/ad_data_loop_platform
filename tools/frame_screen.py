@@ -94,6 +94,8 @@ def inputs(cfg):
         step=1 if cfg.get("per_second") else cfg.get("stride",1)
         for root in roots:
             part=dict(path=str(root),per_second=cfg.get("per_second",False))
+            if cfg.get("shared_fusion"):
+                part["shared_fusion"]=cfg["shared_fusion"]
             sources.append(part)
             try:
                 stream=itertools.islice(directory_frames(root,part),0,None,step)
@@ -139,6 +141,13 @@ def project_paths(cfg):
                         value=IndexedPath(path)
                         value.asset_id=asset_id
                         value.vector_id=vector_id
+                        if cfg.get("shared_fusion"):
+                            try:
+                                video=json.loads(metadata or "{}")["video_source"]
+                                if video.get("video_path"):
+                                    value.timeline=(video["video_path"],float(video["timestamp"]))
+                            except (TypeError,AttributeError,ValueError,KeyError,OverflowError):
+                                pass
                         yield value,metadata
 
 
@@ -237,7 +246,14 @@ def directory_frames(root, cfg):
             opened = cap.isOpened()
             length = cap.get(cv2.CAP_PROP_FRAME_COUNT) if opened else 0
             count = int(length) if math.isfinite(length) and 0 < length < 2**31 else 0
-            fps=cap.get(cv2.CAP_PROP_FPS) if opened and cfg.get("per_second") else 1
+            original_fps=cap.get(cv2.CAP_PROP_FPS) if opened and (cfg.get("per_second") or cfg.get("shared_fusion")) else None
+            fps=original_fps if opened and cfg.get("per_second") else 1
+            def frame_ref(index):
+                value=reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+                if cfg.get("shared_fusion") and original_fps and 1<=original_fps<=240:
+                    value=IndexedPath(value)
+                    value.timeline=((str(path),stamp),index/original_fps)
+                return value
             if not 1<=fps<=240:fps=10
             if not count and opened and kind == 2:
                 # Some containers have no frame-count header. Discover frames
@@ -246,7 +262,7 @@ def directory_frames(root, cfg):
                 while cap.grab():
                     if index == math.ceil(second*fps):
                         produced = True
-                        yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+                        yield frame_ref(index)
                         second += 1
                     index += 1
                 if index:
@@ -264,7 +280,7 @@ def directory_frames(root, cfg):
         for sec in range(math.ceil(count/fps)):
             index=math.ceil(sec*fps)
             if index>=count:break
-            yield reader.video_ref(path, stamp, index, f"{key}_{index:010d}.jpg")
+            yield frame_ref(index)
     if not produced:
         raise UnreadableSource("视频无法解码，请检查文件和编码格式，例如 " + str(cfg["first_unreadable_video"]))
 
@@ -515,6 +531,12 @@ def prefetched(iterator, stop, workers=4, direct=False):
     import source_frames
     from concurrent.futures import ThreadPoolExecutor
     from collections import deque
+    def direct_read(path,resize):
+        from bump_stream import read
+        result=read(path,_read_candidate,resize)
+        if result and hasattr(path,"timeline"):
+            result[1]["path"]=path
+        return result
     with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=1) as video:
         pending=deque()
         while not stop.exists():
@@ -522,8 +544,7 @@ def prefetched(iterator, stop, workers=4, direct=False):
             for path in itertools.islice(iterator,12-len(pending)):
                 executor=video if source_frames.is_reference(path) else pool
                 if direct and executor is video:
-                    from bump_stream import read
-                    pending.append(executor.submit(read,path,_read_candidate,direct if isinstance(direct,list) else None))
+                    pending.append(executor.submit(direct_read,path,direct if isinstance(direct,list) else None))
                 else:
                     pending.append(executor.submit(_read_candidate,path))
             if not pending:
@@ -579,8 +600,10 @@ class ScanHistory:
                 "visual_box","confidence","similarity","per_second","stride","policy","encoder",
                 "detector","perception_release","fusion_models","expand","reuse_tags",
                 "lane_fork_sha256","router_sha256","paint_trial","context_preview","mask_preview")
+        if cfg.get("shared_fusion"):
+            fields += ("shared_fusion",)
         if cfg.get("tsr_route"):
-            fields += ("tsr_route","tsr_hub")
+            fields += ("tsr_route","tsr_hub","country")
         if cfg.get("bump_fusion"):
             fields += ("bump_fusion",)
         if cfg.get("bump_lock"):
@@ -764,7 +787,73 @@ def check_continuation(cfg, status):
             raise ValueError("减速带算法版本缺失或已变化，请保留原任务并重新全量扫描")
 
 
+def sign_batch(matcher,images,paths,cfg):
+    if hasattr(matcher,"audited"):
+        pairs=matcher.audited(images,paths)
+    elif isinstance(matcher,tsr_mining.SignMiner):
+        pairs=[]
+        for image,path in zip(images,paths):
+            audit=[]
+            cc=tsr_mining.tsr_country.country(path,cfg.get("country",""))
+            hits,=matcher.match([image],cc,audit=audit)
+            pairs.append((hits,audit[0] if audit else []))
+    else:
+        return matcher.match_sources(images,paths),[[] for _ in images]
+    if len(pairs)!=len(images):
+        raise ValueError("标牌分流与帧数量不符")
+    return [p[0] for p in pairs],[p[1] for p in pairs]
+
+
+def stage_backs(folder,cfg,im,meta,evidence):
+    if not any(h.get("decision")=="back" for h in evidence):
+        return
+    if meta.get("raw_video") and not meta.get("sha256"):
+        import bump_stream
+        meta["sha256"]=bump_stream.delivery_digest(im)
+    sha=meta["sha256"]
+    cc=evidence[0]["country"]
+    release=cfg["tsr_route"]["country_pins"][cc]
+    if (not re.fullmatch("[a-f0-9]{64}",sha) or cc not in tsr_mining.tsr_country.COUNTRIES or
+            any(h.get("tsr_release")!=release or h.get("country")!=cc for h in evidence)):
+        raise ValueError("背面证据与任务版本不一致")
+    sub=folder/"sign-backs"/cc
+    sub.mkdir(parents=True,exist_ok=True)
+    dump(sub/(sha+".json"),dict(path=meta["path"],width=im.width,height=im.height,
+         sha256=sha,hits=evidence,country=cc))
+
+
+def finish_backs(folder,cfg,status):
+    if not (folder/"sign-backs").is_dir():
+        return
+    if __package__:
+        from .tsr_v4_backs import build_pool,publish
+    else:
+        from tsr_v4_backs import build_pool,publish
+    pools=[]
+    for sub in sorted((folder/"sign-backs").iterdir()):
+        cc=sub.name
+        pool=build_pool((load(f) for f in sorted(sub.glob("*.json"))),job=folder.name,
+                        country=cc,release=cfg["tsr_route"]["country_pins"][cc],folder=folder)
+        if pool["count"]:
+            publish(pool,ROOT.parent/"clean_pools")
+            pools.append({k:pool[k] for k in ("pool_id","country","frame_count","box_count")})
+    status["sign_back_pools"]=pools
+
+
+def sign_review_pending(row):
+    hits=row.get("hits",())
+    if not any(h.get("decision") in ("review","front") for h in hits):
+        return False
+    return (any(h.get("decision")=="review" and h.get("review") not in ("yes","no") for h in hits)
+            or not any(h.get("review")!="no" and h.get("decision") in ("review","front") for h in hits))
+
+
 def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
+    cascade=None
+    if cfg.get("shared_fusion"):
+        from perception_engine import shared_fusion
+        from fusion_clients import frame_batch
+        cascade=shared_fusion(cfg["shared_fusion"])
     import itertools
     from mining_bridge import _dhash64
     # Workers are fresh subprocesses. The dashboard may still hold an older
@@ -904,6 +993,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         recent=saved["recent"]
         signatures=saved["signatures"]
         for row in rows:
+            if row.get("review_only"):
+                continue
             for label in (counts if single else {h["label"] for h in row["hits"]}):
                 counts[label]+=1
     published=len(rows)
@@ -918,13 +1009,21 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         pending = [item for item, prior, need in zip(valid, cached, missing) if not prior or need]
         images=[item[0] for item in pending]
         matches=[]
+        backs=None
         if images:
             if cfg.get("fusion_preview"):
                 ranked=[item[1]["path"] in ranking for item in pending]
                 matches=matcher.fusion.schedule(images,ranked)
                 status["schedule_stats"]=dict(matcher.fusion.stats)
             else:
-                matches=matcher.match(images) if matcher is not None else [[] for _ in images]
+                if cfg.get("tsr_route") and cfg["tsr_route"].get("country_release"):
+                    matches,evidence=sign_batch(matcher,images,[meta["path"] for _,meta in pending],cfg)
+                    backs=iter(evidence)
+                    for group in matches:
+                        for hit in group:
+                            hit["label"]=hit.get("fine_code",cfg["target"])
+                else:
+                    matches=matcher.match(images) if matcher is not None else [[] for _ in images]
                 if cfg.get("paint_trial"):
                     matches=[[h for h in row if h["score"]>=cfg["confidence"]] for row in matches]
             apply_feedback(matcher,examples,images,matches)
@@ -943,6 +1042,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
                 for proposals,hits in zip(fork_hits,matches):
                     hits.extend(h for h in proposals if h["score"]>=cfg["confidence"])
             if len(matches)!=len(images):raise ValueError("检索结果与图片数量不一致")
+            if cascade is not None:
+                frame_batch(cascade,cfg,matcher,pending,matches,folder,status)
         if reuse:
             fresh = iter(matches)
             matches = []
@@ -971,7 +1072,10 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
                 continue
             im,meta=item
             hits=next(results)
+            if backs is not None:
+                stage_backs(folder,cfg,im,meta,next(backs))
             if not hits:continue
+            review_only=all(h.get("decision")=="review" for h in hits)
             labels=sorted(set(x["label"] for x in hits))
             if goals and not single:
                 hits=[h for h in hits if counts[h["label"]]<goals[h["label"]]]
@@ -990,12 +1094,13 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
             if not hits or meta["sha256"] in seen or (not goals and any(labels==old and bin(signature^val).count("1")<=3 for old,val in recent)):
                 status["duplicates"]+=1
                 continue
-            recent=(recent+[(labels,signature)])[-20:]
+            if not review_only:
+                recent=(recent+[(labels,signature)])[-20:]
             seen.add(meta["sha256"])
-            for label in (counts.keys() if single else {h["label"] for h in hits}):
+            for label in (() if review_only else counts.keys() if single else {h["label"] for h in hits}):
                 counts[label]+=1
                 if goals:signatures[label].append(signature)
-            rows.append(dict(meta,hits=hits,score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits),
+            rows.append(dict(meta,hits=hits,**({"review_only":True} if review_only else {}),score=hits[0]["score"] if cfg.get("target") else max(x["score"] for x in hits),
                              **({"rank_score":hits[0]["rank_score"]} if "rank_score" in hits[0] else {})))
             if goal_reached(goals,counts):break
         timing.update(status,time.monotonic())
@@ -1027,6 +1132,8 @@ def _screen(folder,cfg,status,db,worker_lock=None,signs=None):
         status["priority"]=sum(bool(r["hits"][0]["priority"]) for r in rows)
     dump(folder/"rows.json",rows)
     if not (folder/"approved.json").exists():dump(folder/"approved.json",[])
+    if not stopped and cfg.get("tsr_route"):
+        finish_backs(folder,cfg,status)
     if indexed and rows:frame_tags.ingest(ROOT,folder.name,cfg,rows)
     if history:
         history.publish()
@@ -1070,6 +1177,8 @@ def stream_package(folder,output):
     rows=approved_rows(folder)
     frame_tags.decorate(ROOT,folder.name,cfg,rows)
     for row in rows:
+        if sign_review_pending(row):
+            raise ValueError("请先逐框复核待定标牌")
         if "hits" in row:row["hits"]=[h for h in row["hits"] if h.get("review")!="no" and h.get("tag_state")!="rejected"]
     archive=zipfile.ZipFile(output,"w",allowZip64=True)
     try:
@@ -1291,11 +1400,23 @@ def create(body):
         if visual_enabled() and (cfg.get("target") or cfg.get("visual_box")):
             cfg["mask_preview"]=True
     if mode=="object" and tsr_mining.is_sign(cfg.get("target")):
+        if body.get("country"):
+            cfg["country"]=tsr_mining.tsr_country.country(explicit=body["country"])
         cfg.update(tsr_route=tsr_mining.contract(),tsr_hub=os.getenv("SCENE_HUB_SHA256"),
                    policy=tsr_mining.VERSION,detector="tsr_sign.pt",
                    expand=body.get("expand",True) is True,fusion_preview=False,road_evidence=False,
                    context_preview=False,mask_preview=False)
+    if cfg.get("tsr_route",{}).get("country_release"):
+        cfg["labels"]=list(tsr_mining.tsr_country.active_release().classes)
     cfg["goals"]=validated_goals(cfg,body)
+    profile=None
+    if os.getenv("PERCEPTION_FUSION_MODE","off")!="off":
+        from perception_fusion import contract as fusion_contract
+        profile=fusion_contract()
+    if profile and not (cfg.get("tsr_route") or cfg.get("paint_trial")
+                        or (mode=="object" and not cfg.get("target") and
+                            set(cfg.get("labels") or [])<={"减速带",LANE_FORK})):
+        cfg["shared_fusion"]=profile
     d=job(uuid.uuid4().hex)
     d.mkdir(parents=True,mode=0o700)
     if mode=="image":
@@ -1400,8 +1521,8 @@ def detail(d,page,label=""):
         filtered=[]
         for row in items:
             labels={hit["label"] for hit in row["hits"]}
-            if len(labels)>1 and "OTHER" in labels:
-                labels.discard("OTHER")
+            if len(labels)>1:
+                labels.difference_update(("Other","OTHER"))
             for name in labels:
                 counts[name]=counts.get(name,0)+1
             if not label or label in labels:filtered.append(row)
@@ -1525,30 +1646,39 @@ def command(body):
             if not row:raise ValueError("无效候选")
             verified_source(row)
             frame_tags.review(ROOT,d.name,s["config"],row,body)
+            if row["sha256"] in approved and any(h.get("decision") for h in row["hits"]):
+                approved.discard(row["sha256"])
+                dump(d/"approved.json",sorted(approved))
             return detail(d,page,label)
         if action=="reclassify_hit":
+            if s["state"] not in ("review","stopped","paused") or s.get("resumable"):
+                raise ValueError("请在检索完成后改类，避免覆盖扫描断点")
             rows=load(d/"rows.json")
             key=body.get("sha256","")
             hit_idx=int(body.get("hit_index",-1))
             new_label=str(body.get("new_label") or "").strip()
             allowed_labels=set(s["config"].get("labels") or [])
-            if not new_label or (allowed_labels and new_label not in allowed_labels):
+            if not new_label or new_label not in allowed_labels:
                 raise ValueError("无效的目标类别")
             row=next((r for r in rows if r["sha256"]==key),None)
             if not row or hit_idx<0 or hit_idx>=len(row.get("hits") or []):
                 raise ValueError("无效检测框")
             h=row["hits"][hit_idx]
-            h["label"]=new_label
-            h["tsr_class"]=new_label
-            h["manual_reclassified"]=True
-            h["score"]=max(float(h.get("score") or 0),0.95)
-            row["hits"].sort(key=lambda x:(0 if x["label"]!="OTHER" else 1,-float(x.get("score") or 0)))
-            row["score"]=row["hits"][0]["score"]
+            if h.get("tsr_release") and h["tsr_release"]!=s["config"]["tsr_route"].get(
+                    "country_pins",{}).get(h.get("country"),s["config"]["tsr_route"]["country_release"]):
+                raise ValueError("标牌版本已改变")
+            if body.get("previous_label",h["label"])!=h["label"]:
+                raise ValueError("标注已更新，请刷新")
+            if h["label"]!=new_label:
+                h.setdefault("prediction",{k:h[k] for k in ("label","score","tsr_class","fine_code","fine_score","fine_id","source") if k in h})
+                h.setdefault("corrections",[]).append(dict(previous=h["label"],label=new_label,time=time.time()))
+                h.update(label=new_label,manual_label=new_label,manual_reclassified=True)
+            # Preserve original score, machine classes, detection order and box indices.
             dump(d/"rows.json",rows)
             counts=dict.fromkeys(s["config"].get("labels") or [],0)
             for r in rows:
                 hl={x["label"] for x in r["hits"]}
-                if len(hl)>1 and "OTHER" in hl:hl.discard("OTHER")
+                if len(hl)>1:hl.difference_update(("Other","OTHER"))
                 for nm in hl:counts[nm]=counts.get(nm,0)+1
             s["candidate_counts"]=counts
             s["label_counts"]={k:v for k,v in counts.items() if v>0}
@@ -1556,7 +1686,7 @@ def command(body):
             return detail(d,page,label)
         if action=="approve_page":
             current=detail(d,page,label)
-            keys=[r["sha256"] for r in current["rows"] if not r["decision"]]
+            keys=[r["sha256"] for r in current["rows"] if not r["decision"] and not sign_review_pending(r)]
             if not keys or body.get("pending")!=keys:
                 raise ValueError("本页复核状态已变化，请刷新后重试")
             dump(d/"approved.json",sorted(approved.union(keys)))
@@ -1566,7 +1696,12 @@ def command(body):
         if key not in {r["sha256"] for r in load(d/"rows.json")}:raise ValueError("无效候选")
         excluded=set(load(d/"excluded.json")) if (d/"excluded.json").exists() else set()
         approved.discard(key);excluded.discard(key)
-        if body["decision"]=="yes":approved.add(key)
+        if body["decision"]=="yes":
+            if s["config"].get("tsr_route"):
+                row=next(r for r in load(d/"rows.json") if r["sha256"]==key)
+                frame_tags.decorate(ROOT,d.name,s["config"],[row])
+                if sign_review_pending(row):raise ValueError("请逐框确认或驳回待定标牌，至少保留一个正牌")
+            approved.add(key)
         elif body["decision"]=="no":excluded.add(key)
         elif body["decision"]!="":raise ValueError("无效复核状态")
         dump(d/"approved.json",sorted(approved))
@@ -1717,7 +1852,7 @@ def task_rows():
                     elapsed_seconds=s.get("elapsed_seconds"),recent_fps=s.get("recent_fps"),
                     router=c.get("bump_router"),
                     goals=c.get("goals",{}),counts=s.get("candidate_counts",{}),reason=s.get("finish_reason"),
-                    per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
+                    road_sampling=c.get("road_sampling"),per_second=c.get("per_second",False),stride=c["stride"],limit=c["limit"],policy=c["policy"])))
         except (OSError,KeyError,TypeError,ValueError):
             continue
     registry=ROOT/"strategy-versions.json"

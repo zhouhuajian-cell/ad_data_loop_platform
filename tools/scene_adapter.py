@@ -65,6 +65,8 @@ def _client(fd,role,pin):
                         capabilities[name]=hashlib.sha256(json.dumps([assets,code,manifest["protocol"]],
                                                                     sort_keys=True).encode()).hexdigest()
             rpc.send(pipe,dict(identity=role+"@"+hub["builds"][role],capabilities=capabilities,
+                               fusion_hub=pin if role=="production" and hub.get("frame_results") else None,
+                               fusion_fast=os.getenv("PERCEPTION_FUSION_FAST_SHA256",""),
                                cooling=role=="experiment" and hub["vote_retry_after_s"]>0))
             encoder=None
             road=None
@@ -98,7 +100,30 @@ def _client(fd,role,pin):
                         sign_options=options
                     if options!=sign_options:
                         raise ValueError("标牌任务参数不一致")
-                    rpc.send(pipe,dict(hits=signs.match([Image.fromarray(arrays[0])])[0]))
+                    cc=msg["params"].get("country","")
+                    if cc and not signs.release:
+                        raise RuntimeError("未绑定标牌国家版本")
+                    audit=[] if msg["params"].get("audit") else None
+                    hits=signs.match([Image.fromarray(arrays[0])],cc,audit=audit)[0]
+                    reply=dict(hits=hits)
+                    if audit is not None:
+                        reply["back_evidence"]=audit[0] if audit and any(
+                            h.get("decision")=="back" for h in audit[0]) else []
+                    rpc.send(pipe,reply)
+                    continue
+                if role=="production" and op=="fusion_patches":
+                    from PIL import Image
+                    if len(arrays)!=1:
+                        raise ValueError("单帧校验请求错误")
+                    rpc.send(pipe,{},[rpc.describe([Image.fromarray(arrays[0])])[0]])
+                    continue
+                if role=="production" and op=="fusion_fast":
+                    from perception_fusion import fast_operator
+                    from PIL import Image
+                    if len(arrays)!=1:
+                        raise ValueError("单帧检测请求错误")
+                    rpc.send(pipe,dict(hits=fast_operator(Image.fromarray(arrays[0]),msg["params"]["labels"],
+                                                          rpc,core.WORLD_SMALL)))
                     continue
                 if role=="production" and op=="road_pixels":
                     from clip_evidence import RoadVerifier
@@ -161,6 +186,8 @@ class Adapter:
         if handshake["cooling"]:
             raise GpuBusy("7B 冷却中，请稍后复核")
         self.identity=handshake["identity"]
+        self.fusion_hub=handshake.get("fusion_hub")
+        self.fusion_fast_pin=handshake.get("fusion_fast","")
         self.capabilities=handshake.get("capabilities",{})
         self.acquire=None
         self.phrases={}
@@ -177,8 +204,9 @@ class Adapter:
         self.rpc.send(self.pipe,dict(op=op,params=params),[np.asarray(im) for im in images])
         return self.receive()
 
-    def signs(self,image,**options):
-        return self.call("tsr",[image],contract=tsr_mining.contract(),options=options)["hits"]
+    def signs(self,image,source_path="",country="",**options):
+        cc=tsr_mining.tsr_country.country(source_path,country) if tsr_mining.tsr_country.active_pin() else ""
+        return self.call("tsr",[image],contract=tsr_mining.contract(),country=cc,options=options)["hits"]
 
     def __call__(self,image,labels):
         for name,phrase in labels.items():
@@ -196,6 +224,35 @@ class Adapter:
         if len(masks)!=len(images) or any(m.shape!=(360,640) for m in masks):
             raise RuntimeError("invalid road masks")
         return masks
+
+    def fusion_features(self,image):
+        vector=self.vectors([image])[0]
+        if self.acquire:
+            self.acquire()
+        self.rpc.send(self.pipe,dict(op="fusion_patches",params={}),[np.asarray(image)])
+        info,arrays=self.rpc.receive(self.pipe)
+        if "error" in info or len(arrays)!=1:
+            raise RuntimeError(info.get("error","缺少局部判别证据"))
+        return vector,arrays[0]
+
+    def fusion_fast(self,image,labels):
+        return self.call("fusion_fast",[image],labels=self._fusion_prompts(labels))["hits"]
+
+    def _fusion_prompts(self,labels):
+        result={}
+        for name,phrase in labels.items():
+            if phrase.isascii():
+                result[name]=phrase
+            else:
+                key=(name,phrase)
+                if key not in self.phrases:
+                    self.phrases[key]=self.call("translate",text=phrase)["value"]
+                result[name]=self.phrases[key]
+        return result
+
+    def fusion_ground(self,image,labels):
+        # Do not reuse per-query translations as the canonical cross-client prompt.
+        return self.call("ground",[image],labels=self._fusion_prompts(labels),threshold=.25)["hits"]
 
     def objects(self,bgr):
         return self.call("objects",bgr)["objects"]
@@ -237,6 +294,18 @@ def frame_signs(cfg):
     options={k:cfg[k] for k in ("confidence","expand","labels","condition","exclude")}
     with _client_process(json.loads(raw)["profiles"]["production"],"production",pin) as adapter:
         class FrameSigns:
+            def audited(self,images,paths):
+                result=[]
+                for im,path in zip(images,paths):
+                    cc=tsr_mining.tsr_country.country(path,cfg.get("country",""))
+                    response=adapter.call("tsr",[im],contract=tsr_mining.contract(),country=cc,
+                                          audit=True,options=options)
+                    result.append((response["hits"],response["back_evidence"]))
+                return result
+
+            def match_sources(self,images,paths):
+                return [adapter.signs(im,source_path=path,country=cfg.get("country",""),**options)
+                        for im,path in zip(images,paths)]
             def match(self,images):
                 return [adapter.signs(im,**options) for im in images]
         yield FrameSigns()

@@ -74,7 +74,8 @@ def candidates(screen,folder,cfg,label):
         raise ValueError("无效类别")
     excluded=set(screen.load(folder/"excluded.json")) if (folder/"excluded.json").exists() else set()
     return {r["sha256"]:r for r in screen.load(folder/"rows.json")
-            if r["sha256"] not in excluded and (not label or any(h["label"]==label for h in r["hits"]))}
+            if r["sha256"] not in excluded and (not label or any(h["label"]==label for h in r["hits"]))
+            and (label not in ("Other","OTHER") or all(h["label"] in ("Other","OTHER") for h in r["hits"]))}
 
 
 def handle(screen,body):
