@@ -97,6 +97,47 @@ def hub_fraction(pid):
     return fraction
 
 
+def hub_residency(rows):
+    """Charge one shared model budget for a hub and its exclusive vote worker."""
+    hub = child = None
+    seen = set()
+    for line in rows.splitlines():
+        pid, mib = map(int, line.split(","))
+        if pid <= 0 or mib < 0 or pid in seen:
+            raise ValueError("invalid GPU process record")
+        seen.add(pid)
+        try:
+            argv = Path("/proc/%d/cmdline" % pid).read_bytes().split(b"\0")
+        except FileNotFoundError:
+            continue  # Process exited; its memory is not credited.
+        scripts = [i for i, arg in enumerate(argv) if arg.endswith(b"/perception_hub.py")]
+        if not scripts:
+            continue
+        if len(scripts) != 1:
+            raise ValueError("ambiguous hub invocation")
+        i = scripts[0]
+        if argv[i+1:i+2] == [b"--vote"]:
+            if child is not None:
+                raise ValueError("multiple vote workers")
+            child = (pid, argv[i], mib)
+        else:
+            if hub is not None:
+                raise ValueError("multiple independent hubs")
+            hub = (pid, argv[i], mib)
+
+    if child is None:
+        return (hub_fraction(hub[0]), hub[2]) if hub else (None, 0)
+    if hub is None or hub[1] != child[1]:
+        raise ValueError("unmatched vote worker")
+    status = Path("/proc/%d/status" % child[0]).read_bytes()
+    parents = [int(s[5:]) for s in status.splitlines() if s.startswith(b"PPid:")]
+    if parents != [hub[0]]:
+        raise ValueError("vote worker does not belong to hub")
+    # The hub serializes inference and closes the vote worker before switching
+    # to normal models. Both allocations are already excluded from free VRAM.
+    return hub_fraction(hub[0]), hub[2] + child[2]
+
+
 def memory_wait(vote):
     # Reserve the cold-start budget before a Hub PID appears in nvidia-smi.
     # Votes evict the normal models and need their own independent floor.
@@ -105,19 +146,11 @@ def memory_wait(vote):
             "--format=csv,noheader,nounits"],timeout=3,text=True).strip()
     try:
         total,free=map(int,query("gpu=memory.total,memory.free").split(","))
-        used=0
-        fraction=None
-        for line in query("compute-apps=pid,used_memory").splitlines():
-            pid,mib=map(int,line.split(","))
-            try:
-                cmd=Path("/proc/%d/cmdline"%pid).read_bytes().split(b"\0")
-            except FileNotFoundError:
-                continue
-            if any(p.endswith(b"/perception_hub.py") for p in cmd):
-                if fraction is not None:
-                    return MONITOR_DOWN
-                fraction=hub_fraction(pid)
-                used+=mib
+        if total <= 0 or not 0 <= free <= total:
+            return MONITOR_DOWN
+        fraction,used=hub_residency(query("compute-apps=pid,used_memory"))
+        if used > total:
+            return MONITOR_DOWN
         budget=max(fraction or .78, .78 if vote else 0)
         required=max(2048,int(total*budget)+1536-used)
         return "" if free>=required else "等待显存 · 可用 %d / 需 %d MiB"%(free,required)
