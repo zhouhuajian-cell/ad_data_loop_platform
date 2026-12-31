@@ -150,6 +150,30 @@ def project_times(rows,step):
         yield from select(sorted(rows),step)
 
 
+def m57_images(root,step):
+    """Avoid a network stat/resolve per JPG in an extracted 2M camera tree."""
+    folder=root/"Vin_device_2M"/"cam_st_x2f_front"
+    if not folder.is_dir() or folder.is_symlink() or root not in folder.resolve().parents:
+        return None
+    def scan(base):
+        with os.scandir(base) as entries:
+            for e in entries:
+                if e.is_dir(follow_symlinks=False):
+                    yield from scan(e.path)
+                elif e.name.lower().endswith((".jpg",".jpeg",".png",".webp")) and e.is_file(follow_symlinks=False):
+                    m=re.fullmatch(r"\d+_(\d{13})_\d+_\d+\.[^.]+",e.name)
+                    yield (int(m[1])*1000000 if m else timestamp(e.path)),e.path
+    rows=sorted(scan(folder))
+    if not rows:return None
+    chosen=[]
+    for p in select(rows,step):
+        path=Path(p)
+        if path.is_symlink() or folder.resolve() not in path.resolve().parents or not path.is_file():
+            raise ValueError("抽取时图片路径已变化")
+        chosen.append(p)
+    return len(rows),chosen
+
+
 def inputs(screen,cfg):
     spec=cfg["interval"]
     step=validate(spec)
@@ -160,16 +184,22 @@ def inputs(screen,cfg):
     sources=cfg["sources"]=[]
     formats=[]
     for root in screen.directory_roots(cfg):
+        quick=m57_images(root,step)
         try:
-            (kind,unmarked),files=screen.scene_files(root)
+            if quick:
+                (kind,unmarked),files=(0,False),quick[1]
+            else:
+                (kind,unmarked),files=screen.scene_files(root)
         except screen.EmptySource:
             continue
         fmt=("image","VIN","video")[kind]
         if fmt not in formats:formats.append(fmt)
-        sources.append(dict(path=str(root),source_files=len(files),selected_2m=not unmarked,source_format=fmt))
+        sources.append(dict(path=str(root),source_files=quick[0] if quick else len(files),selected_2m=not unmarked,source_format=fmt))
         cfg.update(source_files=sum(s["source_files"] for s in sources),source_format=" / ".join(formats),
                    selected_2m=all(s["selected_2m"] for s in sources))
-        if kind==0:
+        if quick:
+            yield from files
+        elif kind==0:
             yield from select(sorted((timestamp(p),p) for p in files),step)
         else:
             yield from media(files,kind,source_frames.reader(),step)
@@ -198,7 +228,53 @@ def submit(screen,body):
     return scoped.command(dict(body,stride=1,per_second=False))
 
 
+def bind_engine(worker):
+    # Resolve the SDK belonging to the active GPU service, without changing other workers.
+    if Path(worker).resolve()!=Path("/opt/ue5_synth/tools/frame_screen.py"):
+        return
+    import hashlib,importlib.util
+    config=json.loads(Path("/opt/ue5_synth/dashboard/scene_panel.json").read_bytes())
+    raw=Path(config["registry"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=config["pin"]:
+        raise RuntimeError("感知服务登记已变更")
+    profile=json.loads(raw)["profiles"]["production"]
+    tools=Path(profile["tools"])
+    env={}
+    for file in (Path("/etc/ue5-perception.env"),tools.parent/"engine.env"):
+        env.update(line.split("=",1) for line in file.read_text().splitlines() if line and not line.startswith("#"))
+    if env["PERCEPTION_BUILD"]!=profile["build"]:
+        raise RuntimeError("生产模型与登记不匹配")
+    os.environ.update(env)
+    os.environ.update(PERCEPTION_REQUIRE_SERVICE="1",PERCEPTION_SOCKET=profile["socket"],
+                      AD_VIN_DISK_CACHE="0",HF_HUB_OFFLINE="1")
+    # Load the complete matching model client stack, not a mix of local CUDA
+    # condition code and the CPU RPC encoder. Keep the current scheduler and scan logic.
+    sys.path.insert(0,str(tools))
+    try:
+        for name in ("perception_pipeline","perception_rpc","perception_engine",
+                     "perception_objects","frame_condition","frame_recall"):
+            module=importlib.import_module(name)
+            if Path(module.__file__).resolve()!=tools/(name+".py"):
+                raise RuntimeError("感知 SDK 路径冲突："+name)
+        core=sys.modules["perception_pipeline"]
+        if core.release_id()!=profile["build"] or core.WORLD not in core.DETECTORS or core.SIGLIP not in core.ENCODERS:
+            raise RuntimeError("生产感知组件校验失败")
+    finally:
+        sys.path.pop(0)
+    # This client requires the newer router API, even for a non-bump task.
+    router=Path(config["release"])/"tools"/"bump_stream.py"
+    if hashlib.sha256(router.read_bytes()).hexdigest()!=config["files"][router.name]:
+        raise RuntimeError("抽帧辅助组件校验失败")
+    spec=importlib.util.spec_from_file_location("bump_stream",router)
+    stream=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stream)
+    if not hasattr(stream,"bind_router"):
+        raise RuntimeError("抽帧路由接口版本不兼容")
+    sys.modules["bump_stream"]=stream
+
+
 def run(worker,key,action):
+    bind_engine(worker)
     import frame_cached_worker
     sys.path.insert(0,str(Path(worker).resolve().parent))
     import frame_screen as screen

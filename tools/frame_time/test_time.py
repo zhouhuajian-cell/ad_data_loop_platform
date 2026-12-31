@@ -4,6 +4,7 @@ from pathlib import Path
 from PIL import Image
 import frame_time as ft
 sys.path.insert(0,sys.argv.pop(1))
+ft.bind_engine(Path(sys.path[0])/'frame_screen.py')
 import frame_screen as screen
 import source_frames
 
@@ -69,6 +70,22 @@ class Sampling(unittest.TestCase):
         with patch.object(ft,"video_clock",return_value=[(i*ft.NS,1) for i in [0,28,1799,1800,2000,3599,3600]]):
             result=list(ft.media([str(path)],2,source_frames.reader(),1800*ft.NS))
             self.assertEqual([int(r.split("/")[-2]) for r in result],[0,3,6])
+
+    def test_extracted_2m(self):
+        for size in (2,8):
+            root=self.src/f"Vin_device_{size}M"/"cam_st_x2f_front"
+            for part in (1,2):
+                folder=root/f"run_{part}"
+                folder.mkdir(parents=True)
+                for t in (0,5,1800):
+                    stamp=1780000000000+((part-1)*3600+t)*1000
+                    Image.new("RGB",(48,32)).save(folder/f"25_{stamp}_13_14.jpg")
+        cfg=dict(directories=[str(self.src)],interval=dict(unit="min",value=30))
+        samples=list(ft.inputs(screen,cfg))
+        self.assertEqual(len(samples),4)
+        self.assertEqual(cfg["source_files"],6)
+        self.assertTrue(all("Vin_device_2M" in x for x in samples))
+        self.assertEqual([ft.timestamp(p) for p in samples],[(1780000000+1800*i)*ft.NS for i in range(4)])
 
     def test_project(self):
         data=[(str(t),json.dumps(dict(video_source=dict(video_path="v",timestamp=t)))) for t in (3599,0,2,1800,3600)]

@@ -3,9 +3,10 @@ from unittest.mock import patch
 from pathlib import Path
 from PIL import Image
 sys.path.append('/opt/ue5_synth/tools')
+import frame_time as timer
+timer.bind_engine("/opt/ue5_synth/tools/frame_screen.py")
 import frame_screen as screen
 import mining_queue as mq
-import frame_time as timer
 from contextlib import contextmanager
 
 @contextmanager
