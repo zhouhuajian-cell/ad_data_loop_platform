@@ -1,0 +1,24 @@
+[Unit]
+Description=ADLoop European unified visual index AT CZ BG DE ES
+After=network-online.target adloop-visual-country-v1.service
+Wants=network-online.target adloop-visual-country-v1.service
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+WorkingDirectory=/data/avsynth/state/visual-country-v1/eu5-20261231
+ExecStart=/opt/ad_mining/venv/bin/python -Bu queue_eu.py
+Restart=on-failure
+RestartSec=90
+Environment=AD_VIN_DISK_CACHE=0 CUDA_VISIBLE_DEVICES= PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 HF_HUB_OFFLINE=1 TMPDIR=/data/avsynth/state/visual-country-v1/eu5-20261231/tmp XDG_CACHE_HOME=/data/avsynth/state/visual-country-v1/eu5-20261231/tmp
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=125%
+MemoryMax=3G
+ReadOnlyPaths=/mnt
+ProtectSystem=strict
+ReadWritePaths=/data/avsynth/state/visual-country-v1/eu5-20261231 /data/avsynth/state/visual-country-v1/db
+PrivateTmp=true
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target
