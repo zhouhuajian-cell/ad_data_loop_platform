@@ -1,0 +1,14 @@
+# Semantic35 RC3 production
+2026-12-31. Base 9f4cda9, previous production 1cec57d. Release /opt/ue5_releases/semantic35-rc3-1231. The SHA-256 of manifest.json is 5fd17c143bae9d427b7bc01fb4fc51a4d781b34da42735bbd75288b132fc13c0. Keep the release directory on local ext4.
+
+The worker retains the RC10M b2 + QC3 detector and the existing 35-class review contract. Lite and Full both invoke the RC2 semantic heads, then the RC3 frame pass. The old explicit legacy engine remains available for rollback only. Frames containing any specific class stay unchanged by the RC3 pass. Non-sign and rock attributes are protected. New recoveries use review flags and do not inherit an unrelated score. Only reliable millisecond source timestamps support the optional neighbour cue. Others use the visual classifier alone.
+
+Use the live baseline hashes in stage3.py. Keep the frozen RC2 weights and sources, copy the RC3 head and adapter from the audit experiment, compile the candidate, and verify the manifest. Auxiliary features are kept in the job checkpoint while the classification is incomplete. The worker removes the auxiliary table and vacuums before publishing. If inference fails, the worker retries using its checkpoint instead of silently replacing the classifier.
+
+- replay3.py replays the RO task using the immutable box and image feature caches. It verifies the 110 changed boxes against the offline RC3 result.
+- run3.py classifies the ID task from the local read-only mount. It uses the candidate entry point without touching the live DB.
+- smoke3.py tests raw image inference for Lite and Full. auto_test3.py checks interruption, resume and duplicate prevention. verify3.py checks database integrity, class binding, delivery selection and in-memory candidate generation. smoke_bridge.py checks eligibility using an isolated review fixture. Never publish the fixture.
+- register3.py stages the catalog version registry. deploy3.py checks released files, task identity, review state and locks, switches task snapshots, restarts the idle classifier only, then checks the live API. The application panel and detection workers are not restarted. postcheck3.py checks task metadata and the catalog after refresh.
+- To roll back with no intervening data or reviews, use deploy3.py rollback from the release directory after approval. If hashes or review state have changed, preserve new data and reconcile before rollback. The guard rejects stale replacement files.
+- The paused AT task is intentionally not resumed. Existing detections and its resume checkpoint stay intact. Automatic classification runs when an eligible task reaches review or ready with no published DB.
+- The 110 proposals include two uncertain pedestrian-sign candidates. The 108 matches include training examples. The grouped diagnostic recovered 48 boxes and is not an independent country-level accuracy estimate.
