@@ -258,15 +258,41 @@ class SceneOptV2Tests(unittest.TestCase):
         occ_car = [dict(frame=i, label="car", score=0.92, box=[0.16, 0.40, 0.33, 0.64]) for i in range(4)]
         p_dart = language.plan_scene("行人从车后冲出")
         self.assertEqual(language.language_events(mk("c", [ped_cross]), p_dart), [])
-        self.assertEqual(len(language.language_events(mk("d", [occ_car, ped_cross]), p_dart)), 1)
+        # Already visible in the very first frame is not proof of emergence.
+        self.assertEqual(language.language_events(mk("d", [occ_car, ped_cross]), p_dart), [])
+        late = [dict(d,frame=d["frame"]+2) for d in ped_cross]
+        frames.extend(dict(index=i,readable=True,source_sha256=f"f{i}") for i in (4,5))
+        occluder = occ_car + [dict(occ_car[-1],frame=i) for i in (4,5)]
+        self.assertEqual(len(language.language_events(mk("d2",[occluder,late]),p_dart)),1)
 
-        # 3. Hard braking (前车急刹亮刹车灯): receding car rejected vs rapidly looming / red brake lamp accepted
+        # 3. Hard braking (前车急刹亮刹车灯): require closing motion AND onset of visible brake lights
         receding = [[dict(frame=i, label="car", score=0.9, box=[0.44 + 0.005 * i, 0.46, 0.56 - 0.005 * i, 0.58 - 0.01 * i]) for i in range(4)]]
         looming = [[dict(frame=i, label="car", score=0.9, box=[0.42 - 0.02 * i, 0.44 - 0.01 * i, 0.58 + 0.02 * i, 0.60 + 0.03 * i]) for i in range(4)]]
         p_brake = language.plan_scene("前车急刹亮刹车灯")
         with patch.object(ego_flow, "brake_lamp_score", return_value=0.0):
             self.assertEqual(language.language_events(mk("e", receding), p_brake), [])
-            self.assertEqual(len(language.language_events(mk("f", looming), p_brake)), 1)
+            self.assertEqual(language.language_events(mk("f", looming), p_brake), [])
+        with patch.object(ego_flow,"brake_lamp_score",return_value=.05):
+            self.assertEqual(language.language_events(mk("steady",looming),p_brake),[])
+        with patch.object(ego_flow,"brake_lamp_score",side_effect=lambda c,i,b: .04 if i>=1 else .0):
+            self.assertEqual(len(language.language_events(mk("lit",looming),p_brake)),1)
+            self.assertEqual(language.language_events(mk("light_only",straight_car),p_brake),[])
+
+    def test_bilateral_lamps(self):
+        clip={"frames":[dict(readable=True,source_sha256="fixture")]}
+        im=np.zeros((100,100,3),np.uint8)
+        with patch.object(ego_flow.ce,"read_matching_frame",return_value=im):
+            im[:]=(0,225,230)
+            self.assertEqual(ego_flow.brake_lamp_score(clip,0,[0,0,1,1]),0)
+            im[45:54,8:22]=(0,0,225)
+            self.assertEqual(ego_flow.brake_lamp_score(clip,0,[0,0,1,1]),0)
+            im[45:54,78:92]=(0,0,225)
+            self.assertGreater(ego_flow.brake_lamp_score(clip,0,[0,0,1,1]),.012)
+
+    def test_following_or_side_lane_not_cutin(self):
+        for xs in ([.41,.45,.47,.49],[.12,.18,.22,.27],[.1,.2,.48,.49]):
+            pts=[dict(frame=i,box=[x-.06,.42,x+.06,.6]) for i,x in enumerate(xs)]
+            self.assertEqual(language._cutin_window({},pts),[])
 
     def test_same_source_diversity_cap_and_negative_feedback_suppression(self):
         # 1. Same-video slice normalization & continuous camera folder 45s epoch bucketing

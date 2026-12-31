@@ -226,7 +226,7 @@ def verify_camera_congestion(clip, frame_groups, frames):
 
 
 def brake_lamp_score(clip, frame_idx, box):
-    """Estimate normalized red/amber tail-lamp intensity inside rear vehicle ROI on CPU."""
+    """Estimate bilateral red tail-lamp coverage inside rear vehicle ROI on CPU."""
     if frame_idx >= len(clip.get("frames", ())):
         return 0.0
     frame = clip["frames"][frame_idx]
@@ -250,6 +250,11 @@ def brake_lamp_score(clip, frame_idx, box):
     b_ch = roi[:, :, 0].astype(np.float32)
     g_ch = roi[:, :, 1].astype(np.float32)
     r_ch = roi[:, :, 2].astype(np.float32)
-    # Bright luminous red or amber tail/hazard pixels (R >> B, high R)
-    glow = (r_ch >= 165.0) & ((r_ch - b_ch) >= 65.0) & ((r_ch - 0.65 * g_ch) >= 45.0)
-    return float(np.mean(glow))
+    # Saturated red on both sides, not a bright yellow panel or a single reflector.
+    glow = (r_ch >= 170) & (r_ch-b_ch >= 60) & (r_ch-g_ch >= 50)
+    w=glow.shape[1]
+    if w<14:
+        return 0.0
+    left=glow[:,:int(w*.38)]
+    right=glow[:,int(w*.62):]
+    return float(min(left.mean(),right.mean()))
