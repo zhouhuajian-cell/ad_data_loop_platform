@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>西班牙道路分类 · 全部抽样帧</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101823;color:#edf4fc;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}main,header>div{max-width:1580px;margin:auto;padding:20px 3%}header{background:#172433;border-bottom:1px solid #344254}h1{font-size:25px;margin:7px 0}small,p{color:#acbdd0;margin:4px 0}button,select,a{border:1px solid #42556e;background:#1b2a3b;color:#eef5ff;border-radius:7px;font:inherit;padding:7px 13px;cursor:pointer;text-decoration:none}button.active{background:#2462ce;border-color:#4588fa}nav,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.grow{flex:1}nav{margin-bottom:16px}#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:15px;margin-top:15px}article{background:#192535;border:1px solid #2e4054;border-radius:10px;overflow:hidden}article img{width:100%;aspect-ratio:16/9;display:block;cursor:zoom-in}article>div{padding:10px 13px}article small{display:block}b{color:#a5cef9}b[data-t="城市道路"]{color:#61d8bc}b[data-t="非城市道路"]{color:#ffcb78}b[data-t="非道路"]{color:#d7b3f4}dialog{color:inherit;background:#142232;width:min(1100px,96vw);border:1px solid #435774;padding:15px;border-radius:12px}dialog::backdrop{background:#050a11dd}dialog img{max-height:69vh;max-width:100%;display:block;margin:10px auto}#path{overflow-wrap:anywhere;font-size:13px}details{margin:12px 0;color:#b8c9de}summary{cursor:pointer}#note{font-size:13px}
+</style>
+<header><div><small>指定物体挖掘　/　LYNK01　/　西班牙 ES　/　2026.11.12 – 11.14</small>
+<div class="row"><h1>道路分类</h1><span class="grow"></span><a href="/v2/tasks">任务中心</a><button id="export">导出当前列表 CSV</button></div>
+<p>每 30 分钟取 1 帧 · 2M 前视 · 原路径扫描 71 张 · 道路 57 张 · 非道路 14 张</p>
+<small>按原始路径重跑，结合图像及邻近帧复核。非道路单列，不计入道路数量。分类依据画面，未核实官方道路等级。</small>
+</div></header>
+<main><nav id="nav"></nav><div class="row">
+
+<select id="date" aria-label="采集目录"><option value="">全部目录</option><option>20261112</option><option>20261113</option><option>20261114</option></select>
+<span class="grow"></span><span id="count"></span></div>
+<details><summary>分类依据及任务</summary><p>具有封闭主线或高速匝道特征的归高速。建成区街道、住宅区道路和城市快速路归城市道路。乡村、郊野、山林普通道路归非城市道路。停车场、加油站、路外静止视角等画面不计入三类。时间按源文件时间戳显示，采用西班牙马德里当地时间，日期筛选以采集目录为准。</p><p>道路分类任务 c43c8846419f4ca5b252e4820cdc1ffd</p></details>
+<div id="grid"></div></main>
+<dialog id="viewer"><div class="row"><strong id="title"></strong><span class="grow"></span><button id="prev">上一张</button><button id="next">下一张</button><button id="close">关闭</button></div><img id="full" alt="道路预览"><p id="note"></p><p id="path"></p></dialog>
+<script>
+const $=id=>document.getElementById(id),kinds=["全部道路","城市道路","非城市道路","高速","非道路"];
+let data=[],rows=[],kind="全部道路",i=0;
+function node(tag,text){let n=document.createElement(tag);n.textContent=text;return n}
+function show(a){
+ i=(a+rows.length)%rows.length;let r=rows[i];
+ $("title").textContent=r.kind+" · "+r.time+" · "+(i+1)+" / "+rows.length;
+ $("full").src=r.file;$("note").textContent=r.note;$("path").textContent=r.path;
+ if(!$("viewer").open)$("viewer").showModal()
+}
+function render(){
+ let sub=data.filter(r=>(!$("date").value||r.date===$("date").value));
+ $("nav").replaceChildren(...kinds.map(t=>{
+ const b=node("button",t+"　"+sub.filter(r=>t==="全部道路"?r.kind!=="非道路":r.kind===t).length);
+ if(t==="非道路")b.style.marginLeft="auto";b.classList.toggle("active",t===kind);b.onclick=()=>{kind=t;render()};return b}));
+ 
+ rows=sub.filter(r=>kind==="全部道路"?r.kind!=="非道路":r.kind===kind);
+ $("count").textContent="显示 "+rows.length+" 张";$("export").disabled=!rows.length;
+ $("grid").replaceChildren(...rows.map((r,j)=>{
+ const card=node("article",""),im=new Image(),box=node("div",""),line=node("div",""),tag=node("b",r.kind);
+ tag.dataset.t=r.kind;line.className="row";line.append(tag,node("span","#"+String(r.i).padStart(2,"0")),node("span",r.time));im.loading="lazy";im.src=r.file;im.alt=r.kind+" "+r.time;im.onclick=()=>show(j);
+ box.append(line,node("small",r.note),node("small",r.date+" · "+(r.kind==="非道路"?"不计入道路统计":"道路样本")));card.append(im,box);return card
+ }))
+}
+$("date").onchange=render;$("prev").onclick=()=>show(i-1);$("next").onclick=()=>show(i+1);$("close").onclick=()=>$("viewer").close();
+document.onkeydown=e=>{if($("viewer").open&&e.key==="ArrowLeft")show(i-1);if($("viewer").open&&e.key==="ArrowRight")show(i+1)};
+$("export").onclick=()=>{let csv=[["序号","道路分类","目录","马德里时间","画面依据","原图路径","SHA256"],...rows.map(r=>[r.i,r.kind,r.date,r.time,r.note,r.path,r.sha256])].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(",")).join("\r\n");
+const a=node("a","");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download="ES-"+kind+"-"+rows.length+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+fetch("road-types.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{data=d;render()}).catch(()=>$("count").textContent="加载失败，请刷新")
+</script></html>
