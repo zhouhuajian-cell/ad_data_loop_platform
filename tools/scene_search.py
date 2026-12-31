@@ -169,6 +169,107 @@ def search_page(root,body,*,ground=None,judge=None):
         _slots.release()
 
 
+def shortlist(rows, plan, judge, held, uids, videos, counts, warnings):
+    import re
+    import numpy as np
+    build = os.getenv("SCENE_HUB_SHA256")
+    offline = hasattr(judge, "rank_client")
+    if len(plan["branches"]) != 1 or (not offline and not build):
+        return set()
+    branch = plan["branches"][0]
+    if not branch.get("semantic") or branch["rule"] or branch["relation"]:
+        return set()
+    prompt = next((g.split(" (")[0] for pat,g in language.SEMANTIC_GLOSS
+                   if re.search(pat, plan["query"])), plan["query"])
+    if not offline and language.scene_lidar.local_experiment() is None:
+        return set()
+    candidates = []
+    for r in rows:
+        if (not r["payload"] or not r["evidence"] or not r["confirmed"]
+                or r["id"] in uids or digest(r["video"]) in videos):
+            continue
+        try:
+            clip = mining._record(r)
+            if any(f.get("source_sha256") in held for f in clip["frames"]):
+                continue
+            events = language.language_events(clip,plan)
+            if events:
+                frames = max(events,key=lambda e:len(e["observed_frames"]))["observed_frames"]
+                if len(frames) >= 3:
+                    candidates.append((r["id"], [clip["frames"][frames[i]] for i in
+                                                 (len(frames)//3, 2*len(frames)//3)]))
+        except (ValueError,KeyError,IndexError,TypeError,zlib.error):
+            continue
+    if len(candidates) < 5:
+        return set()
+    try:
+        # Production encoding triggers a 60s vote cooldown. Only the separate
+        # indexing pass may invoke SigLIP. Vote workers consume complete scores.
+        base = language.scene_lidar.local_experiment() if build else None
+        keys = [digest(["siglip-v1",build,prompt,uid,[f.get("source_sha256") for f in pair]])
+                for uid,pair in candidates]
+        if __package__:
+            from . import scene_vector_cache
+        else:
+            import scene_vector_cache
+        if not offline:
+            if base is None:
+                return set()
+            try:
+                scores = [float((base/("score-"+key)).read_text()) for key in keys]
+            except FileNotFoundError:
+                scores = scene_vector_cache.score(base,build,candidates,prompt,None,ce.read_matching_frame)
+            if not np.isfinite(scores).all():
+                raise ValueError("invalid cached scores")
+        else:
+            model=judge.rank_client()
+            if base and isinstance(getattr(model,"capabilities",None),dict) and "vectors" in model.capabilities:
+                scores=scene_vector_cache.score(base,build,candidates,prompt,model,ce.read_matching_frame)
+            else:
+                scores=_score_pairs(model,candidates,prompt)
+            if base:
+                import tempfile
+                for key,score in zip(keys,scores):
+                    with tempfile.NamedTemporaryFile(dir=base, delete=False) as tmp:
+                        tmp.write(str(float(score)).encode())
+                    os.replace(tmp.name,base/("score-"+key))
+    except (RuntimeError,OSError,ValueError,KeyError,TypeError,EOFError,sqlite3.Error):
+        counts["siglip_fallback"] += 1
+        warnings.add("图文粗排不可用，回退全量复核")
+        return set()
+    counts["siglip_scored"] += len(scores)
+    return {candidates[i][0] for i in low_similarity(scores)}
+
+
+def low_similarity(scores):
+    """Keep uncertain batches intact and protect the upper score band."""
+    import numpy as np
+    values=np.asarray(scores,dtype=float)
+    if len(values)<8 or not np.isfinite(values).all():
+        return set()
+    median=float(np.median(values))
+    mad=float(np.median(abs(values-median)))
+    if mad<.003 or max(values)-median<.012:
+        return set()
+    cutoff=min(median, max(values)-max(2*mad,.018))
+    return {i for i,value in enumerate(scores) if value<cutoff}
+
+
+def _score_pairs(model, candidates, prompt):
+    import numpy as np
+    from PIL import Image
+    scores = []
+    for start in range(0,len(candidates),4):
+        batch = candidates[start:start+4]
+        images = [Image.fromarray(ce.read_matching_frame(f)[:,:,::-1]).resize((384,384))
+                  for _,pair in batch for f in pair]
+        sims = np.asarray(model.contrast(images, [prompt]), dtype=float).reshape(len(batch),2)
+        if not np.isfinite(sims).all():
+            raise ValueError("invalid scores")
+        scores.extend(sims.max(axis=1))
+    return scores
+
+
 def _page(root,body,ground,judge):
     if not isinstance(body,dict) or set(body)-{"query","project","size","cursor","plan_id","mode","fill","queued_mining","country_index"}:
         raise ValueError("未知查询参数")
@@ -246,12 +347,16 @@ def _page(root,body,ground,judge):
     has_more=len(rows)>scan_limit
     if has_more:
         rows.pop()
+    skipped = shortlist(rows,plan,judge,held,uids,videos,counts,warnings) if mode=="vote" else set()
     consumed=0
     last_id=""
     for row in rows:
         consumed+=1
         last_id=row["id"]
         counts["visited"]+=1
+        if row["id"] in skipped:
+            counts["siglip_skipped"]+=1
+            continue
         if row["id"] in uids or digest(row["video"]) in videos:
             counts["reserved"]+=1
             continue

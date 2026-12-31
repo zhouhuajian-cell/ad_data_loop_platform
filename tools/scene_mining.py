@@ -273,6 +273,7 @@ def _record(row, *, stored_signs=False):
                                                   "ego_speed_mps","events","timestamps") if k in lidar}}
         sensor_source=({k:item[k] for k in ("sensor_root","native_sensor","frame_paths","frame_timestamps") if k in item}
                        if item.get("sensor_root") else None)
+    ctx["road_observations"] = (data.get("geometry") or {}).get("observations") or []
     tracks=ce.tracks(frames,ce.object_detections)
     for f in frames:
         f["bumps"]=[dict(h,label="speed_bump",raw_label="speed_bump",score=h.get("similarity",0))

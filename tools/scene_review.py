@@ -66,7 +66,35 @@ class MultiFrameJudge:
         self.identity,self.vote=engine.scene_judge(model_path)
 
 
-def review_event(index,event,judge,description):
+def target_view(frame,marks,overhead=False):
+    """Keep surrounding frames intact; enlarge only the key frame."""
+    if __package__:
+        from .clip_evidence import read_matching_frame
+    else:
+        from clip_evidence import read_matching_frame
+    if not frame.get("source_sha256") or not marks:
+        raise ValueError("missing crop evidence")
+    boxes=[m["box"] for m in marks]
+    if not all(0<=l<r<=1 and 0<=t<b<=1 for l,t,r,b in boxes):
+        raise ValueError("invalid crop")
+    if overhead:
+        boxes=[max(boxes,key=lambda box:box[3]-box[1])]
+    l,t,r,b=min(x[0] for x in boxes),min(x[1] for x in boxes),max(x[2] for x in boxes),max(x[3] for x in boxes)
+    im=Image.fromarray(read_matching_frame(frame)[:,:,::-1])
+    w,h=im.size
+    height=(b-t)*h
+    width=max((r-l)*w*1.45,height*(2.6 if overhead else 1.9),w*.23)
+    height=max(height*(2.1 if overhead else 1.45),width*.58,h*.27)
+    width=min(w,max(width,height*1.25))
+    height=min(h,height)
+    x=max(0,min(w-width,(l+r)*w/2-width/2))
+    y=max(0,min(h-height,(t+b)*h/2-height*(.64 if overhead else .5)))
+    roi=im.crop((int(x),int(y),math.ceil(x+width),math.ceil(y+height)))
+    scale=min(768/roi.width,448/roi.height)
+    return roi.resize((max(1,round(roi.width*scale)),max(1,round(roi.height*scale))),Image.BICUBIC)
+
+
+def review_event(index,event,judge,description,*,zoom=False):
     rec=index.get(event["uid"])
     if rec["revision"]!=event["evidence_revision"] or rec["source_hash"]!=event["source_hash"]:
         raise ValueError("stale event")
@@ -79,6 +107,13 @@ def review_event(index,event,judge,description):
     else:
         views=[marked_frame(rec["frames"][i],event["marks"].get(i,event["marks"].get(str(i),[])),
                             i==event["keyframe"]) for i in ids]
+    zoomed=False
+    if zoom and event.get("semantic") and any(word in description for word in ("打伞","撑伞","手持","手拿","人群","很多人","聚集")):
+        i=event["keyframe"]
+        marks=event["marks"].get(i,event["marks"].get(str(i),[]))
+        if marks and i in ids:
+            views[ids.index(i)]=target_view(rec["frames"][i],marks,any(w in description for w in ("伞","手持","手拿")))
+            zoomed=True
     opts={}
     if (event.get("code") in ("back_truck","semantic_probe") or event.get("semantic")) and event.get("review_question"):
         description=event["review_question"]
@@ -94,7 +129,7 @@ def review_event(index,event,judge,description):
     votes=[v/sum(means) for v in means] if sum(means)>0 else [0.,0.,1.]
     margin=math.log(max(votes[0],1e-12)/max(votes[1],1e-12))
     choice=votes.index(max(votes)) if agree and votes[0]!=votes[1] else 2
-    return dict(event,review_version=VERSION,model=judge.identity,description=description,
+    return dict(event,review_version=VERSION,zoomed=zoomed,model=judge.identity,description=description,
                 vote=("support","reject","unclear")[choice],votes=votes,review_frames=ids,
                 votes_ab=first,votes_ba=swapped,order_agreement=agree,log_odds=margin,calibrated=False,
                 reason=("visible_support","insufficient_visual_support","ambiguous")[choice],

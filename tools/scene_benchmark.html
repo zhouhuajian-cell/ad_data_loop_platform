@@ -1,0 +1,75 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>场景评测 · 数据闭环管理平台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#172d40;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}button,select{font:inherit;cursor:pointer;border:1px solid #d3dce6;background:white;color:inherit;border-radius:7px;padding:7px 14px}button:hover,select:hover{border-color:#168175}button.on,.primary{background:#086b61;color:#fff;border-color:#086b61}header,nav,.line,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{background:#102d43;color:white;padding:12px 3vw}header strong{font-size:19px}header button{font-size:14px;background:none;border-color:#537186}header button.on{background:#e0f5f1;color:#07594f}main{max-width:1480px;margin:auto;padding:20px 3vw}nav{margin-bottom:16px}nav button{flex:1;white-space:nowrap}small,.muted{color:#526b81}small{display:block}h2,h3,p{margin:0 0 10px}article{background:white;border:1px solid #dae3ec;border-radius:12px;padding:18px;min-width:0}section{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:16px}.grow{flex:1}#photo{display:block;width:100%;height:49vh;object-fit:contain;background:#101922;border-radius:8px;cursor:zoom-in}#strip{display:flex;gap:5px;margin:8px 0 14px}#strip img{flex:1;min-width:0;aspect-ratio:16/9;object-fit:cover;border-radius:5px;border:2px solid transparent;cursor:pointer}#strip img.sel{border-color:#0a987f}progress{accent-color:#06786b;width:100%;height:12px}.actions button{flex:1;white-space:nowrap}.actions .on{box-shadow:0 0 0 2px #94dace}aside article+article{margin-top:12px}table{width:100%;text-align:right;border-collapse:collapse;margin:10px 0 18px}td,th{padding:10px;border-bottom:1px solid #e0e6ed}th{font-weight:500;color:#516a7f;background:#f4f7fa}td:first-child,th:first-child{text-align:left}#summary{overflow:auto}#status{color:#ffdc9f}#notice{color:#9d5007}#ranks{max-height:230px;overflow:auto}#ranks button{width:100%;text-align:left;margin-top:4px}#samples{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}#samples img{width:100%;border-radius:8px}a{color:#096e64}hr{border:0;border-top:1px solid #dbe4ec;margin:18px 0} @media(max-width:850px){section,#samples{grid-template-columns:1fr}#photo{height:40vh}article{padding:10px}header .grow{display:none}}
+</style>
+<header><strong>场景评测</strong><span class="grow"></span><button id="blind">人工盲审</button><button id="score">实验对比</button><span class="grow"></span><span id="status">加载中</span><button id="import">导入</button><input id="file" type="file" accept=".json" hidden><button id="export">导出标注</button></header>
+<main><nav id="tabs"></nav>
+<div id="review"><section><article>
+<div class="line" style="margin-bottom:10px"><b id="position"></b><span class="grow"></span><small id="notice"></small><button id="prev">上一段</button><button id="next">下一段</button></div>
+<img id="photo" alt="正在读取抽帧"><div id="strip"></div>
+<div class="actions"><button id="yes">1　是</button><button id="no">2　否</button><button id="maybe">3　不确定</button><button id="skip">下个未标</button></div></article>
+<aside><article><small>本类进度</small><h2 id="progress"></h2><progress id="bar" max="50"></progress><p id="counts"></p><button id="clear">撤销本段判定</button></article>
+<article><h3 id="question"></h3><p id="guide"></p><hr><small>左右键切换帧，点击主图查看高清帧。抽帧不足、被遮挡或画面不清时选“不确定”。</small><hr><small>仅保存在当前浏览器。换设备前请导出，再在新设备导入。人工标注不会写入生产库或触发训练。</small></article></aside></section></div>
+<div id="summary" hidden></div></main>
+<script src="calibration.js"></script>
+<script>
+const $=k=>document.getElementById(k), choices=["yes","no","maybe"],guides=[
+"画面中有人手持已撑开的伞。固定摊位伞、店铺雨棚和收起的伞不算。",
+"行驶路面上能看到积水或明确的湿地反光。车身反射、普通阴影不算。",
+"至少四名不同的行人同时靠近成群。因透视重叠、实际相距很远的人不算。",
+"行人进入车行道并向道路另一侧移动。仅沿人行道行走或骑车不算。",
+"至少四辆车在道路上明显排队缓行或停滞。靠边停放和正常行驶的车流不算。",
+"至少四辆摩托车同时靠路边停放。通行中的车流、行驶中等红灯不算。"];
+let data,labels={},category=0,index=0,frame=0,storage,summary=false;
+const subset=()=>data.rows.filter(x=>x.category===category);
+const url=(row,f,full=false)=>"/api/clip-flow/frame?id="+row.uid+"&frame="+f+(full?"":"&play=1");
+const el=(tag,txt)=>{const node=document.createElement(tag);node.textContent=txt;return node};
+function save(){try{localStorage.setItem(storage,JSON.stringify(labels))}catch{$("status").textContent="存储失败，请导出"}}
+function selectFrame(k){
+ const r=subset()[index];frame=(k+r.frames.length)%r.frames.length;
+ $("notice").textContent="";$("photo").src=url(r,r.frames[frame]);
+ Array.from($("strip").children).forEach((im,j)=>im.classList.toggle("sel",j===frame))
+}
+function show(){
+ const rows=subset(),r=rows[index],done=rows.filter(x=>labels[x.key]).length;
+ $("status").textContent="已标 "+Object.keys(labels).length+" / "+data.rows.length;
+ $("blind").classList.toggle("on",!summary);$("score").classList.toggle("on",summary);
+ $("tabs").replaceChildren(...data.queries.map((q,k)=>{const b=el("button",q);b.classList.toggle("on",k===category);b.onclick=()=>{category=k;index=0;show()};return b}));
+ $("summary").hidden=!summary;$("review").hidden=summary;
+ if(summary){stats();return}
+ $("question").textContent=data.queries[category];$("guide").textContent=guides[category];
+ $("position").textContent="第 "+(index+1)+" / "+rows.length+" 段";$("progress").textContent=done+" / "+rows.length;
+ $("bar").value=done;$("counts").textContent=choices.map((v,k)=>["是","否","不确定"][k]+" "+rows.filter(x=>labels[x.key]===v).length).join("　");
+ choices.forEach(v=>$(v).classList.toggle("on",labels[r.key]===v));
+ $("strip").replaceChildren(...r.frames.map((f,k)=>{const im=new Image();im.alt="帧 "+f;im.src=url(r,f);im.onclick=()=>selectFrame(k);return im}));
+ selectFrame(Math.floor(r.frames.length/2))
+}
+function step(n){index=Math.max(0,Math.min(subset().length-1,index+n));show()}
+function mark(answer){labels[subset()[index].key]=answer;save();step(1)}
+function nextMissing(){const rows=subset();for(let n=1;n<=rows.length;n++){let i=(index+n)%rows.length;if(!labels[rows[i].key]){index=i;show();return}}$("notice").textContent="本类已标完"}
+function stats(){
+ const rows=subset(),ready=rows.filter(x=>typeof x.new==="boolean"),out=report(ready,labels);
+ const metric=(name,m)=>"<tr><td>"+name+"</td><td>"+m.tp+"</td><td>"+m.fp+"</td><td>"+m.fn+"</td><td>"+pct(m.p)+"</td><td>"+pct(m.r)+"</td></tr>";
+ const head="<table><tr><th>方案</th><th>真阳性</th><th>误报</th><th>漏报</th><th>精确率</th><th>召回率</th></tr>";
+ $("summary").innerHTML='<article><h2>东南亚 · '+data.queries[category]+'</h2><p>预测就绪 '+ready.length+' / 50　可对照人工标签 '+out.n+'　待模型复核 '+(50-ready.length)+'</p><small>只有预测就绪且人工明确判是或否的片段参与对比。样本包含定向补充候选，不能直接外推全库。刷新页面获取最新预测。</small>'+head+metric("原版",out.base)+metric("实验版",out.trial)+metric("校准试算",out.adjusted)+'</table><b>分类门限　'+out.fit.state+(out.fit.threshold==null?"":"　"+out.fit.threshold)+'</b><p>校准集 '+out.fit.train+' 段，留出集 '+out.fit.hold+' 段。按源视频拆分，仅对双序一致的可用复核分数试算。校准集正负各需 4 段，留出集各需 2 段。留出精确率和召回率均不下降才启用试算。</p><details><summary>按校准结果查看已预测片段</summary><div id="ranks"></div></details></article><br><article><h2>俄泰 · 人群候选对比</h2><p>2,956 段有效样本，162 个正例。此表展示 7B 复核前的候选质量。</p>'+head+metric("原视觉",{tp:72,fp:25,fn:90,p:72/97,r:72/162})+metric("切片补检",{tp:83,fp:60,fn:79,p:83/143,r:83/162})+metric("补检加跨帧三维校验",{tp:75,fp:25,fn:87,p:.75,r:75/162})+'</table><h3>新增候选 · 3 段</h3><div id="samples"></div><small>阈值在同一批样本上选取，尚未完成独立验证。所有实验结果均不改变线上判定。</small></article>';
+ out.rank.forEach(x=>{let i=rows.indexOf(x);let b=el("button","第 "+(i+1)+" 段　"+(x.new?"实验命中":"未命中")+"　"+(x.score==null?"未送审":pct(x.score)));b.onclick=()=>{summary=false;index=i;show()};$("ranks").append(b)});
+ data.examples.forEach((x,i)=>{let box=el("div","片段 "+(i+1)+" · 7B "+({support:"支持",reject:"拒绝"}[x.vote]||"待复核"));const im=new Image();let j=0;im.src=url(x,x.frames[j]);im.alt="预览不可用";im.onclick=()=>window.open(url(x,x.frames[j],true),"_blank","noopener");box.append(im);let b=el("button","切换帧");b.onclick=()=>{j=(j+1)%x.frames.length;im.src=url(x,x.frames[j])};box.append(b);$("samples").append(box)})
+}
+async function init(){
+ const res=await fetch("samples.json",{cache:"no-store"});data=await res.json();storage="ADLoop:"+data.version;
+ const allowed=new Set(data.rows.map(x=>x.key));
+ function check(obj){if(!obj||typeof obj!=="object"||Array.isArray(obj)||!Object.entries(obj).every(([k,v])=>allowed.has(k)&&choices.includes(v)))throw Error("标签或集合版本不匹配");return obj}
+ try{labels=check(JSON.parse(localStorage.getItem(storage)||"{}"))}catch{labels={}}
+ $("export").onclick=()=>{const a=el("a","");a.download=data.version+"-human.json";a.href=URL.createObjectURL(new Blob([JSON.stringify({version:data.version,labels},null,2)],{type:"application/json"}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)};
+ $("import").onclick=()=>$("file").click();
+ $("file").onchange=async e=>{try{const obj=JSON.parse(await e.target.files[0].text());if(obj.version!==data.version)throw Error("非本批次标注");check(obj.labels);if(confirm("合并人工标注，重叠条目以导入文件为准？")){Object.assign(labels,obj.labels);save();show()}}catch(err){alert(err.message)}finally{e.target.value=""}};
+ $("clear").onclick=()=>{delete labels[subset()[index].key];save();show()};
+ $("photo").onerror=()=>$("notice").textContent="本帧不可用，请切换画面";
+ $("photo").onclick=()=>{const r=subset()[index];window.open(url(r,r.frames[frame],true),"_blank","noopener")};
+ $("prev").onclick=()=>step(-1);$("next").onclick=()=>step(1);$("skip").onclick=nextMissing;
+ $("blind").onclick=()=>{summary=false;show()};$("score").onclick=()=>{summary=true;show()};
+ choices.forEach(v=>$(v).onclick=()=>mark(v));
+ document.onkeydown=e=>{if(e.repeat||summary||e.ctrlKey||e.altKey||e.metaKey)return;if(["1","2","3"].includes(e.key))mark(choices[+e.key-1]);if(e.key==="ArrowRight")selectFrame(frame+1);if(e.key==="ArrowLeft")selectFrame(frame-1)};show()
+}
+init().catch(err=>$("status").textContent="加载失败 "+err.message)
+</script></html>

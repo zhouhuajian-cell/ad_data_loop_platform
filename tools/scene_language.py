@@ -499,6 +499,15 @@ def _cluster_group(items, count, want_cluster, has_3d=False):
     return best
 
 
+def roadside_context(clip):
+    # Lane polynomial curvature is not a pixel coordinate. Only flag persistent
+    # sidewalk-dominant scenes without any reliable pair of lane markings.
+    obs = [o for o in clip.get("context", {}).get("road_observations", [])
+           if isinstance(o, dict) and all(isinstance(o.get(k), (float,int)) for k in ("road","sidewalk"))]
+    return len(obs) >= 3 and sum(not o.get("lane_pair") and o["road"] < .09
+                                  and o["sidewalk"] > o["road"] for o in obs) >= .75*len(obs)
+
+
 def _semantic_group_events(clip, branch, query, observed):
     """Fast O(F * M^2) multi-object / spatial-cluster / behavioral Stage-1 matcher with 3D LiDAR fusion."""
     rule = branch["rule"]
@@ -509,6 +518,8 @@ def _semantic_group_events(clip, branch, query, observed):
     want_crossing = bool(rule.get("crossing"))
     want_congestion = bool(rule.get("congestion"))
     lidar_active = scene_lidar.has_lidar(clip)
+    if not lidar_active and (want_congestion or want_crossing) and roadside_context(clip):
+        return []
     if want_congestion and lidar_active:
         speeds = scene_lidar.ego_speeds(clip)
         if speeds and min(speeds) > 4.8:
@@ -546,7 +557,8 @@ def _semantic_group_events(clip, branch, query, observed):
                 continue
             group = items
         else:
-            group = _cluster_group(items, count, want_cluster, has_3d=lidar_active)
+            # Keep the same visual group and review frames with or without depth.
+            group = _cluster_group(items, count, want_cluster)
         if group:
             matched_frames.append(dict(frame=i))
             frame_groups[i] = group
