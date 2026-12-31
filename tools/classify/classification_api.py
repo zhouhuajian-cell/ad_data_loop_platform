@@ -40,17 +40,47 @@ def _known_sources(screen):
     return sources[:40]
 
 
+def _normalize_dirs(raw_dirs):
+    return [("/mnt/logs_new/"+s.strip()[3:].replace(chr(92),"/"))
+            if isinstance(s,str) and s.strip()[:3].lower() in ("s:/","s:"+chr(92)) else s for s in raw_dirs]
+
+
 def create(screen,body):
     from screen_project_removal import submission
     cfg=config(body)
-    directories=body.get("directories")
-    if not isinstance(directories,list) or not 1<=len(directories)<=100:
-        raise ValueError("请选择 1 至 100 个目录")
-    directories=[("/mnt/logs_new/"+s.strip()[3:].replace(chr(92),"/"))
-                 if isinstance(s,str) and s.strip()[:3].lower() in ("s:/","s:"+chr(92)) else s for s in directories]
-    roots=screen.directory_roots({"directories":directories})
-    if not roots:raise ValueError("数据目录不能为空")
-    cfg.update(directory=str(roots[0]),directories=list(map(str,roots)),source_root=str(roots[0]),source_roots=list(map(str,roots)))
+    records=screen.projects() if hasattr(screen,"projects") else {}
+    gid=cfg.get("group") or ""
+    rec=records.get(gid) if gid and isinstance(records,dict) and not records.get(gid,{}).get("deleted") else None
+    raw_dirs=body.get("directories")
+    if rec:
+        cfg["group"]=gid
+        cfg["group_name"]=str(rec.get("name") or cfg["group_name"])[:80]
+        if not raw_dirs and rec.get("project"):
+            proj_name=str(rec["project"]).strip()
+            if next(screen.inputs({"project":proj_name}),None) is None:
+                raise ValueError("所选仓库项目暂无可读图片")
+            cfg.update(project=proj_name,directory="",directories=[],source_root="",source_roots=[])
+        elif not raw_dirs:
+            raw_dirs=rec.get("directories") or ([rec["directory"]] if rec.get("directory") else [])
+    if not cfg.get("project"):
+        if not isinstance(raw_dirs,list) or not 1<=len(raw_dirs)<=100:
+            raise ValueError("请选择挖掘项目或填写 1 至 100 个目录")
+        roots=screen.directory_roots({"directories":_normalize_dirs(raw_dirs)})
+        if not roots:raise ValueError("数据目录不能为空")
+        root_strs=list(map(str,roots))
+        if not rec and isinstance(records,dict):
+            for cand_id,cand in records.items():
+                if not isinstance(cand,dict) or cand.get("deleted") or cand.get("project"):continue
+                cdirs=cand.get("directories") or ([cand["directory"]] if cand.get("directory") else [])
+                if not cdirs:continue
+                try:
+                    if list(map(str,screen.directory_roots({"directories":_normalize_dirs(cdirs)})))==root_strs:
+                        cfg["group"]=cand_id
+                        cfg["group_name"]=str(cand.get("name") or cfg["group_name"])[:80]
+                        break
+                except Exception:
+                    continue
+        cfg.update(directory=root_strs[0],directories=root_strs,source_root=root_strs[0],source_roots=root_strs)
     local(screen.ROOT);local(HERE)
     with submission(screen.ROOT):
         key=uuid.uuid4().hex

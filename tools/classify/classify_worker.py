@@ -30,6 +30,9 @@ def inputs(cfg):
     if cfg["interval"]["unit"]!="frame":
         yield from sampling.inputs(screen,cfg)
         return
+    if cfg.get("project"):
+        yield from islice((p for p,_ in screen.project_paths(cfg)),0,None,cfg["stride"])
+        return
     for root in screen.directory_roots(cfg):
         front=root/"Vin_device_2M"/"cam_st_x2f_front"
         if front.is_dir() and not front.is_symlink() and root in front.resolve().parents:

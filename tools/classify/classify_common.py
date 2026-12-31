@@ -141,12 +141,16 @@ def config(body):
     if single_target:
         multi_spec["single_target"]=True
     default_title=("单类挖掘 · "+labels[0]) if single_target else ("分类挖掘 · "+scheme)
+    raw_group=body.get("group")
+    group=raw_group.strip()[:64] if isinstance(raw_group,str) and raw_group.strip().isprintable() else ""
+    raw_gname=body.get("group_name")
+    group_name=text(raw_gname,80) if isinstance(raw_gname,str) and raw_gname.strip() else "分类挖掘"
     out=dict(multi_spec,policy=VERSION,task_name=text(body.get("name") or default_title,120),
              single_target=single_target,exclude_other=exclude_other,
              strategy=strategy,targets=clean_targets if strategy=="quota" else {},
              review7b=body.get("review7b",True) is True,feedback=body.get("feedback",True) is True,
              scheme_id=digest([VERSION,multi_spec]),interval=spec,stride=spec["value"] if spec["unit"]=="frame" else 1,
-             per_second=False,limit=0,goals={},target="",mode="object",project="",group="",group_name="分类挖掘",
+             per_second=False,limit=0,goals={},target="",mode="object",project="",group=group,group_name=group_name,
              reuse_tags=False,expand=False,incremental=False,confidence=None)
     return out
 

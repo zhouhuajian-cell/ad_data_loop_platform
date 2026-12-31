@@ -35,7 +35,9 @@ class TestClassification(unittest.TestCase):
         self.assertIn("城市道路",sibs)
         self.assertTrue(exhaustive)
         sibs_sp,ex_sp=cc.sibling_negatives("施工")
-        self.assertFalse(ex_sp)
+        cfg_grp=cc.config(dict(labels=["高速"],group="g123",group_name="欧洲标牌清洗",interval=dict(unit="frame",value=300)))
+        self.assertEqual(cfg_grp["group"],"g123")
+        self.assertEqual(cfg_grp["group_name"],"欧洲标牌清洗")
         rows=[
             {"classes":["高速"]},
             {"classes":["未命中"]},

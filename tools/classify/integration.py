@@ -4,7 +4,7 @@ sys.path.extend(["/opt/ue5_synth/dashboard","/opt/ue5_synth/tools"])
 import classification_api as api,frame_screen as screen
 from classify_common import *
 
-RELEASE_DIR=Path("/opt/ue5_releases/frame-classify-ux-20261231")
+RELEASE_DIR=Path("/opt/ue5_releases/frame-classify-integrated-20261231")
 assert Path.cwd()==RELEASE_DIR
 screen.ROOT=api.HERE/"test"/"state"/"frame_screen"
 if screen.ROOT.exists():
@@ -73,11 +73,13 @@ with tempfile.TemporaryDirectory(dir="/opt/ad_mining/workspace") as root:
     st4_after,sub4_after=api.view(screen,k4,subset=True)
     assert st4_after["hit_count"]==5 and len(sub4_after)==2
 
-    # 5. Binary pair classification (A vs B)
-    k5=run(dict(name="二分类光照测试",scheme="光照",labels=["白天","夜晚"],single_target=False,multi=False,
-                strategy="all",interval=dict(value=2,unit="frame"),review7b=False,directories=[root]))
+    # 5. Binary pair classification (A vs B) bound to a project group
+    put(screen.ROOT/"projects.json",{"proj_test":{"id":"proj_test","name":"测试项目组","directories":[root]}})
+    k5=run(dict(name="二分类光照测试",scheme="光照",labels=["白天","夜晚"],group="proj_test",single_target=False,multi=False,
+                strategy="all",interval=dict(value=2,unit="frame"),review7b=False))
     st5,rows5=api.view(screen,k5)
     assert st5["scanned"]==len(rows5)==6
+    assert st5["config"]["group"]=="proj_test" and st5["config"]["group_name"]=="测试项目组"
     assert all(item["classes"][0] in ("白天","夜晚") for item in rows5)
 
     print("OK",flush=True)
